@@ -299,17 +299,17 @@ fn version_control_tree_keymap_is_scoped_on_every_platform() {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_display_uses_key_cap_symbols() {
-    assert_eq!(platform::macos_display("cmd-backspace"), "⌘⌫");
-    assert_eq!(platform::macos_display("cmd-shift-e"), "⌘⇧E");
-    assert_eq!(platform::macos_display("ctrl-alt-delete"), "⌃⌥⌦");
-    assert_eq!(platform::macos_display("shift-pageup"), "⇧⇞");
-    assert_eq!(platform::macos_display("cmd-enter"), "⌘↩");
-    assert_eq!(platform::macos_display("alt-left"), "⌥←");
-    assert_eq!(platform::macos_display("shift-tab"), "⇧⇥");
-    assert_eq!(platform::macos_display("cmd-space"), "⌘␣");
-    assert_eq!(platform::macos_display("cmd-a"), "⌘A");
+    assert_eq!(platform::display_format("cmd-backspace"), "⌘⌫");
+    assert_eq!(platform::display_format("cmd-shift-e"), "⌘⇧E");
+    assert_eq!(platform::display_format("ctrl-alt-delete"), "⌃⌥⌦");
+    assert_eq!(platform::display_format("shift-pageup"), "⇧⇞");
+    assert_eq!(platform::display_format("cmd-enter"), "⌘↩");
+    assert_eq!(platform::display_format("alt-left"), "⌥←");
+    assert_eq!(platform::display_format("shift-tab"), "⇧⇥");
+    assert_eq!(platform::display_format("cmd-space"), "⌘␣");
+    assert_eq!(platform::display_format("cmd-a"), "⌘A");
     // chord 段用空格分隔，不粘连
-    assert_eq!(platform::macos_display("ctrl-k ctrl-s"), "⌃K ⌃S");
+    assert_eq!(platform::display_format("ctrl-k ctrl-s"), "⌃K ⌃S");
 }
 
 /// Editor 上下文必须始终覆盖行首尾选择绑定，防止 keymap 编辑时被意外删除。

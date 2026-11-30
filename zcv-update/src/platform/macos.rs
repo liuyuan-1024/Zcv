@@ -13,8 +13,11 @@ use anyhow::{Context as _, Result, ensure};
 use semver::Version;
 use smol::process::Command;
 
-use super::{ApplyBackend, StagedUpdate, UpdateInstallation};
-use crate::UpdateTransaction;
+use super::UpdateInstallation;
+use crate::{
+    UpdateTransaction,
+    helper::backend::{ApplyBackend, StagedUpdate},
+};
 
 pub(crate) const APP_DIRECTORY_NAME: &str = "Zcv.app";
 pub(super) const APP_EXECUTABLE_RELATIVE_PATH: &str = "Contents/MacOS/Zcv";

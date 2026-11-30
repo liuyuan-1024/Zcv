@@ -488,7 +488,7 @@ impl GlobalWatcher {
                     .unwrap()
                     .as_mut()
                     .expect("native watcher 已初始化")
-                    .watch(path, platform::native_recursive_mode())?;
+                    .watch(path, RecursiveMode::Recursive)?;
             }
             WatcherMode::Poll => {
                 ensure_poll_watcher(&self.poll_watcher)?;

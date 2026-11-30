@@ -14,7 +14,7 @@ pub(super) fn display_format(raw: &str) -> String {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn macos_display(raw: &str) -> String {
+fn macos_display(raw: &str) -> String {
     fn modifier(key: &str) -> Option<&'static str> {
         match key {
             "ctrl" | "control" => Some("⌃"),

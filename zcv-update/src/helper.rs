@@ -3,6 +3,8 @@
 //! 平台后端只提供路径布局、原子切换/回滚原语和进程退出等待；
 //! 暂存校验、切换顺序、启动确认、清理与结果落盘在这里统一实现。
 
+pub(crate) mod backend;
+
 use std::{
     ffi::OsString,
     fs,
@@ -15,10 +17,8 @@ use anyhow::{Context as _, Result, bail};
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::{UpdateResult, UpdateResultStatus, atomic_write_json, read_transaction};
-use crate::{
-    UpdateTransaction, acknowledgement_path,
-    platform::{ApplyBackend, StartedProcess},
-};
+use crate::{UpdateTransaction, acknowledgement_path};
+use backend::{ApplyBackend, StartedProcess};
 
 /// helper 的命令行参数。
 pub(crate) struct HelperArgs {

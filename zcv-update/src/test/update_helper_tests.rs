@@ -10,8 +10,11 @@ use anyhow::{Result, bail};
 
 use crate::{
     UpdateTransaction,
-    helper::{parse_helper_args, run_apply},
-    platform::{APP_DIRECTORY_NAME, ApplyBackend, StagedUpdate, StartedProcess},
+    helper::{
+        backend::{ApplyBackend, StagedUpdate, StartedProcess},
+        parse_helper_args, run_apply,
+    },
+    platform::APP_DIRECTORY_NAME,
     update_result_path,
 };
 

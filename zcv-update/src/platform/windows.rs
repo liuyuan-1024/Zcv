@@ -25,8 +25,11 @@ use windows_sys::Win32::{
     },
 };
 
-use super::{ApplyBackend, StagedUpdate, UpdateInstallation};
-use crate::UpdateTransaction;
+use super::UpdateInstallation;
+use crate::{
+    UpdateTransaction,
+    helper::backend::{ApplyBackend, StagedUpdate},
+};
 
 pub(crate) const APP_DIRECTORY_NAME: &str = "Zcv";
 pub(super) const APP_EXECUTABLE_RELATIVE_PATH: &str = "Zcv.exe";

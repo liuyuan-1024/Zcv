@@ -79,3 +79,7 @@ impl PtyProcessInfo {
         self.shell_pid.lock().take();
     }
 }
+
+#[cfg(test)]
+#[path = "test/pty_info_tests.rs"]
+mod tests;

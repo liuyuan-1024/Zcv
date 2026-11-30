@@ -726,3 +726,65 @@ fn closing_file_with_autosave_conflict_waits_for_discard(cx: &mut TestAppContext
     }));
     assert_eq!(fs::read_to_string(&path).unwrap(), "外部修改\n");
 }
+
+#[gpui::test]
+fn change_tree_context_menu_opens_working_file_without_reentrant_panel_updates(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{Modifiers, MouseButton, px, size};
+    let temp = tempfile::tempdir().unwrap();
+    let root = zcv_path::AbsolutePathBuf::canonicalize(temp.path()).unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root.as_path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "测试"]);
+    let file = root.join("tracked.txt");
+    fs::write(&file, "原版\n").unwrap();
+    git(&["add", "tracked.txt"]);
+    git(&["commit", "-qm", "初始提交"]);
+    fs::write(&file, "修改\n").unwrap();
+    cx.update(|cx| {
+        init_test_settings(cx);
+        zcv_editor::init(cx, test_languages());
+    });
+    let (workspace, visual) = cx.add_window_view(move |window, cx| {
+        build_workspace(&[root], test_languages(), quiet_watcher(), window, cx)
+    });
+    visual.simulate_resize(size(px(1200.), px(900.)));
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            assert!(workspace.open_panel("version-control", window, cx));
+        })
+    });
+    visual.run_until_parked();
+    let bounds = visual
+        .debug_bounds("version-control-file-row")
+        .expect("应显示已修改文件");
+    visual.simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::default());
+    visual.run_until_parked();
+    visual.dispatch_action(zcv_actions::menu::SelectFirst);
+    visual.dispatch_action(zcv_actions::menu::Confirm);
+    visual.run_until_parked();
+    visual.read_entity(&workspace, |workspace, cx| {
+        assert_eq!(
+            workspace
+                .pane()
+                .read(cx)
+                .active_item()
+                .and_then(|item| item.item_path(cx)),
+            Some(file)
+        )
+    });
+}

@@ -8,7 +8,7 @@ use gpui::{
 };
 use zcv_actions::{
     TreeCollapse, TreeCopy, TreeCopyAbsolutePath, TreeCopyRelativePath, TreeCut, TreeExpand,
-    TreeNewEntry, TreePaste, TreeRemoveFromProject, TreeRename, TreeTrash,
+    TreeNewEntry, TreeOpenInFileManager, TreePaste, TreeRemoveFromProject, TreeRename, TreeTrash,
 };
 use zcv_path::AbsolutePathBuf;
 use zcv_ui::{ContextMenu, ContextMenuEntry};
@@ -122,7 +122,13 @@ impl ProjectTreePanel {
                 .entry(shortcut_entry("粘贴", TreePaste, cx).disabled(!can_paste))
                 .separator()
                 .entry(shortcut_entry("复制绝对路径", TreeCopyAbsolutePath, cx).disabled(is_root))
-                .entry(shortcut_entry("复制相对路径", TreeCopyRelativePath, cx).disabled(is_root));
+                .entry(shortcut_entry("复制相对路径", TreeCopyRelativePath, cx).disabled(is_root))
+                .separator()
+                .entry(shortcut_entry(
+                    "在系统文件管理器中打开",
+                    TreeOpenInFileManager,
+                    cx,
+                ));
             let menu = if is_dir {
                 menu.separator()
                     .entry(shortcut_entry("展开", TreeExpand, cx))

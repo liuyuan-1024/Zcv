@@ -64,6 +64,9 @@ pub(super) enum GitJobKey {
         stage: bool,
         paths: Vec<AbsolutePathBuf>,
     },
+    DiscardFiles {
+        paths: Vec<AbsolutePathBuf>,
+    },
     /// 清除已解决文件的冲突 stage，以当前分支内容作为未暂存基线。
     ResolveConflicts {
         paths: Vec<AbsolutePathBuf>,
@@ -109,6 +112,10 @@ pub(super) enum GitJob {
     StageFiles {
         stage: bool,
         paths: Vec<AbsolutePathBuf>,
+    },
+    DiscardFiles {
+        paths: Vec<AbsolutePathBuf>,
+        on_done: Option<async_channel::Sender<GitOperationOutcome>>,
     },
     ResolveConflicts {
         paths: Vec<AbsolutePathBuf>,
@@ -173,6 +180,9 @@ impl GitJob {
                 stage: *stage,
                 paths: paths.clone(),
             },
+            GitJob::DiscardFiles { paths, .. } => GitJobKey::DiscardFiles {
+                paths: paths.clone(),
+            },
             GitJob::ResolveConflicts { paths } => GitJobKey::ResolveConflicts {
                 paths: paths.clone(),
             },
@@ -208,6 +218,7 @@ impl GitJob {
             GitJob::GitInit => "初始化仓库".into(),
             GitJob::StageFiles { stage: true, .. } => "暂存".into(),
             GitJob::StageFiles { stage: false, .. } => "取消暂存".into(),
+            GitJob::DiscardFiles { .. } => "放弃未暂存更改".into(),
             GitJob::ResolveConflicts { .. } => "完成冲突解决".into(),
             GitJob::ApplyHunkEdits {
                 operation: GitHunkOperation::Stage,

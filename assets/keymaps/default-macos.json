@@ -229,7 +229,8 @@
       "enter": "version_control::Activate",
 
       // 高频 Stage / Unstage
-      "space": "version_control::ToggleStaged"
+      "space": "version_control::ToggleStaged",
+      "cmd-backspace": "version_control::DiscardChanges"
     }
   },
 

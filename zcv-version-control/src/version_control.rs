@@ -6,7 +6,13 @@
 //! 活动仓库由 GitStore 权威持有。
 //! 部分暂存文件同时出现在已暂存与未暂存两组；未解决的合并冲突展示在最上方的独立组中，不能直接暂存。
 //! 行尾复选框（或空格键）切换条目的暂存/取消暂存：冲突组不提供暂存操作。
+//! 右键菜单按仓库、分组和明确文件清单执行操作；文件首项打开工作区文件，左键仍查看差异。
+//! macOS 在变更树聚焦时按 ⌘⌫ 放弃当前项更改，与右键菜单共用确认流程。
+//! 放弃更改须确认；未暂存的已跟踪文件恢复到 index，未跟踪文件单独移到回收站。
 //! 各仓库未提交的提交草稿按工作目录保存在面板内，切换仓库保留，仓库消失时释放。
+
+#[path = "context_menu.rs"]
+mod context_menu;
 
 use std::{
     cell::RefCell,
@@ -21,8 +27,8 @@ use gpui::{
     Window, div, prelude::*, uniform_list,
 };
 use zcv_actions::{
-    Activate, Collapse, Commit, Expand, InitRepository, SelectNext, SelectPrev, ToggleStaged,
-    Uncommit,
+    Activate, Collapse, Commit, DiscardChanges, Expand, InitRepository, SelectNext, SelectPrev,
+    ToggleStaged, Uncommit,
 };
 use zcv_activity::ActivityPhase;
 use zcv_editor::Editor;
@@ -39,7 +45,7 @@ use zcv_ui::{
     SvgIcon, TooltipSpec, TreeDisclosure, TreeNodeRow, TreeRow, TreeRowFrame, TreeState,
     auto_fold_dirs, row_click_action, selection_border, tree_row_label,
 };
-use zcv_workspace::{Panel, PanelEvent, git_status_color};
+use zcv_workspace::{Panel, PanelEvent, Workspace, git_status_color};
 
 use crate::{
     OnBranchSelected, branch_picker::BranchPicker, project_diff::ProjectDiffKind,
@@ -55,7 +61,7 @@ pub type OnOpenGitGraph = Rc<dyn Fn(&mut Window, &mut App)>;
 /// 对活动仓库执行远程操作的回调（弱 Workspace 引用由装配层捕获）。
 pub type OnGitOperation = Rc<dyn Fn(GitOperationKind, &mut Window, &mut App)>;
 
-// 版本控制快捷键归属于 `VersionControl` 上下文，由统一快捷键注册表加载；组件内不重复注册。
+// 版本控制快捷键由统一快捷键注册表加载，按 GitPanel 子上下文限定焦点范围。
 
 // ═══ 分组与建树纯函数 ═══════════════════════════════════════════
 
@@ -374,6 +380,9 @@ pub struct VersionControlPanel {
     /// 分支操作回调由 Workspace 装配层注入；面板分支按钮与快捷键共用同一入口。
     on_branch: Rc<RefCell<Option<OnBranchSelected>>>,
     on_open_file: Option<OnOpenGitDiff>,
+    workspace: Option<WeakEntity<Workspace>>,
+    context_menu: Option<context_menu::DeployedMenu>,
+    menu_host: zcv_ui::PopoverHost,
     on_open_graph: Option<OnOpenGitGraph>,
     on_git_operation: Option<OnGitOperation>,
 }
@@ -415,12 +424,13 @@ impl VersionControlPanel {
             });
             BranchPicker::new(git_store.clone(), proxy, picker_layer, window, cx)
         });
-        cx.subscribe(&git_store, |panel, _, event, cx| {
+        cx.subscribe_in(&git_store, window, |panel, _, event, window, cx| {
             match event {
                 GitStoreEvent::Repositories | GitStoreEvent::Statuses => {
                     panel.rebuild_rows(cx);
                 }
                 GitStoreEvent::ActiveRepositoryChanged => {
+                    panel.dismiss_context_menu(window, cx);
                     // 切换活动仓库后旧行身份全部失效；清空选中，避免跨仓库沿用选择。
                     panel.state.borrow_mut().clear_selection();
                     panel.rebuild_rows(cx);
@@ -451,6 +461,7 @@ impl VersionControlPanel {
                 }
                 // 变更块操作失败由项目差异视图负责提示与恢复；撤销提交失败由 Workspace toast。
                 GitStoreEvent::JobsUpdated
+                | GitStoreEvent::PathOperationFailed(_)
                 | GitStoreEvent::HunkOperationFailed(_)
                 | GitStoreEvent::UncommitFailed(_, _)
                 | GitStoreEvent::RevisionLoadFailed(_)
@@ -462,7 +473,7 @@ impl VersionControlPanel {
         .detach();
         let scroll_handle = UniformListScrollHandle::default();
         let mut panel = Self {
-            focus,
+            focus: focus.clone(),
             focus_listeners_initialized: false,
             project,
             state: Rc::new(RefCell::new(TreeState::new(row_entry_key))),
@@ -476,6 +487,9 @@ impl VersionControlPanel {
             branch_picker,
             on_branch,
             on_open_file: None,
+            workspace: None,
+            context_menu: None,
+            menu_host: zcv_ui::PopoverHost::new(focus.clone(), zcv_ui::PopoverLayer::default()),
             on_open_graph: None,
             on_git_operation: None,
         };
@@ -941,9 +955,23 @@ impl Render for VersionControlPanel {
             .on_action(cx.listener(Self::handle_activate))
             .on_action(cx.listener(Self::handle_init_repository))
             .on_action(cx.listener(Self::handle_toggle_staged))
+            .on_action(cx.listener(Self::handle_discard_changes))
             .on_action(cx.listener(Self::handle_commit))
             .on_action(cx.listener(Self::handle_uncommit))
             .child(body)
+            .children(self.context_menu.as_ref().map(|deployed| {
+                let weak = cx.weak_entity();
+                zcv_ui::overlay(window)
+                    .anchor(zcv_ui::OverlayAnchor::AtPosition(deployed.position))
+                    .min_width(zcv_ui::ContextMenu::SUGGESTED_WIDTH)
+                    .outside(zcv_ui::OverlayOutside::Passthrough(Box::new(
+                        move |_, window, cx| {
+                            let _ =
+                                weak.update(cx, |panel, cx| panel.dismiss_context_menu(window, cx));
+                        },
+                    )))
+                    .child(deployed.menu.clone())
+            }))
     }
 }
 
@@ -1169,7 +1197,18 @@ fn render_list(
                 rows.get(index).map(|row| {
                     let sel = row_entry_key(row) == selected;
                     div()
+                        .id(("version-control-context-row", index))
                         .debug_selector(move || format!("version-control-list-row-{index}"))
+                        .on_mouse_down(MouseButton::Right, {
+                            let weak = render_context.weak.clone();
+                            let target = row.clone();
+                            move |event, window, cx| {
+                                let _ = weak.update(cx, |panel, cx| {
+                                    panel.deploy_context_menu(&target, event.position, window, cx)
+                                });
+                                cx.stop_propagation();
+                            }
+                        })
                         .child(render_row(
                             row,
                             sel,
@@ -1363,6 +1402,9 @@ fn render_row(
                     window,
                     cx,
                 )
+                .when(!is_dir, |el| {
+                    el.debug_selector(|| "version-control-file-row".into())
+                })
                 .when(sel && changes_tree_focused, |el| {
                     el.child(
                         selection_border(window, cx)

@@ -10,6 +10,7 @@ use zcv_theme::typography::Typography;
 mod activity_indicator;
 mod breadcrumbs;
 mod dock;
+mod file_actions;
 mod item;
 mod item_provider;
 mod layout_state;
@@ -37,6 +38,7 @@ pub(crate) mod test_support;
 pub use activity_indicator::ActivityIndicator;
 pub use breadcrumbs::Breadcrumbs;
 pub use dock::{Dock, DockPosition};
+pub use file_actions::open_in_file_manager;
 pub use item::{Item, ItemEvent, ItemHandle};
 pub use item_provider::{
     ItemProvider, SerializedItemProvider, register_item_provider, register_serialized_item_provider,

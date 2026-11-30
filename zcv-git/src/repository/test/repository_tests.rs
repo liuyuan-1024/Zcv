@@ -1065,3 +1065,78 @@ fn delete_branch_removes_local_branch() {
             .all(|branch| branch.name != "feature")
     );
 }
+
+#[test]
+fn discard_paths_keeps_staged_content_and_restores_deleted_files() {
+    let (root, _temp) = test_repo();
+    let repository = open_repo(&root);
+    fs::write(root.join("tracked.txt"), "已暂存版本\n").unwrap();
+    repository.stage_paths(&["tracked.txt".into()]).unwrap();
+    fs::write(root.join("tracked.txt"), "未暂存版本\n").unwrap();
+    repository
+        .discard_worktree_paths(&["tracked.txt".into()])
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("tracked.txt")).unwrap(),
+        "已暂存版本\n"
+    );
+    assert_eq!(
+        repository.load_revisions(&[":tracked.txt"]).unwrap()[0].as_deref(),
+        Some("已暂存版本\n".as_bytes())
+    );
+    assert!(repository.status(&[]).unwrap().statuses[0].1.has_staged());
+    fs::remove_file(root.join("tracked.txt")).unwrap();
+    repository
+        .discard_worktree_paths(&["tracked.txt".into()])
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("tracked.txt")).unwrap(),
+        "已暂存版本\n"
+    );
+}
+#[test]
+fn discard_paths_are_literal_and_preserve_untracked_files() {
+    let (root, _temp) = test_repo();
+    let repository = open_repo(&root);
+    for name in ["file[1].txt", "file1.txt"] {
+        fs::write(root.join(name), "原版").unwrap();
+    }
+    repository
+        .stage_paths(&["file[1].txt".into(), "file1.txt".into()])
+        .unwrap();
+    for name in ["file[1].txt", "file1.txt"] {
+        fs::write(root.join(name), "修改").unwrap();
+    }
+    fs::write(root.join("new.txt"), "新增").unwrap();
+    repository
+        .discard_worktree_paths(&["file[1].txt".into()])
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("file[1].txt")).unwrap(),
+        "原版"
+    );
+    assert_eq!(fs::read_to_string(root.join("file1.txt")).unwrap(), "修改");
+    assert!(
+        repository
+            .discard_worktree_paths(&["new.txt".into()])
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(root.join("new.txt")).unwrap(), "新增");
+    assert!(
+        repository
+            .discard_worktree_paths(&["../tracked.txt".into()])
+            .is_err()
+    );
+}
+#[test]
+fn discard_paths_restores_binary_files_without_text_decoding() {
+    let (root, _temp) = test_repo();
+    let repository = open_repo(&root);
+    fs::write(root.join("binary.dat"), [0, 255, 1]).unwrap();
+    repository.stage_paths(&["binary.dat".into()]).unwrap();
+    fs::write(root.join("binary.dat"), [0, 3, 4]).unwrap();
+    repository
+        .discard_worktree_paths(&["binary.dat".into()])
+        .unwrap();
+    assert_eq!(fs::read(root.join("binary.dat")).unwrap(), [0, 255, 1]);
+}

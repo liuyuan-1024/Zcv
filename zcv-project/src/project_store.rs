@@ -30,6 +30,8 @@ use crate::search::SearchQuery;
 
 #[path = "autosave.rs"]
 mod autosave;
+#[path = "discard.rs"]
+mod discard;
 mod platform;
 
 use crate::image_store::{ImageDocument, ImageStore};

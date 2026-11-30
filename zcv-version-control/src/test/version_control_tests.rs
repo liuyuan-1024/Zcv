@@ -2089,3 +2089,86 @@ fn uncommit_button_restores_message_without_panel_focus(cx: &mut TestAppContext)
         );
     });
 }
+
+#[gpui::test]
+fn context_menu_right_click_selects_file_without_opening_diff(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    let (root, _temp) = test_repo();
+    let project = test_project(root, cx);
+    let opened = Rc::new(Cell::new(0));
+    let callback = opened.clone();
+    let (panel, cx) = cx.add_window_view(move |window, cx| {
+        let mut panel = VersionControlPanel::new(project, window, cx);
+        panel.set_on_open_file(Rc::new(move |_, _, _, _, _| {
+            callback.set(callback.get() + 1)
+        }));
+        panel
+    });
+    cx.simulate_resize(size(px(420.), px(740.)));
+    cx.run_until_parked();
+    let index = cx.read_entity(&panel, |panel, _| {
+        panel
+            .state
+            .borrow()
+            .rows()
+            .iter()
+            .position(|row| matches!(row,GitRow::Entry(entry) if !entry.is_dir))
+            .unwrap()
+    });
+    let bounds = cx.debug_bounds("version-control-file-row").unwrap();
+    cx.simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    cx.read_entity(&panel, |panel, _| {
+        assert!(panel.context_menu.is_some());
+        assert_eq!(panel.state.borrow().selected_idx(), Some(index));
+    });
+    assert_eq!(opened.get(), 0);
+}
+
+#[gpui::test]
+fn discard_shortcut_requires_tree_focus_and_keeps_confirmation(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    cx.update(|cx| {
+        cx.bind_keys([KeyBinding::new(
+            "cmd-backspace",
+            DiscardChanges,
+            Some("GitPanel && ChangesList"),
+        )]);
+    });
+    let (root, _temp) = test_repo();
+    let file = root.join("tracked.txt");
+    let project = test_project(root, cx);
+    let (panel, cx) =
+        cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            let key = panel
+                .state
+                .borrow()
+                .rows()
+                .iter()
+                .find_map(|row| match row {
+                    GitRow::Entry(entry)
+                        if entry.section == GitSection::Unstaged && !entry.is_dir =>
+                    {
+                        Some((entry.section, entry.path.clone()))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            panel.state.borrow_mut().select(key);
+            let other_focus = cx.focus_handle();
+            window.focus(&other_focus, cx);
+            panel.handle_discard_changes(&DiscardChanges, window, cx);
+        })
+    });
+    assert!(cx.pending_prompt().is_none());
+    cx.update(|window, cx| panel.update(cx, |panel, cx| window.focus(&panel.focus, cx)));
+    cx.simulate_keystrokes("cmd-backspace");
+    assert_eq!(cx.pending_prompt().unwrap().0, "放弃未暂存更改");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "修改后的内容\n");
+    cx.simulate_prompt_answer("取消");
+    cx.run_until_parked();
+    assert_eq!(fs::read_to_string(file).unwrap(), "修改后的内容\n");
+}

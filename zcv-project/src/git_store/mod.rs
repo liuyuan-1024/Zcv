@@ -98,6 +98,8 @@ pub enum GitStoreEvent {
     UncommitFailed(AbsolutePathBuf, String),
     /// 变更块操作失败：携带错误信息（面板提示错误并恢复被 optimistic 抑制的 hunk）。
     HunkOperationFailed(String),
+    /// 文件级暂存操作失败，由工作区统一反馈。
+    PathOperationFailed(String),
     /// 修订读取失败；缓存保持原内容，由工作区统一提示。
     RevisionLoadFailed(String),
     /// Git 状态扫描失败；重复错误在恢复前只通知一次。
@@ -117,7 +119,8 @@ pub enum GitOperationOutcome {
 
 fn operation_result_sender(job: &GitJob) -> Option<async_channel::Sender<GitOperationOutcome>> {
     match job {
-        GitJob::GitOperation { on_done, .. }
+        GitJob::DiscardFiles { on_done, .. }
+        | GitJob::GitOperation { on_done, .. }
         | GitJob::CheckoutBranch { on_done, .. }
         | GitJob::CreateBranch { on_done, .. }
         | GitJob::DeleteBranch { on_done, .. } => on_done.clone(),
@@ -685,6 +688,27 @@ impl GitStore {
             },
             cx,
         );
+    }
+
+    /// 文件级放弃操作与其他 Git 写入共享单 worker；结果由发起方反馈。
+    pub fn discard_paths(
+        &mut self,
+        paths: Vec<AbsolutePathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<()>> {
+        let (tx, rx) = async_channel::unbounded();
+        self.schedule_job(
+            GitJob::DiscardFiles {
+                paths,
+                on_done: Some(tx),
+            },
+            cx,
+        );
+        cx.spawn(async move |_, _| match rx.recv().await? {
+            GitOperationOutcome::Completed => Ok(()),
+            GitOperationOutcome::Failed(error) => Err(anyhow::anyhow!(error)),
+            _ => anyhow::bail!("放弃更改操作已取消"),
+        })
     }
 
     /// 清除已解决文件的冲突 stage，并以当前分支内容作为未暂存基线。
@@ -1970,6 +1994,32 @@ impl GitStore {
                         expanded
                     })
                     .collect();
+                Some(JobPreparation {
+                    roots,
+                    repositories,
+                    grouped_paths,
+                })
+            }
+            GitJob::DiscardFiles { paths, .. } => {
+                let mut repositories: Vec<Arc<dyn GitRepository>> = Vec::new();
+                let mut grouped_paths: Vec<Vec<RelativePathBuf>> = Vec::new();
+                for path in paths {
+                    let owner = self.repo_for_path(path.as_path())?;
+                    let relative = repository_working_directory(owner.repository.as_ref())
+                        .relative_path(path.as_path())?;
+                    let index = repositories
+                        .iter()
+                        .position(|repository| Arc::ptr_eq(repository, &owner.repository));
+                    let index = match index {
+                        Some(index) => index,
+                        None => {
+                            repositories.push(owner.repository.clone());
+                            grouped_paths.push(Vec::new());
+                            repositories.len() - 1
+                        }
+                    };
+                    grouped_paths[index].push(relative);
+                }
                 Some(JobPreparation {
                     roots,
                     repositories,

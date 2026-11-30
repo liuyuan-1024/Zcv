@@ -4,13 +4,27 @@ use gpui::{Context, Window};
 use std::collections::HashSet;
 
 use zcv_actions::{
-    TreeCollapse, TreeExpand, TreeRemoveFromProject, TreeSelectNext, TreeSelectNextExtend,
-    TreeSelectPrev, TreeSelectPrevExtend, TreeTrash,
+    TreeCollapse, TreeExpand, TreeOpenInFileManager, TreeRemoveFromProject, TreeSelectNext,
+    TreeSelectNextExtend, TreeSelectPrev, TreeSelectPrevExtend, TreeTrash,
 };
 
 use super::{ProjectTreePanel, ProjectTreeRow};
 
 impl ProjectTreePanel {
+    pub(super) fn handle_tree_open_in_file_manager(
+        &mut self,
+        _: &TreeOpenInFileManager,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.state.borrow().selected().cloned() else {
+            return;
+        };
+        if let Err(error) = zcv_workspace::open_in_file_manager(path.as_path(), cx) {
+            self.report_error(format!("在系统文件管理器中打开失败：{error:#}"), cx);
+        }
+    }
+
     pub(super) fn handle_tree_select_prev(
         &mut self,
         _: &TreeSelectPrev,

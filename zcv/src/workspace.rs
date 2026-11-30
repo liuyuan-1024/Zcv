@@ -1058,6 +1058,7 @@ fn initialize_workspace(
     let version_control: Entity<VersionControlPanel> = cx.new(|cx| {
         let mut panel = VersionControlPanel::new(project.clone(), window, cx);
         panel.set_on_open_file(on_open_git_diff_callback(&weak_self));
+        panel.set_workspace(weak_self.clone());
         panel.set_on_open_graph(on_open_git_graph_callback(&weak_self));
         panel.set_on_git_operation(on_git_operation);
         panel.set_on_branch_selected(panel_on_branch);
@@ -1100,6 +1101,7 @@ fn initialize_workspace(
                 "撤销仓库 {} 的提交失败：{error}",
                 workdir.as_path().display()
             )),
+            GitStoreEvent::PathOperationFailed(error) => Some(error.clone()),
             GitStoreEvent::RevisionLoadFailed(error) => Some(error.clone()),
             GitStoreEvent::StatusScanFailed(error) => Some(error.clone()),
             _ => None,

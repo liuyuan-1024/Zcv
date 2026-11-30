@@ -270,6 +270,7 @@ actions!(
         Activate,
         InitRepository,
         ToggleStaged,
+        DiscardChanges,
         Commit,
         Uncommit
     ]
@@ -298,6 +299,7 @@ actions!(
         // 把选中条目的路径文本写入系统剪贴板（不进入文件复制/剪切会话）。
         TreeCopyAbsolutePath,
         TreeCopyRelativePath,
+        TreeOpenInFileManager,
         TreeCancelConflict,
         // 取消挂起的复制/剪切状态，清空面板剪贴板（非编辑态按 escape 触发）。
         TreeClearClipboard

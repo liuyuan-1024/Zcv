@@ -51,3 +51,5 @@
 cargo check -p zcv-project-tree
 cargo test -p zcv-project-tree
 ```
+
+右键菜单提供“在系统文件管理器中打开”：目录（含项目根）直接打开，文件定位并选中；通过 GPUI 系统接口执行，不在面板中拼接平台命令。

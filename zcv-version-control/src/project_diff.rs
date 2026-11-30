@@ -590,6 +590,7 @@ impl DiffView {
                 | GitStoreEvent::CommitFailed(_, _)
                 | GitStoreEvent::Uncommitted(_, _)
                 | GitStoreEvent::UncommitFailed(_, _)
+                | GitStoreEvent::PathOperationFailed(_)
                 | GitStoreEvent::RevisionLoadFailed(_)
                 | GitStoreEvent::StatusScanFailed(_)
                 | GitStoreEvent::RepositoryDiscoveryChanged => {}

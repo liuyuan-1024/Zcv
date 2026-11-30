@@ -825,6 +825,7 @@ impl gpui::Render for ProjectTreePanel {
             .on_action(cx.listener(Self::handle_tree_copy))
             .on_action(cx.listener(Self::handle_tree_copy_absolute_path))
             .on_action(cx.listener(Self::handle_tree_copy_relative_path))
+            .on_action(cx.listener(Self::handle_tree_open_in_file_manager))
             .on_action(cx.listener(Self::handle_tree_cut))
             .on_action(cx.listener(Self::handle_tree_paste))
             .on_action(cx.listener(Self::handle_tree_clear_clipboard))

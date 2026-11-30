@@ -240,6 +240,23 @@ impl GitStore {
                     self.schedule_scan(cx);
                 }
             }
+            (GitJob::StageFiles { stage, .. }, JobResult::GitOperation(result)) => {
+                if let Err(error) = result {
+                    log::error!("event=Git文件暂存操作失败 stage={stage}");
+                    let title = if *stage {
+                        "暂存更改失败"
+                    } else {
+                        "取消暂存失败"
+                    };
+                    cx.emit(GitStoreEvent::PathOperationFailed(format!(
+                        "{title}：{error:#}"
+                    )));
+                }
+                self.schedule_scan(cx);
+            }
+            (GitJob::DiscardFiles { .. }, JobResult::GitOperation(_)) => {
+                self.schedule_scan(cx);
+            }
             (GitJob::ApplyHunkEdits { diff, path, .. }, JobResult::GitOperation(result)) => {
                 match result {
                     Ok(()) => {
@@ -258,7 +275,6 @@ impl GitStore {
             }
             (
                 GitJob::GitInit
-                | GitJob::StageFiles { .. }
                 | GitJob::ResolveConflicts { .. }
                 | GitJob::CheckoutBranch { .. }
                 | GitJob::CreateBranch { .. }

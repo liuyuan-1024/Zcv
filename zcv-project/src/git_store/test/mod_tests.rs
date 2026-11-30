@@ -2241,3 +2241,30 @@ fn branch_ops_skip_when_no_repository(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
 }
+
+#[gpui::test]
+fn failed_stage_reports_one_path_operation_error(cx: &mut TestAppContext) {
+    use std::{cell::RefCell, rc::Rc};
+    let (root, _temp) = test_git_repo();
+    fs::write(root.join("tracked.txt"), "修改\n").unwrap();
+    let store = cx.new(|cx| GitStore::new(vec![root.clone()], test_registry(), cx));
+    store.update(cx, |store, cx| store.schedule_scan(cx));
+    cx.run_until_parked();
+    let errors = Rc::new(RefCell::new(Vec::new()));
+    let observed = errors.clone();
+    let _subscription = cx.update(|cx| {
+        cx.subscribe(&store, move |_, event, _| {
+            if let GitStoreEvent::PathOperationFailed(error) = event {
+                observed.borrow_mut().push(error.clone());
+            }
+        })
+    });
+    fs::write(root.join(".git/index.lock"), "").unwrap();
+    store.update(cx, |store, cx| {
+        store.stage_paths(vec![absolute(root.join("tracked.txt"))], cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(errors.borrow().len(), 1);
+    assert!(errors.borrow()[0].starts_with("暂存更改失败："));
+    fs::remove_file(root.join(".git/index.lock")).unwrap();
+}

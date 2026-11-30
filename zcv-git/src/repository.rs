@@ -18,7 +18,8 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context as _, Result, bail};
+use crate::FileStatus;
+use anyhow::{Context as _, Result, bail, ensure};
 use gpui_util::new_std_command;
 use zcv_path::AbsolutePathBuf;
 
@@ -221,6 +222,9 @@ pub trait GitRepository: Send + Sync {
         edits: &[HunkEdit],
         working_snapshot: &WorkingCopySnapshot,
     ) -> Result<()>;
+
+    /// 按暂存区恢复明确的已跟踪文件，不修改 index，不接受目录或未跟踪文件。
+    fn discard_worktree_paths(&self, paths: &[PathBuf]) -> Result<()>;
 
     /// 写入调用方已确定的完整 index 文本。
     fn set_index_text(&self, path: &Path, content: &str) -> Result<()>;
@@ -745,6 +749,41 @@ impl GitRepository for RealGitRepository {
             command.arg(path);
         }
         self.run_command(&mut command, "git update-index")?;
+        Ok(())
+    }
+
+    fn discard_worktree_paths(&self, paths: &[PathBuf]) -> Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        for path in paths {
+            ensure!(
+                path.components()
+                    .all(|component| matches!(component, std::path::Component::Normal(_))),
+                "放弃更改需要明确的仓库相对文件路径"
+            );
+            match fs::symlink_metadata(self.working_directory().join(path)) {
+                Ok(metadata) => ensure!(!metadata.file_type().is_dir(), "放弃更改不接受目录路径"),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error).context("无法核对放弃更改的文件类型"),
+            }
+        }
+        let status = self.status(&[])?;
+        ensure!(
+            !status.statuses.iter().any(|(path, status)| paths
+                .iter()
+                .any(|target| target == path.as_path())
+                && matches!(status, FileStatus::Untracked | FileStatus::Unmerged)),
+            "目标包含未跟踪或冲突文件，请刷新后重试"
+        );
+        let mut verify =
+            self.build_command(&["--literal-pathspecs", "ls-files", "--error-unmatch", "--"]);
+        verify.args(paths);
+        self.run_command(&mut verify, "检查暂存区文件")?;
+        let mut command =
+            self.build_command(&["--literal-pathspecs", "restore", "--worktree", "--"]);
+        command.args(paths);
+        self.run_command(&mut command, "放弃未暂存更改")?;
         Ok(())
     }
 

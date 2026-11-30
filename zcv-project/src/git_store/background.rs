@@ -201,6 +201,16 @@ pub(super) async fn execute_job(
             }
             JobResult::GitOperation(result)
         }
+        GitJob::DiscardFiles { .. } => {
+            let result =
+                repositories
+                    .iter()
+                    .zip(&grouped_paths)
+                    .try_for_each(|(repository, paths)| {
+                        repository.discard_worktree_paths(&native_paths(paths))
+                    });
+            JobResult::GitOperation(result)
+        }
         GitJob::ResolveConflicts { .. } => {
             let mut result = Ok(());
             for (index, repository) in repositories.into_iter().enumerate() {

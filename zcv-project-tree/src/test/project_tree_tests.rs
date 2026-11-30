@@ -3937,24 +3937,26 @@ fn context_menu_root_row_disables_entry_actions(cx: &mut TestAppContext) {
             .clone()
     });
 
-    // 根行是目录，项序：新建(0) | 重命名(2) 剪切(3) 复制(4) 粘贴(5) | 复制绝对(7) 复制相对(8) | 展开(10) 折叠(11) | 删除(13) | 从项目移除(15)。
+    // 根目录也可以在系统文件管理器中打开；路径复制和删除仍禁用。
     menu.update_in(&mut *cx, |menu, window, cx| {
         menu.select_first(&menu::SelectFirst, window, cx);
         assert_eq!(menu.selected_index(), Some(0), "首个可用项应为新建");
-        // 重命名/剪切/复制/粘贴/复制路径（无剪贴板）全部禁用：导航直接跳到展开。
+        // 重命名、传输和路径复制均禁用，系统文件管理器入口仍可用。
         menu.select_next(&menu::SelectNext, window, cx);
         assert_eq!(
             menu.selected_index(),
             Some(10),
-            "禁用项应被跳过，目录行的展开可选"
+            "根目录可在系统文件管理器中打开"
         );
         menu.select_next(&menu::SelectNext, window, cx);
-        assert_eq!(menu.selected_index(), Some(11), "折叠应可选");
+        assert_eq!(menu.selected_index(), Some(12), "展开应可选");
+        menu.select_next(&menu::SelectNext, window, cx);
+        assert_eq!(menu.selected_index(), Some(13), "折叠应可选");
         // 删除对根行禁用；「从项目移除」可用：导航先到移除项。
         menu.select_next(&menu::SelectNext, window, cx);
         assert_eq!(
             menu.selected_index(),
-            Some(15),
+            Some(17),
             "根行可从项目移除，删除仍禁用"
         );
         // 越过移除项后环绕回首项。

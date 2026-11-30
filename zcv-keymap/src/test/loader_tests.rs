@@ -519,3 +519,22 @@ fn macos_pane_keymap_binds_adjacent_tabs_to_cmd_brackets() {
         Some("pane::NextTab")
     );
 }
+
+#[test]
+fn macos_discard_changes_keymap_is_scoped_to_changes_tree() {
+    let groups = parse_builtin_keymap("default-macos.json");
+    let bindings = groups
+        .iter()
+        .filter(|group| {
+            group
+                .bindings
+                .get("cmd-backspace")
+                .is_some_and(|action| action.name() == "version_control::DiscardChanges")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(
+        bindings[0].context.as_deref(),
+        Some("GitPanel && ChangesList")
+    );
+}

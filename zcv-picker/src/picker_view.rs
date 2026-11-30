@@ -13,7 +13,7 @@ use zcv_actions::{
     MoveDown, MoveUp, PickerCancel, PickerConfirm, PickerSelectNext, PickerSelectPrev,
 };
 use zcv_theme::{color, fixed};
-use zcv_ui::{EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, search_box};
+use zcv_ui::{EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, Scrollbar, search_box};
 
 use super::PICKER_MAX_HEIGHT;
 
@@ -61,6 +61,7 @@ pub struct Picker<D: PickerDelegate> {
     focus_handle: FocusHandle,
     width: Pixels,
     list_state: ListState,
+    scrollbar: Scrollbar<ListState>,
     item_height_hint: Option<Pixels>,
     height_hint_pending: bool,
     _input_subscription: Subscription,
@@ -78,6 +79,7 @@ impl<D: PickerDelegate> Picker<D> {
         let search_input = factory(cx);
         search_input.set_placeholder_text(&placeholder, cx);
         let list_state = ListState::new(match_count, ListAlignment::Top, px(100.0));
+        let scrollbar = Scrollbar::vertical(list_state.clone());
 
         let weak = cx.weak_entity();
         let input_subscription = search_input.subscribe(
@@ -93,6 +95,7 @@ impl<D: PickerDelegate> Picker<D> {
             focus_handle: focus,
             width,
             list_state,
+            scrollbar,
             item_height_hint: None,
             height_hint_pending: false,
             _input_subscription: input_subscription,
@@ -294,7 +297,8 @@ impl<D: PickerDelegate> Picker<D> {
             .min_h_0()
             .overflow_hidden()
             .debug_selector(|| "picker-list".into())
-            .child(list);
+            .child(list)
+            .child(div().absolute().inset_0().child(self.scrollbar.clone()));
 
         div()
             .w(self.width)

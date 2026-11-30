@@ -323,6 +323,7 @@ impl PickerDelegate for RecentProjectsDelegate {
     }
     fn render_footer(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let typography = typography_for_window(window, cx);
+        let hover_background = color::current(cx).element_highlight;
         let shortcut = cx
             .try_global::<KeyBindings>()
             .and_then(|kb| kb.display_shortcut_named(OpenLocalDirectory.name()));
@@ -344,6 +345,7 @@ impl PickerDelegate for RecentProjectsDelegate {
                     div()
                         .id("open-local-file-footer")
                         .debug_selector(|| "open-local-file-footer".into())
+                        .hover(move |style| style.bg(hover_background))
                         .child(ListItem::new("open-local-file").child("打开本地文件"))
                         .on_click(|_, window, cx| {
                             window.dispatch_action(OpenLocalFile.boxed_clone(), cx);
@@ -353,6 +355,7 @@ impl PickerDelegate for RecentProjectsDelegate {
                     div()
                         .id("open-local-directory-footer")
                         .debug_selector(|| "open-local-directory-footer".into())
+                        .hover(move |style| style.bg(hover_background))
                         .child(directory_item)
                         .on_click(|_, window, cx| {
                             window.dispatch_action(OpenLocalDirectory.boxed_clone(), cx);
@@ -362,6 +365,7 @@ impl PickerDelegate for RecentProjectsDelegate {
                     div()
                         .id("add-directory-to-project-footer")
                         .debug_selector(|| "add-directory-to-project-footer".into())
+                        .hover(move |style| style.bg(hover_background))
                         .child(ListItem::new("add-directory-to-project").child("添加目录到项目"))
                         .on_click(|_, window, cx| {
                             window.dispatch_action(AddDirectoryToProject.boxed_clone(), cx);

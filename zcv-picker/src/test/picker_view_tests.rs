@@ -472,6 +472,112 @@ struct HostPopoverWrapper {
     picker: Entity<Picker<ScrollDelegate>>,
 }
 
+struct ScrollbarPickerWrapper {
+    picker: Entity<Picker<ScrollDelegate>>,
+    results_only: bool,
+}
+
+impl Render for ScrollbarPickerWrapper {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.results_only {
+            self.picker
+                .update(cx, |picker, cx| picker.render_results(window, cx))
+        } else {
+            self.picker.clone().into_any_element()
+        }
+    }
+}
+
+fn assert_picker_scrollbar_drags(cx: &mut TestAppContext, results_only: bool) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init(cx);
+    let (view, cx) = cx.add_window_view(|window, cx| ScrollbarPickerWrapper {
+        picker: cx.new(|cx| {
+            Picker::new(
+                ScrollDelegate {
+                    selected_index: Rc::new(Cell::new(0)),
+                },
+                px(300.0),
+                window,
+                cx,
+            )
+        }),
+        results_only,
+    });
+    cx.refresh().expect("选择器应完成布局");
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.refresh().expect("行高估计完成后应重新布局");
+    let picker = cx.read_entity(&view, |view, _| view.picker.clone());
+    let state = cx.read_entity(&picker, |picker, _| picker.list_state.clone());
+    let bounds = cx.debug_bounds("picker-list").expect("结果区应可见");
+    let footer = cx.debug_bounds("picker-footer").expect("底部应可见");
+    assert!(bounds.size.height <= PICKER_MAX_HEIGHT);
+    assert!(state.max_offset_for_scrollbar().y > Pixels::ZERO);
+    let thumb = point(bounds.right() - px(6.0), bounds.top() + px(10.0));
+    cx.simulate_mouse_down(thumb, gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.refresh().expect("按下滚动条后应刷新");
+    cx.simulate_mouse_move(
+        point(thumb.x, thumb.y + px(100.0)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::default(),
+    );
+    cx.simulate_mouse_up(
+        point(thumb.x, thumb.y + px(100.0)),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    cx.refresh().expect("拖动滚动条后应重新绘制");
+    let offset = state.logical_scroll_top();
+    assert!(
+        offset.item_ix > 0 || offset.offset_in_item > Pixels::ZERO,
+        "拖动统一滚动条应改变结果列表的滚动位置"
+    );
+    assert_eq!(cx.debug_bounds("picker-footer"), Some(footer));
+}
+
+#[gpui::test]
+fn picker_scrollbar_drags_results_without_moving_footer(cx: &mut TestAppContext) {
+    assert_picker_scrollbar_drags(cx, false);
+}
+
+#[gpui::test]
+fn results_only_scrollbar_drags_results_without_moving_footer(cx: &mut TestAppContext) {
+    assert_picker_scrollbar_drags(cx, true);
+}
+
+#[gpui::test]
+fn picker_scrollbar_does_not_intercept_short_results(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init(cx);
+    let confirmed = Rc::new(Cell::new(false));
+    let (picker, cx) = cx.add_window_view(|window, cx| {
+        Picker::new(
+            ConfirmDelegate {
+                confirmed: confirmed.clone(),
+                selected_index: Rc::new(Cell::new(0)),
+            },
+            px(300.0),
+            window,
+            cx,
+        )
+    });
+    cx.refresh().expect("选择器应完成布局");
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.refresh().expect("行高估计完成后应重新布局");
+    let state = cx.read_entity(&picker, |picker, _| picker.list_state.clone());
+    assert_eq!(state.max_offset_for_scrollbar().y, Pixels::ZERO);
+    let bounds = cx.debug_bounds("picker-list").expect("结果区应可见");
+    assert!(
+        bounds.size.height < PICKER_MAX_HEIGHT,
+        "少量结果应按内容收缩"
+    );
+    cx.simulate_click(
+        point(bounds.right() - px(6.0), bounds.top() + px(10.0)),
+        gpui::Modifiers::default(),
+    );
+    assert!(confirmed.get(), "无溢出时滚动条不应拦截右侧的列表点击");
+}
+
 impl Render for HostPopoverWrapper {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.host.is_open() {

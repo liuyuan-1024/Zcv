@@ -59,10 +59,10 @@ impl DocumentSearchButton {
         });
     }
 
-    /// 在活动普通文档上切换替换行；搜索栏未打开时以替换方式部署。
-    pub(super) fn toggle_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// 在活动普通文档上部署替换，由搜索会话读取选区并更新查询。
+    pub(super) fn deploy_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_bar
-            .update(cx, |bar, cx| bar.toggle_replace(window, cx));
+            .update(cx, |bar, cx| bar.deploy_replace(window, cx));
     }
 }
 
@@ -115,7 +115,7 @@ impl Render for DocumentSearchButton {
         div()
             .debug_selector(|| "toolbar-file-search".into())
             .on_action(cx.listener(Self::handle_deploy))
-            .on_action(cx.listener(Self::handle_toggle_replace))
+            .on_action(cx.listener(Self::handle_deploy_replace))
             .child(if visible {
                 search_toggle.shortcut(display_shortcut(&ClearSearch, cx))
             } else {
@@ -178,13 +178,13 @@ impl DocumentSearchButton {
         self.deploy(None, window, cx);
     }
 
-    fn handle_toggle_replace(
+    fn handle_deploy_replace(
         &mut self,
         _: &DeployReplace,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.toggle_replace(window, cx);
+        self.deploy_replace(window, cx);
     }
 }
 

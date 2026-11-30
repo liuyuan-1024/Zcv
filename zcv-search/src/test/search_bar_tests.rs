@@ -120,10 +120,21 @@ fn find_from_query_input_uses_target_selection(cx: &mut TestAppContext) {
     cx.refresh().unwrap();
     cx.dispatch_action(DeployFind);
     assert_eq!(bar.read_with(cx, |bar, cx| bar.query_text(cx)), "beta");
+    editor.update(cx, |editor, cx| {
+        assert!(<Editor as Item>::navigate_to_byte_range(editor, 0..5, cx));
+    });
+    cx.dispatch_action(zcv_actions::DeployReplace);
+    assert_eq!(bar.read_with(cx, |bar, cx| bar.query_text(cx)), "alpha");
+    cx.refresh().unwrap();
+    cx.dispatch_action(zcv_actions::DeployReplace);
+    assert!(
+        bar.read_with(cx, |bar, _| bar.show_replace),
+        "输入框内重复部署应保持替换行展开"
+    );
 }
 
 #[gpui::test]
-fn toggle_replace_from_hidden_opens_search_bar_with_replace(cx: &mut TestAppContext) {
+fn deploy_replace_from_hidden_opens_search_bar_with_replace(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let registry = Arc::new(LanguageRegistry::new());
     let editor = cx.new({
@@ -156,7 +167,7 @@ fn toggle_replace_from_hidden_opens_search_bar_with_replace(cx: &mut TestAppCont
         bar.update(cx, |bar, cx| {
             bar.set_target(Some(Box::new(editor.downgrade())), window, cx);
             assert!(!bar.visible(), "前置条件：搜索栏应处于关闭态");
-            bar.toggle_replace(window, cx);
+            bar.deploy_replace(window, cx);
         });
     });
     cx.update(|window, cx| {
@@ -316,4 +327,80 @@ fn replace_next_uses_regex_capture_replacement_lengths(cx: &mut TestAppContext) 
             assert_eq!(editor.search_count(cx), (count, (count > 0).then_some(0)));
         });
     }
+}
+
+#[gpui::test]
+fn replace_command_refreshes_existing_query_from_target_selection(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (editor, bar, cx) = search_bar_with_text(
+        cx,
+        "alpha beta",
+        "alpha",
+        "replacement",
+        MatchOptions::default(),
+    );
+    for range in [6..10, 0..5] {
+        editor.update(cx, |editor, cx| {
+            assert!(<Editor as Item>::navigate_to_byte_range(
+                editor,
+                range.clone(),
+                cx
+            ));
+        });
+        bar.update_in(cx, |bar, window, cx| bar.focus_query(window, cx));
+        cx.refresh().unwrap();
+        bar.update_in(cx, |bar, window, cx| {
+            bar.handle_deploy_replace(&zcv_actions::DeployReplace, window, cx);
+        });
+        cx.read_entity(&bar, |bar, cx| {
+            assert_eq!(bar.query_text(cx), &"alpha beta"[range.clone()]);
+            assert!(bar.visible());
+            assert!(bar.show_replace, "重复部署不能收起替换行");
+            assert_eq!(bar.replace_input.read(cx).text(cx), "replacement");
+        });
+        cx.update(|window, cx| {
+            assert!(
+                bar.read(cx)
+                    .replace_input
+                    .read(cx)
+                    .focus_handle()
+                    .is_focused(window)
+            );
+        });
+    }
+}
+
+#[gpui::test]
+fn replace_deployment_preserves_query_without_selection_and_escapes_selected_text(
+    cx: &mut TestAppContext,
+) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let options = MatchOptions {
+        regex: true,
+        ..MatchOptions::default()
+    };
+    let (editor, bar, cx) = search_bar_with_text(cx, "a.b beta", "beta", "X", options);
+    editor.update(cx, |editor, cx| {
+        assert!(<Editor as Item>::navigate_to_byte_range(editor, 0..0, cx));
+    });
+    bar.update_in(cx, |bar, window, cx| {
+        bar.deploy_replace(window, cx);
+        assert_eq!(bar.query_text(cx), "beta", "无选区时保留查询");
+        assert!(bar.query_input.read(cx).focus_handle().is_focused(window));
+    });
+    editor.update(cx, |editor, cx| {
+        assert!(<Editor as Item>::navigate_to_byte_range(editor, 0..3, cx));
+    });
+    bar.update_in(cx, |bar, window, cx| {
+        bar.toggle_replace(window, cx);
+        assert!(!bar.show_replace);
+        assert_eq!(bar.query_text(cx), "beta", "按钮不以目标选区覆盖查询");
+        bar.deploy_replace(window, cx);
+        assert!(bar.show_replace);
+        assert_eq!(bar.query_text(cx), r"a\.b", "选区作为字面文本查询");
+        assert_eq!(bar.options(), options);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        assert_eq!(editor.search_count(cx).0, 1, "部署后应更新目标匹配结果");
+    });
 }

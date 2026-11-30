@@ -242,6 +242,13 @@ impl SearchBar {
         self.deploy_inner(query_seed, false, window, cx);
     }
 
+    /// 部署替换：每次从目标选区更新查询，并展开替换行。
+    pub fn deploy_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.supports_replace(cx) {
+            self.deploy_inner(None, true, window, cx);
+        }
+    }
+
     /// 部署搜索条的唯一实现；`replace_enabled` 决定是否同时展开替换行。
     ///
     /// 查找与替换共用同一条部署路径：命令层只表达“是否替换”，见性、替换开关与焦点仍由搜索会话自行决定。
@@ -356,15 +363,9 @@ impl SearchBar {
         self.run_search(window, cx);
     }
 
-    /// 切换替换行；搜索栏尚未部署时先以替换方式部署。
-    ///
-    /// 这条命令同时服务“搜索栏内切换”和“从编辑器直接进入替换”两种入口，由命令层在 Pane 上下文统一分发。
-    pub fn toggle_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// 搜索栏按钮只切换替换行，不重新读取目标选区或改变查询。
+    fn toggle_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.supports_replace(cx) {
-            return;
-        }
-        if !self.visible {
-            self.deploy_inner(None, true, window, cx);
             return;
         }
         let closing = self.show_replace;
@@ -559,7 +560,7 @@ impl SearchBar {
             .on_action(cx.listener(Self::handle_deploy))
             .on_action(cx.listener(Self::handle_find_next))
             .on_action(cx.listener(Self::handle_find_previous))
-            .on_action(cx.listener(Self::handle_toggle_replace))
+            .on_action(cx.listener(Self::handle_deploy_replace))
             .on_action(cx.listener(Self::handle_replace_next))
             .on_action(cx.listener(Self::handle_replace_all))
             .when(
@@ -622,13 +623,13 @@ impl SearchBar {
         self.find_previous(window, cx);
     }
 
-    fn handle_toggle_replace(
+    fn handle_deploy_replace(
         &mut self,
         _: &DeployReplace,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.toggle_replace(window, cx);
+        self.deploy_replace(window, cx);
     }
 
     fn handle_replace_next(

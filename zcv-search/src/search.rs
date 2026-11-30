@@ -79,7 +79,7 @@ pub fn install(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<
     let document_search_for_replace = document_search_button.clone();
     workspace.register_action(move |_workspace, _: &DeployReplace, window, cx| {
         document_search_for_replace.update(cx, |toolbar, cx| {
-            toolbar.toggle_replace(window, cx);
+            toolbar.deploy_replace(window, cx);
         });
     });
 

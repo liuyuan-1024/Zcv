@@ -1295,7 +1295,7 @@ impl Render for DiffView {
                 let search_bar = self.search_bar.downgrade();
                 move |_: &DeployReplace, window, cx| {
                     if let Some(search_bar) = search_bar.upgrade() {
-                        search_bar.update(cx, |bar, cx| bar.toggle_replace(window, cx));
+                        search_bar.update(cx, |bar, cx| bar.deploy_replace(window, cx));
                     }
                 }
             })

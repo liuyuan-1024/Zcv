@@ -1877,67 +1877,29 @@ fn paint_inline_code_chips(
     }
 }
 
-/// 计算行内公式图像在文本布局中的绘制边界。
-///
-/// 公式占位起点常常正好落在换行边界上；此时按字节偏移定位会归到上一行末尾，
-/// 因此这里沿换行边界逐行定位，保证图像落在占位符真正所在的行上。
+/// 公式与选区、代码背景共享渲染文本区间的几何投影。
+/// 占位首字符决定所属显示行，避免边界光标位置归到上一行末尾。
 fn inline_math_bounds(
     layout: &TextLayout,
     placement: &MathPlacement,
     text_align: TextAlign,
 ) -> Option<Bounds<Pixels>> {
-    let line_bounds = layout.bounds();
-    let line_height = layout.line_height();
-    let mut row_top = line_bounds.origin.y;
-    let mut logical_start = 0;
-
-    for line in layout.line_layouts() {
-        let logical_end = logical_start + line.len();
-        let unwrapped_layout = &line.unwrapped_layout;
-        let mut row_start = logical_start;
-        let mut row_start_x = Pixels::ZERO;
-        let row_ends = line
-            .wrap_boundaries()
-            .iter()
-            .map(|boundary| {
-                let glyph = &unwrapped_layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix];
-                (glyph.index, glyph.position.x)
-            })
-            .chain([(logical_end, unwrapped_layout.width)]);
-
-        for (row_end, row_end_x) in row_ends {
-            if placement.byte_offset < row_start || placement.byte_offset >= row_end {
-                row_start = row_end;
-                row_start_x = row_end_x;
-                row_top += line_height;
-                continue;
-            }
-
-            let alignment_offset = match text_align {
-                TextAlign::Left => Pixels::ZERO,
-                TextAlign::Center => {
-                    ((line_bounds.size.width - (row_end_x - row_start_x)) / 2.).max(px(0.))
-                }
-                TextAlign::Right => {
-                    (line_bounds.size.width - (row_end_x - row_start_x)).max(px(0.))
-                }
-            };
-            let x = line_bounds.left()
-                + alignment_offset
-                + unwrapped_layout.x_for_index(placement.byte_offset)
-                - row_start_x;
-            let top = row_top + (line_height - placement.size.height) / 2.;
-            let left = x + (placement.reserved - placement.size.width) / 2.;
-            return Some(Bounds {
-                origin: point(left, top),
+    let mut bounds = None;
+    for_each_text_range_bounds(
+        layout,
+        placement.byte_offset..placement.byte_offset + MATH_PLACEHOLDER.len_utf8(),
+        text_align,
+        |anchor| {
+            bounds = Some(Bounds {
+                origin: point(
+                    anchor.left() + (placement.reserved - placement.size.width) / 2.,
+                    anchor.top() + (anchor.size.height - placement.size.height) / 2.,
+                ),
                 size: placement.size,
             });
-        }
-
-        logical_start = logical_end + 1;
-    }
-
-    None
+        },
+    );
+    bounds
 }
 
 /// 把行内公式图像覆盖到文本流中预留的占位区域。

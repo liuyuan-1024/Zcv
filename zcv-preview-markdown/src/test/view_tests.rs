@@ -7,8 +7,8 @@ use std::{
 };
 
 use gpui::{
-    AppContext, Context, Entity, Focusable, IntoElement, Modifiers, Render, StyledText,
-    TestAppContext, TextAlign, TextLayout, Window, div, point, px, size,
+    AppContext, Context, Entity, Focusable, IntoElement, Modifiers, ParentElement, Render, Styled,
+    StyledText, TestAppContext, TextAlign, TextLayout, Window, div, point, px, size,
 };
 use zcv_actions::{SelectLeft, SelectRight};
 use zcv_editor::Editor;
@@ -1114,4 +1114,75 @@ fn local_markdown_images_resolve_to_reloadable_project_documents(cx: &mut TestAp
             "预览应继续持有同一图片文档实体"
         );
     });
+}
+
+#[gpui::test]
+fn inline_math_follows_multiline_text_geometry(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    for alignment in [TextAlign::Left, TextAlign::Center, TextAlign::Right] {
+        let captured: CapturedInlineLayout = Rc::default();
+        let captured_in_draw = captured.clone();
+        cx.draw(
+            Default::default(),
+            size(px(320.), px(600.)),
+            move |_, app| {
+                let mut text = String::from("首行\n\n前 32 维 ");
+                let mut placements = Vec::new();
+                for suffix in ["：条件向量\n后 8 维 ", "：频域滤波器"] {
+                    placements.push(MathPlacement {
+                        byte_offset: text.len(),
+                        image: test_render_image(app),
+                        size: size(px(30.), px(20.)),
+                        reserved: px(40.),
+                    });
+                    text.extend(std::iter::repeat_n(MATH_PLACEHOLDER, 8));
+                    text.push_str(suffix);
+                }
+                let text = StyledText::new(text);
+                let layout = text.layout().clone();
+                *captured_in_draw.borrow_mut() = Some((layout.clone(), placements.clone()));
+                div()
+                    .w(px(180.))
+                    .text_align(alignment)
+                    .child(MarkdownInlineText {
+                        text: text.into_any_element(),
+                        layout,
+                        code_ranges: Vec::new(),
+                        code_color: gpui::black(),
+                        math_placements: placements,
+                        selection: None,
+                        selection_color: gpui::black(),
+                        caret_color: gpui::black(),
+                    })
+            },
+        );
+        let captured = captured.borrow();
+        let (layout, placements) = captured.as_ref().expect("应捕获多行布局");
+        for placement in placements {
+            let bounds = inline_math_bounds(layout, placement, alignment).expect("公式应有位置");
+            let position = layout
+                .position_for_index(placement.byte_offset)
+                .expect("占位应有位置");
+            if alignment == TextAlign::Left {
+                assert_eq!(
+                    bounds.left(),
+                    position.x + px(5.),
+                    "公式应跟随占位的水平位置"
+                );
+            }
+            assert!(
+                bounds.left() >= layout.bounds().left(),
+                "公式不得越过文本左边界"
+            );
+            assert!(
+                bounds.right() <= layout.bounds().right(),
+                "公式不得越过文本右边界"
+            );
+            assert_eq!(
+                bounds.top(),
+                position.y + (layout.line_height() - placement.size.height) / 2.,
+                "公式应跟随占位的显示行，包含空行和自动折行"
+            );
+        }
+    }
 }

@@ -17,6 +17,8 @@ members = [
     "zcv-git",
     "zcv-keymap",
     "zcv-language",
+    "zcv-log",
+    "zcv-crash",
     "zcv-multi-buffer",
     "zcv-outline",
     "zcv-picker",
@@ -41,7 +43,7 @@ members = [
 ]
 resolver = "3"
 [workspace.package]
-version = "0.11.26"
+version = "0.11.27"
 edition = "2024"
 
 [workspace.lints.rust]
@@ -83,6 +85,10 @@ zcv-ui = { path = "zcv-ui" }
 zcv-update = { path = "zcv-update" }
 zcv-version-control = { path = "zcv-version-control" }
 zcv-workspace = { path = "zcv-workspace" }
+
+zcv-log = { path = "zcv-log" }
+zcv-crash = { path = "zcv-crash" }
+log = { version = "0.4", features = ["std", "serde"] }
 
 # ---- 文本内核（zcv-text） ----
 sum-tree = { package = "sum_tree", git = "https://github.com/zed-industries/zed", rev = "f73feed9de36c5e3eb82aa89baa8eaef5ffc9c98" }
@@ -249,7 +255,8 @@ opt-level = "s"
 lto = "thin"
 codegen-units = 1
 panic = "abort"
-strip = "symbols"
+debug = "full"
+strip = "none"
 
 [profile.release.package]
 # 编辑与语法解析热路径保持最高优化级别。

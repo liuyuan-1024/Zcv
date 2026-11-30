@@ -375,7 +375,8 @@ pub(crate) fn handle_open_paths(
     cx: &mut App,
 ) {
     if let Err(error) = open_paths_in_workspace(paths, errors, languages, watcher_factory, cx) {
-        eprintln!("打开文件失败：{error:#}");
+        log::error!("event=打开文件失败");
+        crate::settings_window::report_open_error(format!("打开文件失败：{error:#}"), cx);
     }
 }
 

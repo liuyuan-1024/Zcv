@@ -659,3 +659,42 @@ fn autosave_modes_are_validated_and_default_to_off() {
         );
     }
 }
+
+#[test]
+fn logging_overrides_merge_each_field_from_builtin_policy() {
+    let parsed =
+        parse_user_settings(r#"{"logging":{"level":"DEBUG","modules":{"zcv_project":"TRACE"}}}"#)
+            .unwrap();
+    let settings = UserSettings::merge(parsed);
+    assert_eq!(settings.logging.level, log::LevelFilter::Debug);
+    assert_eq!(
+        settings.logging.modules["zcv_project"],
+        log::LevelFilter::Trace
+    );
+    assert_eq!(settings.logging.file_bytes, 10 * 1024 * 1024);
+    assert_eq!(settings.logging.repeat_interval_ms, 1000);
+}
+#[test]
+fn logging_rejects_invalid_limits_levels_and_null_fields() {
+    for content in [
+        r#"{"logging":{"event_bytes":0}}"#,
+        r#"{"logging":{"log_days":0}}"#,
+        r#"{"logging":{"level":"unknown"}}"#,
+        r#"{"logging":{"modules":null}}"#,
+        r#"{"logging":{"repeat_interval_ms":0}}"#,
+    ] {
+        assert!(parse_user_settings(content).is_err(), "应拒绝：{content}");
+    }
+}
+#[test]
+fn logging_builtin_nested_fields_are_required() {
+    let original: serde_json::Value = serde_json_lenient::from_str(&INITIAL_USER_SETTINGS).unwrap();
+    for field in original["logging"].as_object().unwrap().keys() {
+        let mut value = original.clone();
+        value["logging"].as_object_mut().unwrap().remove(field);
+        assert!(
+            parse_builtin_settings(&serde_json::to_string(&value).unwrap()).is_err(),
+            "日志内置配置缺项应失败：{field}"
+        );
+    }
+}

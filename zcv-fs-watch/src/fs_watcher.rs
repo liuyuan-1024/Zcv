@@ -439,6 +439,7 @@ impl GlobalWatcher {
         let event = match event {
             Ok(e) => e,
             Err(_) => {
+                log::warn!("event=文件监听后端失败");
                 return;
             }
         };

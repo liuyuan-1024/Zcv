@@ -154,7 +154,7 @@ pub(super) fn terminate_process_tree(pid: u32, executor: &BackgroundExecutor) ->
                 if result != 0 {
                     let error = io::Error::last_os_error();
                     if error.raw_os_error() != Some(libc::ESRCH) {
-                        eprintln!("终端进程组强制终止失败：{error}");
+                        log::warn!("终端进程组强制终止失败；错误类别={:?}", error.kind());
                     }
                 }
             })

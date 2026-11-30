@@ -31,6 +31,7 @@ fn application_menus_expose_existing_editor_commands(cx: &mut TestAppContext) {
                 "app::CheckForUpdates",
                 "workspace::OpenSettings",
                 "workspace::OpenSettingsFile",
+                "workspace::OpenLogsDirectory",
                 "window_controls::QuitWindow"
             ]
         );

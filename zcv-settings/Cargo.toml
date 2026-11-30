@@ -8,6 +8,8 @@ description = "设置存储、解析、合并与热重载基础设施"
 path = "src/settings.rs"
 
 [dependencies]
+zcv-log.workspace = true
+log.workspace = true
 anyhow.workspace = true
 futures.workspace = true
 globset.workspace = true

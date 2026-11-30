@@ -1139,7 +1139,12 @@ impl Terminal {
 
     fn close_during_drop(&mut self) {
         if let Err(error) = self.close() {
-            eprintln!("关闭终端资源失败：{error:#}");
+            log::warn!(
+                "关闭终端资源失败；错误类别={:?}",
+                error.chain().find_map(|cause| cause
+                    .downcast_ref::<std::io::Error>()
+                    .map(|error| error.kind()))
+            );
         }
     }
 }

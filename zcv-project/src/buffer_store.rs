@@ -23,9 +23,18 @@ use zcv_text::{Buffer, BufferConfig, Snapshot};
 /// 这是文件解码与文本 `Buffer` 创建的唯一入口：
 /// `open_buffer` 与后台搜索都经这里，保证 BOM 剥离与非法 UTF-8 拒绝策略一致。
 pub(crate) fn load_buffer(path: &Path) -> Result<Buffer, BufferLoadError> {
-    let file = File::open(path)?;
-    let text = decode_to_string(file)?;
-    Buffer::from_text(text, BufferConfig::default()).map_err(BufferLoadError::Text)
+    let started = std::time::Instant::now();
+    let result = (|| {
+        let file = File::open(path)?;
+        let text = decode_to_string(file)?;
+        Buffer::from_text(text, BufferConfig::default()).map_err(BufferLoadError::Text)
+    })();
+    log::debug!(
+        "event=读取文档完成 success={} elapsed_us={}",
+        result.is_ok(),
+        started.elapsed().as_micros()
+    );
+    result
 }
 
 pub(crate) struct BufferStore {

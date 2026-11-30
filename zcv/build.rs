@@ -1,5 +1,5 @@
 #[cfg(windows)]
-fn main() {
+fn platform_resources() {
     use std::{env, fs, path::PathBuf};
 
     let icon =
@@ -23,4 +23,36 @@ fn main() {
 }
 
 #[cfg(not(windows))]
-fn main() {}
+fn platform_resources() {}
+
+fn main() {
+    use std::{
+        env,
+        process::Command,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    println!("cargo:rerun-if-env-changed=ZCV_BUILD_ID");
+    println!("cargo:rerun-if-changed=../.git/HEAD");
+    println!("cargo:rerun-if-changed=../.git/refs");
+    let output = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .expect("构建需要 Git 提交身份");
+    assert!(output.status.success(), "无法取得构建源码提交");
+    let commit = String::from_utf8(output.stdout).expect("Git 提交应为 UTF-8");
+    let commit = commit.trim();
+    let build = env::var("ZCV_BUILD_ID").unwrap_or_else(|_| {
+        format!(
+            "{}-{}-{}",
+            commit,
+            env::var("TARGET").expect("Cargo 应提供目标平台"),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("系统时间无效")
+                .as_nanos()
+        )
+    });
+    println!("cargo:rustc-env=ZCV_COMMIT={commit}");
+    println!("cargo:rustc-env=ZCV_BUILD_ID={build}");
+    platform_resources();
+}

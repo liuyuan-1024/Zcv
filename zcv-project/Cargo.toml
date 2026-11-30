@@ -2,11 +2,13 @@
 name = "zcv-project"
 version.workspace = true
 edition.workspace = true
+description = "本地项目、文档与编辑事务管理"
 
 [lib]
 path = "src/project.rs"
 
 [dependencies]
+log.workspace = true
 zcv-activity.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true

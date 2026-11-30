@@ -8,6 +8,7 @@ description = "LaTeX 本地编译与 PDF 预览"
 path = "src/preview_latex.rs"
 
 [dependencies]
+log.workspace = true
 zcv-activity.workspace = true
 anyhow.workspace = true
 gpui.workspace = true

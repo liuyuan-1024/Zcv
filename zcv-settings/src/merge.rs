@@ -16,6 +16,7 @@ use super::{
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UserSettings {
+    pub logging: zcv_log::Policy,
     /// 已验证的主题选择。
     pub theme: ThemeChoice,
     /// 文档内容字号（像素）。编辑器与预览共用。
@@ -165,6 +166,10 @@ impl UserSettings {
     pub(crate) fn merge(content: UserSettingsContent) -> Self {
         let defaults = default_content();
         Self {
+            logging: content.logging.as_ref().map_or_else(
+                || defaults.logging.clone(),
+                |content| content.merge(&defaults.logging),
+            ),
             theme: content.theme.unwrap_or(defaults.theme),
             content_font_size: content
                 .content_font_size

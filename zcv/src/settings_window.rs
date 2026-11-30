@@ -8,7 +8,10 @@ use zcv_language::LanguageRegistry;
 use zcv_settings_window::SettingsWindow;
 use zcv_ui::ToastKind;
 
-use crate::workspace::{self, FileWatcherFactory};
+use crate::{
+    reliability,
+    workspace::{self, FileWatcherFactory},
+};
 
 pub(crate) fn install(
     cx: &mut App,
@@ -68,7 +71,7 @@ fn open(cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn report_open_error(message: String, cx: &mut App) {
+pub(crate) fn report_open_error(message: String, cx: &mut App) {
     if let Some(settings) = cx
         .active_window()
         .and_then(|window| window.downcast::<SettingsWindow>())
@@ -102,6 +105,6 @@ fn report_open_error(message: String, cx: &mut App) {
             workspace::retain_prompt_until_answer(prompt, cx);
         });
     } else {
-        eprintln!("{message}");
+        reliability::startup_error(&message);
     }
 }

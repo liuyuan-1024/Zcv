@@ -5,6 +5,7 @@ mod appearance;
 mod auto_update;
 mod harness;
 mod open_with;
+mod reliability;
 mod settings_window;
 #[cfg(target_os = "windows")]
 mod single_instance;
@@ -60,6 +61,7 @@ fn open_initial(
                 Arc::clone(&watcher_factory),
                 cx,
             ) {
+                log::error!("event=打开项目失败");
                 open_empty_workspace_with_error(
                     format!("打开项目失败：{error:#}"),
                     languages,
@@ -80,6 +82,20 @@ fn open_initial(
 
 fn main() {
     let args: Vec<_> = std::env::args_os().collect();
+    if let Some(result) = zcv_crash::run_collector_mode(&args) {
+        if let Err(error) = result {
+            eprintln!("崩溃采集器失败：{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let diagnostics = match reliability::Reliability::start() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            reliability::startup_error(&format!("初始化诊断系统失败：{error:#}"));
+            return;
+        }
+    };
     #[cfg(target_os = "windows")]
     let request = initial_open(args.iter().cloned(), None);
     let initial = initial_open(args.into_iter(), most_recent_valid_project());
@@ -90,7 +106,12 @@ fn main() {
     ) {
         match single_instance::start(&request) {
             Ok(Some(instance)) => Some(instance),
-            Ok(None) => return,
+            Ok(None) => {
+                if let Err(error) = diagnostics.shutdown() {
+                    reliability::startup_error(&format!("关闭诊断系统失败：{error:#}"));
+                }
+                return;
+            }
             Err(error) => panic!("转交文件打开请求失败：{error:#}"),
         }
     } else {
@@ -137,7 +158,9 @@ fn main() {
             cx.activate(true);
         }
     });
+    let launch_diagnostics = diagnostics.clone();
     application.run(move |cx: &mut App| {
+        launch_diagnostics.install(cx);
         Assets.load_fonts(cx).expect("内置字体应能注册");
 
         zcv_settings::init(cx);
@@ -161,7 +184,8 @@ fn main() {
         // 更新 helper 需要在有限时间内确认新版本已经启动；
         // 项目恢复和窗口创建可能较慢，不能把它们放在启动确认之前。
         if let Err(error) = auto_update::acknowledge_started_update() {
-            eprintln!("无法确认新版本启动：{error:#}");
+            log::error!("event=更新启动确认失败");
+            settings_window::report_open_error(format!("无法确认新版本启动：{error:#}"), cx);
         }
 
         open_initial(
@@ -221,6 +245,9 @@ fn main() {
 
         cx.activate(true);
     });
+    if let Err(error) = diagnostics.shutdown() {
+        reliability::startup_error(&format!("关闭诊断系统失败：{error:#}"));
+    }
 }
 
 #[cfg(test)]

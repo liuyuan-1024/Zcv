@@ -2,11 +2,13 @@
 name = "zcv-keymap"
 version.workspace = true
 edition.workspace = true
+description = "快捷键配置、上下文匹配与动作分发"
 
 [lib]
 path = "src/keymap.rs"
 
 [dependencies]
+log.workspace = true
 anyhow.workspace = true
 gpui.workspace = true
 serde.workspace = true

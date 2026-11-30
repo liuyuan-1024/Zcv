@@ -163,7 +163,7 @@ fn detect_conflicts(groups: &[RawBindingGroup]) {
         let context = group.context.as_deref();
         for (keys, action) in &group.bindings {
             if let Some(prev) = seen.get(&(keys.as_str(), context)) {
-                eprintln!(
+                log::warn!(
                     "快捷键冲突: {keys:15} (ctx: {ctx:12}) → '{}' 和 '{}'，后者覆盖前者",
                     prev.name(),
                     action.name(),

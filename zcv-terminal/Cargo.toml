@@ -8,6 +8,7 @@ description = "嵌入式终端面板"
 path = "src/terminal.rs"
 
 [dependencies]
+log.workspace = true
 alacritty_terminal.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true

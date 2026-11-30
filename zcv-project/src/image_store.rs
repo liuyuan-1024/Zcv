@@ -106,6 +106,7 @@ impl ImageDocument {
                         document.error = None;
                     }
                     Err(error) => {
+                        log::warn!("event=加载图片失败 generation={generation}");
                         document.error = Some(error);
                     }
                 }

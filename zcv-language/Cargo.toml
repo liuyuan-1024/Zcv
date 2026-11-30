@@ -8,6 +8,7 @@ description = "语言注册、tree-sitter 解析与语法高亮"
 path = "src/language.rs"
 
 [dependencies]
+log.workspace = true
 gpui.workspace = true
 lru.workspace = true
 regex.workspace = true

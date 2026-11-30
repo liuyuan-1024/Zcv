@@ -395,7 +395,12 @@ impl Workspace {
                 this._layout_save_task.take();
                 let layout = this.capture_layout(cx);
                 if let Err(error) = layout_state::save(&this.layout_path, &layout) {
-                    eprintln!("保存工作区布局失败：{error:#}");
+                    log::warn!(
+                        "保存工作区布局失败；错误类别={:?}",
+                        error.chain().find_map(|cause| cause
+                            .downcast_ref::<std::io::Error>()
+                            .map(|error| error.kind()))
+                    );
                 }
             })
             .ok();
@@ -430,7 +435,12 @@ impl Workspace {
         self._layout_save_task.take();
         let layout = self.capture_layout(cx);
         if let Err(error) = layout_state::save(&self.layout_path, &layout) {
-            eprintln!("保存工作区布局失败：{error:#}");
+            log::warn!(
+                "保存工作区布局失败；错误类别={:?}",
+                error.chain().find_map(|cause| cause
+                    .downcast_ref::<std::io::Error>()
+                    .map(|error| error.kind()))
+            );
         }
     }
 

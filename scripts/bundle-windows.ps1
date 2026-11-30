@@ -44,6 +44,11 @@ if (-not (Test-Path -LiteralPath $iconPath -PathType Leaf)) {
     throw "应用图标不存在: $iconPath；请先在 macOS 上运行 scripts/generate-app-icons"
 }
 
+if (-not $env:ZCV_BUILD_ID) {
+    $commit = & git rev-parse HEAD
+    if ($LASTEXITCODE -ne 0) { throw "无法取得构建提交" }
+    $env:ZCV_BUILD_ID = "$commit-$target-$([Guid]::NewGuid().ToString('N'))"
+}
 Write-Host "==> cargo build --release -p Zcv --target $target"
 Invoke-Cargo -Arguments @("build", "--release", "-p", "Zcv", "--target", $target)
 Write-Host "==> cargo build --release -p zcv-update --bin zcv-update-helper --target $target"
@@ -64,6 +69,13 @@ if (Test-Path -LiteralPath $appDirectory) {
 New-Item -ItemType Directory -Path $appDirectory | Out-Null
 Copy-Item -LiteralPath $binaryPath -Destination (Join-Path $appDirectory "Zcv.exe")
 Copy-Item -LiteralPath $helperPath -Destination (Join-Path $appDirectory "zcv-update-helper.exe")
+# 归档与发布包一致的 EXE，并核对 PDB GUID 与 age。
+$symbolsDirectory = Join-Path $outputDirectory "symbols-windows"
+New-Item -ItemType Directory -Force -Path $symbolsDirectory | Out-Null
+Copy-Item -LiteralPath $binaryPath -Destination (Join-Path $symbolsDirectory "Zcv.exe")
+Copy-Item -LiteralPath (Join-Path $outputDirectory "Zcv.pdb") -Destination (Join-Path $symbolsDirectory "Zcv.pdb")
+& python scripts/verify-debug-symbols (Join-Path $symbolsDirectory "Zcv.exe") (Join-Path $symbolsDirectory "Zcv.pdb") (Join-Path $symbolsDirectory "manifest.json")
+if ($LASTEXITCODE -ne 0) { throw "发布二进制与 PDB 不匹配" }
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText((Join-Path $appDirectory "version.txt"), $version, $utf8NoBom)
 

@@ -1,0 +1,185 @@
+//! 故意崩溃只发生在此测试可执行文件的子进程。
+use std::{
+    env, fs,
+    process::Command,
+    time::{Duration, Instant},
+};
+use zcv_log::{Policy, PreparedSession, Runtime, Session};
+fn main() {
+    let args: Vec<_> = env::args_os().collect();
+    if let Some(result) = zcv_crash::run_collector_mode(&args) {
+        result.unwrap();
+        return;
+    }
+    if args.get(1).is_some_and(|arg| arg == "--probe") {
+        let root = std::path::Path::new(&args[2]);
+        let policy: Policy = serde_json::from_str(r#"{"level":"INFO","modules":{},"file_bytes":10485760,"event_bytes":65536,"log_budget_bytes":104857600,"log_days":14,"crash_budget_bytes":524288000,"crash_days":30,"repeat_interval_ms":1000}"#).unwrap();
+        let prepared =
+            PreparedSession::new(root, &Session::new("测试", "测试提交", "测试构建")).unwrap();
+        zcv_crash::prepare_emergency(prepared.directory()).unwrap();
+        let log = Runtime::start(prepared, policy).unwrap();
+        log.install().unwrap();
+        let crash = match zcv_crash::Runtime::start(log.directory()) {
+            Ok(crash) => crash,
+            Err(error) => {
+                eprintln!("采集器测试初始化失败：{error:#}");
+                std::process::exit(1);
+            }
+        };
+        match args[3].to_str().unwrap() {
+            "normal" => {
+                crash.shutdown().unwrap();
+                return;
+            }
+            "native" => native::fault(),
+            case => {
+                // 测试 profile 使用 unwind；在 hook 完成后模拟发布构建的 abort。
+                let hook = std::panic::take_hook();
+                std::panic::set_hook(Box::new(move |info| {
+                    hook(info);
+                    std::process::abort();
+                }));
+                match case {
+                    "unwrap" => {
+                        let value = "敏感测试凭据".parse::<u32>().map_err(|_| "敏感测试凭据");
+                        value.unwrap();
+                    }
+                    "assert" => assert!(env::var_os("ZCV_UNSET_PROBE").is_some(), "敏感测试文档"),
+                    "index" => {
+                        let values = [0];
+                        let index = args.len();
+                        std::hint::black_box(values[index]);
+                    }
+                    _ => panic!("无效测试场景"),
+                }
+            }
+        }
+        panic!("崩溃探针不应返回");
+    }
+    for case in ["normal", "unwrap", "assert", "index", "native"] {
+        // 成功后显式删除；任何断言失败都保留现场。
+        let temp = tempfile::tempdir().unwrap().keep();
+        eprintln!("采集探针：{case}；材料目录：{}", temp.display());
+        let mut child = Command::new(env::current_exe().unwrap())
+            .arg("--probe")
+            .arg(&temp)
+            .arg(case)
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if started.elapsed() > Duration::from_secs(30) {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("采集探针超时：{case}");
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        if case == "normal" {
+            assert!(
+                status.success(),
+                "正常关闭探针失败；材料目录：{}",
+                temp.display()
+            );
+            fs::remove_dir_all(&temp).unwrap();
+            continue;
+        }
+        assert!(!status.success());
+        let directory = fs::read_dir(&temp)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.is_dir())
+            .unwrap();
+        let summary = directory.join("incident/摘要.txt");
+        let started = Instant::now();
+        while !summary.exists() {
+            if started.elapsed() >= Duration::from_secs(15) {
+                let diagnostics = fs::read_to_string(directory.join("collector.log"))
+                    .unwrap_or_else(|error| format!("无法读取采集器诊断：{error}"));
+                let report_error = fs::read_to_string(directory.join("collector-error.txt"))
+                    .unwrap_or_else(|error| format!("未取得摘要发布错误记录：{error}"));
+                panic!(
+                    "事故摘要未发布：{case}；探针退出状态：{status}；材料已保留：{}\n{diagnostics}\n{report_error}",
+                    temp.display()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            fs::metadata(directory.join("incident/dump.dmp"))
+                .unwrap()
+                .len()
+                > 0
+        );
+        let summary = fs::read_to_string(summary).unwrap();
+        assert!(summary.contains("测试构建"));
+        assert!(!summary.contains("敏感测试"));
+        if case == "native" {
+            assert!(summary.contains("类型：原生致命异常"));
+            assert!(
+                fs::read(directory.join("incident/panic.txt"))
+                    .unwrap()
+                    .is_empty()
+            );
+        } else {
+            assert!(summary.contains("collector.rs"));
+        }
+        fs::remove_dir_all(&temp).unwrap();
+    }
+}
+#[cfg(unix)]
+mod native {
+    pub(super) fn fault() {
+        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        assert!(page_size > 0, "无法取得内存页大小");
+        let page = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                page_size as usize,
+                libc::PROT_NONE,
+                libc::MAP_PRIVATE | libc::MAP_ANON,
+                -1,
+                0,
+            )
+        };
+        assert_ne!(
+            page,
+            libc::MAP_FAILED,
+            "无法准备原生异常探针：{}",
+            std::io::Error::last_os_error()
+        );
+        // 由 CPU 访问不可读页面，触发真实内存异常；不创建非法 Rust 引用或解引用。
+        unsafe {
+            read_protected_page(page);
+            libc::munmap(page, page_size as usize);
+        }
+        panic!("访问受保护页面应产生原生异常");
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe fn read_protected_page(page: *mut libc::c_void) {
+        unsafe {
+            std::arch::asm!("ldr {value}, [{page}]", page = in(reg) page, value = out(reg) _, options(nostack, readonly));
+        }
+    }
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    unsafe fn read_protected_page(page: *mut libc::c_void) {
+        unsafe {
+            std::arch::asm!("mov {value}, [{page}]", page = in(reg) page, value = out(reg) _, options(nostack, readonly));
+        }
+    }
+}
+#[cfg(windows)]
+mod native {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn RaiseException(code: u32, flags: u32, count: u32, args: *const usize);
+    }
+    pub(super) fn fault() {
+        unsafe {
+            RaiseException(0xc0000005, 1, 0, std::ptr::null());
+        }
+    }
+}

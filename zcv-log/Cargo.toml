@@ -1,0 +1,18 @@
+[package]
+name = "zcv-log"
+version.workspace = true
+edition.workspace = true
+description = "本地日志运行时：过滤、同步写入、轮转、保留与会话保护"
+
+[dependencies]
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

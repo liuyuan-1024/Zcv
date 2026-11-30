@@ -83,6 +83,7 @@ pub struct CursorAnimationSettingsContent {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BuiltinSettingsContent {
+    pub(crate) logging: zcv_log::Policy,
     pub(crate) theme: ThemeChoice,
     pub(crate) content_font_size: f32,
     pub(crate) ui_font_size: f32,
@@ -249,6 +250,12 @@ impl IndentGuideSettingsContent {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct UserSettingsContent {
+    #[serde(
+        default,
+        deserialize_with = "deserialize_non_null_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub logging: Option<super::LoggingSettingsContent>,
     #[serde(
         default,
         deserialize_with = "deserialize_non_null_option",
@@ -434,7 +441,7 @@ pub struct UserSettingsContent {
 }
 
 /// 缺失字段由 `#[serde(default)]` 处理；字段一旦出现，显式 null 必须报错而不是被当作未填写。
-fn deserialize_non_null_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn deserialize_non_null_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
@@ -530,6 +537,9 @@ pub(crate) fn parse_user_settings(content: &str) -> Result<UserSettingsContent> 
 
 /// 用户文件与面板写入共用同一套值校验；解析只负责 JSON 结构与类型。
 pub(crate) fn validate_user_settings(settings: &UserSettingsContent) -> Result<()> {
+    super::merge::UserSettings::merge(settings.clone())
+        .logging
+        .validate()?;
     validate_positive_numbers(&[
         ("content_font_size", settings.content_font_size),
         ("ui_font_size", settings.ui_font_size),
@@ -568,6 +578,7 @@ pub(crate) fn validate_user_settings(settings: &UserSettingsContent) -> Result<(
 pub(crate) fn parse_builtin_settings(content: &str) -> Result<BuiltinSettingsContent> {
     let settings: BuiltinSettingsContent =
         serde_json_lenient::from_str(content).context("内置初始设置不是合法的 settings JSONC")?;
+    settings.logging.validate()?;
     validate_positive_numbers(&[
         ("content_font_size", Some(settings.content_font_size)),
         ("ui_font_size", Some(settings.ui_font_size)),

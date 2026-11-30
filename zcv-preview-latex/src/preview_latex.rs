@@ -143,6 +143,7 @@ fn compile_preview(
             workspace.update(cx, |workspace, cx| match result {
                 Ok(path) => cx.open_with_system(&path),
                 Err(error) => {
+                    log::error!("event=编译预览LaTeX失败");
                     let actions = error
                         .downcast_ref::<toolchain::CompilerError>()
                         .map_or_else(Vec::new, |error| {

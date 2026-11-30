@@ -124,17 +124,18 @@ fn startup_update_notification() -> Option<Arc<str>> {
     match take_update_result(&updates_dir()) {
         Ok(Some(result)) => {
             if result.status == UpdateResultStatus::Applied {
-                eprintln!(
+                log::info!(
                     "自动更新已应用：{} → {}",
-                    result.from_version, result.to_version
+                    result.from_version,
+                    result.to_version
                 );
             }
             update_result_notification(&result)
         }
         Ok(None) => None,
         Err(error) => {
-            eprintln!("无法读取上次更新结果：{error:#}");
-            None
+            log::warn!("event=读取更新结果失败");
+            Some(format!("无法读取上次更新结果：{error:#}").into())
         }
     }
 }
@@ -285,6 +286,9 @@ impl UpdateManager {
 
             this.update(cx, |manager, cx| {
                 manager.check_task.take();
+                if result.is_err() {
+                    log::warn!("event=检查更新失败");
+                }
                 let feedback = check_feedback(&result);
                 let requesters = std::mem::take(&mut manager.manual_requesters);
                 manager.last_check_was_manual = !requesters.is_empty();

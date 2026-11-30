@@ -562,9 +562,14 @@ impl LanguageBuffer {
             (state.syntax_map.snapshot(), state.syntax_map.registry())
         };
 
+        let started = std::time::Instant::now();
         if may_block {
             let foreground = ParseCancellation::with_timeout(SYNC_PARSE_TIMEOUT);
             if let Some(parsed) = syntax.clone().reparse(&text, &registry, &foreground) {
+                log::debug!(
+                    "event=前台语法解析完成 elapsed_us={}",
+                    started.elapsed().as_micros()
+                );
                 if self.install_parse_result(parsed, cx) {
                     cx.notify();
                 }
@@ -584,6 +589,11 @@ impl LanguageBuffer {
             .background_spawn(async move { syntax.reparse(&text, &registry, &parse_cancellation) });
         let task = cx.spawn(async move |this, cx| {
             let parsed = parse_task.await;
+            log::debug!(
+                "event=后台语法解析完成 success={} elapsed_us={}",
+                parsed.is_some(),
+                started.elapsed().as_micros()
+            );
             let _ = this.update(cx, |this, cx| {
                 this.parse_task = None;
                 if let Some(parsed) = parsed {

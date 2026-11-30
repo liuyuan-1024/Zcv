@@ -39,6 +39,8 @@ jobs:
         with:
           targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+      - name: 设置构建身份
+        run: echo "ZCV_BUILD_ID=${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-macos" >> "$GITHUB_ENV"
       - name: 准备 Metal Toolchain
         run: |
           if ! xcrun metal -v >/dev/null 2>&1; then xcodebuild -downloadComponent MetalToolchain; fi
@@ -48,6 +50,11 @@ jobs:
         with:
           name: zcv-update-macos
           path: target/aarch64-apple-darwin/release/Zcv_*_darwin_arm64.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: zcv-symbols-macos
+          path: target/aarch64-apple-darwin/release/symbols-macos/
+          retention-days: 90
 
   build-windows:
     if: github.event_name != 'delete'
@@ -69,6 +76,9 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
+      - name: 设置构建身份
+        shell: pwsh
+        run: '"ZCV_BUILD_ID=${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-windows" >> $env:GITHUB_ENV'
       - name: 构建 Windows 更新包
         shell: pwsh
         run: .\scripts\bundle-windows.ps1
@@ -76,6 +86,11 @@ jobs:
         with:
           name: zcv-update-windows
           path: target/x86_64-pc-windows-msvc/release/Zcv_*_windows_x86_64.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: zcv-symbols-windows
+          path: target/x86_64-pc-windows-msvc/release/symbols-windows/
+          retention-days: 90
 
   release:
     if: github.event_name != 'delete'

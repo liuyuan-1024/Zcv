@@ -2,6 +2,7 @@
 name = "zcv-update"
 version.workspace = true
 edition.workspace = true
+description = "应用更新校验、安装事务与辅助程序"
 build = "build.rs"
 
 [lib]

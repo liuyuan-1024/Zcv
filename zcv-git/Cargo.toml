@@ -8,6 +8,7 @@ description = "Git 命令行后端（仓库发现、status/numstat/cat-file 解�
 path = "src/git.rs"
 
 [dependencies]
+log.workspace = true
 anyhow.workspace = true
 gpui_util.workspace = true
 zcv-path.workspace = true

@@ -8,6 +8,7 @@ description = "通用 OS 文件监听基础设施"
 path = "src/fs_watch.rs"
 
 [dependencies]
+log.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
 crossbeam-channel.workspace = true

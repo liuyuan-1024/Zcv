@@ -8,6 +8,8 @@
 use std::{borrow::Cow, path::Path, sync::LazyLock};
 
 mod file;
+mod logging;
+pub use logging::{LoggingSettingsContent, startup_logging_policy};
 mod jsonc;
 mod merge;
 mod paths;

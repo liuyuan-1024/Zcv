@@ -75,6 +75,8 @@ if [[ ! "$ACTIVE_SDK" =~ ^[0-9]+(\.[0-9]+)*$ ]] || (( ${ACTIVE_SDK%%.*} < 26 ));
     exit 1
 fi
 
+export ZCV_BUILD_ID="${ZCV_BUILD_ID:-$(git rev-parse HEAD)-${TARGET}-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
+
 echo "==> cargo build --release -p $PACKAGE --target $TARGET"
 cargo build --release -p "$PACKAGE" --target "$TARGET"
 echo "==> cargo build --release -p $HELPER_PACKAGE --bin $HELPER_BIN_NAME --target $TARGET"
@@ -191,6 +193,14 @@ codesign --force --options runtime --sign - "$APP/Contents/MacOS/$BIN_NAME"
 codesign --force --options runtime --sign - "$APP"
 
 codesign --verify --strict "$APP"
+
+# 签名后的实际发布二进制与 dSYM 一起归档；UUID 不匹配时阻止打包。
+SYMBOLS_DIR="$OUT_DIR/symbols-macos"
+mkdir -p "$SYMBOLS_DIR"
+xcrun dsymutil "$BIN" -o "$SYMBOLS_DIR/Zcv.dSYM"
+cp "$APP/Contents/MacOS/$BIN_NAME" "$SYMBOLS_DIR/Zcv"
+python3 scripts/verify-debug-symbols "$SYMBOLS_DIR/Zcv" "$SYMBOLS_DIR/Zcv.dSYM" "$SYMBOLS_DIR/manifest.json"
+
 
 if [[ "$APP_ONLY" == "1" ]]; then
     echo

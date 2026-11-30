@@ -213,7 +213,12 @@ pub fn save_window_bounds(roots: &[PathBuf], window: &mut Window, cx: &mut App) 
         .map(|uuid| uuid.to_string());
     let bounds = window.inner_window_bounds();
     if let Err(error) = save_to(&window_bounds_path(), roots, bounds, display_uuid) {
-        eprintln!("保存窗口边界失败：{error:#}");
+        log::warn!(
+            "保存窗口边界失败；错误类别={:?}",
+            error.chain().find_map(|cause| cause
+                .downcast_ref::<std::io::Error>()
+                .map(|error| error.kind()))
+        );
     }
 }
 

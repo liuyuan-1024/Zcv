@@ -2,6 +2,7 @@
 name = "zcv-ui"
 version.workspace = true
 edition.workspace = true
+description = "通用界面组件与交互原语"
 
 [lib]
 path = "src/ui.rs"

@@ -1172,68 +1172,81 @@ impl Project {
         mode: SaveMode,
         cx: &mut Context<Self>,
     ) -> Result<(), BufferSaveError> {
-        if !matches!(mode, SaveMode::Manual(FileSaveConflictPolicy::Overwrite))
-            && let Some((_, path)) = buffers
-                .iter()
-                .find(|(buffer, _)| buffer.read(cx).has_disk_conflict())
-        {
-            return Err(BufferSaveError::Conflict(path.clone()));
-        }
-        let mut saved_paths = Vec::with_capacity(buffers.len());
-        let mut resolved_conflict_paths: Vec<AbsolutePathBuf> = Vec::new();
-        for (language_buffer, path) in buffers {
-            let file = match mode {
-                SaveMode::Automatic { .. } => {
-                    Some(self.open_autosave_target(&language_buffer, &path, cx)?)
-                }
-                SaveMode::Manual(_) => None,
-            };
-            if !matches!(mode, SaveMode::Automatic { format: false }) {
-                language_buffer.update(cx, format_buffer_for_save)?;
+        let started = std::time::Instant::now();
+        let count = buffers.len();
+        let result: Result<(), BufferSaveError> = (|| {
+            if !matches!(mode, SaveMode::Manual(FileSaveConflictPolicy::Overwrite))
+                && let Some((_, path)) = buffers
+                    .iter()
+                    .find(|(buffer, _)| buffer.read(cx).has_disk_conflict())
+            {
+                return Err(BufferSaveError::Conflict(path.clone()));
             }
-            let snapshot = language_buffer.read(cx).text_snapshot();
-            let is_unmerged = self
-                .git_store
-                .read(cx)
-                .status_for_path(&path)
-                .is_some_and(|entry| entry.status == FileStatus::Unmerged);
-            if is_unmerged {
-                let range = TextRange::new(ByteOffset::ZERO, snapshot.len_bytes())
-                    .expect("文本快照的全文范围必须有效");
-                let text = snapshot
-                    .slice_text(range)
-                    .expect("文本快照必须可切片")
-                    .to_string();
-                if parse_conflict_regions(&text).is_empty() {
-                    resolved_conflict_paths.push(
-                        AbsolutePathBuf::canonicalize(&path)
-                            .expect("已保存的冲突路径必须是绝对路径"),
-                    );
+            let mut saved_paths = Vec::with_capacity(buffers.len());
+            let mut resolved_conflict_paths: Vec<AbsolutePathBuf> = Vec::new();
+            for (language_buffer, path) in buffers {
+                let file = match mode {
+                    SaveMode::Automatic { .. } => {
+                        Some(self.open_autosave_target(&language_buffer, &path, cx)?)
+                    }
+                    SaveMode::Manual(_) => None,
+                };
+                if !matches!(mode, SaveMode::Automatic { format: false }) {
+                    language_buffer.update(cx, format_buffer_for_save)?;
                 }
-            }
-            let saved_version = snapshot.version();
-            match file {
-                Some(mut file) => write_snapshot_to_file(&snapshot, &mut file)?,
-                None => write_buffer_to_path(&snapshot, &path)?,
-            }
-            self.remember_disk_text(language_buffer.entity_id(), &snapshot);
-            self.autosave_tasks.remove(&language_buffer.entity_id());
-            language_buffer.update(cx, |language_buffer, cx| {
-                language_buffer.did_save(saved_version, cx);
-            });
-            saved_paths.push(path);
-        }
-        // 保存成功后立即刷新 git 状态（快路径，不等 fs 事件；
-        // fs 事件晚到会被 job 去重吸收）。
-        if !saved_paths.is_empty() {
-            self.git_store.update(cx, |store, cx| {
-                store.refresh_statuses_for_paths(&saved_paths, cx);
-                if !resolved_conflict_paths.is_empty() {
-                    store.resolve_conflicts(resolved_conflict_paths, cx);
+                let snapshot = language_buffer.read(cx).text_snapshot();
+                let is_unmerged = self
+                    .git_store
+                    .read(cx)
+                    .status_for_path(&path)
+                    .is_some_and(|entry| entry.status == FileStatus::Unmerged);
+                if is_unmerged {
+                    let range = TextRange::new(ByteOffset::ZERO, snapshot.len_bytes())
+                        .expect("文本快照的全文范围必须有效");
+                    let text = snapshot
+                        .slice_text(range)
+                        .expect("文本快照必须可切片")
+                        .to_string();
+                    if parse_conflict_regions(&text).is_empty() {
+                        resolved_conflict_paths.push(
+                            AbsolutePathBuf::canonicalize(&path)
+                                .expect("已保存的冲突路径必须是绝对路径"),
+                        );
+                    }
                 }
-            });
+                let saved_version = snapshot.version();
+                match file {
+                    Some(mut file) => write_snapshot_to_file(&snapshot, &mut file)?,
+                    None => write_buffer_to_path(&snapshot, &path)?,
+                }
+                self.remember_disk_text(language_buffer.entity_id(), &snapshot);
+                self.autosave_tasks.remove(&language_buffer.entity_id());
+                language_buffer.update(cx, |language_buffer, cx| {
+                    language_buffer.did_save(saved_version, cx);
+                });
+                saved_paths.push(path);
+            }
+            // 保存成功后立即刷新 git 状态（快路径，不等 fs 事件；
+            // fs 事件晚到会被 job 去重吸收）。
+            if !saved_paths.is_empty() {
+                self.git_store.update(cx, |store, cx| {
+                    store.refresh_statuses_for_paths(&saved_paths, cx);
+                    if !resolved_conflict_paths.is_empty() {
+                        store.resolve_conflicts(resolved_conflict_paths, cx);
+                    }
+                });
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            log::error!("event=保存文档失败 count={count}");
         }
-        Ok(())
+        log::debug!(
+            "event=保存文档完成 count={count} success={} elapsed_us={}",
+            result.is_ok(),
+            started.elapsed().as_micros()
+        );
+        result
     }
 
     /// 用户选择磁盘版本后，后台读取冲突文件，并在文档版本未变化时整体替换源文本。

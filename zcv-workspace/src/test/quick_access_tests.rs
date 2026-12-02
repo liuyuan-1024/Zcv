@@ -8,6 +8,7 @@ use gpui::{
     TestAppContext, point, px, size,
 };
 use zcv_language::LanguageRegistry;
+use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
 
 struct NavigableItem {
@@ -394,7 +395,9 @@ fn asynchronous_files_refresh_current_picker_query_and_keep_single_input(cx: &mu
     let file = directory.path().join("second.rs");
     fs::write(directory.path().join("first.rs"), "first").unwrap();
     fs::write(&file, "second").unwrap();
-    let file = file.canonicalize().expect("测试路径应可规范化");
+    let file = AbsolutePathBuf::canonicalize(&file)
+        .expect("测试路径应可规范化")
+        .into_path_buf();
     let (search, visual) = cx.add_window_view(|window, cx| {
         let workspace = cx.new(|cx| empty_workspace(languages.clone(), window, cx));
         let project = cx.new(|cx| {
@@ -793,8 +796,12 @@ fn confirming_a_file_result_opens_the_workspace_document(cx: &mut TestAppContext
     let directory = tempfile::tempdir().expect("应能创建项目目录");
     let file = directory.path().join("main.rs");
     fs::write(&file, "fn main() {}\n").expect("应能创建源文件");
-    let file = file.canonicalize().expect("测试路径应可规范化");
-    let root = directory.path().canonicalize().expect("项目根应可规范化");
+    let file = AbsolutePathBuf::canonicalize(&file)
+        .expect("测试路径应可规范化")
+        .into_path_buf();
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .expect("项目根应可规范化")
+        .into_path_buf();
     let (host, visual) = cx.add_window_view(|window, cx| {
         let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
         FocusHost {

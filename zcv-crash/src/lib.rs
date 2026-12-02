@@ -23,10 +23,11 @@ const MODE: &str = "--zcv-crash-collector";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// 必须在读取配置与初始化完整日志后端之前调用一次。
+/// 在初始化完整日志后端之前调用一次，结果独立于运行日志与原生采集。
 pub fn prepare_emergency(directory: &Path) -> Result<()> {
     let incident = directory.join("incident");
-    fs::create_dir(&incident)?;
+    fs::create_dir(&incident)
+        .with_context(|| format!("创建事故材料目录失败：{}", incident.display()))?;
     let panic_file = create_file(&incident.join("panic.txt"))?;
     let mut instructions = create_file(&incident.join("分享说明.txt"))?;
     instructions.write_all("材料仅保存在本机，不自动上传。\n摘要与运行日志也请先检查再分享。\npanic.txt 包含线程、源码位置与堆栈；动态 panic 消息不保存，避免泄露文档与凭据。\n原生转储 dump.dmp 可能包含文档、密钥和其他内存数据，不宜直接公开到 GitHub。请检查后通过合适的私密渠道提供。\n".as_bytes())?;
@@ -35,13 +36,15 @@ pub fn prepare_emergency(directory: &Path) -> Result<()> {
 }
 
 pub struct Runtime {
-    handler: Option<CrashHandler>,
+    handler: Option<Arc<CrashHandler>>,
     client: Arc<Client>,
     child: Child,
     healthy: bool,
 }
 impl Runtime {
     pub fn start(directory: &Path) -> Result<Self> {
+        fs::create_dir_all(directory.join("incident"))
+            .with_context(|| format!("准备原生事故目录失败：{}", directory.display()))?;
         let socket = socket_path(directory);
         let mut diagnostics = create_file(&directory.join("collector.log"))?;
         writeln!(
@@ -89,7 +92,8 @@ impl Runtime {
             match child.try_wait() {
                 Ok(Some(status)) => {
                     break Err(anyhow::anyhow!(
-                        "崩溃采集器提前退出：{status}；详情见会话目录 collector.log"
+                        "崩溃采集器提前退出：{status}；详情见 {}",
+                        directory.join("collector.log").display()
                     ));
                 }
                 Ok(None) => {}
@@ -115,7 +119,7 @@ impl Runtime {
         let handler = unsafe {
             let client = client.clone();
             let requested = AtomicBool::new(false);
-            CrashHandler::attach(crash_handler::make_crash_event(
+            platform::attach_handler(crash_handler::make_crash_event(
                 move |context: &crash_handler::CrashContext| {
                     if requested.swap(true, Ordering::AcqRel) {
                         return CrashEventResult::Handled(false);
@@ -260,7 +264,8 @@ fn collect(directory: &Path) -> Result<()> {
     let lease = SessionLease::protect(directory)?;
     let session: Session = serde_json::from_slice(&fs::read(directory.join("session.json"))?)?;
     let watchdog = platform::DumpWatchdog::new(session.process_id)?;
-    let mut server = Server::with_name(SocketName::Path(&socket_path(directory)))?;
+    let mut server = Server::with_name(SocketName::Path(&socket_path(directory)))
+        .context("创建崩溃采集本地 IPC 失败")?;
     let shutdown = Arc::new(AtomicBool::new(false));
     let connected = Arc::new(AtomicBool::new(false));
     thread::spawn({
@@ -288,23 +293,33 @@ fn collect(directory: &Path) -> Result<()> {
 }
 fn publish_report(directory: &Path, dump: std::result::Result<(), String>) -> Result<()> {
     let session: Session = serde_json::from_slice(&fs::read(directory.join("session.json"))?)?;
-    let panic = match fs::read(directory.join("incident/panic.txt")) {
-        Ok(bytes) => String::from_utf8(bytes).unwrap_or_else(|error| {
-            format!(
-                "panic 记录部分 UTF-8 不完整：\n{}",
-                String::from_utf8_lossy(error.as_bytes())
-            )
-        }),
-        Err(error) => format!("panic 元数据缺失：{error}"),
+    let (panic, panic_note) = match fs::read(directory.join("incident/panic.txt")) {
+        Ok(bytes) => (
+            String::from_utf8(bytes).unwrap_or_else(|error| {
+                format!(
+                    "panic 记录部分 UTF-8 不完整：\n{}",
+                    String::from_utf8_lossy(error.as_bytes())
+                )
+            }),
+            String::new(),
+        ),
+        Err(error) => (
+            String::new(),
+            format!("panic 元数据缺失，无法核对是否发生过 Rust panic：{error}"),
+        ),
     };
-    let policy: zcv_log::Policy =
-        serde_json::from_slice(&fs::read(directory.join("logging-policy.json"))?)?;
     let dump_bytes =
         fs::metadata(directory.join("incident/dump.dmp")).map_or(0, |metadata| metadata.len());
-    let budget_note = if dump_bytes > policy.crash_budget_bytes {
-        "本事故超出崩溃预算，保留最近事故；活跃采集与最近事故可能暂时超额。"
-    } else {
-        "崩溃材料采用独立保留预算。"
+    let budget_note = match fs::read(directory.join("logging-policy.json"))
+        .context("读取会话日志策略失败")
+        .and_then(|bytes| {
+            serde_json::from_slice::<zcv_log::Policy>(&bytes).context("解析会话日志策略失败")
+        }) {
+        Ok(policy) if dump_bytes > policy.crash_budget_bytes => {
+            "本事故超出崩溃预算，保留最近事故；活跃采集与最近事故可能暂时超额。".to_owned()
+        }
+        Ok(_) => "崩溃材料采用独立保留预算。".to_owned(),
+        Err(error) => format!("会话日志策略不可用，无法核对事故预算：{error:#}"),
     };
     let exception = report::exception_summary(&directory.join("incident/dump.dmp"))
         .unwrap_or_else(|error| format!("原生异常详情缺失：{error:#}"));
@@ -331,14 +346,15 @@ fn publish_report(directory: &Path, dump: std::result::Result<(), String>) -> Re
             Ok(()) => "dump.dmp（原始内存材料，尚未符号化）".into(),
             Err(error) => format!("采集失败，保留部分材料：{error}"),
         },
-        panic
+        format_args!("{panic_note}\n{panic}")
     )?;
-    file.sync_all()?;
+    file.sync_all().context("同步事故摘要失败")?;
     drop(file);
     fs::rename(
         directory.join("incident/摘要.txt.partial"),
         directory.join("incident/摘要.txt"),
-    )?;
+    )
+    .with_context(|| format!("原子发布事故摘要失败：{}", directory.display()))?;
     Ok(())
 }
 
@@ -410,3 +426,7 @@ fn install_panic_hook(file: File) {
         }
     }));
 }
+
+#[cfg(test)]
+#[path = "test/runtime_tests.rs"]
+mod tests;

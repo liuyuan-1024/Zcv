@@ -16,13 +16,24 @@ fn main() {
         let policy: Policy = serde_json::from_str(r#"{"level":"INFO","modules":{},"file_bytes":10485760,"event_bytes":65536,"log_budget_bytes":104857600,"log_days":14,"crash_budget_bytes":524288000,"crash_days":30,"repeat_interval_ms":1000}"#).unwrap();
         let prepared =
             PreparedSession::new(root, &Session::new("测试", "测试提交", "测试构建")).unwrap();
-        zcv_crash::prepare_emergency(prepared.directory()).unwrap();
-        let log = Runtime::start(prepared, policy).unwrap();
-        log.install().unwrap();
-        let crash = match zcv_crash::Runtime::start(log.directory()) {
+        let without_diagnostics = args[3] == "native-without-diagnostics";
+        let directory = prepared.directory().to_path_buf();
+        let _log = if without_diagnostics {
+            None
+        } else {
+            zcv_crash::prepare_emergency(&directory).unwrap();
+            let log = Runtime::start(prepared.clone(), policy).unwrap();
+            log.install().unwrap();
+            Some(log)
+        };
+        let crash = match zcv_crash::Runtime::start(&directory) {
             Ok(crash) => crash,
             Err(error) => {
                 eprintln!("采集器测试初始化失败：{error:#}");
+                match fs::read_to_string(directory.join("collector.log")) {
+                    Ok(details) => eprintln!("采集器诊断：{details}"),
+                    Err(error) => eprintln!("无法读取采集器诊断：{error}"),
+                }
                 std::process::exit(1);
             }
         };
@@ -31,7 +42,7 @@ fn main() {
                 crash.shutdown().unwrap();
                 return;
             }
-            "native" => native::fault(),
+            "native" | "native-without-diagnostics" => native::fault(),
             case => {
                 // 测试 profile 使用 unwind；在 hook 完成后模拟发布构建的 abort。
                 let hook = std::panic::take_hook();
@@ -56,7 +67,14 @@ fn main() {
         }
         panic!("崩溃探针不应返回");
     }
-    for case in ["normal", "unwrap", "assert", "index", "native"] {
+    for case in [
+        "normal",
+        "unwrap",
+        "assert",
+        "index",
+        "native",
+        "native-without-diagnostics",
+    ] {
         // 成功后显式删除；任何断言失败都保留现场。
         let temp = tempfile::tempdir().unwrap().keep();
         eprintln!("采集探针：{case}；材料目录：{}", temp.display());
@@ -117,7 +135,12 @@ fn main() {
         let summary = fs::read_to_string(summary).unwrap();
         assert!(summary.contains("测试构建"));
         assert!(!summary.contains("敏感测试"));
-        if case == "native" {
+        if case == "native-without-diagnostics" {
+            assert!(summary.contains("类型：原生致命异常"));
+            assert!(summary.contains("无法核对事故预算"));
+            assert!(summary.contains("panic 元数据缺失"));
+            assert!(!directory.join("app-000000.log").exists());
+        } else if case == "native" {
             assert!(summary.contains("类型：原生致命异常"));
             assert!(
                 fs::read(directory.join("incident/panic.txt"))
@@ -125,7 +148,13 @@ fn main() {
                     .is_empty()
             );
         } else {
+            assert!(summary.contains("类型：Rust panic"));
             assert!(summary.contains("collector.rs"));
+            assert!(
+                !fs::read(directory.join("incident/panic.txt"))
+                    .unwrap()
+                    .is_empty()
+            );
         }
         fs::remove_dir_all(&temp).unwrap();
     }

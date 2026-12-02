@@ -1,4 +1,17 @@
 //! 原生处理器的最小平台边界；不调用 UI、普通日志或序列化。
+use std::sync::Arc;
+
+use crash_handler::{CrashEvent, CrashHandler};
+
+pub(super) fn attach_handler(
+    event: Box<dyn CrashEvent>,
+) -> Result<Arc<CrashHandler>, crash_handler::Error> {
+    let handler = Arc::new(CrashHandler::attach(event)?);
+    #[cfg(target_os = "windows")]
+    windows::install_panic_capture(Arc::downgrade(&handler));
+    Ok(handler)
+}
+
 #[cfg(target_os = "macos")]
 mod macos;
 pub(super) unsafe fn request_dump(

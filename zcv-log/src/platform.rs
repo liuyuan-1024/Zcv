@@ -12,7 +12,12 @@ pub fn create_file(path: &Path) -> io::Result<File> {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
-    options.open(path)
+    options.open(path).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("创建诊断文件失败：{}：{error}", path.display()),
+        )
+    })
 }
 pub(super) fn create_directory(path: &Path) -> io::Result<()> {
     fs::create_dir(path)?;

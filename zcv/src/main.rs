@@ -160,7 +160,6 @@ fn main() {
     });
     let launch_diagnostics = diagnostics.clone();
     application.run(move |cx: &mut App| {
-        launch_diagnostics.install(cx);
         Assets.load_fonts(cx).expect("内置字体应能注册");
 
         zcv_settings::init(cx);
@@ -194,6 +193,8 @@ fn main() {
             Arc::clone(&watcher_factory),
             cx,
         );
+
+        launch_diagnostics.install(cx);
 
         #[cfg(target_os = "windows")]
         cx.spawn({

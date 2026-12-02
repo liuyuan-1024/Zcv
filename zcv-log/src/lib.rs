@@ -1,18 +1,22 @@
 //! 同步日志后端。入口持有运行时；业务只使用 `log` 门面。
+mod maintenance;
 mod platform;
-use anyhow::{Context as _, Result, ensure};
+mod session;
+use anyhow::{Result, ensure};
 use chrono::Utc;
 use log::{LevelFilter, Log, Metadata, Record};
+pub use maintenance::cleanup;
 use serde::{Deserialize, Serialize};
+pub use session::{PreparedSession, Session, SessionLease};
 use std::{
     collections::{BTreeMap, VecDeque},
     fmt::{self, Write as _},
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     hash::{DefaultHasher, Hash, Hasher},
     io::Write as _,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,72 +64,6 @@ impl Policy {
             .max_by_key(|(module, _)| module.len())
             .map_or(self.level, |(_, level)| *level);
         metadata.level() <= level
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Session {
-    pub process_id: u32,
-    pub id: String,
-    pub version: String,
-    pub commit: String,
-    pub build: String,
-    pub os: String,
-    pub arch: String,
-}
-impl Session {
-    pub fn new(version: &str, commit: &str, build: &str) -> Self {
-        let now = Utc::now();
-        let process_id = std::process::id();
-        Self {
-            process_id,
-            id: format!(
-                "{}-{process_id}-{}",
-                now.format("%Y%m%dT%H%M%S"),
-                now.timestamp_subsec_nanos()
-            ),
-            version: version.into(),
-            commit: commit.into(),
-            build: build.into(),
-            os: std::env::consts::OS.into(),
-            arch: std::env::consts::ARCH.into(),
-        }
-    }
-}
-
-/// 文件锁随句柄释放；清理者不依赖 PID 猜测会话是否活跃。
-pub struct SessionLease(File);
-impl SessionLease {
-    pub fn protect(directory: &Path) -> Result<Self> {
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(directory.join("active.lock"))?;
-        file.lock_shared()?;
-        Ok(Self(file))
-    }
-    fn acquire(directory: &Path) -> Result<Option<Self>> {
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(directory.join("active.lock"))?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(Self(file))),
-            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-            Err(std::fs::TryLockError::Error(error)) => Err(error).context("取得会话清理锁失败"),
-        }
-    }
-}
-impl Drop for SessionLease {
-    fn drop(&mut self) {
-        // 关闭句柄同样释放锁；显式解锁用于尽早结束保护。
-        if let Err(error) = self.0.unlock() {
-            eprintln!("释放日志会话保护失败：{error}");
-        }
     }
 }
 
@@ -261,9 +199,6 @@ impl Writer {
             self.segments.pop_front();
             self.total_bytes -= size;
         }
-        if rotated {
-            cleanup(directory.parent().expect("日志会话应有根目录"), policy)?;
-        }
         Ok(())
     }
 }
@@ -304,47 +239,14 @@ impl fmt::Write for BoundedText {
 
 pub use platform::create_file;
 
-/// 在读取配置前准备身份、目录与保护，供最早应急记录使用。
-pub struct PreparedSession {
-    root: PathBuf,
-    directory: PathBuf,
-    lease: SessionLease,
-}
-impl PreparedSession {
-    pub fn new(root: &Path, session: &Session) -> Result<Self> {
-        fs::create_dir_all(root)?;
-        let _maintenance = maintenance_lock(root)?;
-        let directory = root.join(&session.id);
-        platform::create_directory(&directory).context("创建独立日志会话失败")?;
-        let lease = SessionLease::protect(&directory)?;
-        let mut manifest = create_file(&directory.join("session.json"))?;
-        serde_json::to_writer_pretty(&mut manifest, session)?;
-        manifest.sync_all()?;
-        Ok(Self {
-            root: root.into(),
-            directory,
-            lease,
-        })
-    }
-    pub fn directory(&self) -> &Path {
-        &self.directory
-    }
-}
-
 pub struct Runtime {
     backend: Arc<Backend>,
-    _lease: SessionLease,
-    root: PathBuf,
+    _lease: Arc<SessionLease>,
 }
 impl Runtime {
     pub fn start(prepared: PreparedSession, policy: Policy) -> Result<Self> {
         policy.validate()?;
-        let PreparedSession {
-            root,
-            directory,
-            lease,
-        } = prepared;
-        cleanup(&root, &policy)?;
+        let PreparedSession { directory, lease } = prepared;
         let mut policy_file = create_file(&directory.join("logging-policy.json"))?;
         serde_json::to_writer_pretty(&mut policy_file, &policy)?;
         policy_file.sync_all()?;
@@ -365,7 +267,6 @@ impl Runtime {
                 failure: Mutex::new(None),
             }),
             _lease: lease,
-            root,
         })
     }
     pub fn install(&self) -> Result<()> {
@@ -375,9 +276,6 @@ impl Runtime {
     }
     pub fn directory(&self) -> &Path {
         &self.backend.directory
-    }
-    pub fn root(&self) -> &Path {
-        &self.root
     }
     /// 读取健康状态，不清除故障，应用层负责合并提示。
     pub fn failure(&self) -> Option<String> {
@@ -390,148 +288,6 @@ impl Runtime {
     pub fn flush(&self) -> Result<()> {
         self.backend.flush()
     }
-}
-
-fn maintenance_lock(root: &Path) -> Result<File> {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(root.join("maintenance.lock"))?;
-    file.lock()?;
-    Ok(file)
-}
-
-/// 清理非活跃会话；日志与事故预算分开，最近事故始终保留。
-pub fn cleanup(root: &Path, policy: &Policy) -> Result<()> {
-    let _maintenance = maintenance_lock(root)?;
-    let mut sessions = Vec::new();
-    let mut active_logs = 0u64;
-    let mut active_crashes = 0u64;
-    let mut latest_active_incident = None;
-    for entry in fs::read_dir(root)? {
-        let entry = entry?;
-        if !entry.file_type()?.is_dir() {
-            continue;
-        }
-        let directory = entry.path();
-        let Some(lease) = SessionLease::acquire(&directory)? else {
-            for entry in fs::read_dir(&directory)? {
-                let entry = entry?;
-                if entry
-                    .path()
-                    .extension()
-                    .is_some_and(|extension| extension == "log")
-                {
-                    active_logs += entry.metadata()?.len();
-                } else if entry.file_name() == "incident" && has_incident(&entry.path())? {
-                    active_crashes += tree_size(&entry.path())?;
-                    let time = entry.metadata()?.modified()?;
-                    latest_active_incident = Some(
-                        latest_active_incident
-                            .map_or(time, |previous: SystemTime| previous.max(time)),
-                    );
-                }
-            }
-            continue;
-        };
-        sessions.push((directory, lease));
-    }
-    let mut logs = Vec::new();
-    let mut crashes = Vec::new();
-    for (directory, _) in &sessions {
-        for entry in fs::read_dir(directory)? {
-            let entry = entry?;
-            let meta = entry.metadata()?;
-            if entry.file_name() == "incident" && meta.is_dir() && has_incident(&entry.path())? {
-                crashes.push((entry.path(), tree_size(&entry.path())?, meta.modified()?));
-            } else if entry.path().extension().is_some_and(|ext| ext == "log") {
-                logs.push((entry.path(), meta.len(), meta.modified()?));
-            }
-        }
-    }
-    let keep_latest = latest_active_incident
-        .is_none_or(|active| crashes.iter().any(|(_, _, time)| *time > active));
-    prune_materials(
-        logs,
-        policy.log_budget_bytes.saturating_sub(active_logs),
-        policy.log_days,
-        false,
-    )?;
-    prune_materials(
-        crashes,
-        policy.crash_budget_bytes.saturating_sub(active_crashes),
-        policy.crash_days,
-        keep_latest,
-    )?;
-    for (directory, _) in &sessions {
-        let has_logs = fs::read_dir(directory)?
-            .collect::<std::io::Result<Vec<_>>>()?
-            .iter()
-            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "log"));
-        if !has_logs && !has_incident(&directory.join("incident"))? {
-            fs::remove_dir_all(directory)?;
-        }
-    }
-    Ok(())
-}
-fn has_incident(directory: &Path) -> Result<bool> {
-    for name in [
-        "panic.txt",
-        "dump.dmp",
-        "dump.dmp.partial",
-        "摘要.txt",
-        "摘要.txt.partial",
-    ] {
-        match fs::metadata(directory.join(name)) {
-            Ok(metadata) if metadata.len() > 0 => return Ok(true),
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error).context("检查事故材料失败"),
-        }
-    }
-    Ok(false)
-}
-fn tree_size(path: &Path) -> Result<u64> {
-    let mut size = 0;
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        let meta = entry.metadata()?;
-        size += if meta.is_dir() {
-            tree_size(&entry.path())?
-        } else {
-            meta.len()
-        };
-    }
-    Ok(size)
-}
-fn prune_materials(
-    mut entries: Vec<(PathBuf, u64, SystemTime)>,
-    budget: u64,
-    days: u32,
-    keep_latest: bool,
-) -> Result<()> {
-    entries.sort_by_key(|(_, _, time)| *time);
-    let last = entries.last().map(|(path, _, _)| path.clone());
-    let mut total: u64 = entries.iter().map(|(_, size, _)| size).sum();
-    for (path, size, time) in entries {
-        if keep_latest && Some(&path) == last.as_ref() {
-            continue;
-        }
-        if total > budget
-            || time.elapsed().unwrap_or(Duration::ZERO)
-                > Duration::from_secs(u64::from(days) * 86400)
-        {
-            if path.is_dir() {
-                fs::remove_dir_all(path)?;
-            } else {
-                fs::remove_file(path)?;
-            }
-            total -= size;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

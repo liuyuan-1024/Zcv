@@ -757,6 +757,7 @@ fn change_tree_context_menu_opens_working_file_without_reentrant_panel_updates(
     cx.update(|cx| {
         init_test_settings(cx);
         zcv_editor::init(cx, test_languages());
+        app_menus::install(cx);
     });
     let (workspace, visual) = cx.add_window_view(move |window, cx| {
         build_workspace(&[root], test_languages(), quiet_watcher(), window, cx)

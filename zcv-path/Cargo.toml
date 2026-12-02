@@ -9,6 +9,8 @@ path = "src/path.rs"
 
 [dependencies]
 dunce.workspace = true
+icu_collator.workspace = true
+icu_locale_core.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

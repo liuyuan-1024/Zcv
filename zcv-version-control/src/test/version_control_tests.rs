@@ -395,6 +395,10 @@ fn change_tree_uses_same_directory_and_name_order_as_file_tree() {
         ("file10.rs", FileStatus::Untracked),
         ("File2.rs", FileStatus::Untracked),
         ("file2.rs", FileStatus::Untracked),
+        ("中.rs", FileStatus::Untracked),
+        ("波10.rs", FileStatus::Untracked),
+        ("啊.rs", FileStatus::Untracked),
+        ("波2.rs", FileStatus::Untracked),
     ]);
     let trees = build_section_trees(
         Some(root.as_path()),
@@ -405,8 +409,12 @@ fn change_tree_uses_same_directory_and_name_order_as_file_tree() {
         entry_keys(&rows),
         vec![
             (GitSection::Unstaged, "Zeta".into()),
-            (GitSection::Unstaged, "file2.rs".into()),
+            (GitSection::Unstaged, "啊.rs".into()),
+            (GitSection::Unstaged, "波2.rs".into()),
+            (GitSection::Unstaged, "波10.rs".into()),
+            (GitSection::Unstaged, "中.rs".into()),
             (GitSection::Unstaged, "File2.rs".into()),
+            (GitSection::Unstaged, "file2.rs".into()),
             (GitSection::Unstaged, "file10.rs".into()),
         ]
     );

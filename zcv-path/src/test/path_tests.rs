@@ -1,4 +1,86 @@
 use super::*;
+use std::cmp::Ordering;
+
+#[test]
+fn chinese_names_use_pinyin_and_numeric_order_in_both_path_orders() {
+    let input = ["中.txt", "波10.txt", "啊.txt", "波2.txt"];
+    let expected = ["啊.txt", "波2.txt", "波10.txt", "中.txt"];
+    let mut natural = input.map(Path::new);
+    natural.sort_by(|left, right| compare_natural_paths(left, right));
+    assert_eq!(natural, expected.map(Path::new));
+    let mut tree = input.map(Path::new);
+    tree.sort_by(|left, right| compare_tree_entries((left, false), (right, false)));
+    assert_eq!(tree, expected.map(Path::new));
+}
+
+#[test]
+fn equivalent_components_do_not_override_later_name_or_number_order() {
+    for (left, right) in [
+        ("File2", "file10"),
+        ("file02a", "file2b"),
+        ("SRC/波2.txt", "src/波10.txt"),
+        ("波/啊.txt", "波/中.txt"),
+    ] {
+        assert_eq!(
+            compare_natural_paths(Path::new(left), Path::new(right)),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_tree_entries((Path::new(left), false), (Path::new(right), false)),
+            Ordering::Less
+        );
+    }
+}
+
+#[test]
+fn path_orders_preserve_identity_antisymmetry_and_transitivity() {
+    let entries = [
+        (Path::new(""), false),
+        (Path::new("A"), false),
+        (Path::new("a"), true),
+        (Path::new("a/波2"), false),
+        (Path::new("A/波02"), false),
+        (Path::new("a/波10"), false),
+        (Path::new("啊"), true),
+        (Path::new("中"), false),
+        (Path::new("é"), false),
+        (Path::new("e\u{301}"), false),
+    ];
+    for tree in [false, true] {
+        let compare = |left: (&Path, bool), right: (&Path, bool)| {
+            if tree {
+                compare_tree_entries(left, right)
+            } else {
+                compare_natural_paths(left.0, right.0)
+            }
+        };
+        for &left in &entries {
+            for &right in &entries {
+                let order = compare(left, right);
+                assert_eq!(order, compare(right, left).reverse());
+                assert_eq!(order.is_eq(), left.0 == right.0);
+                for &last in &entries {
+                    if order.is_le() && compare(right, last).is_le() {
+                        assert!(compare(left, last).is_le());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_names_remain_distinct_when_display_text_is_equivalent() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let left = Path::new(OsStr::from_bytes(b"file\xff"));
+    let right = Path::new(OsStr::from_bytes(b"file\xfe"));
+    assert_ne!(compare_natural_paths(left, right), Ordering::Equal);
+    assert_ne!(
+        compare_tree_entries((left, false), (right, false)),
+        Ordering::Equal
+    );
+}
 
 #[test]
 fn tree_order_groups_directories_and_sorts_names_naturally() {
@@ -17,8 +99,8 @@ fn tree_order_groups_directories_and_sorts_names_naturally() {
             Path::new("src/apple"),
             Path::new("src/Zip"),
             Path::new("src/a.rs"),
-            Path::new("src/file2.rs"),
             Path::new("src/File2.rs"),
+            Path::new("src/file2.rs"),
             Path::new("src/file10.rs"),
         ]
     );

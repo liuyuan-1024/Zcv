@@ -27,3 +27,5 @@
 cargo check -p zcv-preview-image
 cargo test -p zcv-preview-image
 ```
+
+画布滚动由 `PreviewViewport` 的单一二维滚动容器统一处理，格式模块不维护滚动位置。平台后端负责 Shift + 滚轮的方向转换，视口保留原生二维输入。

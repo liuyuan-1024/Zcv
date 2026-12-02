@@ -40,7 +40,6 @@ pub struct PreviewViewportOptions {
     focus: FocusHandle,
     key_context: &'static str,
     scroll_id: &'static str,
-    horizontal_scroll_id: &'static str,
     background: Rgba,
 }
 
@@ -49,14 +48,12 @@ impl PreviewViewportOptions {
         focus: &FocusHandle,
         key_context: &'static str,
         scroll_id: &'static str,
-        horizontal_scroll_id: &'static str,
         background: Rgba,
     ) -> Self {
         Self {
             focus: focus.clone(),
             key_context,
             scroll_id,
-            horizontal_scroll_id,
             background,
         }
     }
@@ -68,8 +65,7 @@ impl PreviewViewportOptions {
 /// 工作区内容缩放由视口读取并应用到构造闭包收到的显示尺寸中，格式 crate 不需要直接读取排版状态。
 /// 滚动状态属于具体预览 Item，由该 Item 持有一个视口实例。
 pub struct PreviewViewport {
-    vertical_scroll_handle: ScrollHandle,
-    horizontal_scroll_handle: ScrollHandle,
+    scroll_handle: ScrollHandle,
     centered_layout_scale: Rc<Cell<Option<f32>>>,
     centered_viewport: Rc<Cell<Option<Size<Pixels>>>>,
     center_after_layout: Rc<Cell<bool>>,
@@ -84,8 +80,7 @@ impl Default for PreviewViewport {
 impl PreviewViewport {
     pub fn new() -> Self {
         Self {
-            vertical_scroll_handle: ScrollHandle::new(),
-            horizontal_scroll_handle: ScrollHandle::new(),
+            scroll_handle: ScrollHandle::new(),
             centered_layout_scale: Rc::new(Cell::new(None)),
             centered_viewport: Rc::new(Cell::new(None)),
             center_after_layout: Rc::new(Cell::new(true)),
@@ -125,8 +120,7 @@ impl PreviewViewport {
             content: Some(Box::new(content)),
             content_scale,
             options,
-            vertical_scroll_handle: self.vertical_scroll_handle.clone(),
-            horizontal_scroll_handle: self.horizontal_scroll_handle.clone(),
+            scroll_handle: self.scroll_handle.clone(),
             centered_layout_scale: self.centered_layout_scale.clone(),
             centered_viewport: self.centered_viewport.clone(),
             center_after_layout: self.center_after_layout.clone(),
@@ -142,8 +136,7 @@ struct PreviewViewportElement {
     content: Option<PreviewContent>,
     content_scale: f32,
     options: PreviewViewportOptions,
-    vertical_scroll_handle: ScrollHandle,
-    horizontal_scroll_handle: ScrollHandle,
+    scroll_handle: ScrollHandle,
     centered_layout_scale: Rc<Cell<Option<f32>>>,
     centered_viewport: Rc<Cell<Option<Size<Pixels>>>>,
     center_after_layout: Rc<Cell<bool>>,
@@ -216,12 +209,7 @@ impl Element for PreviewViewportElement {
             self.center_after_layout.set(true);
         }
         if self.center_after_layout.get() && content_size.is_some() {
-            center_scroll_handles_for_viewport(
-                &self.vertical_scroll_handle,
-                &self.horizontal_scroll_handle,
-                bounds.size,
-                layout_scale,
-            );
+            center_scroll_handle_for_viewport(&self.scroll_handle, bounds.size, layout_scale);
             self.center_after_layout.set(false);
         }
 
@@ -233,27 +221,21 @@ impl Element for PreviewViewportElement {
             .justify_center()
             .child(content);
         scaled_content.style().size.width = Some(relative(layout_scale).into());
-        scaled_content.style().size.height = Some(relative(1.).into());
+        scaled_content.style().size.height = Some(relative(layout_scale).into());
 
-        let mut horizontal_scroll = div()
-            .id(self.options.horizontal_scroll_id)
-            .w_full()
-            .overflow_x_scroll()
-            .track_scroll(&self.horizontal_scroll_handle)
-            .child(scaled_content);
-        horizontal_scroll.style().size.height = Some(relative(layout_scale).into());
-
-        let vertical_scroll = div()
+        let mut scroll = div()
             .id(self.options.scroll_id)
             .track_focus(&self.options.focus)
             .key_context(self.options.key_context)
             .tab_index(0)
             .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.vertical_scroll_handle)
+            .overflow_scroll()
+            .track_scroll(&self.scroll_handle)
             .bg(self.options.background)
-            .child(horizontal_scroll);
-        let mut element = vertical_scroll.into_any_element();
+            .child(scaled_content);
+        scroll.style().allow_concurrent_scroll = Some(true);
+        scroll.style().restrict_scroll_to_axis = Some(false);
+        let mut element = scroll.into_any_element();
         element.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
         Some(element)
     }
@@ -289,9 +271,8 @@ fn fit_scale(viewport: Size<Pixels>, content_size: Size<Pixels>) -> f32 {
     scale_x.min(scale_y).min(1.)
 }
 
-fn center_scroll_handles_for_viewport(
-    vertical_scroll_handle: &ScrollHandle,
-    horizontal_scroll_handle: &ScrollHandle,
+fn center_scroll_handle_for_viewport(
+    scroll_handle: &ScrollHandle,
     viewport: Size<Pixels>,
     layout_scale: f32,
 ) {
@@ -299,13 +280,9 @@ fn center_scroll_handles_for_viewport(
         return;
     }
 
-    vertical_scroll_handle.set_offset(point(
-        Pixels::ZERO,
-        centered_scroll_offset(viewport.height, layout_scale),
-    ));
-    horizontal_scroll_handle.set_offset(point(
+    scroll_handle.set_offset(point(
         centered_scroll_offset(viewport.width, layout_scale),
-        Pixels::ZERO,
+        centered_scroll_offset(viewport.height, layout_scale),
     ));
 }
 

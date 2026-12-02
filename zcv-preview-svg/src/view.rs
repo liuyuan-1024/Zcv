@@ -196,7 +196,6 @@ impl Render for SvgPreviewView {
                 &self.focus,
                 "ImageViewer",
                 "svg-preview-scroll-container",
-                "svg-preview-horizontal-scroll-container",
                 color::current(cx).editor_background,
             ),
             window,

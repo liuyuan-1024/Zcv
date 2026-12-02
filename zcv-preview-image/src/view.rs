@@ -107,7 +107,6 @@ impl Render for ImagePreviewView {
                 &self.focus,
                 "ImagePreview",
                 "image-preview-scroll-container",
-                "image-preview-horizontal-scroll-container",
                 color::current(cx).editor_background,
             ),
             window,

@@ -35,7 +35,6 @@ use crate::{
     layout_state::{self, PanelState, SerializedPane, SerializedPaneItem, WorkspaceLayout},
     pane::{Pane, PaneEvent},
     panel::{Panel, PanelEvent, PanelHandle},
-    preview::{PreviewDocument, standalone_provider_for},
     status_bar::StatusBar,
     window_bounds,
 };
@@ -549,32 +548,9 @@ impl Workspace {
         let project = self.project.clone();
         let pane = self.pane.clone();
         let items = state.items.clone();
-        let mut source_tasks = Vec::new();
+        let mut file_tasks = Vec::new();
         let mut custom_tasks = Vec::new();
-        let mut standalone_items = Vec::new();
         for (index, item) in items.iter().enumerate() {
-            if let SerializedPaneItem::StandalonePreview(serialized_path) = item {
-                let Some(path) = AbsolutePathBuf::canonicalize(serialized_path)
-                    .ok()
-                    .map(AbsolutePathBuf::into_path_buf)
-                else {
-                    continue;
-                };
-                let Some(provider) = standalone_provider_for(&path, cx) else {
-                    continue;
-                };
-                standalone_items.push((
-                    index,
-                    provider.create(
-                        PreviewDocument::Standalone {
-                            path,
-                            project: project.clone(),
-                        },
-                        cx,
-                    ),
-                ));
-                continue;
-            }
             let Some(serialized_path) = item.path().map(Path::to_path_buf) else {
                 let SerializedPaneItem::Custom { kind, state } = item else {
                     continue;
@@ -588,7 +564,7 @@ impl Workspace {
                 ));
                 continue;
             };
-            if source_tasks.iter().any(
+            if file_tasks.iter().any(
                 |(path, _): &(PathBuf, Task<anyhow::Result<Box<dyn ItemHandle>>>)| {
                     path == &serialized_path
                 },
@@ -601,14 +577,14 @@ impl Workspace {
             let Some(path) = path else {
                 continue;
             };
-            source_tasks.push((serialized_path, open_file_item(path, project.clone(), cx)));
+            file_tasks.push((serialized_path, open_file_item(path, project.clone(), cx)));
         }
         let active_index = state.active_item;
         cx.spawn_in(window, async move |_workspace, cx| {
-            let mut sources = Vec::new();
-            for (path, task) in source_tasks {
+            let mut file_items = Vec::new();
+            for (path, task) in file_tasks {
                 if let Ok(item) = task.await {
-                    sources.push((path, item));
+                    file_items.push((path, item));
                 }
             }
 
@@ -620,14 +596,11 @@ impl Workspace {
                     restored_items[index] = Some(item);
                 }
             }
-            for (index, item) in standalone_items {
-                restored_items[index] = Some(item);
-            }
 
             let mut restored = vec![None; items.len()];
             for (index, serialized_item) in items.iter().enumerate() {
                 let item = match serialized_item {
-                    SerializedPaneItem::Source(_) | SerializedPaneItem::Preview(_) => sources
+                    SerializedPaneItem::File(_) | SerializedPaneItem::Preview(_) => file_items
                         .iter()
                         .find(|(path, _)| {
                             serialized_item
@@ -635,8 +608,7 @@ impl Workspace {
                                 .is_some_and(|item_path| path == item_path)
                         })
                         .map(|(_, item)| item.boxed_clone()),
-                    SerializedPaneItem::StandalonePreview(_)
-                    | SerializedPaneItem::Custom { .. } => restored_items[index]
+                    SerializedPaneItem::Custom { .. } => restored_items[index]
                         .as_ref()
                         .map(|item| item.boxed_clone()),
                 };
@@ -646,18 +618,13 @@ impl Workspace {
                 restored[index] = _workspace
                     .update_in(cx, |_workspace, window, cx| {
                         pane.update(cx, |pane, cx| match serialized_item {
-                            SerializedPaneItem::Source(_) => {
+                            SerializedPaneItem::File(_) | SerializedPaneItem::Custom { .. } => {
                                 pane.open_item(item, false, window, cx);
                                 pane.active_item().map(ItemHandle::item_id)
                             }
                             SerializedPaneItem::Preview(_) => pane
                                 .open_persistent_preview(item, window, cx)
                                 .and_then(|_| pane.active_item().map(ItemHandle::item_id)),
-                            SerializedPaneItem::StandalonePreview(_)
-                            | SerializedPaneItem::Custom { .. } => {
-                                pane.open_item(item, false, window, cx);
-                                pane.active_item().map(ItemHandle::item_id)
-                            }
                         })
                     })
                     .ok()
@@ -792,27 +759,6 @@ impl Workspace {
                     continue;
                 }
             };
-            if let Some(provider) = standalone_provider_for(&path, cx) {
-                let preview = provider.create(
-                    PreviewDocument::Standalone {
-                        path: path.clone(),
-                        project: self.project.clone(),
-                    },
-                    cx,
-                );
-                if !multiple {
-                    let focus = self.pane.update(cx, |pane, cx| {
-                        pane.open_item(preview, !focus_opened_item, window, cx)
-                    });
-                    if focus_opened_item {
-                        window.focus(&focus, cx);
-                    }
-                    window.refresh();
-                    return;
-                }
-                tasks.push((path, Task::ready(Ok(preview))));
-                continue;
-            }
             let task = open_file_item(path.clone(), self.project.clone(), cx);
             tasks.push((path, task));
         }
@@ -1467,3 +1413,7 @@ fn render_frame(
 #[cfg(test)]
 #[path = "test/workspace_state_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "test/file_items_tests.rs"]
+mod file_items_tests;

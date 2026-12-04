@@ -11,10 +11,7 @@ use gpui::{
 };
 use zcv_project::{ImageDocument, ImageDocumentEvent, Project};
 use zcv_theme::color;
-use zcv_workspace::{
-    Item, ItemEvent, PreviewItem, PreviewItemHandle, PreviewViewport, PreviewViewportOptions,
-    SerializedPaneItem,
-};
+use zcv_workspace::{Item, ItemEvent, PreviewViewport, PreviewViewportOptions};
 
 pub(crate) struct ImagePreviewView {
     focus: FocusHandle,
@@ -136,10 +133,6 @@ impl Item for ImagePreviewView {
         Some(self.path(cx))
     }
 
-    fn serialized_pane_item(&self, cx: &App) -> Option<SerializedPaneItem> {
-        Some(SerializedPaneItem::StandalonePreview(self.path(cx)))
-    }
-
     fn breadcrumbs(
         &self,
         relative_path: Option<&Path>,
@@ -168,17 +161,7 @@ impl Item for ImagePreviewView {
             }
         }
     }
-
-    fn as_preview_item(
-        &self,
-        self_handle: &Entity<Self>,
-        _cx: &App,
-    ) -> Option<Box<dyn PreviewItemHandle>> {
-        Some(Box::new(self_handle.clone()))
-    }
 }
-
-impl PreviewItem for ImagePreviewView {}
 
 #[cfg(test)]
 #[path = "test/view_tests.rs"]

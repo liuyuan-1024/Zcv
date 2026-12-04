@@ -1,6 +1,6 @@
 # zcv-preview-markdown
 
-`zcv-preview-markdown` 把 Markdown 源码投影为原生块元素预览（源码派生 `Source`、流式排版 `Flow`）。
+`zcv-preview-markdown` 把 Markdown 源码投影为原生块元素预览。
 
 公共入口是 [`src/preview_markdown.rs`](src/preview_markdown.rs)。
 
@@ -32,7 +32,7 @@
 - 行内公式、代码背景与选区共用渲染文本区间到显示行的几何投影；公式只保存占位偏移与图像尺寸，不独立计算换行位置。段落偏移到行内偏移的换算由投影入口统一承担，覆盖显式换行、自动折行和文本对齐。
 
 - 源码 `MultiBuffer` 必须携带语言注册表；缺失即装配顺序错误，显式失败，不静默退化为无高亮。
-- 源码与预览切换由 `zcv_workspace::PreviewToolbar` 作为 Pane 工具项统一承担，预览视图不持有也不返回工具栏视图。
+- 源码与预览切换由 `zcv_workspace::PreviewButton` 作为 Pane 工具项统一承担，预览视图不持有也不返回工具栏视图。
 - 渲染始终从窗口/工作区读取内容排版。
 - 渲染注册的文本单元必须与选择投影的片段一一对应，顺序错配即装配错误，显式失败；空段落、空代码行与空单元格在投影与渲染两侧一致跳过。
 

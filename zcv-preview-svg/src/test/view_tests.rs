@@ -74,7 +74,7 @@ fn preview_starts_loading_and_installs_background_result(cx: &mut TestAppContext
     let project = test_project(cx);
     let view = cx.new(|cx| {
         SvgPreviewView::new(
-            PreviewDocument::Source {
+            PreviewDocument {
                 path: PathBuf::from("icon.svg"),
                 source_item: Box::new(editor),
                 multi_buffer,
@@ -122,7 +122,7 @@ fn preview_keeps_its_identity_and_exposes_source_explicitly(cx: &mut TestAppCont
     let project = test_project(cx);
     let view = cx.new(|cx| {
         SvgPreviewView::new(
-            PreviewDocument::Source {
+            PreviewDocument {
                 path: PathBuf::from("icon.svg"),
                 source_item: Box::new(editor),
                 multi_buffer,
@@ -140,7 +140,6 @@ fn preview_keeps_its_identity_and_exposes_source_explicitly(cx: &mut TestAppCont
             .as_preview_item(cx)
             .expect("预览应暴露预览身份")
             .source_item(cx)
-            .expect("源码派生预览应提供源码 Item")
             .act_as::<Editor>(cx)
             .expect("源码 Item 应为编辑器");
         assert_ne!(
@@ -184,7 +183,7 @@ fn preview_follows_source_location_and_dirty_state_without_duplicate_events(
     let editor = cx.new(|cx| Editor::for_multi_buffer(multi_buffer.clone(), cx));
     let view = cx.new(|cx| {
         SvgPreviewView::new(
-            PreviewDocument::Source {
+            PreviewDocument {
                 path: old.clone(),
                 source_item: Box::new(editor.clone()),
                 multi_buffer,

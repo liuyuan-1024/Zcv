@@ -8,6 +8,7 @@ description = "栅格图片文件预览"
 path = "src/preview_image.rs"
 
 [dependencies]
+anyhow.workspace = true
 gpui.workspace = true
 zcv-project.workspace = true
 zcv-theme.workspace = true
@@ -17,7 +18,6 @@ zcv-workspace.workspace = true
 zcv-settings.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
-anyhow.workspace = true
 futures.workspace = true
 zcv-fs-watch.workspace = true
 zcv-language.workspace = true

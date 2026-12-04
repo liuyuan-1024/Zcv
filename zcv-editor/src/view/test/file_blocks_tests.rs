@@ -337,7 +337,7 @@ fn single_default_page_keeps_file_identity_when_display_or_selection_changes(
         assert_eq!(editor.tab_content_text(cx), "renamed.bin");
         assert!(editor.is_read_only(cx));
         assert!(<Editor as Item>::multi_buffer(editor, cx).is_none());
-        assert!(matches!(editor.serialized_pane_item(cx), Some(SerializedPaneItem::Source(path)) if path == renamed));
+        assert!(matches!(editor.serialized_pane_item(cx), Some(SerializedPaneItem::File(path)) if path == renamed));
     });
 }
 

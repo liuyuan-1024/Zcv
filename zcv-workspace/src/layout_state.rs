@@ -13,14 +13,13 @@ use zcv_settings::config_dir;
 
 use crate::{dock::DockStructure, persistence};
 
-pub(crate) const LAYOUT_VERSION: u32 = 4;
+pub(crate) const LAYOUT_VERSION: u32 = 5;
 
 /// 可持久化的 Pane 标签类型。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SerializedPaneItem {
-    Source(PathBuf),
+    File(PathBuf),
     Preview(PathBuf),
-    StandalonePreview(PathBuf),
     /// 由具体 Item 重新构建的非文件标签。
     Custom {
         kind: String,
@@ -32,7 +31,7 @@ impl SerializedPaneItem {
     /// 文件标签的路径；非文件标签没有可替代的单一路径。
     pub(crate) fn path(&self) -> Option<&Path> {
         match self {
-            Self::Source(path) | Self::Preview(path) | Self::StandalonePreview(path) => Some(path),
+            Self::File(path) | Self::Preview(path) => Some(path),
             Self::Custom { .. } => None,
         }
     }

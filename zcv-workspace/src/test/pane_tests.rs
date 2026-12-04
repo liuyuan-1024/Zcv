@@ -10,7 +10,7 @@ use zcv_text::{Buffer, BufferConfig};
 
 use super::*;
 use crate::{
-    Item, PreviewItem, PreviewItemHandle, PreviewProvider, register,
+    Item, PreviewItem, PreviewItemHandle, PreviewProvider, SerializedPaneItem, register,
     test_support::empty_project,
     toolbar::{ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView},
 };
@@ -298,6 +298,12 @@ impl Item for FakePreviewItem {
         self.source_item.tab_content_text(cx)
     }
 
+    fn serialized_pane_item(&self, cx: &App) -> Option<SerializedPaneItem> {
+        self.source_item
+            .item_path(cx)
+            .map(SerializedPaneItem::Preview)
+    }
+
     fn is_dirty(&self, cx: &App) -> bool {
         self.source_item.is_dirty(cx)
     }
@@ -333,8 +339,8 @@ impl Item for FakePreviewItem {
 }
 
 impl PreviewItem for FakePreviewItem {
-    fn source_item(&self, _cx: &App) -> Option<Box<dyn ItemHandle>> {
-        Some(self.source_item.boxed_clone())
+    fn source_item(&self, _cx: &App) -> Box<dyn ItemHandle> {
+        self.source_item.boxed_clone()
     }
 }
 
@@ -348,18 +354,8 @@ impl PreviewProvider for FakePreviewProvider {
             .is_some_and(|extension| extension == "svg")
     }
 
-    fn mode(&self) -> crate::PreviewMode {
-        crate::PreviewMode::Source
-    }
-
-    fn presentation(&self) -> crate::PreviewPresentation {
-        crate::PreviewPresentation::Canvas
-    }
-
     fn create(&self, document: PreviewDocument, cx: &mut App) -> Box<dyn ItemHandle> {
-        let PreviewDocument::Source { source_item, .. } = document else {
-            panic!("测试预览 Provider 应接收源码预览文档")
-        };
+        let PreviewDocument { source_item, .. } = document;
         let view = cx.new(|cx| FakePreviewItem {
             source_item,
             focus: cx.focus_handle(),
@@ -563,7 +559,7 @@ fn preview_toggle_switches_tabs_and_preserves_transient_lifecycle(cx: &mut TestA
     let source_id = cx.read_entity(&pane, |pane, cx| {
         pane.tabs[0]
             .as_preview_item(cx)
-            .and_then(|preview| preview.source_item(cx))
+            .map(|preview| preview.source_item(cx))
             .unwrap()
             .item_id()
     });
@@ -678,7 +674,7 @@ fn serialized_pane_keeps_fixed_preview_and_its_active_position(cx: &mut TestAppC
         assert_eq!(
             state.items,
             vec![
-                SerializedPaneItem::Source(PathBuf::from("persisted.svg")),
+                SerializedPaneItem::File(PathBuf::from("persisted.svg")),
                 SerializedPaneItem::Preview(PathBuf::from("persisted.svg")),
             ]
         );

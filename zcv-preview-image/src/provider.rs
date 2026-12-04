@@ -1,34 +1,26 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use gpui::{App, AppContext};
-use zcv_project::image_format_for_path;
-use zcv_workspace::{
-    ItemHandle, PreviewDocument, PreviewMode, PreviewPresentation, PreviewProvider,
-};
+use gpui::{App, AppContext, Entity, Task};
+use zcv_project::{Project, image_format_for_path};
+use zcv_workspace::{ItemHandle, ItemProvider};
 
 use crate::view::ImagePreviewView;
 
-pub(crate) struct ImagePreviewProvider;
+pub(crate) struct ImageProvider;
 
-impl PreviewProvider for ImagePreviewProvider {
+impl ItemProvider for ImageProvider {
     fn supports(&self, path: &Path, _cx: &App) -> bool {
         image_format_for_path(path).is_some()
     }
 
-    fn mode(&self) -> PreviewMode {
-        PreviewMode::Standalone
-    }
-
-    fn presentation(&self) -> PreviewPresentation {
-        PreviewPresentation::Canvas
-    }
-
-    fn create(&self, document: PreviewDocument, cx: &mut App) -> Box<dyn ItemHandle> {
-        let PreviewDocument::Standalone { path, project } = document else {
-            panic!("图片预览必须从独立文件创建");
-        };
+    fn open_item(
+        &self,
+        path: PathBuf,
+        project: Entity<Project>,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<Box<dyn ItemHandle>>> {
         let view = cx.new(|cx| ImagePreviewView::new(path, project, cx));
-        Box::new(view)
+        Task::ready(Ok(Box::new(view)))
     }
 }
 

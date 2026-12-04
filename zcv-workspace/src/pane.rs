@@ -14,14 +14,17 @@ use gpui::{
     Pixels, PromptLevel, Render, ScrollHandle, StyleRefinement, Window, div, prelude::*, px,
 };
 use zcv_actions::{CloseTab, NextTab, PrevTab, TogglePreview};
+use zcv_multi_buffer::MultiBuffer;
 use zcv_project::Project;
 use zcv_theme::{FileIcons, color};
 use zcv_ui::{Button, SvgIcon, Tab, TabBar};
 
 use crate::{
     DefaultPage, ItemEvent, ItemHandle, Toolbar,
-    layout_state::{SerializedPane, SerializedPaneItem},
-    preview::{OpenPathCallback, PreviewDocument, SourcePreview, source_provider_for},
+    layout_state::SerializedPane,
+    preview::{
+        OpenPathCallback, PreviewDocument, PreviewProvider, SourcePreview, source_provider_for,
+    },
 };
 
 // ═══ Pane 事件 ════════════════════════════════════════════════════════
@@ -150,13 +153,7 @@ impl Pane {
             if self.is_transient_item(item.item_id()) {
                 continue;
             }
-            let serialized_item = if let Some(preview) = item.as_preview_item(cx) {
-                preview
-                    .source_item(cx)
-                    .and_then(|source| source.item_path(cx).map(SerializedPaneItem::Preview))
-            } else {
-                item.serialized_pane_item(cx)
-            };
+            let serialized_item = item.serialized_pane_item(cx);
             if let Some(serialized_item) = serialized_item {
                 if self.active == Some(item.item_id()) {
                     active_item = Some(items.len());
@@ -277,21 +274,32 @@ impl Pane {
             cx.notify();
             return source_focus;
         };
-        let preview = provider.create(
-            PreviewDocument::Source {
-                path,
-                source_item: item,
-                multi_buffer,
-                open_path: self.open_path.clone(),
-                project: self.project.clone(),
-            },
-            cx,
-        );
+        let preview = self.create_preview(item, provider.as_ref(), path, multi_buffer, cx);
         let preview_id = preview.item_id();
         let preview_focus = self.add_boxed_item_at(preview, transient_index, window, cx);
         self.transient_preview_item_id = Some(preview_id);
         cx.notify();
         preview_focus
+    }
+
+    fn create_preview(
+        &self,
+        source_item: Box<dyn ItemHandle>,
+        provider: &dyn PreviewProvider,
+        path: PathBuf,
+        multi_buffer: Entity<MultiBuffer>,
+        cx: &mut App,
+    ) -> Box<dyn ItemHandle> {
+        provider.create(
+            PreviewDocument {
+                path,
+                source_item,
+                multi_buffer,
+                open_path: self.open_path.clone(),
+                project: self.project.clone(),
+            },
+            cx,
+        )
     }
 
     /// 在源码与渲染表现之间切换；
@@ -332,16 +340,7 @@ impl Pane {
             window.refresh();
             return Some(focus);
         }
-        let preview = provider.create(
-            PreviewDocument::Source {
-                path,
-                source_item,
-                multi_buffer,
-                open_path: self.open_path.clone(),
-                project: self.project.clone(),
-            },
-            cx,
-        );
+        let preview = self.create_preview(source_item, provider.as_ref(), path, multi_buffer, cx);
         let preview_id = preview.item_id();
         let preview_focus = self.add_boxed_item_at(preview, Some(index + 1), window, cx);
         if self.transient_source_item_id == Some(item_id) {
@@ -363,16 +362,7 @@ impl Pane {
         let path = source_item.item_path(cx)?;
         let provider = source_provider_for(&path, cx)?;
         let multi_buffer = source_item.multi_buffer(cx)?;
-        let preview = provider.create(
-            PreviewDocument::Source {
-                path,
-                source_item,
-                multi_buffer,
-                open_path: self.open_path.clone(),
-                project: self.project.clone(),
-            },
-            cx,
-        );
+        let preview = self.create_preview(source_item, provider.as_ref(), path, multi_buffer, cx);
         Some(self.add_boxed_item_at(preview, None, window, cx))
     }
 
@@ -383,8 +373,8 @@ impl Pane {
         cx: &mut Context<Self>,
     ) -> Option<FocusHandle> {
         let source = self.tabs[preview_index]
-            .as_preview_item(cx)
-            .and_then(|preview| preview.source_item(cx))?;
+            .as_preview_item(cx)?
+            .source_item(cx);
         let source_id = source.item_id();
         if let Some(source_index) = self
             .tabs

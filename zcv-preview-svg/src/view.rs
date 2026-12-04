@@ -1,7 +1,7 @@
 //! SVG 预览视图：把源码 Item 的 MultiBuffer 内容栅格化为图像展示。
 //!
 //! 标签元数据（标题、路径、脏状态等）全部转发给源码 Item；
-//! [`Item::source_item`] 让 Pane 能在预览与源码之间切换而不依赖具体视图类型。
+//! [`PreviewItem::source_item`] 让 Pane 能在预览与源码之间切换而不依赖具体视图类型。
 
 use std::path::PathBuf;
 
@@ -14,7 +14,7 @@ use zcv_project::Project;
 use zcv_theme::color;
 use zcv_workspace::{
     Item, ItemEvent, ItemHandle, PreviewDocument, PreviewItem, PreviewItemHandle, PreviewViewport,
-    PreviewViewportOptions,
+    PreviewViewportOptions, SerializedPaneItem,
 };
 
 use crate::renderer::{RasterizedSvg, SVG_PREVIEW_MIN_DISPLAY_EDGE, rasterize_svg};
@@ -42,15 +42,12 @@ pub(crate) struct SvgPreviewView {
 
 impl SvgPreviewView {
     pub(crate) fn new(document: PreviewDocument, cx: &mut Context<Self>) -> Self {
-        let PreviewDocument::Source {
+        let PreviewDocument {
             path,
             source_item,
             multi_buffer,
             ..
-        } = document
-        else {
-            panic!("SVG 预览必须从源码 Item 创建")
-        };
+        } = document;
         let resources_dir = path.parent().map(PathBuf::from);
         let document_subscription = cx.observe(&multi_buffer, |view, _, cx| {
             view.start_render(1., cx);
@@ -233,6 +230,12 @@ impl Item for SvgPreviewView {
         emit(event.clone());
     }
 
+    fn serialized_pane_item(&self, cx: &App) -> Option<SerializedPaneItem> {
+        self.source_item
+            .item_path(cx)
+            .map(SerializedPaneItem::Preview)
+    }
+
     fn is_dirty(&self, cx: &App) -> bool {
         self.source_item.is_dirty(cx)
     }
@@ -283,8 +286,8 @@ impl Item for SvgPreviewView {
 }
 
 impl PreviewItem for SvgPreviewView {
-    fn source_item(&self, _cx: &App) -> Option<Box<dyn ItemHandle>> {
-        Some(self.source_item.boxed_clone())
+    fn source_item(&self, _cx: &App) -> Box<dyn ItemHandle> {
+        self.source_item.boxed_clone()
     }
 }
 

@@ -1,12 +1,12 @@
 # zcv-preview-image
 
-`zcv-preview-image` 为栅格图片文件提供独立预览（无源码 Item 的 `Standalone`、`Canvas` 展示）。图片内容由 `Project` 拥有的 `ImageDocument` 在后台读取与解码，视图只消费文档句柄。
+`zcv-preview-image` 为栅格图片文件提供独立的画布文件视图。图片内容由 `Project` 拥有的 `ImageDocument` 在后台读取与解码，视图只消费文档句柄。
 
 公共入口是 [`src/preview_image.rs`](src/preview_image.rs)。
 
 ## 职责
 
-- 识别图片扩展并注册 `PreviewProvider`。
+- 识别图片扩展并注册 `ItemProvider`。
 - 在画布预览中按工作区内容缩放显示图片。
 
 ## 所有权
@@ -14,7 +14,8 @@
 - Provider 只做格式识别与视图创建，不持有状态。
 - 图片文档由 `Project` 的图片存储按路径拥有并复用；预览视图订阅 `ImageDocument` 的重载事件，不自行读盘或缓存字节。
 - 预览视图持有自己的 `PreviewViewport`（滚动、居中、缩放）。
-- 预览视图通过 `PreviewItem` 向 Pane 工具区暴露预览身份，并提供文件面包屑；独立图片没有源码 Item。
+- 图片视图实现普通 `Item` 并提供文件面包屑；没有源码 Item，也不实现源码派生 `PreviewItem`。
+- 固定图片标签通过 `Item` 的文件路径持久化为 `File`，打开和恢复均使用同一个文件 Provider，临时标签由 Pane 排除。
 
 ## 不变量
 

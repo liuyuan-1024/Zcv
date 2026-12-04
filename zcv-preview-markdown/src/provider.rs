@@ -2,9 +2,7 @@ use std::{path::Path, sync::Arc};
 
 use gpui::{App, AppContext};
 use zcv_language::LanguageRegistry;
-use zcv_workspace::{
-    ItemHandle, PreviewDocument, PreviewMode, PreviewPresentation, PreviewProvider,
-};
+use zcv_workspace::{ItemHandle, PreviewDocument, PreviewProvider};
 
 use crate::view::MarkdownPreviewView;
 
@@ -17,14 +15,6 @@ impl PreviewProvider for MarkdownPreviewProvider {
         self.language_registry
             .language_for_file(path, None)
             .is_some_and(|language| language.name() == "Markdown")
-    }
-
-    fn mode(&self) -> PreviewMode {
-        PreviewMode::Source
-    }
-
-    fn presentation(&self) -> PreviewPresentation {
-        PreviewPresentation::Flow
     }
 
     fn create(&self, document: PreviewDocument, cx: &mut App) -> Box<dyn ItemHandle> {

@@ -79,11 +79,12 @@ impl ToolbarItemView for Breadcrumbs {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> ToolbarItemLocation {
-        let preview = item.and_then(|item| item.as_preview_item(cx));
-        let source = preview.as_ref().and_then(|preview| preview.source_item(cx));
+        let source = item
+            .and_then(|item| item.as_preview_item(cx))
+            .map(|preview| preview.source_item(cx));
         let item = source
             .as_deref()
-            .or_else(|| item.filter(|item| preview.is_some() || item.item_path(cx).is_some()));
+            .or_else(|| item.filter(|item| item.item_path(cx).is_some()));
         self.set_item(item, cx);
         if item.is_some() {
             ToolbarItemLocation::PrimaryLeft

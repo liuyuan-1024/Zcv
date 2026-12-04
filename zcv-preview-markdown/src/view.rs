@@ -40,7 +40,7 @@ use zcv_ui::{
 };
 use zcv_workspace::{
     Item, ItemEvent, ItemHandle, OpenPathCallback, PreviewDocument, PreviewItem, PreviewItemHandle,
-    typography_for_window,
+    SerializedPaneItem, typography_for_window,
 };
 
 use crate::{
@@ -150,16 +150,13 @@ pub(crate) struct MarkdownPreviewView {
 
 impl MarkdownPreviewView {
     pub(crate) fn new(document: PreviewDocument, cx: &mut Context<Self>) -> Self {
-        let PreviewDocument::Source {
+        let PreviewDocument {
             source_item,
             multi_buffer,
             open_path,
             project,
             ..
-        } = document
-        else {
-            panic!("Markdown 预览必须从源码 Item 创建")
-        };
+        } = document;
         let document_subscription = cx.subscribe(&multi_buffer, |view, _, event, cx| {
             if matches!(event, MultiBufferEvent::TextChanged) {
                 view.schedule_refresh(cx);
@@ -2302,6 +2299,12 @@ impl Item for MarkdownPreviewView {
         emit(event.clone());
     }
 
+    fn serialized_pane_item(&self, cx: &App) -> Option<SerializedPaneItem> {
+        self.source_item
+            .item_path(cx)
+            .map(SerializedPaneItem::Preview)
+    }
+
     fn is_dirty(&self, cx: &App) -> bool {
         self.source_item.is_dirty(cx)
     }
@@ -2405,8 +2408,8 @@ impl Item for MarkdownPreviewView {
 }
 
 impl PreviewItem for MarkdownPreviewView {
-    fn source_item(&self, _cx: &App) -> Option<Box<dyn ItemHandle>> {
-        Some(self.source_item.boxed_clone())
+    fn source_item(&self, _cx: &App) -> Box<dyn ItemHandle> {
+        self.source_item.boxed_clone()
     }
 }
 

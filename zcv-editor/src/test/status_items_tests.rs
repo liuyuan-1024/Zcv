@@ -63,8 +63,8 @@ impl Item for SourcePreview {
 }
 
 impl PreviewItem for SourcePreview {
-    fn source_item(&self, _: &App) -> Option<Box<dyn ItemHandle>> {
-        Some(Box::new(self.source.clone()))
+    fn source_item(&self, _: &App) -> Box<dyn ItemHandle> {
+        Box::new(self.source.clone())
     }
 }
 

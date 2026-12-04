@@ -67,7 +67,7 @@ pub trait Item: Focusable + EventEmitter<Self::Event> + Render + Sized + 'static
     /// 默认以单文件路径恢复；
     /// 组合文档等没有单一路径身份的 Item 必须覆盖此方法，返回由宿主注册表重建的 `Custom` 描述。
     fn serialized_pane_item(&self, cx: &App) -> Option<SerializedPaneItem> {
-        self.item_path(cx).map(SerializedPaneItem::Source)
+        self.item_path(cx).map(SerializedPaneItem::File)
     }
 
     /// 当前光标/视图对应的活动路径。组合文档可与标签身份路径不同。

@@ -146,7 +146,7 @@ fn navigating_to_a_heading_reveals_it_in_preview(cx: &mut TestAppContext) {
         let source_item: Box<dyn zcv_workspace::ItemHandle> = Box::new(editor.clone());
         move |_, cx| {
             MarkdownPreviewView::new(
-                PreviewDocument::Source {
+                PreviewDocument {
                     path: PathBuf::from("README.md"),
                     source_item,
                     multi_buffer,
@@ -386,7 +386,7 @@ fn preview_rebuilds_when_source_document_changes(cx: &mut TestAppContext) {
     let project = test_project(cx);
     let view = cx.new(|cx| {
         MarkdownPreviewView::new(
-            PreviewDocument::Source {
+            PreviewDocument {
                 path: PathBuf::from("README.md"),
                 source_item: Box::new(editor.clone()),
                 multi_buffer,
@@ -445,7 +445,7 @@ fn preview_coalesces_rapid_document_changes(cx: &mut TestAppContext) {
     let project = test_project(cx);
     let view = cx.new(|cx| {
         MarkdownPreviewView::new(
-            PreviewDocument::Source {
+            PreviewDocument {
                 path: PathBuf::from("README.md"),
                 source_item: Box::new(editor.clone()),
                 multi_buffer,
@@ -499,7 +499,7 @@ fn preview_exposes_associated_editor(cx: &mut TestAppContext) {
     let project = test_project(cx);
     let view = cx.new(|cx| {
         MarkdownPreviewView::new(
-            PreviewDocument::Source {
+            PreviewDocument {
                 path: PathBuf::from("README.md"),
                 source_item: Box::new(editor),
                 multi_buffer,
@@ -517,7 +517,6 @@ fn preview_exposes_associated_editor(cx: &mut TestAppContext) {
             .as_preview_item(cx)
             .expect("预览应暴露预览身份")
             .source_item(cx)
-            .expect("源码派生预览应提供源码 Item")
             .act_as::<Editor>(cx)
             .expect("源码 Item 应为编辑器");
         assert_ne!(
@@ -550,7 +549,7 @@ fn line_column_navigation_updates_source_selection_and_reveals_preview(cx: &mut 
     let project = test_project(cx);
     let view = cx.new(|cx| {
         MarkdownPreviewView::new(
-            PreviewDocument::Source {
+            PreviewDocument {
                 path: PathBuf::from("README.md"),
                 source_item: Box::new(editor.clone()),
                 multi_buffer,
@@ -885,7 +884,7 @@ fn selection_survives_renders_and_presentation_updates(cx: &mut TestAppContext) 
         let source_item: Box<dyn zcv_workspace::ItemHandle> = Box::new(editor.clone());
         move |_, cx| {
             MarkdownPreviewView::new(
-                PreviewDocument::Source {
+                PreviewDocument {
                     path: PathBuf::from("README.md"),
                     source_item,
                     multi_buffer,
@@ -965,7 +964,7 @@ fn keyboard_actions_extend_selection_from_click_anchor(cx: &mut TestAppContext) 
         let source_item: Box<dyn zcv_workspace::ItemHandle> = Box::new(editor.clone());
         move |_, cx| {
             MarkdownPreviewView::new(
-                PreviewDocument::Source {
+                PreviewDocument {
                     path: PathBuf::from("README.md"),
                     source_item,
                     multi_buffer,
@@ -1042,7 +1041,7 @@ fn table_cell_click_hits_the_clicked_cell(cx: &mut TestAppContext) {
         move |_, cx| {
             let source_item: Box<dyn zcv_workspace::ItemHandle> = Box::new(editor.clone());
             MarkdownPreviewView::new(
-                PreviewDocument::Source {
+                PreviewDocument {
                     path: PathBuf::from("TABLE.md"),
                     source_item,
                     multi_buffer,
@@ -1118,7 +1117,7 @@ fn clicking_file_link_in_preview_opens_the_path(cx: &mut TestAppContext) {
                 })
             };
             MarkdownPreviewView::new(
-                PreviewDocument::Source {
+                PreviewDocument {
                     path: PathBuf::from("/project/docs/LINK.md"),
                     source_item,
                     multi_buffer,
@@ -1172,7 +1171,7 @@ fn local_markdown_images_resolve_to_reloadable_project_documents(cx: &mut TestAp
     let project = test_project(cx);
     let view = cx.new(|cx| {
         MarkdownPreviewView::new(
-            PreviewDocument::Source {
+            PreviewDocument {
                 path: directory.path().join("doc.md"),
                 source_item: Box::new(editor.clone()),
                 multi_buffer,

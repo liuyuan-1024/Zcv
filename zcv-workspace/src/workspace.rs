@@ -20,6 +20,8 @@ mod panel;
 mod panel_buttons;
 mod persistence;
 mod preview;
+mod preview_button;
+mod preview_viewport;
 mod provider_registry;
 mod quick_access;
 mod recent_projects;
@@ -50,10 +52,11 @@ pub use pane::{Pane, PaneEvent};
 pub use panel::{Panel, PanelEvent, PanelHandle};
 pub use panel_buttons::PanelButtons;
 pub use preview::{
-    ExternalPreviewProvider, OpenPathCallback, PreviewButton, PreviewDocument, PreviewItem,
-    PreviewItemHandle, PreviewMode, PreviewPresentation, PreviewProvider, PreviewViewport,
-    PreviewViewportOptions, register, register_external_preview,
+    ExternalPreviewProvider, OpenPathCallback, PreviewDocument, PreviewItem, PreviewItemHandle,
+    PreviewProvider, register, register_external_preview,
 };
+pub use preview_button::PreviewButton;
+pub use preview_viewport::{PreviewViewport, PreviewViewportOptions};
 pub use recent_projects::{
     OnProjectSelected, RecentProjects, add_to_recent, most_recent_valid_project, remove_from_recent,
 };

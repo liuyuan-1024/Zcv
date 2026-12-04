@@ -19,9 +19,9 @@ fn layout_round_trip_and_version_guard() {
         },
         pane: SerializedPane {
             items: vec![
-                SerializedPaneItem::Source(PathBuf::from("a.txt")),
+                SerializedPaneItem::File(PathBuf::from("a.txt")),
                 SerializedPaneItem::Preview(PathBuf::from("b.txt")),
-                SerializedPaneItem::StandalonePreview(PathBuf::from("image.png")),
+                SerializedPaneItem::File(PathBuf::from("image.png")),
                 SerializedPaneItem::Custom {
                     kind: "project-diff".into(),
                     state: serde_json::json!({ "kind": "staged" }),

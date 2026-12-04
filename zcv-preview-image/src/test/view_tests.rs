@@ -4,6 +4,9 @@ use gpui::{Entity, TestAppContext};
 use zcv_fs_watch::{FsEventStream, Watcher};
 use zcv_language::LanguageRegistry;
 use zcv_project::Project;
+use zcv_workspace::{ItemProvider, SerializedPaneItem};
+
+use crate::provider::ImageProvider;
 
 use super::*;
 
@@ -34,7 +37,7 @@ fn test_project(cx: &mut TestAppContext) -> Entity<Project> {
 }
 
 #[gpui::test]
-fn image_preview_loads_a_png_in_the_background(cx: &mut TestAppContext) {
+async fn image_preview_loads_a_png_in_the_background(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().expect("应创建临时目录");
     let path = directory.path().join("pixel.png");
     std::fs::write(
@@ -50,7 +53,19 @@ fn image_preview_loads_a_png_in_the_background(cx: &mut TestAppContext) {
     .expect("应写入测试图片");
 
     let project = test_project(cx);
-    let view = cx.new(|cx| ImagePreviewView::new(path, project, cx));
+    let path = std::fs::canonicalize(path).expect("应规范化图片路径");
+    let item = cx
+        .update(|cx| ImageProvider.open_item(path.clone(), project, cx))
+        .await
+        .expect("文件工厂应创建图片 Item");
+    let view = cx.read(|cx| {
+        assert!(item.as_preview_item(cx).is_none());
+        assert_eq!(
+            item.serialized_pane_item(cx),
+            Some(SerializedPaneItem::File(path))
+        );
+        item.act_as::<ImagePreviewView>(cx).expect("应创建图片视图")
+    });
     cx.run_until_parked();
     cx.read_entity(&view, |view, cx| {
         let document = view.image.as_ref().expect("应打开图片文档");
@@ -67,11 +82,14 @@ fn image_preview_provides_breadcrumbs_without_a_source_item(cx: &mut TestAppCont
     let project = test_project(cx);
     let view = cx.new(|cx| ImagePreviewView::new(path, project, cx));
     cx.read(|cx| {
-        let preview = view
-            .read(cx)
-            .as_preview_item(&view, cx)
-            .expect("图片应被识别为预览 Item");
-        assert!(preview.source_item(cx).is_none());
+        assert!(view.read(cx).as_preview_item(&view, cx).is_none());
+        assert_eq!(
+            view.read(cx).serialized_pane_item(cx),
+            Some(SerializedPaneItem::File(PathBuf::from(
+                "/project/assets/icon.png"
+            ))),
+            "固定图片必须通过普通文件身份恢复",
+        );
         let (segments, _) = view
             .read(cx)
             .breadcrumbs(Some(Path::new("assets/icon.png")), cx)

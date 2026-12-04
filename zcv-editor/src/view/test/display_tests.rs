@@ -1,3 +1,4 @@
+use crate::display_map::test_support::TextBlockSource;
 use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 use std::{iter, path::PathBuf, rc::Rc, sync::Arc};
 use zcv_buffer_diff::{BufferDiff, BufferDiffInput, DiffHunkKind, DiffHunkStaging, PendingHunk};
@@ -1946,7 +1947,7 @@ fn multibuffer_soft_wrap_uses_the_regular_display_map_pipeline(cx: &mut TestAppC
         source.set_file_path(PathBuf::from("文档/引擎.md"), cx)
     });
     let source_end = cx.read_entity(&source, |source, _| source.len_bytes());
-    let source_buffer_id = cx.read_entity(&source, |source, _| source.buffer_id());
+    let source_path = cx.read_entity(&source, |source, _| source.file_path().unwrap());
     let source_multi = source.clone();
     let combined = cx.new(MultiBuffer::empty);
     combined.update(cx, |combined, cx| {
@@ -1984,17 +1985,13 @@ fn multibuffer_soft_wrap_uses_the_regular_display_map_pipeline(cx: &mut TestAppC
         "MultiBuffer 应经过与普通 Editor 相同的 WrapMap；{unwrapped_rows} -> {wrapped_rows}"
     );
 
-    editor.update(cx, |editor, cx| {
-        editor.toggle_buffer_fold(source_buffer_id, cx)
-    });
+    editor.update(cx, |editor, cx| editor.toggle_file_fold(&source_path, cx));
     let folded_rows = cx.read_entity(&editor, |editor, cx| {
         editor.display_snapshot(cx).line_count()
     });
     assert_eq!(folded_rows, 2, "整文件折叠后只保留两行高的 BufferHeader");
 
-    editor.update(cx, |editor, cx| {
-        editor.toggle_buffer_fold(source_buffer_id, cx)
-    });
+    editor.update(cx, |editor, cx| editor.toggle_file_fold(&source_path, cx));
     assert_eq!(
         cx.read_entity(&editor, |editor, cx| editor
             .display_snapshot(cx)
@@ -2058,7 +2055,10 @@ fn wrapped_multibuffer_reuses_block_rows_across_within_line_edits(cx: &mut TestA
         let mut result = Vec::new();
         while let Some(row) = rows.next() {
             if let Some(block) = row.block() {
-                result.push((row.index().get(), block.excerpt.path().to_path_buf()));
+                result.push((
+                    row.index().get(),
+                    block.source.text_excerpt().path().to_path_buf(),
+                ));
             }
         }
         result
@@ -2088,7 +2088,10 @@ fn wrapped_multibuffer_reuses_block_rows_across_within_line_edits(cx: &mut TestA
         let mut result = Vec::new();
         while let Some(row) = rows.next() {
             if let Some(block) = row.block() {
-                result.push((row.index().get(), block.excerpt.path().to_path_buf()));
+                result.push((
+                    row.index().get(),
+                    block.source.text_excerpt().path().to_path_buf(),
+                ));
             }
         }
         result
@@ -2150,7 +2153,10 @@ fn wrapped_multibuffer_relocates_blocks_when_wrap_rows_change(cx: &mut TestAppCo
         let mut result = Vec::new();
         while let Some(row) = rows.next() {
             if let Some(block) = row.block() {
-                result.push((row.index().get(), block.excerpt.path().to_path_buf()));
+                result.push((
+                    row.index().get(),
+                    block.source.text_excerpt().path().to_path_buf(),
+                ));
             }
         }
         result
@@ -2178,7 +2184,10 @@ fn wrapped_multibuffer_relocates_blocks_when_wrap_rows_change(cx: &mut TestAppCo
         let mut result = Vec::new();
         while let Some(row) = rows.next() {
             if let Some(block) = row.block() {
-                result.push((row.index().get(), block.excerpt.path().to_path_buf()));
+                result.push((
+                    row.index().get(),
+                    block.source.text_excerpt().path().to_path_buf(),
+                ));
             }
         }
         result

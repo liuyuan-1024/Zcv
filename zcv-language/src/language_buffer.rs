@@ -2,7 +2,7 @@ use std::{
     cell::Cell,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui::{App, AppContext, Context, EventEmitter, Task};
@@ -562,7 +562,7 @@ impl LanguageBuffer {
             (state.syntax_map.snapshot(), state.syntax_map.registry())
         };
 
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         if may_block {
             let foreground = ParseCancellation::with_timeout(SYNC_PARSE_TIMEOUT);
             if let Some(parsed) = syntax.clone().reparse(&text, &registry, &foreground) {

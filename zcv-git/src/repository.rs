@@ -6,29 +6,28 @@
 use std::{
     collections::HashMap,
     fs,
-    io::{BufRead as _, BufReader, Read, Write as _},
+    io::{BufRead as _, BufReader, ErrorKind, Read, Write as _},
     ops::Range,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use crate::FileStatus;
+use crate::{
+    FileStatus,
+    paths::{self, revision_path},
+    status::{DiffStat, GitStatus, parse_numstat},
+};
 use anyhow::{Context as _, Result, bail, ensure};
 use gpui_util::new_std_command;
 use zcv_path::AbsolutePathBuf;
 
 mod platform;
-
-use crate::{
-    paths::{self, revision_path},
-    status::{DiffStat, GitStatus, parse_numstat},
-};
 
 /// 可作为差异文本来源的 Git 修订。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -394,7 +393,7 @@ impl RealGitRepository {
 
     /// 执行命令并断言成功；失败返回带 stderr 的错误。
     fn run_command(&self, command: &mut Command, description: &str) -> Result<Output> {
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let output = command
             .stdin(Stdio::null())
             .output()
@@ -759,12 +758,12 @@ impl GitRepository for RealGitRepository {
         for path in paths {
             ensure!(
                 path.components()
-                    .all(|component| matches!(component, std::path::Component::Normal(_))),
+                    .all(|component| matches!(component, Component::Normal(_))),
                 "放弃更改需要明确的仓库相对文件路径"
             );
             match fs::symlink_metadata(self.working_directory().join(path)) {
                 Ok(metadata) => ensure!(!metadata.file_type().is_dir(), "放弃更改不接受目录路径"),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
                 Err(error) => return Err(error).context("无法核对放弃更改的文件类型"),
             }
         }

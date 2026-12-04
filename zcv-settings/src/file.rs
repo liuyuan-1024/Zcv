@@ -4,7 +4,7 @@
 
 use std::{
     fs::{self, OpenOptions},
-    io::Write as _,
+    io::{self, Write as _},
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -32,7 +32,7 @@ pub fn ensure_user_settings_file() -> Result<PathBuf> {
 pub(crate) fn prepare_user_settings_file(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(_) => return Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => {
             return Err(error).with_context(|| format!("无法检查设置文件 {}", path.display()));
         }
@@ -40,7 +40,7 @@ pub(crate) fn prepare_user_settings_file(path: &Path) -> Result<()> {
     let legacy = path.with_file_name("settings.json");
     match fs::rename(&legacy, path) {
         Ok(()) => return Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => {
             return Err(error)
                 .with_context(|| format!("无法将 {} 迁移到 {}", legacy.display(), path.display()));
@@ -53,7 +53,7 @@ pub(crate) fn prepare_user_settings_file(path: &Path) -> Result<()> {
 pub(crate) fn read_user_settings_file_at(path: &Path) -> Result<String> {
     match fs::read_to_string(path) {
         Ok(content) => Ok(content),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
         Err(error) => Err(error).with_context(|| format!("无法读取设置文件 {}", path.display())),
     }
 }
@@ -65,12 +65,10 @@ pub(crate) fn replace_user_settings_file(path: &Path, content: &str) -> Result<(
             let permissions = fs::metadata(&target)?.permissions();
             (target, Some(permissions))
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
             // 断开的符号链接也必须保留，不能被原子替换成普通文件。
             match fs::symlink_metadata(path) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    (path.to_path_buf(), None)
-                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (path.to_path_buf(), None),
                 _ => {
                     return Err(error)
                         .with_context(|| format!("无法解析设置文件 {}", path.display()));
@@ -112,7 +110,7 @@ pub(crate) fn ensure_settings_file(path: &Path, content: &str) -> Result<()> {
         Ok(mut file) => file
             .write_all(content.as_bytes())
             .with_context(|| format!("无法写入设置文件 {}", path.display()))?,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
         Err(error) => {
             return Err(error).with_context(|| format!("无法创建设置文件 {}", path.display()));
         }

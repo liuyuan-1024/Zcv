@@ -5,6 +5,7 @@
 //! hunk 的暂存语义统一相对 index 参照判定，所有视图共用同一套；展开/折叠与显示路径由 `MultiBuffer` 的 diff 投影持有。
 
 use std::{
+    mem,
     ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
@@ -824,7 +825,7 @@ impl BufferDiff {
         if hunks.is_empty() {
             return;
         }
-        let mut pending = std::mem::take(&mut self.snapshot.pending_hunks);
+        let mut pending = mem::take(&mut self.snapshot.pending_hunks);
         let working = self.working.read(cx).text_snapshot();
         let changed_range = anchor_ranges_union(
             pending

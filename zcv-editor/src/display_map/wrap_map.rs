@@ -8,7 +8,7 @@
 //! 变换树在装配时保持规范形：相邻同构段必须归并，由 `push_isomorphic` 与 `append_canonical` 统一维护并在 `check_invariants` 中校验。
 //! 折叠与换行是正交的两层变换：折叠先塌缩文本，换行再按像素宽度切分。
 
-use std::{borrow::Cow, collections::VecDeque, mem, ops::Range, sync::Arc, time::Duration};
+use std::{borrow::Cow, collections::VecDeque, fmt, mem, ops::Range, sync::Arc, time::Duration};
 
 use futures_lite::future::yield_now;
 use gpui::{
@@ -1262,8 +1262,8 @@ pub(super) struct WrapMap {
     rewrap_generation: u64,
 }
 
-impl std::fmt::Debug for WrapMap {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for WrapMap {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("WrapMap")
             .field("snapshot", &self.snapshot)

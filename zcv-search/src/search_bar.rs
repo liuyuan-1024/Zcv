@@ -2,13 +2,13 @@
 //!
 //! 文件内搜索、项目搜索、差异搜索与提交图搜索共用同一套会话状态：
 //! 查询/替换输入、匹配选项、搜索条可见性、替换开关、按键上下文与 action 接线、命中计数与导航，以及由 SearchableItemHandle 驱动的 search/clear。
-//! 各宿主只保留工具项位置、目标解析、额外插槽与领域逻辑（如项目搜索的防抖、提交图的命中计算）。
+//! 各宿主只保留工具项位置、目标解析、文件操作与领域逻辑（如项目搜索的防抖、提交图的命中计算）。
 //!
 //! 目标在宿主解析后经 SearchBar::set_target 注入；搜索栏不反向依赖任何具体 Item。
 
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FocusHandle, KeyContext, ParentElement, Styled,
-    Subscription, Window, div, prelude::*,
+    AnyElement, App, Context, Entity, FocusHandle, KeyContext, ParentElement, Styled, Subscription,
+    Window, div, prelude::*,
 };
 use std::sync::Arc;
 use zcv_actions::{
@@ -40,45 +40,6 @@ pub struct SearchBarConfig {
     pub replace_placeholder: &'static str,
     /// 按需显示的搜索栏初始隐藏；常驻搜索栏随宿主显示。
     pub presentation: SearchBarPresentation,
-}
-
-/// SearchBar::render 的宿主插槽。
-///
-/// 替换开关与替换行由搜索栏自行构建；这里只放宿主特有的控件。
-#[derive(Default)]
-pub struct SearchBarSlots {
-    /// 搜索输入框左侧的宿主控件（如「折叠全部文件」）。
-    pub leading: Option<AnyElement>,
-    /// 命中计数与替换开关之后的宿主控件（如「重做全部」）。
-    pub external: Vec<AnyElement>,
-}
-
-impl SearchBarSlots {
-    /// 文件折叠控件只读取编辑器状态，点击时由编辑器按当前文档统一切换。
-    pub fn file_folding(id: impl Into<ElementId>, editor: &Entity<Editor>, cx: &App) -> Self {
-        let expanded = editor.read(cx).has_expanded_buffers(cx);
-        let editor = editor.downgrade();
-        let button = Button::icon(
-            id,
-            if expanded {
-                "icons/chevron_down_up.svg"
-            } else {
-                "icons/chevron_up_down.svg"
-            },
-        )
-        .label(if expanded {
-            "折叠全部文件"
-        } else {
-            "展开全部文件"
-        })
-        .on_click(move |_, _, cx| {
-            let _ = editor.update(cx, |editor, cx| editor.toggle_all_buffers_folded(cx));
-        });
-        Self {
-            leading: Some(button.into_any_element()),
-            external: Vec::new(),
-        }
-    }
 }
 
 /// 共享搜索栏会话。
@@ -438,18 +399,22 @@ impl SearchBar {
             }));
     }
 
-    /// 渲染搜索栏；宿主插槽之外的部分（替换开关、替换行、按键接线）由搜索栏统一构建。
-    pub fn render(
-        &mut self,
-        slots: SearchBarSlots,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// 渲染搜索控件；文件操作由宿主工具栏独立组合。
+    pub fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if !self.visible {
             return div().into_any_element();
         }
         let colors = color::current(cx);
-        let SearchBarSlots { leading, external } = slots;
+        if !self
+            .search_target()
+            .is_some_and(|target| target.supports_search(cx))
+        {
+            return div()
+                .debug_selector(|| "search-unavailable".into())
+                .text_color(colors.text_muted)
+                .child("当前没有可搜索文本")
+                .into_any_element();
+        }
         let weak = cx.weak_entity();
         let supports_replace = self.supports_replace(cx);
         let (match_count, active_match_index) = self.search_count(cx);
@@ -517,15 +482,11 @@ impl SearchBar {
                 .on_click(on_toggle_replace),
             );
         }
-        for element in external {
-            search_input = search_input.external(element);
-        }
         let row = div()
             .w_full()
             .flex()
             .items_center()
             .gap(scale::S6)
-            .when_some(leading, |row, leading| row.child(leading))
             .child(div().flex_1().min_w_0().child(search_input));
 
         let replacement_line = (supports_replace && self.show_replace).then(|| {

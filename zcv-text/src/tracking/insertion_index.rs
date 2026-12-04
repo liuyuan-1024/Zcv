@@ -5,7 +5,7 @@
 //! 片段可见性由每个片段的插入/删除操作与撤销计数推导，undo/redo 只切换撤销计数，不重写片段状态。
 //! 因此以 (插入身份, 插入内偏移) 表示的 Anchor 顺序在编辑前后保持稳定，比较不再需要解析文本坐标。
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, mem, ops::Range};
 
 use sum_tree::{Bias, ContextLessSummary, Dimension, Item, SumTree, TreeMap};
 
@@ -282,7 +282,7 @@ impl InsertionIndex {
     pub(crate) fn has_edits_since_in_range(
         &self,
         since: BufferVersion,
-        range: std::ops::Range<Anchor>,
+        range: Range<Anchor>,
     ) -> bool {
         let position = |anchor: Anchor| {
             let locator = if anchor.insertion() == InsertionId::NONE {
@@ -319,7 +319,7 @@ impl InsertionIndex {
         let replacement_len = u32::try_from(replacement_len).expect("替换文本长度必须适配 u32");
         let start = u32::try_from(start).expect("文本长度必须适配 u32");
         let end = u32::try_from(end).expect("文本长度必须适配 u32");
-        let old_runs = std::mem::take(&mut self.runs);
+        let old_runs = mem::take(&mut self.runs);
         let mut new_runs = SumTree::<Run>::new(());
         let mut cursor = old_runs.cursor::<RunLen>(());
         new_runs.append(cursor.slice(&RunLen(start), Bias::Right), ());

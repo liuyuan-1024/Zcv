@@ -509,6 +509,9 @@ impl Editor {
     }
 
     pub(crate) fn handle_copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if self.active_file_block.is_some() {
+            return;
+        }
         if let Some(text) = self.selected_text(cx) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }

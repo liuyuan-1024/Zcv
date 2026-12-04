@@ -3,7 +3,7 @@
 mod network_client;
 
 use std::{
-    env, fs,
+    env, fs, mem,
     path::{Path, PathBuf},
     process::Stdio,
     result,
@@ -24,8 +24,7 @@ use sha2::{Digest as _, Sha256};
 use smol::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use zcv_actions::RestartToUpdate;
 use zcv_settings::config_dir;
-use zcv_ui::Button;
-use zcv_ui::ToastKind;
+use zcv_ui::{Button, ToastKind};
 use zcv_update::{
     SelectedRelease, UpdateInstallation, UpdateResult, UpdateResultStatus, UpdateTransaction,
     atomic_write_json, extract_verified_archive, prepare_helper, take_update_result,
@@ -290,7 +289,7 @@ impl UpdateManager {
                     log::warn!("event=检查更新失败");
                 }
                 let feedback = check_feedback(&result);
-                let requesters = std::mem::take(&mut manager.manual_requesters);
+                let requesters = mem::take(&mut manager.manual_requesters);
                 manager.last_check_was_manual = !requesters.is_empty();
                 match result {
                     Ok(CheckOutcome::Current) => manager.status = UpdateStatus::Idle,

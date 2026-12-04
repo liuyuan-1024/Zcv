@@ -1,3 +1,4 @@
+use crate::display_map::test_support::TextBlockSource;
 use gpui::{AppContext, Empty, TestAppContext, TextSystem, WindowTextSystem, rgba};
 use std::{
     iter,
@@ -1066,8 +1067,13 @@ fn sticky_buffer_header_follows_visible_excerpts(cx: &mut TestAppContext) {
     let blocks = rows
         .iter()
         .filter_map(|row| {
-            row.block()
-                .map(|block| (row.index(), block.kind, block.excerpt.source_start_line()))
+            row.block().map(|block| {
+                (
+                    row.index(),
+                    block.kind,
+                    block.source.text_excerpt().source_start_line(),
+                )
+            })
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -1082,19 +1088,28 @@ fn sticky_buffer_header_follows_visible_excerpts(cx: &mut TestAppContext) {
     let first_header = display
         .sticky_buffer_header(DisplayRow::new(blocks[0].0.get() + FILE_HEADER_HEIGHT))
         .expect("第一个文件正文应有悬浮标题");
-    assert_eq!(first_header.excerpt.path(), Path::new("src/a.rs"));
-    assert_eq!(first_header.excerpt.source_start_line(), 1);
+    assert_eq!(
+        first_header.source.text_excerpt().path(),
+        Path::new("src/a.rs")
+    );
+    assert_eq!(first_header.source.text_excerpt().source_start_line(), 1);
 
     let later_excerpt = display
         .sticky_buffer_header(blocks[1].0)
         .expect("同文件后续 excerpt 应更新悬浮标题目标");
-    assert_eq!(later_excerpt.excerpt.path(), Path::new("src/a.rs"));
-    assert_eq!(later_excerpt.excerpt.source_start_line(), 6);
+    assert_eq!(
+        later_excerpt.source.text_excerpt().path(),
+        Path::new("src/a.rs")
+    );
+    assert_eq!(later_excerpt.source.text_excerpt().source_start_line(), 6);
 
     let second_header = display
         .sticky_buffer_header(blocks[2].0)
         .expect("到达下一个文件后应切换悬浮标题");
-    assert_eq!(second_header.excerpt.path(), Path::new("src/b.rs"));
+    assert_eq!(
+        second_header.source.text_excerpt().path(),
+        Path::new("src/b.rs")
+    );
 }
 
 #[test]

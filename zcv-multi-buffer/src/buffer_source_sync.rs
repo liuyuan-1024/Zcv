@@ -2,8 +2,10 @@
 //!
 //! 本文件的类型与字段仍定义在 crate 根模块 `multi_buffer.rs`。
 
-use super::diff_transform_sync::{DiffChangeKind, OutputEdit};
-use super::*;
+use super::{
+    diff_transform_sync::{DiffChangeKind, OutputEdit},
+    *,
+};
 
 impl MultiBuffer {
     /// 从 MultiBuffer 自己拥有的源订阅拉取下一段连续变化并推进投影。

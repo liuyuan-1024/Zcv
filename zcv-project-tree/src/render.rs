@@ -3,7 +3,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    App, Div, ElementId, Entity, ExternalPaths, Fill, ListSizingBehavior, MouseButton,
+    App, Div, ElementId, Entity, ExternalPaths, Fill, FocusHandle, ListSizingBehavior, MouseButton,
     StyleRefinement, UniformListScrollHandle, WeakEntity, Window, div, prelude::*, uniform_list,
 };
 use zcv_editor::Editor;
@@ -137,7 +137,7 @@ pub(super) fn render_blank_area(
     root: AbsolutePathBuf,
     roots: Rc<[AbsolutePathBuf]>,
     weak: WeakEntity<ProjectTreePanel>,
-    focus: gpui::FocusHandle,
+    focus: FocusHandle,
 ) -> gpui::Stateful<Div> {
     div()
         .id("project-tree-blank-area")
@@ -536,7 +536,7 @@ pub(super) struct ProjectTreeRenderContext {
     pub(super) state: Rc<RefCell<TreeState<AbsolutePathBuf, ProjectTreeRow>>>,
     pub(super) rows: Rc<[ProjectTreeRow]>,
     pub(super) roots: Rc<[AbsolutePathBuf]>,
-    pub(super) focus: gpui::FocusHandle,
+    pub(super) focus: FocusHandle,
     /// 条目点击直接调用 Entity 方法，
     /// 不依赖 dispatch_action 的焦点链分发。
     pub(super) weak: WeakEntity<ProjectTreePanel>,

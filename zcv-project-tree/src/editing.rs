@@ -1,6 +1,6 @@
 //! 行名称编辑态：重命名与新建条目（名称编辑器、确认/取消、错误提示）。
 
-use std::path::Path;
+use std::{ops::Range, path::Path};
 
 use gpui::{Context, Window};
 
@@ -133,7 +133,7 @@ impl ProjectTreePanel {
         &mut self,
         operation: EditOperation,
         name: &str,
-        selection: std::ops::Range<usize>,
+        selection: Range<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

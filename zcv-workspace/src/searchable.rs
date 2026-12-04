@@ -31,6 +31,11 @@ pub enum Direction {
 /// 实现方持有匹配结果与活动位置；搜索会话控制器通过本协议派发统一的
 /// [`zcv_project::SearchQuery`]。
 pub trait SearchableItem: Item + EventEmitter<SearchEvent> {
+    /// 当前投影是否有可搜索的内容来源，与活动选择无关。
+    fn supports_search(&self, _cx: &App) -> bool {
+        true
+    }
+
     /// 目标自身是否支持替换。只读目标（如只读差异、项目搜索结果）返回 false，搜索条据此隐藏替换入口。
     ///
     /// 替换能力只由目标决定，搜索栏不另存副本。
@@ -104,6 +109,7 @@ pub trait SearchableItemHandle: ItemHandle {
     fn search(&self, query: &SearchQuery, window: &mut Window, cx: &mut App);
     fn clear_search(&self, window: &mut Window, cx: &mut App);
     fn search_count(&self, cx: &App) -> (usize, Option<usize>);
+    fn supports_search(&self, cx: &App) -> bool;
     fn supports_replace(&self, cx: &App) -> bool;
     fn query_suggestion(&self, cx: &App) -> Option<String>;
     fn activate_match_in_direction(
@@ -147,6 +153,10 @@ impl<T: SearchableItem> SearchableItemHandle for Entity<T> {
 
     fn search_count(&self, cx: &App) -> (usize, Option<usize>) {
         self.read(cx).search_count(cx)
+    }
+
+    fn supports_search(&self, cx: &App) -> bool {
+        self.read(cx).supports_search(cx)
     }
 
     fn supports_replace(&self, cx: &App) -> bool {

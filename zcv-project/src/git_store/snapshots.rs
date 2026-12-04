@@ -3,7 +3,7 @@
 //! commit_job 按 job 类型比对旧快照，仅在真实变化时发出事件；
 //! 增量刷新经 merge_refresh 合并进旧快照，不整体重建。
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, mem, sync::Arc};
 
 use gpui::Context;
 use zcv_git::{GitRepository, GitRevision};
@@ -48,7 +48,7 @@ impl GitStore {
         if repositories_changed {
             let mut previous: HashMap<_, _> = old_paths
                 .into_iter()
-                .zip(std::mem::take(&mut self.repositories))
+                .zip(mem::take(&mut self.repositories))
                 .collect();
             self.repositories = new_paths
                 .iter()

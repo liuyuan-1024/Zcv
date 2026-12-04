@@ -14,9 +14,9 @@ use super::*;
 fn provider_supports_files_without_extension(cx: &mut TestAppContext) {
     cx.read(|cx| {
         // .gitignore / Makefile 等无扩展名文件必须可打开（文本兜底）。
-        assert!(TextFileProvider.supports(Path::new(".gitignore"), cx));
-        assert!(TextFileProvider.supports(Path::new("Makefile"), cx));
-        assert!(TextFileProvider.supports(Path::new("src/main.rs"), cx));
+        assert!(FileDisplayProvider.supports(Path::new(".gitignore"), cx));
+        assert!(FileDisplayProvider.supports(Path::new("Makefile"), cx));
+        assert!(FileDisplayProvider.supports(Path::new("src/main.rs"), cx));
     });
 }
 /// 测试用：走生产路径（快照 `resolved_diff_hunks`）读取编辑器 diff 视图。
@@ -91,7 +91,8 @@ fn editor_for_file(
     project: &Entity<Project>,
     cx: &mut TestAppContext,
 ) -> Entity<Editor> {
-    let task = cx.update(|cx| TextFileProvider.open_item(path.to_path_buf(), project.clone(), cx));
+    let task =
+        cx.update(|cx| FileDisplayProvider.open_item(path.to_path_buf(), project.clone(), cx));
     let item = futures_lite::future::block_on(task).expect("应打开文本文件");
     cx.read(|cx| item.act_as::<Editor>(cx).expect("文本文件应打开为编辑器"))
 }
@@ -193,4 +194,16 @@ fn unsupported_index_is_not_treated_as_missing_and_recovers_after_staging(cx: &m
     let hunks = editor_diff_hunks(&editor, cx);
     assert_eq!(hunks.len(), 1);
     assert_eq!(hunks[0].hunk.staging, DiffHunkStaging::Staged);
+}
+
+#[gpui::test]
+fn file_display_uses_document_identity_when_opened_through_an_alias(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (_directory, root, project) = project_with_repo(cx);
+    fs::create_dir(root.join("alias")).unwrap();
+    let requested = root.join("alias").join("..").join("tracked.txt");
+    let editor = editor_for_file(&requested, &project, cx);
+    editor.read_with(cx, |editor, cx| {
+        assert_eq!(editor.file_path(cx), Some(root.join("tracked.txt")))
+    });
 }

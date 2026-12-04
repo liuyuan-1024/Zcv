@@ -7,6 +7,7 @@ use std::{
     fs::File,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Instant,
 };
 
 use crate::{
@@ -23,7 +24,7 @@ use zcv_text::{Buffer, BufferConfig, Snapshot};
 /// 这是文件解码与文本 `Buffer` 创建的唯一入口：
 /// `open_buffer` 与后台搜索都经这里，保证 BOM 剥离与非法 UTF-8 拒绝策略一致。
 pub(crate) fn load_buffer(path: &Path) -> Result<Buffer, BufferLoadError> {
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let result = (|| {
         let file = File::open(path)?;
         let text = decode_to_string(file)?;

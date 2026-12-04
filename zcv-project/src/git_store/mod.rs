@@ -46,7 +46,7 @@ use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_path::{AbsolutePathBuf, RelativePathBuf, normalize_for_comparison};
 use zcv_text::{Anchor, Buffer, BufferConfig, ByteOffset, Snapshot, TextRange};
 
-use crate::text_file::{BufferLoadError, decode_to_string};
+use crate::text_file::{UnsupportedTextReason, decode_to_string};
 
 const UNCOMMITTED_DIFF_KEY: u64 = u64::MAX;
 
@@ -334,7 +334,7 @@ impl PendingIndex {
 #[derive(Clone)]
 enum RevisionDocument {
     Present(Entity<LanguageBuffer>),
-    Unsupported,
+    Unsupported(UnsupportedTextReason),
     Missing {
         /// 缺失修订在 diff 新侧需要一个稳定的空文档实体；普通修订读取仍保持缺失语义。
         empty_diff_source: Option<Entity<LanguageBuffer>>,
@@ -345,7 +345,7 @@ impl RevisionDocument {
     fn present(&self) -> Option<Entity<LanguageBuffer>> {
         match self {
             Self::Present(document) => Some(document.clone()),
-            Self::Missing { .. } | Self::Unsupported => None,
+            Self::Missing { .. } | Self::Unsupported(_) => None,
         }
     }
 
@@ -353,7 +353,7 @@ impl RevisionDocument {
         match self {
             Self::Present(document) => Some(document.clone()),
             Self::Missing { empty_diff_source } => empty_diff_source.clone(),
-            Self::Unsupported => None,
+            Self::Unsupported(_) => None,
         }
     }
 }
@@ -365,7 +365,7 @@ enum LoadedRevision {
         buffer: Option<Box<Buffer>>,
     },
     Missing,
-    Unsupported,
+    Unsupported(UnsupportedTextReason),
 }
 
 type RevisionKey = (GitRevision, AbsolutePathBuf);
@@ -773,7 +773,9 @@ impl GitStore {
                     || !store.has_diff_context_for_path(&path)
                     || [GitRevision::Head, GitRevision::Index]
                         .into_iter()
-                        .any(|revision| store.revision_document_unsupported(revision, &path))
+                        .any(|revision| {
+                            store.revision_unsupported_reason(revision, &path).is_some()
+                        })
                 {
                     return None;
                 }
@@ -1559,10 +1561,10 @@ impl GitStore {
             };
             let text = match decode_to_string(content.as_slice()) {
                 Ok(text) => text,
-                Err(BufferLoadError::Binary | BufferLoadError::InvalidUtf8 { .. }) => {
-                    return Ok(LoadedRevision::Unsupported);
-                }
-                Err(error) => return Err(error.into()),
+                Err(error) => match error.unsupported_reason() {
+                    Some(reason) => return Ok(LoadedRevision::Unsupported(reason)),
+                    None => return Err(error.into()),
+                },
             };
             let text_arc = Arc::from(text.as_str());
             let buffer = needs_buffer
@@ -1581,7 +1583,7 @@ impl GitStore {
                 let edit_text = match loaded.as_mut().ok() {
                     Some(LoadedRevision::Text { text, .. }) => Some(mem::take(text)),
                     Some(LoadedRevision::Missing) => Some(String::new()),
-                    Some(LoadedRevision::Unsupported) | None => None,
+                    Some(LoadedRevision::Unsupported(_)) | None => None,
                 };
                 let source = this
                     .update(cx, |store, _| {
@@ -1684,7 +1686,7 @@ impl GitStore {
                 },
                 Some(None),
             ),
-            LoadedRevision::Unsupported => (RevisionDocument::Unsupported, None),
+            LoadedRevision::Unsupported(reason) => (RevisionDocument::Unsupported(reason), None),
             LoadedRevision::Text {
                 text_arc, buffer, ..
             } => (
@@ -1708,8 +1710,8 @@ impl GitStore {
         let was_unsupported = state
             .document
             .as_ref()
-            .map(|document| matches!(document, RevisionDocument::Unsupported));
-        let is_unsupported = matches!(document, RevisionDocument::Unsupported);
+            .map(|document| matches!(document, RevisionDocument::Unsupported(_)));
+        let is_unsupported = matches!(document, RevisionDocument::Unsupported(_));
         state.document = Some(document);
         if revision == GitRevision::Index
             && self.pending_index.get(&path).is_some_and(|pending| {
@@ -1774,7 +1776,7 @@ impl GitStore {
         let absolute_path = key.1.as_path().to_path_buf();
         match self.revision_documents.get_mut(&key)?.document.as_mut()? {
             RevisionDocument::Present(document) => Some(document.clone()),
-            RevisionDocument::Unsupported => None,
+            RevisionDocument::Unsupported(_) => None,
             RevisionDocument::Missing { empty_diff_source } => {
                 if let Some(document) = empty_diff_source {
                     return Some(document.clone());
@@ -1804,7 +1806,7 @@ impl GitStore {
                 Some(Arc::from(snapshot_text(&document.read(cx).text_snapshot())))
             }
             RevisionDocument::Missing { .. } => Some(Arc::from("")),
-            RevisionDocument::Unsupported => None,
+            RevisionDocument::Unsupported(_) => None,
         }
     }
 
@@ -1824,14 +1826,21 @@ impl GitStore {
     }
 
     /// 已读取的修订内容不能作为文本组合进编辑器。
-    pub fn revision_document_unsupported(&self, revision: GitRevision, path: &Path) -> bool {
-        let Ok(path) = normalize_for_comparison(path) else {
-            return false;
-        };
-        self.revision_documents
-            .get(&(revision, path))
-            .and_then(|state| state.document.as_ref())
-            .is_some_and(|document| matches!(document, RevisionDocument::Unsupported))
+    pub fn revision_unsupported_reason(
+        &self,
+        revision: GitRevision,
+        path: &Path,
+    ) -> Option<UnsupportedTextReason> {
+        let path = normalize_for_comparison(path).ok()?;
+        match self
+            .revision_documents
+            .get(&(revision, path))?
+            .document
+            .as_ref()?
+        {
+            RevisionDocument::Unsupported(reason) => Some(*reason),
+            RevisionDocument::Present(_) | RevisionDocument::Missing { .. } => None,
+        }
     }
 
     /// 修订内容可能变化：对已加载或被共享 diff 引用的路径就地重新读取。

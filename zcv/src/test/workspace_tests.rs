@@ -161,6 +161,10 @@ fn unsupported_files_open_as_tabs_without_a_toast(cx: &mut TestAppContext) {
             assert!(!active.can_save(cx));
         });
         assert!(visual.debug_bounds("breadcrumbs-button").is_some());
+        assert!(
+            visual.debug_bounds("unsupported-file-content").is_some(),
+            "不支持文件 tab 使用共享默认正文"
+        );
         assert!(visual.debug_bounds("toast-0").is_none());
     }
     visual.read_entity(&workspace, |workspace, cx| {
@@ -787,5 +791,36 @@ fn change_tree_context_menu_opens_working_file_without_reentrant_panel_updates(
                 .and_then(|item| item.item_path(cx)),
             Some(file)
         )
+    });
+}
+
+#[gpui::test]
+fn confirming_a_file_result_opens_the_workspace_document(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("应创建项目目录");
+    let root = zcv_path::AbsolutePathBuf::canonicalize(directory.path()).expect("项目根应可规范化");
+    let file = root.as_path().join("main.rs");
+    fs::write(&file, "fn main() {}\n").expect("应创建源文件");
+    let languages = test_languages();
+    cx.update(|cx| {
+        init_test_settings(cx);
+        zcv_editor::init(cx, languages.clone());
+    });
+    let (workspace, visual) = cx.add_window_view(|window, cx| {
+        build_workspace(&[root], languages, quiet_watcher(), window, cx)
+    });
+    visual.dispatch_action(zcv_actions::FocusQuickAccess);
+    visual.simulate_input("main.rs");
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("picker-match-0").is_some(),
+        "真实文件扫描应产生候选项"
+    );
+    visual.dispatch_action(zcv_actions::PickerConfirm);
+    visual.run_until_parked();
+    visual.read_entity(&workspace, |workspace, cx| {
+        let pane = workspace.pane().read(cx);
+        let active = pane.active_item().expect("确认文件后应打开标签");
+        assert_eq!(active.item_path(cx), Some(file));
+        assert!(active.act_as::<zcv_editor::Editor>(cx).is_some());
     });
 }

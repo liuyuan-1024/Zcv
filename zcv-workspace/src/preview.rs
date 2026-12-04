@@ -7,6 +7,7 @@
 use std::{
     any::TypeId,
     cell::Cell,
+    panic::Location,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -158,7 +159,7 @@ impl Element for PreviewViewportElement {
         None
     }
 
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+    fn source_location(&self) -> Option<&'static Location<'static>> {
         None
     }
 

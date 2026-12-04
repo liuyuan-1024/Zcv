@@ -1,5 +1,5 @@
 use anyhow::Result;
-use std::path::Path;
+use std::{io, mem, path::Path, ptr};
 
 pub(super) fn path_case_sensitive(path: &Path) -> Result<bool> {
     use std::os::windows::ffi::OsStrExt as _;
@@ -24,17 +24,17 @@ pub(super) fn path_case_sensitive(path: &Path) -> Result<bool> {
             wide_path.as_ptr(),
             FILE_READ_ATTRIBUTES,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            std::ptr::null(),
+            ptr::null(),
             OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS,
-            std::ptr::null_mut(),
+            ptr::null_mut(),
         )
     };
     if handle == INVALID_HANDLE_VALUE {
         anyhow::bail!(
             "无法打开路径以查询大小写语义：{}：{}",
             path.display(),
-            std::io::Error::last_os_error()
+            io::Error::last_os_error()
         );
     }
 
@@ -44,11 +44,11 @@ pub(super) fn path_case_sensitive(path: &Path) -> Result<bool> {
             handle,
             FileCaseSensitiveInfo,
             (&mut info as *mut FILE_CASE_SENSITIVE_INFO).cast(),
-            std::mem::size_of::<FILE_CASE_SENSITIVE_INFO>() as u32,
+            mem::size_of::<FILE_CASE_SENSITIVE_INFO>() as u32,
         )
     };
     let error = if result == 0 {
-        Some(std::io::Error::last_os_error())
+        Some(io::Error::last_os_error())
     } else {
         None
     };

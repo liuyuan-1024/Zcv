@@ -2,8 +2,10 @@
 //!
 //! 本文件的类型与字段仍定义在 crate 根模块 `multi_buffer.rs`。
 
-use super::diff_transform_sync::{InputEdit, OutputEdit};
-use super::*;
+use super::{
+    diff_transform_sync::{InputEdit, OutputEdit},
+    *,
+};
 
 impl MultiBuffer {
     /// 登记一段投影变化：同步帧内只累积净编辑，帧末一次性发布；帧外立即发布。

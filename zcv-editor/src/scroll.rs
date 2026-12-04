@@ -1,5 +1,6 @@
 //! Editor 视图滚动状态。
 
+use crate::FileBlockId;
 use zcv_multi_buffer::MultiBufferAnchor;
 
 use gpui::{OngoingScroll, Pixels, Point, TouchPhase, point, px};
@@ -35,6 +36,7 @@ pub(super) enum ScrollbarThumbState {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct ScrollAnchor {
     pub(super) anchor: MultiBufferAnchor,
+    file_block: Option<(FileBlockId, usize)>,
     pub(super) offset: Point<Pixels>,
 }
 
@@ -42,6 +44,7 @@ impl ScrollAnchor {
     fn new() -> Self {
         Self {
             anchor: MultiBufferAnchor::Min,
+            file_block: None,
             offset: point(px(0.0), px(0.0)),
         }
     }
@@ -55,6 +58,7 @@ impl ScrollAnchor {
 enum PendingAutoscroll {
     /// 最小滚动：目标行进出视口才滚动（正常编辑跟随）。
     Fit(MultiBufferAnchor),
+    FileBlock(FileBlockId),
     /// 顶部相对定位：目标行固定在视口顶部下方指定行数（导航跳转）。
     TopRelative {
         anchor: MultiBufferAnchor,
@@ -116,6 +120,14 @@ impl ScrollManager {
 
     /// 按当前快照从权威锚点重新解析派生显示点。
     pub(super) fn refresh(&mut self, snapshot: &DisplaySnapshot) {
+        if let Some((id, row_offset)) = self.anchor.file_block {
+            if let Some(row) = snapshot.row_for_file_block(id) {
+                self.display_point =
+                    DisplayPoint::new(DisplayRow::new(row.get() + row_offset), DisplayColumn::ZERO);
+                return;
+            }
+            self.anchor.file_block = None;
+        }
         if let Some(point) = resolve_display_point(snapshot, &self.anchor.anchor) {
             self.display_point = point;
         }
@@ -173,9 +185,20 @@ impl ScrollManager {
         });
     }
 
+    pub(crate) fn request_file_block(&mut self, id: FileBlockId) {
+        self.pending_autoscroll = Some(PendingAutoscroll::FileBlock(id));
+    }
+
     /// 应用待自动滚动的垂直部分；目标显示点由锚点按当前布局快照解析。
     fn apply_autoscroll(&mut self, pending: PendingAutoscroll, snapshot: &DisplaySnapshot) {
         match pending {
+            PendingAutoscroll::FileBlock(id) => {
+                if let (Some(viewport), Some(row)) =
+                    (self.viewport, snapshot.row_for_file_block(id))
+                {
+                    self.set_scroll_top(viewport.line_height * row.get(), snapshot);
+                }
+            }
             PendingAutoscroll::Fit(anchor) => {
                 if let Some(point) = resolve_display_point(snapshot, &anchor) {
                     self.ensure_visible(point, snapshot);
@@ -360,6 +383,12 @@ impl ScrollManager {
     fn set_anchor_row(&mut self, row: DisplayRow, snapshot: &DisplaySnapshot) {
         let display_point = DisplayPoint::new(row, DisplayColumn::ZERO);
         self.display_point = display_point;
+        if let Some((id, header, anchor)) = snapshot.file_block_at_row(row) {
+            self.anchor.file_block = Some((id, row.get() - header.get()));
+            self.anchor.anchor = anchor;
+            return;
+        }
+        self.anchor.file_block = None;
         let offset = snapshot
             .display_point_to_offset(display_point)
             .unwrap_or(zcv_multi_buffer::MultiBufferOffset::ZERO);

@@ -2,7 +2,7 @@
 //!
 //! 图片和文本一样是文件文档：`Project` 的文件监听按路径把磁盘变化交给这里，文档持有解码后的 `Arc<RenderImage>`，预览只消费文档句柄，不自行读盘或缓存字节。
 
-use std::{collections::HashMap, path::Path, sync::Arc, time::SystemTime};
+use std::{collections::HashMap, fs, path::Path, sync::Arc, time::SystemTime};
 
 use gpui::{
     App, AppContext, Context, Entity, EntityId, EventEmitter, Image, ImageFormat, RenderImage,
@@ -22,7 +22,7 @@ struct DiskState {
 
 impl DiskState {
     fn read(path: &Path) -> Option<Self> {
-        let metadata = std::fs::metadata(path).ok()?;
+        let metadata = fs::metadata(path).ok()?;
         Some(Self {
             modified: metadata.modified().ok(),
             size: metadata.len(),
@@ -83,7 +83,7 @@ impl ImageDocument {
         let path = self.path.as_path().to_path_buf();
         let renderer = cx.svg_renderer();
         let load = cx.background_spawn(async move {
-            let bytes = std::fs::read(&path).map_err(|error| format!("读取图片失败：{error}"))?;
+            let bytes = fs::read(&path).map_err(|error| format!("读取图片失败：{error}"))?;
             let loaded = match image_format_for_path(&path) {
                 Some(format) => Image::from_bytes(format, bytes).to_image_data(renderer),
                 // 未识别的栅格扩展按 SVG 处理；渲染失败会显式成为错误状态。

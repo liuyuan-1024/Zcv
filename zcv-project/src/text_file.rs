@@ -6,6 +6,7 @@ use std::{
     error::Error,
     fmt::{self, Display, Formatter},
     io::{self, Write},
+    path::PathBuf,
     str,
 };
 
@@ -19,6 +20,31 @@ const READ_BUFFER_SIZE: usize = 64 * 1024;
 
 /// UTF-8 BOM 字节序列。
 const UTF8_BOM: &[u8; 3] = b"\xEF\xBB\xBF";
+
+/// 文件内容不能进入文本管线的原因；工作区与 Git 修订共享同一解码边界。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnsupportedTextReason {
+    Binary,
+    InvalidUtf8 {
+        valid_up_to: usize,
+        error_len: Option<usize>,
+    },
+}
+
+impl Display for UnsupportedTextReason {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Binary => write!(f, "内容为二进制"),
+            Self::InvalidUtf8 {
+                valid_up_to,
+                error_len,
+            } => write!(
+                f,
+                "内容不是合法 UTF-8（字节位置 {valid_up_to}，错误长度 {error_len:?}）"
+            ),
+        }
+    }
+}
 
 /// 文件加载失败的统一错误类型。
 #[derive(Debug)]
@@ -72,8 +98,18 @@ impl Error for BufferLoadError {
 }
 
 impl BufferLoadError {
-    pub fn is_unsupported_content(&self) -> bool {
-        matches!(self, Self::Binary | Self::InvalidUtf8 { .. })
+    pub fn unsupported_reason(&self) -> Option<UnsupportedTextReason> {
+        match self {
+            Self::Binary => Some(UnsupportedTextReason::Binary),
+            Self::InvalidUtf8 {
+                valid_up_to,
+                error_len,
+            } => Some(UnsupportedTextReason::InvalidUtf8 {
+                valid_up_to: *valid_up_to,
+                error_len: *error_len,
+            }),
+            Self::Io(_) | Self::Text(_) => None,
+        }
     }
 }
 
@@ -82,7 +118,7 @@ impl BufferLoadError {
 pub enum BufferSaveError {
     Io(io::Error),
     Text(TextError),
-    Conflict(std::path::PathBuf),
+    Conflict(PathBuf),
 }
 
 impl From<io::Error> for BufferSaveError {

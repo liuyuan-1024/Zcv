@@ -14,6 +14,7 @@ use std::{
     fs::{self, File},
     hash::{DefaultHasher, Hash, Hasher},
     io::Write as _,
+    mem,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -115,7 +116,7 @@ impl Backend {
         let skipped = writer
             .repeated
             .as_mut()
-            .map(|(_, _, count)| std::mem::take(count))
+            .map(|(_, _, count)| mem::take(count))
             .unwrap_or(0);
         if skipped > 0 {
             writer.sequence += 1;

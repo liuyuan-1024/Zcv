@@ -10,6 +10,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    mem,
     ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
@@ -19,13 +20,13 @@ use gpui::{App, Context, Entity, EntityId, Subscription};
 use sum_tree::{Bias, ContextLessSummary, Dimension, Item, KeyedItem, SumTree};
 use zcv_text::{Anchor, BufferId, ByteOffset, Line, Snapshot, TextRange};
 
-use crate::diff_transform_sync::{DiffChangeKind, InputEdit, TransformBuilder};
 use crate::{
     DeletedHunkRegion, DiffTransform, DiffTransformHunkInfo, DiffTransformHunkSide, Excerpt,
     ExcerptContext, ExcerptDiffKind, ExcerptOffset, ExcerptRange, ExcerptSummary, MBTextSummary,
     MappingPosition, MultiBuffer, MultiBufferCursor, MultiBufferEvent, MultiBufferSnapshot,
-    OutputRegion, PathKey, SourceRegistration, Sources, path_key_for_source,
-    snapshot_range_summary,
+    OutputRegion, PathKey, SourceRegistration, Sources,
+    diff_transform_sync::{DiffChangeKind, InputEdit, TransformBuilder},
+    path_key_for_source, snapshot_range_summary,
 };
 use zcv_buffer_diff::{
     BufferDiff, BufferDiffEvent, BufferDiffSnapshot, DiffHunk, DiffHunkKind, DiffHunkStaging,
@@ -914,7 +915,7 @@ impl MultiBuffer {
             }
             return self.state.projection_version != old_version;
         }
-        let old_files = self.diff.as_mut().map(|_| std::mem::take(&mut self.diffs));
+        let old_files = self.diff.as_mut().map(|_| mem::take(&mut self.diffs));
         self.diff
             .get_or_insert_with(|| Arc::new(DiffDisplaySnapshot::default()));
 

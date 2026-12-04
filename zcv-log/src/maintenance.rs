@@ -3,6 +3,7 @@ use crate::{Policy, SessionLease};
 use anyhow::{Context as _, Result};
 use std::{
     fs::{self, File, OpenOptions},
+    io,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -56,7 +57,7 @@ pub fn cleanup(root: &Path, policy: &Policy) -> Result<()> {
         // session.json 是发布标记；创建者在发布前已经持有共享保护。
         match fs::metadata(directory.join("session.json")) {
             Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => {
                 return Err(error)
                     .with_context(|| format!("检查会话发布状态失败：{}", directory.display()));
@@ -131,7 +132,7 @@ pub fn cleanup(root: &Path, policy: &Policy) -> Result<()> {
     for (directory, lease) in sessions {
         let has_logs = fs::read_dir(&directory)
             .with_context(|| format!("读取日志会话目录失败：{}", directory.display()))?
-            .collect::<std::io::Result<Vec<_>>>()?
+            .collect::<io::Result<Vec<_>>>()?
             .iter()
             .any(|entry| entry.path().extension().is_some_and(|ext| ext == "log"));
         if !has_logs && !has_incident(&directory.join("incident"))? {
@@ -157,7 +158,7 @@ fn has_incident(directory: &Path) -> Result<bool> {
         match fs::metadata(directory.join(name)) {
             Ok(metadata) if metadata.len() > 0 => return Ok(true),
             Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => {
                 return Err(error).with_context(|| {
                     format!("检查事故材料失败：{}", directory.join(name).display())
@@ -218,7 +219,7 @@ fn withdraw_manifest(directory: &Path) -> Result<()> {
     let manifest = directory.join("session.json");
     match fs::remove_file(&manifest) {
         Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => {
             Err(error).with_context(|| format!("撤销会话发布失败：{}", manifest.display()))
         }

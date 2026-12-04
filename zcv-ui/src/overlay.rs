@@ -3,6 +3,7 @@
 //! 会话（互斥与焦点归还）由 PopoverHost 承担，内容外观由各内容组件自带；
 //! 这里只负责把内容挂到窗口浮层层。
 
+use core::panic::Location;
 use gpui::{
     Anchor, App, AvailableSpace, Bounds, Div, Element, ElementId, GlobalElementId,
     InspectorElementId, LayoutId, MouseButton, MouseDownEvent, Pixels, Point, Style, Window,
@@ -151,7 +152,7 @@ impl Element for TriggerOverlay {
         None
     }
 
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+    fn source_location(&self) -> Option<&'static Location<'static>> {
         None
     }
 

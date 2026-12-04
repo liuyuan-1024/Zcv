@@ -2,8 +2,10 @@
 //!
 //! 本文件的类型与字段仍定义在 crate 根模块 `multi_buffer.rs`。
 
-use super::diff_transform_sync::{DiffChangeKind, InputEdit, OutputEdit};
-use super::*;
+use super::{
+    diff_transform_sync::{DiffChangeKind, InputEdit, OutputEdit},
+    *,
+};
 
 impl MultiBuffer {
     /// 整篇重建组合文档的内部入口；只供 diff 投影重建与 clear 使用。

@@ -4,7 +4,7 @@
 //! 不同订阅者互不争抢，也不依赖 Buffer 上的全局待消费队列。
 
 use std::{
-    mem,
+    fmt, mem,
     ops::Range,
     sync::{Arc, Mutex, Weak},
 };
@@ -260,8 +260,8 @@ impl TextSubscription {
 #[derive(Default)]
 pub(crate) struct TextChangeTopic(Mutex<Vec<Weak<Mutex<SubscriptionState>>>>);
 
-impl std::fmt::Debug for TextChangeTopic {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for TextChangeTopic {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("TextChangeTopic")
             .finish_non_exhaustive()

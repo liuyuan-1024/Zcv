@@ -11,7 +11,7 @@ mod version_control;
 mod test;
 
 use gpui::{App, AppContext as _, Context, Window};
-use zcv_workspace::Workspace;
+use zcv_workspace::{Workspace, register_serialized_item_provider};
 
 pub use branch_picker::{GitBranchAction, OnBranchSelected};
 use git_graph::GitGraphSerializedItemProvider;
@@ -22,8 +22,8 @@ pub use version_control::{OnGitOperation, OnOpenGitDiff, OnOpenGitGraph, Version
 
 /// 注册版本控制能力域的进程级 provider；在 `main` 初始化阶段调用一次。
 pub fn init(cx: &mut App) {
-    zcv_workspace::register_serialized_item_provider(ProjectDiffSerializedItemProvider, cx);
-    zcv_workspace::register_serialized_item_provider(GitGraphSerializedItemProvider, cx);
+    register_serialized_item_provider(ProjectDiffSerializedItemProvider, cx);
+    register_serialized_item_provider(GitGraphSerializedItemProvider, cx);
 }
 
 /// 把项目差异与提交图的工具栏注册到 Pane 工具区。

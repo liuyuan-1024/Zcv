@@ -1,6 +1,7 @@
 //! Editor View 的跨帧状态与交互。
 
 use std::{
+    collections::BTreeSet,
     num::NonZeroUsize,
     ops::Range,
     path::{Path, PathBuf},
@@ -24,8 +25,8 @@ use zcv_actions::{
 };
 use zcv_language::{AutoClosePair, BracketPair, LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{
-    DiffExcerptRanges, DiffFile, ExcerptDiffKind, ExcerptLocation, ExcerptSnapshot, MultiBuffer,
-    MultiBufferAnchor, MultiBufferEvent, MultiBufferOffset, MultiBufferRange, MultiBufferSnapshot,
+    DiffExcerptRanges, DiffFile, ExcerptDiffKind, ExcerptLocation, MultiBuffer, MultiBufferAnchor,
+    MultiBufferEvent, MultiBufferOffset, MultiBufferSnapshot,
 };
 use zcv_settings::{CursorShape, SettingsStore, SoftWrapMode};
 use zcv_text::{
@@ -37,7 +38,10 @@ use zcv_theme::{color, typography};
 use zcv_ui::{AUTOSCROLL_INTERVAL, BlinkManager, DragAutoscroll};
 use zcv_workspace::typography_for_window;
 
-use crate::scrollbar::{ScrollbarMarker, ScrollbarMarkerState};
+use crate::{
+    FileDisplay, FileDisplayContent, FileDisplayEntry,
+    scrollbar::{ScrollbarMarker, ScrollbarMarkerState},
+};
 
 use super::{
     cursor_animation::{CursorAnimation, CursorViewport},
@@ -46,6 +50,7 @@ use super::{
         EditorHunk, FoldBias, FoldPlaceholder, HighlightStyles, HunkControlTarget,
     },
     element::{EditorElement, EditorInputLayout},
+    file_display::FileDisplayLayout,
     scroll::{ScrollManager, ScrollViewport, ScrollbarThumbState},
     selection::{
         EditOutcome, EditPlan, Selection, SelectionHistory, SelectionSet, replace_selections,
@@ -109,10 +114,10 @@ pub trait DiffHunkDelegate {
         None
     }
 
-    /// 文件头使用工作区 Buffer 身份；diff 旧侧与新侧共用此身份。
-    fn render_buffer_header_controls(
+    /// 文件级操作使用路径身份，不依赖正文是否具有文本 Buffer。
+    fn render_file_header_controls(
         &self,
-        _buffer_id: BufferId,
+        _path: &Path,
         _sticky: bool,
         _row: usize,
         _editor: &Entity<Editor>,
@@ -284,6 +289,9 @@ impl From<SoftWrapMode> for SoftWrap {
 }
 
 pub struct Editor {
+    pub(super) active_file_block: Option<crate::FileBlockId>,
+    next_file_block_id: u64,
+    file_display_layout: FileDisplayLayout,
     multi_buffer: Entity<MultiBuffer>,
     last_dirty: bool,
     display_map: Entity<DisplayMap>,
@@ -391,7 +399,9 @@ impl Editor {
     /// 只读 Editor 仍保留稳定可见的 caret，使 MultiBuffer 与普通 Editor 共用同一套定位和选区反馈；
     /// 可编辑 Editor 才由 BlinkManager 控制闪烁。
     pub(crate) fn cursor_visible_with_focus(&self, is_focused: bool, cx: &App) -> bool {
-        is_focused && (self.is_read_only(cx) || self.blink_manager.read(cx).visible())
+        self.active_file_block.is_none()
+            && is_focused
+            && (self.is_read_only(cx) || self.blink_manager.read(cx).visible())
     }
 
     /// 窗口激活与编辑器焦点是两个独立条件，统一在这里决定闪烁生命周期。
@@ -412,46 +422,72 @@ impl Editor {
     }
 
     pub fn is_read_only(&self, cx: &App) -> bool {
-        self.multi_buffer.read(cx).is_read_only()
+        self.active_file_block.is_some()
+            || self.is_single_default_page(cx)
+            || self.multi_buffer.read(cx).is_read_only()
     }
 
     pub fn excerpt_location(&self, cx: &App) -> Option<ExcerptLocation> {
+        if self.active_file_block.is_some() {
+            return None;
+        }
         let range = self.resolved_selections(cx).primary().range();
         self.multi_buffer.read(cx).location_for_range(range)
     }
 
-    pub(crate) fn open_excerpt(
-        &mut self,
-        excerpt: &ExcerptSnapshot,
-        split: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let start = excerpt.source_range().start();
-        cx.emit(EditorEvent::OpenExcerptsRequested {
-            locations: vec![ExcerptLocation {
-                path: excerpt.file_path().to_path_buf(),
-                // Header 的 Open File 是“跳到 excerpt 起点”，不是选中整段 excerpt。
-                source_range: MultiBufferRange::new(start, start)
-                    .expect("同点源范围必须有效")
-                    .into(),
-            }],
-            split,
-        });
-    }
-
     pub fn is_buffer_folded(&self, buffer_id: BufferId, cx: &App) -> bool {
-        self.display_map.read(cx).is_buffer_folded(buffer_id)
+        self.display_snapshot(cx)
+            .buffer_snapshot()
+            .excerpts()
+            .find(|excerpt| excerpt.buffer_id() == buffer_id)
+            .is_some_and(|excerpt| self.is_file_folded(excerpt.file_path(), cx))
     }
 
-    /// 折叠/展开 MultiBuffer 中一个文件的全部 excerpts。
-    /// 这是 BlockMap 变换，不修改组合文本，也不借用语法折叠范围。
-    pub fn toggle_buffer_fold(&mut self, buffer_id: BufferId, cx: &mut Context<Self>) {
-        let folded = !self.display_map.read(cx).is_buffer_folded(buffer_id);
-        self.set_buffers_folded([buffer_id], folded, cx);
+    pub fn is_file_folded(&self, path: &Path, cx: &App) -> bool {
+        self.display_map.read(cx).is_file_folded(path)
+    }
+
+    pub fn toggle_file_fold(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let folded = !self.is_file_folded(path, cx);
+        self.set_files_folded([path.to_path_buf()], folded, cx);
     }
 
     pub fn has_expanded_buffers(&self, cx: &App) -> bool {
         self.display_snapshot(cx).has_expanded_buffers()
+    }
+
+    fn file_paths(&self, cx: &App) -> Vec<PathBuf> {
+        let snapshot = self.display_snapshot(cx);
+        snapshot
+            .buffer_snapshot()
+            .excerpts()
+            .map(|excerpt| excerpt.file_path().to_path_buf())
+            .chain(
+                self.display_map
+                    .read(cx)
+                    .file_blocks()
+                    .iter()
+                    .filter(|file| file.properties.header)
+                    .map(|file| file.properties.path.clone()),
+            )
+            .collect()
+    }
+
+    fn set_files_folded(
+        &mut self,
+        paths: impl IntoIterator<Item = PathBuf>,
+        folded: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = self
+            .display_map
+            .update(cx, |map, cx| map.set_files_folded(paths, folded, cx));
+        if changed {
+            self.advance_snapshots(cx);
+            self.input_layout = None;
+            cx.emit(EditorEvent::BufferFoldChanged);
+            cx.notify();
+        }
     }
 
     pub fn file_buffer_ids(&self, cx: &App) -> Vec<BufferId> {
@@ -464,8 +500,7 @@ impl Editor {
     /// 折叠或展开当前组合文档的全部文件，由显示快照统一确定文件集合。
     pub fn set_all_buffers_folded(&mut self, folded: bool, cx: &mut Context<Self>) {
         self.advance_snapshots(cx);
-        let ids = self.file_buffer_ids(cx);
-        self.set_buffers_folded(ids, folded, cx);
+        self.set_files_folded(self.file_paths(cx), folded, cx);
     }
 
     /// 有展开文件时全部折叠，否则全部展开。
@@ -473,24 +508,6 @@ impl Editor {
         self.advance_snapshots(cx);
         let folded = self.has_expanded_buffers(cx);
         self.set_all_buffers_folded(folded, cx);
-    }
-
-    /// 一次提交整组文件折叠策略，共用同一条显示同步路径。
-    pub fn set_buffers_folded(
-        &mut self,
-        ids: impl IntoIterator<Item = BufferId>,
-        folded: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let changed = self
-            .display_map
-            .update(cx, |map, cx| map.set_buffers_folded(ids, folded, cx));
-        if changed {
-            self.advance_snapshots(cx);
-            self.input_layout = None;
-            cx.emit(EditorEvent::BufferFoldChanged);
-            cx.notify();
-        }
     }
 
     pub(super) fn handle_open_excerpts(
@@ -603,6 +620,14 @@ impl Editor {
     }
 
     pub fn file_path(&self, cx: &App) -> Option<PathBuf> {
+        if self.is_single_default_page(cx) {
+            return Some(
+                self.display_map.read(cx).file_blocks()[0]
+                    .properties
+                    .path
+                    .clone(),
+            );
+        }
         self.multi_buffer.read(cx).file_path(cx)
     }
 
@@ -613,6 +638,22 @@ impl Editor {
     }
 
     pub fn set_file_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.is_single_default_page(cx) {
+            let properties = self.display_map.read(cx).file_blocks()[0]
+                .properties
+                .clone();
+            let page = properties.page.with_file_path(path.clone());
+            self.set_file_display(
+                FileDisplay::single(FileDisplayEntry {
+                    path: path.clone(),
+                    display_path: path,
+                    content: FileDisplayContent::DefaultPage(page),
+                }),
+                cx,
+            );
+            cx.emit(EditorEvent::PathChanged);
+            return;
+        }
         self.multi_buffer
             .update(cx, |buffer, cx| buffer.set_file_path(path, cx));
         cx.emit(EditorEvent::PathChanged);
@@ -999,7 +1040,7 @@ impl Editor {
             display_snapshot: self.display_snapshot(cx),
             placeholder_display_snapshot: self.placeholder_snapshot_if_empty(cx),
             mode: self.mode().clone(),
-            shows_gutter: self.shows_gutter(),
+            shows_gutter: self.shows_gutter(cx),
             soft_wrap: self.soft_wrap(),
             preferred_line_length: self.preferred_line_length(),
             scroll_anchor: self.scroll_manager.anchor(),
@@ -1079,6 +1120,9 @@ impl Editor {
     }
 
     pub(super) fn matching_bracket_pair(&mut self, cx: &App) -> Option<BracketPair> {
+        if self.active_file_block.is_some() {
+            return None;
+        }
         // 任一选区非空时都不显示匹配括号高亮，避免把括号强调误认成选区的一部分；
         // 判断在缓存之前，选区状态变化不会命中陈旧缓存。
         let selections = self.resolved_selections(cx);
@@ -1125,7 +1169,7 @@ impl Editor {
         self.resolved_selections(cx)
     }
 
-    fn selections_did_change(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn selections_did_change(&mut self, cx: &mut Context<Self>) {
         self.blink_manager.update(cx, BlinkManager::pause_blinking);
         cx.emit(EditorEvent::SelectionsChanged);
         cx.notify();
@@ -1153,6 +1197,7 @@ impl Editor {
     }
 
     fn set_committed_selections(&mut self, selections: SelectionSet, cx: &mut Context<Self>) {
+        self.active_file_block = None;
         self.break_undo_group();
         self.selections = selections.anchored(self.display_snapshot(cx).buffer_snapshot());
         // 所有偏移态选择/编辑落地都经这里：自动闭合区域在此按新选择收敛，不另设清理入口。
@@ -1180,6 +1225,7 @@ impl Editor {
         selections: SelectionSet<MultiBufferAnchor>,
         cx: &mut Context<Self>,
     ) {
+        self.active_file_block = None;
         self.break_undo_group();
         self.composition = None;
         self.pending_selection = None;
@@ -1211,6 +1257,9 @@ impl Editor {
     /// 光标位置的 "行:列" 文本，行和列均从 1 开始计数。
     /// 组合文档（多文件编辑器）按光标所在 excerpt 映射回源文件内的真实行列。
     pub fn cursor_text(&self, cx: &App) -> String {
+        if self.active_file_block.is_some() {
+            return String::new();
+        }
         let head = self.resolved_selections(cx).primary().head();
         let multi_snapshot = self.display_snapshot(cx).buffer_snapshot().clone();
         // 无片段的空组合文档：光标没有归属的源文件，不显示行列。
@@ -1248,8 +1297,8 @@ impl Editor {
         EditorPresentation::new(snapshot, self.composition.as_ref())
     }
 
-    pub(super) fn shows_gutter(&self) -> bool {
-        self.mode == EditorMode::Full
+    pub(super) fn shows_gutter(&self, cx: &App) -> bool {
+        self.mode == EditorMode::Full && !self.is_single_default_page(cx)
     }
 
     pub(super) fn active_lines_in_range(
@@ -1257,12 +1306,15 @@ impl Editor {
         visible: Option<&Range<Line>>,
         cx: &App,
     ) -> Vec<Line> {
+        if self.active_file_block.is_some() {
+            return Vec::new();
+        }
         let Some(visible) = visible else {
             return Vec::new();
         };
         let display_snapshot = self.display_snapshot(cx);
         let snapshot = display_snapshot.buffer_snapshot();
-        let mut lines = std::collections::BTreeSet::new();
+        let mut lines = BTreeSet::new();
         for selection in self.resolved_selections(cx).as_slice() {
             let range = selection.range();
             let Ok(start) = snapshot.byte_to_line(range.start()) else {
@@ -1372,6 +1424,7 @@ impl Editor {
         let Ok(char_offset) = snapshot.byte_to_char(offset) else {
             return;
         };
+        self.active_file_block = None;
         // Shift 按下时按上次手势粒度提升点击次数：双击后 Shift+点按词扩展，三击后按行扩展。
         let click_count = if extend {
             click_count.max(match self.mouse_select_mode {
@@ -1872,6 +1925,9 @@ impl Editor {
             mode,
             show_indent_guides,
             active_indent_guides: indent_guides::ActiveIndentGuidesState::default(),
+            active_file_block: None,
+            next_file_block_id: 0,
+            file_display_layout: FileDisplayLayout::Multiple,
             placeholder_display_map: None,
             selections: initial_selections,
             selection_history: SelectionHistory::default(),
@@ -3120,6 +3176,8 @@ mod language_input_tests;
 mod search_tests;
 
 mod editing;
+mod file_blocks;
+mod file_display;
 mod input;
 
 use input::AutocloseRegion;

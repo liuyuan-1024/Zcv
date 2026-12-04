@@ -71,8 +71,8 @@ impl SessionLease {
             })?;
         match file.try_lock() {
             Ok(()) => Ok(Some(Self { _file: file })),
-            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-            Err(std::fs::TryLockError::Error(error)) => Err(error).context("取得会话清理锁失败"),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(error)) => Err(error).context("取得会话清理锁失败"),
         }
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! 节点只保存版本区间与事务身份；可重放编辑由 `tracking::EditLog` 按版本区间提供。
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, mem};
 
 use super::{HistoryEntry, HistoryNode, HistoryNodeId};
 use crate::{BufferVersion, TextError, TextResult};
@@ -142,7 +142,7 @@ impl HistoryState {
                 .get(&id)
                 .map(|node| node.children.clone())
                 .unwrap_or_default(),
-            None => std::mem::take(&mut self.roots),
+            None => mem::take(&mut self.roots),
         };
         for child in children {
             self.drop_subtree(child);

@@ -5,6 +5,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     ops::Range,
+    panic::Location,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -42,9 +43,11 @@ use zcv_workspace::{
     typography_for_window,
 };
 
-use crate::document::{Block, BlockKind, Inline, InlineStyle, parse};
-use crate::selection::{
-    PlaceholderMap, RenderSelection, RunLink, SelectableText, SelectionLayout, SelectionModel,
+use crate::{
+    document::{Block, BlockKind, Inline, InlineStyle, parse},
+    selection::{
+        PlaceholderMap, RenderSelection, RunLink, SelectableText, SelectionLayout, SelectionModel,
+    },
 };
 
 const MARKDOWN_REPARSE_DEBOUNCE: Duration = Duration::from_millis(200);
@@ -1640,7 +1643,7 @@ impl Element for MarkdownInlineText {
         None
     }
 
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+    fn source_location(&self) -> Option<&'static Location<'static>> {
         None
     }
 

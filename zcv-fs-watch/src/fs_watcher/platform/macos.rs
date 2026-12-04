@@ -1,5 +1,4 @@
-use anyhow::Context as _;
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use std::path::Path;
 
 pub(super) fn path_case_sensitive(path: &Path) -> Result<bool> {

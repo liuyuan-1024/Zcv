@@ -49,12 +49,37 @@ fn block_placements(snapshot: &BlockSnapshot) -> Vec<Arc<BlockPlacement>> {
 }
 
 fn assert_current_projection(snapshot: &BlockSnapshot) {
-    let fresh = BlockSnapshot::new(snapshot.wrap_snapshot.clone(), &snapshot.folded_buffers);
+    let fresh = BlockSnapshot::new(
+        snapshot.wrap_snapshot.clone(),
+        &snapshot.folded_files,
+        &snapshot.file_blocks,
+    );
     let rows = |snapshot: &BlockSnapshot| {
         let mut cursor = snapshot.rows(DisplayRow::ZERO, snapshot.line_count());
         iter::from_fn(|| cursor.next()).collect::<Vec<_>>()
     };
-    assert_eq!(rows(snapshot), rows(&fresh), "增量显示行必须与当前快照一致");
+    let actual_blocks = block_placements(snapshot)
+        .iter()
+        .map(|block| (block.kind, block.file.as_ref().map(|file| file.id)))
+        .collect::<Vec<_>>();
+    let expected_blocks = block_placements(&fresh)
+        .iter()
+        .map(|block| (block.kind, block.file.as_ref().map(|file| file.id)))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actual_blocks, expected_blocks,
+        "增量文件块成员与顺序必须等于当前快照"
+    );
+    let actual = rows(snapshot);
+    let expected = rows(&fresh);
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "增量显示行数量必须与当前快照一致"
+    );
+    for (index, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
+        assert_eq!(actual, expected, "第 {index} 个显示行必须与当前快照一致");
+    }
     let buffer = snapshot.wrap_snapshot.buffer_snapshot();
     for row in 0..buffer.line_count() {
         let offset = buffer.line_start_byte(Line::new(row)).unwrap();
@@ -179,7 +204,7 @@ fn coalesced_edits_keep_text_folded_blocks_and_async_wraps_consistent(cx: &mut T
                 let first = language_buffer("src/a.txt", "before\nunchanged", cx);
                 let middle = language_buffer("src/b.txt", &text, cx);
                 let last = language_buffer("src/c.txt", "after\nunchanged", cx);
-                let middle_id = cx.read_entity(&middle, |source, _| source.buffer_id());
+                let middle_path = cx.read_entity(&middle, |source, _| source.file_path().unwrap());
                 let multi = cx.new(MultiBuffer::empty);
                 multi.update(cx, |buffer, cx| {
                     for (source, lines) in [(first, 0..2), (middle.clone(), 0..24), (last, 0..2)] {
@@ -209,7 +234,7 @@ fn coalesced_edits_keep_text_folded_blocks_and_async_wraps_consistent(cx: &mut T
                     cx.run_until_parked();
                 }
                 display.update(cx, |map, cx| {
-                    map.set_buffers_folded([middle_id], folded, cx)
+                    map.set_files_folded([middle_path.clone()], folded, cx)
                 });
                 let before = display.update(cx, |map, cx| map.snapshot(cx));
                 let last_header = block_placements(&before.block_snapshot)
@@ -258,7 +283,9 @@ fn coalesced_edits_keep_text_folded_blocks_and_async_wraps_consistent(cx: &mut T
                         settled.line_count(),
                         "折叠文件内编辑不改变可见行数"
                     );
-                    display.update(cx, |map, cx| map.set_buffers_folded([middle_id], false, cx));
+                    display.update(cx, |map, cx| {
+                        map.set_files_folded([middle_path.clone()], false, cx)
+                    });
                     let expanded = display.update(cx, |map, cx| map.snapshot(cx));
                     assert_current_projection(&expanded.block_snapshot);
                 }
@@ -283,12 +310,19 @@ fn folding_a_middle_buffer_rebuilds_an_exact_current_block_projection(cx: &mut T
     let display = cx.new(|cx| DisplayMap::new(snapshot, cx));
     let display_snapshot = cx.update_entity(&display, |map, cx| map.snapshot(cx));
     let wrap_snapshot = display_snapshot.wrap_snapshot().clone();
-    let middle_id = cx.update_entity(&middle, |buffer, _cx| buffer.buffer_id());
-
-    let unfolded = BlockSnapshot::new(wrap_snapshot.clone(), &Arc::new(HashSet::new()));
-    let mut folded_buffers = HashSet::new();
-    folded_buffers.insert(middle_id);
-    let folded = unfolded.sync(wrap_snapshot.clone(), &Arc::new(folded_buffers), &[]);
+    let unfolded = BlockSnapshot::new(
+        wrap_snapshot.clone(),
+        &Arc::new(HashSet::new()),
+        &Arc::from([]),
+    );
+    let mut folded_files = HashSet::new();
+    folded_files.insert(std::path::PathBuf::from("src/b.rs"));
+    let folded = unfolded.sync(
+        wrap_snapshot.clone(),
+        &Arc::new(folded_files),
+        &[],
+        &Arc::from([]),
+    );
 
     assert_eq!(
         folded.transforms.summary().input_rows,
@@ -330,9 +364,11 @@ fn folding_a_buffer_with_multiple_excerpts_keeps_input_coverage(cx: &mut TestApp
     let display = cx.new(|cx| DisplayMap::new(snapshot, cx));
     let display_snapshot = cx.update_entity(&display, |map, cx| map.snapshot(cx));
     let wrap_snapshot = display_snapshot.wrap_snapshot().clone();
-    let middle_id = cx.update_entity(&middle, |buffer, _cx| buffer.buffer_id());
-
-    let unfolded = BlockSnapshot::new(wrap_snapshot.clone(), &Arc::new(HashSet::new()));
+    let unfolded = BlockSnapshot::new(
+        wrap_snapshot.clone(),
+        &Arc::new(HashSet::new()),
+        &Arc::from([]),
+    );
     let before = block_placements(&unfolded);
     assert_eq!(
         before.len(),
@@ -340,9 +376,14 @@ fn folding_a_buffer_with_multiple_excerpts_keeps_input_coverage(cx: &mut TestApp
         "A header + B header + B divider + C header"
     );
 
-    let mut folded_buffers = HashSet::new();
-    folded_buffers.insert(middle_id);
-    let folded = unfolded.sync(wrap_snapshot.clone(), &Arc::new(folded_buffers), &[]);
+    let mut folded_files = HashSet::new();
+    folded_files.insert(std::path::PathBuf::from("src/b.rs"));
+    let folded = unfolded.sync(
+        wrap_snapshot.clone(),
+        &Arc::new(folded_files),
+        &[],
+        &Arc::from([]),
+    );
 
     assert_eq!(
         folded.transforms.summary().input_rows,
@@ -362,7 +403,11 @@ fn out_of_range_wrap_row_fails_explicitly(cx: &mut TestAppContext) {
     let display = cx.new(|cx| DisplayMap::new(snapshot, cx));
     let display_snapshot = cx.update_entity(&display, |map, cx| map.snapshot(cx));
     let wrap_snapshot = display_snapshot.wrap_snapshot().clone();
-    let block = BlockSnapshot::new(wrap_snapshot.clone(), &Arc::new(HashSet::new()));
+    let block = BlockSnapshot::new(
+        wrap_snapshot.clone(),
+        &Arc::new(HashSet::new()),
+        &Arc::from([]),
+    );
 
     let out_of_range = wrap_snapshot.line_count();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -395,9 +440,11 @@ fn editing_a_folded_composite_document_keeps_block_input_coverage(cx: &mut TestA
         map.set_multi_buffer(combined.clone(), subscription, cx)
     });
     let _ = display.update(cx, |map, cx| map.snapshot(cx));
-    let middle_id = cx.update_entity(&middle, |buffer, _| buffer.buffer_id());
+    let middle_path = cx.read_entity(&middle, |buffer, _| buffer.file_path().unwrap());
 
-    display.update(cx, |map, cx| map.set_buffers_folded([middle_id], true, cx));
+    display.update(cx, |map, cx| {
+        map.set_files_folded([middle_path.clone()], true, cx)
+    });
     let _ = display.update(cx, |map, cx| map.snapshot(cx));
 
     for text in ["b0\nb1\nb2\nb3\nb4\nbX\n", "b0\nb2\n", "b0\nb1\nb2\nb3\n"] {
@@ -415,7 +462,9 @@ fn editing_a_folded_composite_document_keeps_block_input_coverage(cx: &mut TestA
         );
     }
 
-    display.update(cx, |map, cx| map.set_buffers_folded([middle_id], false, cx));
+    display.update(cx, |map, cx| {
+        map.set_files_folded([middle_path.clone()], false, cx)
+    });
     let _ = display.update(cx, |map, cx| map.snapshot(cx));
 
     cx.update_entity(&last, |buffer, cx| {
@@ -496,7 +545,11 @@ fn block_patch_preserves_unaffected_headers_after_edit_and_removal(cx: &mut Test
         std::path::Path::new("src/c.rs"),
         "稳定块 Anchor 必须解析到原来的文件"
     );
-    let fresh = BlockSnapshot::new(removed.wrap_snapshot().clone(), &Arc::new(HashSet::new()));
+    let fresh = BlockSnapshot::new(
+        removed.wrap_snapshot().clone(),
+        &Arc::new(HashSet::new()),
+        &Arc::from([]),
+    );
     let rows = |snapshot: &BlockSnapshot| {
         let mut cursor = snapshot.rows(DisplayRow::ZERO, snapshot.line_count());
         iter::from_fn(|| cursor.next()).collect::<Vec<_>>()
@@ -555,7 +608,11 @@ fn block_patches_cover_disjoint_edits_wraps_and_window_changes(cx: &mut TestAppC
         cx.run_until_parked();
         let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
         let current = &snapshot.block_snapshot;
-        let fresh = BlockSnapshot::new(snapshot.wrap_snapshot().clone(), &current.folded_buffers);
+        let fresh = BlockSnapshot::new(
+            snapshot.wrap_snapshot().clone(),
+            &current.folded_files,
+            &current.file_blocks,
+        );
         let rows = |snapshot: &BlockSnapshot| {
             let mut cursor = snapshot.rows(DisplayRow::ZERO, snapshot.line_count());
             iter::from_fn(|| cursor.next()).collect::<Vec<_>>()
@@ -584,10 +641,10 @@ fn block_patches_cover_disjoint_edits_wraps_and_window_changes(cx: &mut TestAppC
     }
     check(cx);
     let folded = [
-        cx.read_entity(&sources[0], |source, _| source.buffer_id()),
-        cx.read_entity(&sources[2], |source, _| source.buffer_id()),
+        cx.read_entity(&sources[0], |source, _| source.file_path().unwrap()),
+        cx.read_entity(&sources[2], |source, _| source.file_path().unwrap()),
     ];
-    display.update(cx, |map, cx| map.set_buffers_folded(folded, true, cx));
+    display.update(cx, |map, cx| map.set_files_folded(folded.clone(), true, cx));
     check(cx);
     for source in [&sources[2], &sources[3]] {
         source.update(cx, |source, cx| {
@@ -616,6 +673,77 @@ fn block_patches_cover_disjoint_edits_wraps_and_window_changes(cx: &mut TestAppC
         );
     });
     check(cx);
-    display.update(cx, |map, cx| map.set_buffers_folded(folded, false, cx));
+    display.update(cx, |map, cx| map.set_files_folded(folded, false, cx));
     check(cx);
+}
+
+#[gpui::test]
+fn file_block_edits_share_incremental_projection_with_text_edits(cx: &mut TestAppContext) {
+    use crate::file_blocks::FileBlockProperties;
+    use zcv_text::{ByteOffset, Edit, TransactionMetadata};
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let first = language_buffer("a.txt", "one\ntwo\nthree\n", cx);
+    let last = language_buffer("z.txt", "last\n", cx);
+    let multi = cx.new(MultiBuffer::empty_tree_ordered);
+    multi.update(cx, |buffer, cx| {
+        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(first.clone(), 0..3, cx)], cx);
+        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(last, 0..1, cx)], cx);
+    });
+    let (subscription, snapshot) = multi.update(cx, MultiBuffer::subscribe_and_snapshot);
+    let next = snapshot
+        .excerpts()
+        .find(|excerpt| excerpt.path() == Path::new("z.txt"))
+        .unwrap()
+        .output_range()
+        .start();
+    let anchor = snapshot.anchor_at(next, zcv_text::Affinity::Before);
+    let display = cx.new(|cx| {
+        let mut map = DisplayMap::new(snapshot, cx);
+        map.set_multi_buffer(multi.clone(), subscription, cx);
+        map
+    });
+    let file = |id, anchor, body_rows| FileBlock {
+        id: FileBlockId(id),
+        properties: FileBlockProperties {
+            path: format!("block-{id}.bin").into(),
+            display_path: format!("block-{id}.bin").into(),
+            anchor,
+            body_rows,
+            header: true,
+            page: zcv_workspace::DefaultPage::message("默认文件内容"),
+        },
+    };
+    for blocks in [
+        vec![
+            file(1, MultiBufferAnchor::Min, 3),
+            file(2, anchor, 4),
+            file(3, anchor, 5),
+            file(4, MultiBufferAnchor::Max, 4),
+        ],
+        vec![
+            file(1, MultiBufferAnchor::Min, 3),
+            file(3, anchor, 5),
+            file(2, anchor, 4),
+            file(4, MultiBufferAnchor::Max, 4),
+        ],
+        vec![file(3, anchor, 8), file(4, MultiBufferAnchor::Max, 4)],
+        Vec::new(),
+    ] {
+        display.update(cx, |map, cx| {
+            map.set_file_blocks(blocks.into(), cx);
+        });
+        let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
+        assert_current_projection(&snapshot.block_snapshot);
+        first.update(cx, |source, cx| {
+            source
+                .edit(
+                    [Edit::insert(ByteOffset::ZERO, "new\n").unwrap()],
+                    TransactionMetadata::default(),
+                    cx,
+                )
+                .unwrap();
+        });
+        let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
+        assert_current_projection(&snapshot.block_snapshot);
+    }
 }

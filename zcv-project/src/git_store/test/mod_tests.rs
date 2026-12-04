@@ -872,7 +872,10 @@ fn binary_revision_is_not_installed_as_text_and_recovers_after_restage(cx: &mut 
     cx.run_until_parked();
     store.update(cx, |store, cx| {
         assert!(store.revision_document_loaded(GitRevision::Index, &path));
-        assert!(store.revision_document_unsupported(GitRevision::Index, &path));
+        assert_eq!(
+            store.revision_unsupported_reason(GitRevision::Index, &path),
+            Some(UnsupportedTextReason::Binary)
+        );
         assert!(store.revision_text(GitRevision::Index, &path, cx).is_none());
         assert!(
             store
@@ -888,7 +891,11 @@ fn binary_revision_is_not_installed_as_text_and_recovers_after_restage(cx: &mut 
     });
     cx.run_until_parked();
     store.read_with(cx, |store, cx| {
-        assert!(!store.revision_document_unsupported(GitRevision::Index, &path));
+        assert!(
+            store
+                .revision_unsupported_reason(GitRevision::Index, &path)
+                .is_none()
+        );
         assert_eq!(
             store
                 .revision_text(GitRevision::Index, &path, cx)

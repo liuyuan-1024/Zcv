@@ -41,9 +41,9 @@ use zcv_project::{
 };
 use zcv_theme::{color, scale, typography};
 use zcv_ui::{
-    AutoFoldDir, Button, ButtonLike, ButtonSize, ButtonStyle, Checkbox, RowClickAction, Scrollbar,
-    SvgIcon, TooltipSpec, TreeDisclosure, TreeNodeRow, TreeRow, TreeRowFrame, TreeState,
-    auto_fold_dirs, row_click_action, selection_border, tree_row_label,
+    AutoFoldDir, Button, ButtonLike, ButtonSize, ButtonStyle, Checkbox, PopoverHost, PopoverLayer,
+    RowClickAction, Scrollbar, SvgIcon, TooltipSpec, TreeDisclosure, TreeNodeRow, TreeRow,
+    TreeRowFrame, TreeState, auto_fold_dirs, row_click_action, selection_border, tree_row_label,
 };
 use zcv_workspace::{Panel, PanelEvent, Workspace, git_status_color};
 
@@ -382,7 +382,7 @@ pub struct VersionControlPanel {
     on_open_file: Option<OnOpenGitDiff>,
     workspace: Option<WeakEntity<Workspace>>,
     context_menu: Option<context_menu::DeployedMenu>,
-    menu_host: zcv_ui::PopoverHost,
+    menu_host: PopoverHost,
     on_open_graph: Option<OnOpenGitGraph>,
     on_git_operation: Option<OnGitOperation>,
 }
@@ -398,7 +398,7 @@ impl VersionControlPanel {
     pub fn new(project: Entity<Project>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         let git_store = project.read(cx).git_store();
-        let picker_layer = zcv_ui::PopoverLayer::default();
+        let picker_layer = PopoverLayer::default();
         let panel_weak = cx.weak_entity();
         let repository_picker = cx.new(|cx| {
             RepositoryPicker::new(
@@ -489,7 +489,7 @@ impl VersionControlPanel {
             on_open_file: None,
             workspace: None,
             context_menu: None,
-            menu_host: zcv_ui::PopoverHost::new(focus.clone(), zcv_ui::PopoverLayer::default()),
+            menu_host: PopoverHost::new(focus.clone(), PopoverLayer::default()),
             on_open_graph: None,
             on_git_operation: None,
         };

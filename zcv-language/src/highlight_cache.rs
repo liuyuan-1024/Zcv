@@ -5,7 +5,10 @@
 //! 容量以条目字节成本为预算，超出后按最近最少使用淘汰（对齐 `ChunkHighlightCache`）。
 
 use lru::LruCache;
-use std::sync::{Arc, Mutex};
+use std::{
+    fmt,
+    sync::{Arc, Mutex},
+};
 
 use crate::HighlightSpan;
 
@@ -70,8 +73,8 @@ impl Default for HighlightCache {
     }
 }
 
-impl std::fmt::Debug for HighlightCache {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for HighlightCache {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("HighlightCache")
             .finish_non_exhaustive()

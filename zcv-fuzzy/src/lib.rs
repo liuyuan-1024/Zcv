@@ -1,4 +1,5 @@
 //! 已知候选名称的模糊匹配评分。
+use std::mem;
 
 /// 分数越大，匹配质量越高。同一查询的候选可直接按此值降序排列。
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -111,7 +112,7 @@ impl Matcher {
                 };
                 self.current[position] = base.map(|score| score + bonus);
             }
-            std::mem::swap(&mut self.previous, &mut self.current);
+            mem::swap(&mut self.previous, &mut self.current);
         }
 
         self.previous

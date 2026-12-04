@@ -1,5 +1,6 @@
 //! Editor 的逐帧文本布局、绘制与像素命中测试。
 
+use core::panic::Location;
 use std::{
     cell::RefCell,
     collections::{BTreeSet, HashMap},
@@ -28,7 +29,7 @@ use zcv_text::Line;
 use zcv_theme::{color, fixed, scale};
 use zcv_ui::{
     ALL_STRAIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, Button, ButtonSize, ButtonStyle, Corner, CornerStyle,
-    SelectionContourLine, SelectionSegmentShape, SvgIcon, TOP_LEFT, TOP_RIGHT,
+    FileHeader, SelectionContourLine, SelectionSegmentShape, TOP_LEFT, TOP_RIGHT,
     ensure_minimum_contrast, paint_selection_segment, selection_corner_radius,
     selection_line_end_overshoot, selection_segment_shapes,
 };
@@ -39,10 +40,10 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::{
     display_map::{
         ChunkRenderer, ChunkRendererId, DiffDecorationSnapshot, DisplayBlock, DisplayBlockKind,
-        DisplayColumn, DisplayPoint, DisplayRange, DisplayRow, DisplayRowEvent, DisplaySnapshot,
-        EditorHunkMarkerKind, FILE_HEADER_HEIGHT, HighlightStyles, HunkControlTarget,
-        RenderedWhitespace, SearchDecorationSnapshot, StickyBufferHeader, byte_for_display_column,
-        chunk_to_run, display_column_for_byte, is_hollow_hunk,
+        DisplayBlockSource, DisplayColumn, DisplayPoint, DisplayRange, DisplayRow, DisplayRowEvent,
+        DisplaySnapshot, EditorHunkMarkerKind, FILE_HEADER_HEIGHT, HighlightStyles,
+        HunkControlTarget, RenderedWhitespace, SearchDecorationSnapshot, StickyBufferHeader,
+        byte_for_display_column, chunk_to_run, display_column_for_byte, is_hollow_hunk,
     },
     gutter::{GutterDimensions, GutterLayout, GutterRow},
     scroll::ScrollbarThumbState,
@@ -903,32 +904,6 @@ fn buffer_header_element(
     cx: &mut App,
 ) -> AnyElement {
     let colors = *color::current(cx);
-    let display_path = block.excerpt.display_path();
-    let filename = display_path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| display_path.display().to_string());
-    let parent = display_path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map(|parent| format!(" {}/", parent.display()));
-    let open_excerpt = block.excerpt.clone();
-    let open_from_path = block.excerpt.clone();
-    let fold_buffer_id = block.excerpt.buffer_id();
-    let folded = editor.read(cx).is_buffer_folded(fold_buffer_id, cx);
-    let editor_for_button = editor.clone();
-    let editor_for_path = editor.clone();
-    let editor_for_fold = editor.clone();
-    let header_controls = editor.read(cx).diff_hunk_delegate().and_then(|delegate| {
-        delegate.render_buffer_header_controls(
-            block.excerpt.buffer_id(),
-            sticky,
-            row.get(),
-            editor,
-            window,
-            cx,
-        )
-    });
     let typography = zcv_workspace::typography_for_window(window, cx);
     let block_id: ElementId = if sticky {
         ("sticky-buffer-header-block", row.get()).into()
@@ -940,123 +915,105 @@ fn buffer_header_element(
     } else {
         ("buffer-header", row.get()).into()
     };
-    let chevron_id: ElementId = if sticky {
-        ("sticky-buffer-header-chevron", row.get()).into()
-    } else {
-        ("buffer-header-chevron", row.get()).into()
+    let path = block.source.path().to_path_buf();
+    let folded = editor.read(cx).is_file_folded(&path, cx);
+    let fold_path = path.clone();
+    let fold_editor = editor.clone();
+    let mut header = FileHeader::new(header_id, block.source.display_path(), typography)
+        .start_slot(
+            Button::icon(
+                (
+                    if sticky {
+                        "sticky-buffer-header-chevron"
+                    } else {
+                        "buffer-header-chevron"
+                    },
+                    row.get(),
+                ),
+                if folded {
+                    "icons/chevron_right.svg"
+                } else {
+                    "icons/chevron_down.svg"
+                },
+            )
+            .label(if folded {
+                "展开文件"
+            } else {
+                "折叠文件"
+            })
+            .on_click(move |_, _, cx| {
+                fold_editor.update(cx, |editor, cx| editor.toggle_file_fold(&fold_path, cx))
+            }),
+        );
+    let start = match &block.source {
+        DisplayBlockSource::Text(excerpt) => excerpt.source_range().start(),
+        DisplayBlockSource::File(_) => zcv_text::ByteOffset::ZERO,
     };
-    let path_id: ElementId = if sticky {
-        ("sticky-buffer-header-path", row.get()).into()
-    } else {
-        ("buffer-header-path", row.get()).into()
+    let open = move |cx: &mut Context<Editor>| {
+        cx.emit(crate::EditorEvent::OpenExcerptsRequested {
+            locations: vec![zcv_multi_buffer::ExcerptLocation {
+                path: path.clone(),
+                source_range: zcv_text::TextRange::new(start, start).expect("同点源范围必须有效"),
+            }],
+            split: false,
+        });
     };
-    let file_id: ElementId = if sticky {
-        ("sticky-buffer-header-file", row.get()).into()
-    } else {
-        ("buffer-header-file", row.get()).into()
+    let path_editor = editor.clone();
+    let open_path = open.clone();
+    header = header.on_path_click(move |_, _, cx| path_editor.update(cx, |_, cx| open_path(cx)));
+    let open_editor = editor.clone();
+    header = header.end_slot(
+        Button::text(
+            (
+                if sticky {
+                    "sticky-buffer-header-open"
+                } else {
+                    "buffer-header-open"
+                },
+                row.get(),
+            ),
+            "打开文件",
+        )
+        .style(ButtonStyle::Solid)
+        .size(ButtonSize::Loose)
+        .shortcut(display_shortcut(&OpenExcerpts, cx))
+        .on_click(move |_, _, cx| open_editor.update(cx, |_, cx| open(cx))),
+    );
+    let file_id = match &block.source {
+        DisplayBlockSource::Text(_) => None,
+        DisplayBlockSource::File(file) => Some(file.id),
     };
-    let open_id: ElementId = if sticky {
-        ("sticky-buffer-header-open", row.get()).into()
-    } else {
-        ("buffer-header-open", row.get()).into()
-    };
-
+    let controls = editor.read(cx).diff_hunk_delegate().and_then(|delegate| {
+        delegate.render_file_header_controls(
+            block.source.path(),
+            sticky,
+            row.get(),
+            editor,
+            window,
+            cx,
+        )
+    });
+    header = header.when_some(controls, |header, controls| header.start_slot(controls));
+    let editor = editor.clone();
     div()
         .id(block_id)
         .w_full()
         .h_full()
-        .when(sticky, |element| element.bg(colors.editor_background))
-        .when(sticky, |element| {
-            element
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                    cx.stop_propagation()
-                })
+        .when(sticky, |header| {
+            header.bg(colors.editor_background).occlude()
         })
-        .p(scale::S2)
-        .child(
-            div()
-                .id(header_id)
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(scale::S6)
-                .px(scale::S6)
-                .rounded_sm()
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.editor_subheader_background)
-                .child(
-                    Button::icon(
-                        chevron_id,
-                        if folded {
-                            "icons/chevron_right.svg"
-                        } else {
-                            "icons/chevron_down.svg"
-                        },
-                    )
-                    .label(if folded {
-                        "展开文件"
-                    } else {
-                        "折叠文件"
-                    })
-                    .on_click(move |_event, _window, cx| {
-                        editor_for_fold.update(cx, |editor, cx| {
-                            editor.toggle_buffer_fold(fold_buffer_id, cx)
-                        });
-                    }),
-                )
-                .when_some(header_controls, |element, controls| element.child(controls))
-                .child(
-                    // 悬停反馈只在路径区（点击区）生效；
-                    // 悬浮在“打开文件”等子按钮上时 header 背景保持不变。
-                    div()
-                        .id(path_id)
-                        .min_w_0()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .gap(scale::S2)
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(colors.element_highlight))
-                        .on_click(move |_event, _window, cx| {
-                            editor_for_path.update(cx, |editor, cx| {
-                                editor.open_excerpt(&open_from_path, false, cx)
-                            });
-                        })
-                        .child(SvgIcon::new("icons/file.svg").id(file_id))
-                        .child(
-                            div()
-                                .text_size(typography.content_size())
-                                .text_color(colors.text)
-                                .whitespace_nowrap()
-                                .child(filename),
-                        )
-                        .when_some(parent, |element, parent| {
-                            element.child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(typography.content_size())
-                                    .text_color(colors.text_muted)
-                                    .child(parent),
-                            )
-                        }),
-                )
-                .child(
-                    Button::text(open_id, "打开文件")
-                        .style(ButtonStyle::Solid)
-                        .size(ButtonSize::Loose)
-                        .label("打开文件并跳转到指定位置")
-                        .shortcut(display_shortcut(&OpenExcerpts, cx))
-                        .on_click(move |_event, _window, cx| {
-                            editor_for_button.update(cx, |editor, cx| {
-                                editor.open_excerpt(&open_excerpt, false, cx)
-                            });
-                        }),
-                ),
-        )
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            if let Some(id) = file_id {
+                editor.update(cx, |editor, cx| {
+                    editor.activate_file_block(id, cx);
+                    window.focus(&editor.focus_handle(), cx);
+                });
+            }
+            if sticky || file_id.is_some() {
+                cx.stop_propagation();
+            }
+        })
+        .child(header)
         .into_any_element()
 }
 
@@ -1093,6 +1050,25 @@ fn build_block_elements(
                 .into_any_element(),
             DisplayBlockKind::BufferHeader => {
                 buffer_header_element(&block.block, block.row, false, editor, window, cx)
+            }
+            DisplayBlockKind::FileBody => {
+                let DisplayBlockSource::File(file) = &block.block.source else {
+                    unreachable!("文件正文块必须有文件身份")
+                };
+                let file = file.clone();
+                let body = file.properties.page.clone();
+                let editor = editor.clone();
+                div()
+                    .size_full()
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        editor.update(cx, |editor, cx| {
+                            editor.activate_file_block(file.id, cx);
+                            window.focus(&editor.focus_handle(), cx);
+                        });
+                        cx.stop_propagation();
+                    })
+                    .child(body)
+                    .into_any_element()
             }
         };
 
@@ -1139,7 +1115,7 @@ fn build_sticky_buffer_header(
     );
     let block = DisplayBlock {
         kind: DisplayBlockKind::BufferHeader,
-        excerpt: sticky.excerpt,
+        source: sticky.source,
     };
     let mut element = buffer_header_element(&block, sticky.source_row, true, editor, window, cx);
     let available_space = size(
@@ -1210,7 +1186,7 @@ impl Element for EditorElement {
         None
     }
 
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+    fn source_location(&self) -> Option<&'static Location<'static>> {
         None
     }
 
@@ -1317,6 +1293,7 @@ impl Element for EditorElement {
         // 设置换行宽度（变化才重排），随后从最新渲染快照读取显示拓扑供本帧布局使用。
         let display_snapshot = self.editor.update(cx, |editor, cx| {
             editor.set_wrap_width(wrap_width, font.clone(), font_size, cx);
+            editor.resize_single_default_page(bounds.size.height, line_height, cx);
             render_snapshot = editor.snapshot(window, cx);
             render_snapshot.display_snapshot().clone()
         });
@@ -1558,8 +1535,11 @@ impl Element for EditorElement {
         let selected_whitespace =
             layout_selected_whitespace(&selections, &layout, line_height, window, cx);
         // 所有背景源逐行合成为互不重叠的片段。
-        let (selection_segments, mut carets) =
-            layout_selections(&selections, &layout, cursor_params, window, cx);
+        let (selection_segments, mut carets) = if self.editor.read(cx).active_file_block.is_none() {
+            layout_selections(&selections, &layout, cursor_params, window, cx)
+        } else {
+            (vec![Vec::new(); layout.lines.len()], Vec::new())
+        };
         let animate_caret = selections.len() == 1
             && carets.len() == 1
             && matches!(cursor_shape, CursorShape::Bar | CursorShape::Block)

@@ -1,8 +1,12 @@
 //! Editor 的 Workspace Item 能力。
 
-use std::path::{Path, PathBuf};
+use std::{
+    any::TypeId,
+    ops::Range,
+    path::{Path, PathBuf},
+};
 
-use gpui::{App, Context, Entity, SharedString, Task, Window};
+use gpui::{AnyEntity, App, Context, Entity, SharedString, Task, Window};
 use zcv_multi_buffer::{MultiBuffer, MultiBufferAnchor};
 use zcv_path::simplify_native;
 use zcv_project::{FileSaveConflictPolicy, Project};
@@ -15,6 +19,15 @@ impl Item for Editor {
 
     fn tab_content_text(&self, cx: &App) -> SharedString {
         // 标题归文档模型所有：显式标题 → 文件路径 → 内容首行 → DEFAULT_TITLE。
+        if self.is_single_default_page(cx) {
+            let path = self.file_path(cx).expect("单文件默认页面必须有文件身份");
+            return path
+                .file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+                .into_owned()
+                .into();
+        }
         self.multi_buffer().read(cx).title(cx).to_string().into()
     }
 
@@ -33,7 +46,8 @@ impl Item for Editor {
     }
 
     fn can_save(&self, cx: &App) -> bool {
-        !self.multi_buffer().read(cx).file_buffers(cx).is_empty()
+        self.active_file_block.is_none()
+            && !self.multi_buffer().read(cx).file_buffers(cx).is_empty()
     }
 
     fn conflicted_file_paths(&self, cx: &App) -> Vec<PathBuf> {
@@ -85,15 +99,11 @@ impl Item for Editor {
         self.set_file_path(renamed_path, cx);
     }
 
-    fn multi_buffer(&self, _cx: &App) -> Option<Entity<MultiBuffer>> {
-        Some(self.multi_buffer())
+    fn multi_buffer(&self, cx: &App) -> Option<Entity<MultiBuffer>> {
+        (!self.is_single_default_page(cx)).then(|| self.multi_buffer())
     }
 
-    fn navigate_to_byte_range(
-        &mut self,
-        range: std::ops::Range<usize>,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    fn navigate_to_byte_range(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> bool {
         if range.end
             > self
                 .multi_buffer()
@@ -127,8 +137,8 @@ impl Item for Editor {
         Editor::navigate_to_line_column(self, line, column, cx)
     }
 
-    fn can_navigate_to_line_column(&self, _cx: &App) -> bool {
-        true
+    fn can_navigate_to_line_column(&self, cx: &App) -> bool {
+        self.active_file_block.is_none() && !self.is_single_default_page(cx)
     }
 
     fn save(
@@ -173,15 +183,56 @@ impl Item for Editor {
         })
     }
 
+    fn act_as_type(
+        &self,
+        type_id: TypeId,
+        self_handle: &Entity<Self>,
+        cx: &App,
+    ) -> Option<AnyEntity> {
+        (self.active_file_block.is_none()
+            && !self.is_single_default_page(cx)
+            && type_id == TypeId::of::<Self>())
+        .then(|| self_handle.clone().into())
+    }
+
     fn as_searchable(
         &self,
         self_handle: &Entity<Self>,
-        _cx: &App,
+        cx: &App,
     ) -> Option<Box<dyn SearchableItemHandle>> {
-        Some(Box::new(self_handle.clone()))
+        (self.active_file_block.is_none() && !self.is_single_default_page(cx))
+            .then(|| Box::new(self_handle.clone()) as Box<dyn SearchableItemHandle>)
     }
 }
 
 #[cfg(test)]
 #[path = "test/workspace_item_tests.rs"]
 mod tests;
+
+/// 文件集合工具，由宿主工具栏组合，不属于搜索会话。
+pub fn file_folding_button(
+    id: impl Into<gpui::ElementId>,
+    editor: &Entity<Editor>,
+    cx: &App,
+) -> gpui::AnyElement {
+    use gpui::IntoElement;
+    let expanded = editor.read(cx).has_expanded_buffers(cx);
+    let editor = editor.downgrade();
+    zcv_ui::Button::icon(
+        id,
+        if expanded {
+            "icons/chevron_down_up.svg"
+        } else {
+            "icons/chevron_up_down.svg"
+        },
+    )
+    .label(if expanded {
+        "折叠全部文件"
+    } else {
+        "展开全部文件"
+    })
+    .on_click(move |_, _, cx| {
+        let _ = editor.update(cx, |editor, cx| editor.toggle_all_buffers_folded(cx));
+    })
+    .into_any_element()
+}

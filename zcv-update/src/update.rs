@@ -7,7 +7,7 @@
 use std::{
     collections::BTreeMap,
     fs,
-    io::Read as _,
+    io::{self, Read as _},
     path::{Component, Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -312,7 +312,7 @@ pub fn atomic_write_json(path: &Path, value: &impl Serialize) -> Result<()> {
     {
         let mut file = fs::File::create(&temporary)
             .with_context(|| format!("无法创建临时文件 {}", temporary.display()))?;
-        std::io::Write::write_all(&mut file, &content)
+        io::Write::write_all(&mut file, &content)
             .with_context(|| format!("无法写入临时文件 {}", temporary.display()))?;
         file.sync_all()
             .with_context(|| format!("无法同步临时文件 {}", temporary.display()))?;
@@ -367,7 +367,7 @@ pub fn take_update_result(updates_dir: &Path) -> Result<Option<UpdateResult>> {
     let path = update_result_path(updates_dir);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
             return Err(error).with_context(|| format!("无法读取更新结果 {}", path.display()));
         }

@@ -19,7 +19,7 @@ use zcv_theme::{FileIcons, color};
 use zcv_ui::{Button, SvgIcon, Tab, TabBar};
 
 use crate::{
-    ItemEvent, ItemHandle, Toolbar,
+    DefaultPage, ItemEvent, ItemHandle, Toolbar,
     layout_state::{SerializedPane, SerializedPaneItem},
     preview::{OpenPathCallback, PreviewDocument, SourcePreview, source_provider_for},
 };
@@ -618,11 +618,10 @@ impl Pane {
         let Some(item) = self.tabs.iter().find(|item| item.item_id() == item_id) else {
             return;
         };
-        let saved = item.multi_buffer(cx).is_none_or(|buffer| {
-            let buffers = buffer.read(cx).file_buffers(cx);
-            self.project
-                .update(cx, |project, cx| project.autosave_file_buffers(buffers, cx))
-        });
+        let buffers = item.file_buffers(cx);
+        let saved = self
+            .project
+            .update(cx, |project, cx| project.autosave_file_buffers(buffers, cx));
         if saved {
             self.remove_tab(item_id, window, cx);
             return;
@@ -1127,14 +1126,17 @@ fn tab_end_button(
 
 // ── Editor Content ────────────────────────────────────────────────────
 
-/// 渲染 Pane 内容区；没有活动项时保持空白。
+/// 渲染 Pane 内容区；没有活动项时呈现共用的默认内容。
 fn render_content(
     active_item_id: Option<EntityId>,
     active_item: Option<&dyn ItemHandle>,
     cx: &App,
 ) -> impl IntoElement {
     if active_item_id.is_none() {
-        return div().flex_1().into_any_element();
+        return div()
+            .flex_1()
+            .child(DefaultPage::empty())
+            .into_any_element();
     }
     let Some(item) = active_item else {
         return div()

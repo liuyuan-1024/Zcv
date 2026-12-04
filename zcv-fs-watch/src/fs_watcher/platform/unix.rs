@@ -1,6 +1,5 @@
-use anyhow::Context as _;
-use anyhow::Result;
-use std::path::Path;
+use anyhow::{Context as _, Result};
+use std::{fs, io::ErrorKind, mem, path::Path};
 
 pub(super) fn path_case_sensitive(path: &Path) -> Result<bool> {
     use std::{
@@ -12,7 +11,7 @@ pub(super) fn path_case_sensitive(path: &Path) -> Result<bool> {
         path::PathBuf,
     };
 
-    let existing_path = std::fs::canonicalize(path)
+    let existing_path = fs::canonicalize(path)
         .with_context(|| format!("无法规范化文件系统路径：{}", path.display()))?;
     let mut current = existing_path.clone();
 
@@ -26,15 +25,15 @@ pub(super) fn path_case_sensitive(path: &Path) -> Result<bool> {
         };
         let parent = current.parent().context("无法确定文件系统路径的父目录")?;
         let alternate_path = parent.join(alternate_name);
-        let current_metadata = std::fs::symlink_metadata(&current)
+        let current_metadata = fs::symlink_metadata(&current)
             .with_context(|| format!("无法读取路径元数据：{}", current.display()))?;
 
-        match std::fs::symlink_metadata(&alternate_path) {
+        match fs::symlink_metadata(&alternate_path) {
             Ok(alternate_metadata) => {
                 return Ok(current_metadata.dev() != alternate_metadata.dev()
                     || current_metadata.ino() != alternate_metadata.ino());
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(true),
             Err(error) => {
                 return Err(error).with_context(|| {
                     format!("无法读取大小写探测路径：{}", alternate_path.display())
@@ -71,7 +70,7 @@ pub(super) fn requires_poll_watcher(path: &Path) -> bool {
     let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
         return false;
     };
-    let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+    let mut stat: libc::statfs = unsafe { mem::zeroed() };
     if unsafe { libc::statfs(c_path.as_ptr(), &mut stat) } != 0 {
         return false;
     }

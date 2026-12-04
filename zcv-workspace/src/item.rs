@@ -15,6 +15,7 @@ use gpui::{
     AnyEntity, AnyView, App, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable, Font,
     Render, SharedString, Subscription, Task, Window,
 };
+use zcv_language::LanguageBuffer;
 use zcv_multi_buffer::{MultiBuffer, MultiBufferAnchor};
 use zcv_project::{FileSaveConflictPolicy, Project};
 
@@ -93,6 +94,13 @@ pub trait Item: Focusable + EventEmitter<Self::Event> + Render + Sized + 'static
     /// Item 对应的编辑器文档模型；非文本 Item 返回 None。
     fn multi_buffer(&self, _cx: &App) -> Option<Entity<MultiBuffer>> {
         None
+    }
+
+    /// Item 持有的真实文件文档；保存与关闭不依赖当前可见投影。
+    fn file_buffers(&self, cx: &App) -> Vec<(Entity<LanguageBuffer>, PathBuf)> {
+        self.multi_buffer(cx)
+            .map(|buffer| buffer.read(cx).file_buffers(cx))
+            .unwrap_or_default()
     }
 
     /// 把 Item 定位到 UTF-8 字节范围；不支持文本定位的 Item 返回 false。
@@ -205,6 +213,7 @@ pub trait ItemHandle: Send + 'static {
     fn rename_path(&self, from: &Path, to: &Path, cx: &mut App);
     fn close(&self, cx: &mut App) -> anyhow::Result<()>;
     fn multi_buffer(&self, cx: &App) -> Option<Entity<MultiBuffer>>;
+    fn file_buffers(&self, cx: &App) -> Vec<(Entity<LanguageBuffer>, PathBuf)>;
     fn navigate_to_byte_range(&self, range: Range<usize>, cx: &mut App) -> bool;
     fn visible_source_anchor(&self, cx: &mut App) -> Option<MultiBufferAnchor>;
     fn reveal_source_anchor(&self, anchor: MultiBufferAnchor, cx: &mut App) -> bool;
@@ -303,6 +312,10 @@ impl<T: Item> ItemHandle for Entity<T> {
 
     fn multi_buffer(&self, cx: &App) -> Option<Entity<MultiBuffer>> {
         self.read(cx).multi_buffer(cx)
+    }
+
+    fn file_buffers(&self, cx: &App) -> Vec<(Entity<LanguageBuffer>, PathBuf)> {
+        self.read(cx).file_buffers(cx)
     }
 
     fn navigate_to_byte_range(&self, range: Range<usize>, cx: &mut App) -> bool {

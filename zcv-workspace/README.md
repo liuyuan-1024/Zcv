@@ -29,6 +29,8 @@
 
 文件管理器操作通过 `open_in_file_manager` 供项目树和变更树共用：目录直接打开，文件定位并选中。该入口不保存菜单或选择状态；菜单范围、相对路径基准、确认与错误反馈仍归各调用方。系统调用统一交给 GPUI。
 
+默认正文统一由 `DefaultPage` 呈现。没有活动标签的 Pane 使用默认状态，复用现有打开本地文件、打开本地目录命令；不支持文件的 tab 与变更列表内的非文本条目直接使用同一个 `unsupported_file` 状态及系统打开按钮，删除文件不提供无效操作。组件不创建 Item、Editor 或 Buffer，也不拥有宿主的选择、滚动或标签状态。单文件与多文件由 `zcv-editor::FileDisplay` 统一描述，Workspace 只调度 Provider；文件加载能力判定与默认页面的选择归文件显示 Provider。
+
 ## 接入协议
 
 ### Item
@@ -83,3 +85,5 @@ Provider 是工作区的扩展入口。注册应由具体功能 crate 的初始�
 cargo check -p zcv-workspace
 cargo test -p zcv-workspace <相关测试过滤条件>
 ```
+
+工作区单元测试验证自身协议与交互；依赖真实 Editor Provider 的跨 crate 打开文件流程在应用装配层测试中验证，避免将依赖库实例注册的 Provider 与当前单元测试实例的注册表混用。

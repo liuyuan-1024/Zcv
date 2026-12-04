@@ -1,4 +1,5 @@
 use mach2::{mach_types::thread_act_array_t, port::mach_port_t};
+use std::ptr;
 /// task_threads 返回的端口与数组只由此守卫持有，恢复后释放。
 pub(super) struct SuspendedThreads {
     threads: thread_act_array_t,
@@ -8,12 +9,12 @@ pub(super) struct SuspendedThreads {
 impl SuspendedThreads {
     pub(super) unsafe fn new() -> Self {
         let task = unsafe { mach2::traps::current_task() };
-        let mut threads = std::ptr::null_mut();
+        let mut threads = ptr::null_mut();
         let mut count = 0;
         if unsafe { mach2::task::task_threads(task, &mut threads, &mut count) }
             != mach2::kern_return::KERN_SUCCESS
         {
-            threads = std::ptr::null_mut();
+            threads = ptr::null_mut();
             count = 0;
         }
         let current = unsafe { mach2::mach_init::mach_thread_self() };

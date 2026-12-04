@@ -3,7 +3,8 @@
 //! 渲染只读 `Terminal::last_content` 快照，不触碰模拟器锁。
 //! 布局阶段把同一行的相邻同风格单元格合并为文本段（LineRun），背景色合并为色块（LayoutRect），绘制阶段逐段 shape + paint。
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
+use core::panic::Location;
+use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 use alacritty_terminal::vte::ansi::{Color, CursorShape};
 use gpui::{
@@ -45,7 +46,7 @@ struct CursorLayout {
 
 #[derive(Debug, Clone, PartialEq)]
 struct TerminalStyleSpan {
-    range: std::ops::Range<usize>,
+    range: Range<usize>,
     style: HighlightStyle,
 }
 
@@ -281,7 +282,7 @@ impl Element for TerminalElement {
         self.interactivity.element_id.clone()
     }
 
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+    fn source_location(&self) -> Option<&'static Location<'static>> {
         None
     }
 

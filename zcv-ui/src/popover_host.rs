@@ -13,9 +13,6 @@ use zcv_theme::{color, scale};
 
 use crate::{OverlayOutside, overlay};
 
-/// 浮层内容视图调用的关闭回调。
-pub type PopoverDismissHandler = Box<dyn Fn(&mut Window, &mut App)>;
-
 /// 浮层身份：同身份重复打开 = 关闭（toggle 语义）。
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct OverlayId(usize);
@@ -156,18 +153,6 @@ impl PopoverHost {
     /// 焦点已转移到其他目标时，仅结束本入口在浮层会话中的登记。
     pub fn clear(&self) {
         self.layer.dismiss(self.id);
-    }
-
-    /// 供内容视图的关闭回调使用。
-    pub fn on_dismiss_handler(&self) -> PopoverDismissHandler {
-        let id = self.id;
-        let layer = self.layer.clone();
-        Box::new(move |window, app| {
-            if let Some(active) = layer.dismiss(id) {
-                active.restore_focus(window, app);
-            }
-            window.refresh();
-        })
     }
 
     pub fn dismiss(&self, window: &mut Window, cx: &mut App) {

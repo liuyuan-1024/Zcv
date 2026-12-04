@@ -15,9 +15,7 @@ struct SearchBarHost {
 
 impl Render for SearchBarHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.bar.update(cx, |bar, cx| {
-            bar.render(SearchBarSlots::default(), window, cx)
-        })
+        self.bar.update(cx, |bar, cx| bar.render(window, cx))
     }
 }
 
@@ -30,9 +28,7 @@ struct FocusSearchBarHost {
 impl Render for FocusSearchBarHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .child(self.bar.update(cx, |bar, cx| {
-                bar.render(SearchBarSlots::default(), window, cx)
-            }))
+            .child(self.bar.update(cx, |bar, cx| bar.render(window, cx)))
             .child(self.editor.clone())
             .child(div().track_focus(&self.other))
     }

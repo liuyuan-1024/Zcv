@@ -18,6 +18,9 @@ use gpui::{
 };
 use serde::Deserialize;
 
+/// 文件头占用的内容行数；共享文件头与编辑器块投影使用同一布局契约。
+pub const FILE_HEADER_LINES: usize = 2;
+
 /// 编译期嵌入的内置设置文件（与 zcv-assets 运行时嵌入为同一文件）：
 /// 排版默认值（字号/行高倍数）的唯一数据源，不重复硬编码。
 const INITIAL_SETTINGS: &str = include_str!("../../assets/settings/initial_user_settings.jsonc");

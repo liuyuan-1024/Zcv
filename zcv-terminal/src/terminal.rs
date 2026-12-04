@@ -17,7 +17,7 @@ mod test;
 
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     mem,
     path::{Path, PathBuf},
     process::ExitStatus,
@@ -31,8 +31,8 @@ use alacritty_terminal::{
 use anyhow::{Context as _, Result};
 use async_channel::{Receiver, unbounded};
 use gpui::{
-    App, BackgroundExecutor, ClipboardItem, Context, EventEmitter, MouseButton, Pixels, Size, Task,
-    TouchPhase, Window,
+    App, BackgroundExecutor, Bounds, ClipboardItem, Context, EventEmitter, MouseButton, Pixels,
+    Size, Task, TouchPhase, Window,
 };
 pub use panel::TerminalPanel;
 pub(crate) use view::TerminalView;
@@ -332,9 +332,9 @@ impl SelectionGeometry {
         SelectionPoint { point, side }
     }
 
-    fn selection_bounds(&self) -> gpui::Bounds<Pixels> {
+    fn selection_bounds(&self) -> Bounds<Pixels> {
         let height = self.line_height * self.screen_lines as f32;
-        gpui::Bounds::new(self.origin, gpui::size(Pixels::from(1.), height))
+        Bounds::new(self.origin, gpui::size(Pixels::from(1.), height))
     }
 }
 
@@ -629,7 +629,7 @@ impl PtyResources {
 pub(crate) struct Terminal {
     term: Arc<AlacrittyTermLock>,
     pty_resources: PtyResources,
-    events: std::collections::VecDeque<InternalEvent>,
+    events: VecDeque<InternalEvent>,
     events_rx: Option<Receiver<PtyEvent>>,
     event_loop_task: Option<Task<()>>,
     last_content: Content,

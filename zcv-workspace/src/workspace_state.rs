@@ -5,7 +5,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    iter,
+    io, iter, mem,
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
@@ -55,7 +55,7 @@ pub struct Workspace {
     pane: Entity<Pane>,
     status_bar: Entity<StatusBar>,
     toast_layer: Entity<ToastLayer>,
-    conflict_toasts: HashMap<gpui::EntityId, ToastId>,
+    conflict_toasts: HashMap<EntityId, ToastId>,
     project: Entity<Project>,
     autosave_focus_subscriptions: HashMap<EntityId, [Subscription; 2]>,
     pending_focus_saves: HashSet<EntityId>,
@@ -398,7 +398,7 @@ impl Workspace {
                     log::warn!(
                         "保存工作区布局失败；错误类别={:?}",
                         error.chain().find_map(|cause| cause
-                            .downcast_ref::<std::io::Error>()
+                            .downcast_ref::<io::Error>()
                             .map(|error| error.kind()))
                     );
                 }
@@ -437,9 +437,9 @@ impl Workspace {
         if let Err(error) = layout_state::save(&self.layout_path, &layout) {
             log::warn!(
                 "保存工作区布局失败；错误类别={:?}",
-                error.chain().find_map(|cause| cause
-                    .downcast_ref::<std::io::Error>()
-                    .map(|error| error.kind()))
+                error
+                    .chain()
+                    .find_map(|cause| cause.downcast_ref::<io::Error>().map(|error| error.kind()))
             );
         }
     }
@@ -1169,18 +1169,16 @@ impl Workspace {
             return;
         }
         let mut visited: HashSet<_> = focused_item
-            .and_then(|item| item.multi_buffer(cx))
             .into_iter()
-            .flat_map(|buffer| buffer.read(cx).file_buffers(cx))
+            .flat_map(|item| item.file_buffers(cx))
             .map(|(source, _)| source.entity_id())
             .collect();
-        let blurred_items = std::mem::take(&mut self.pending_focus_saves);
+        let blurred_items = mem::take(&mut self.pending_focus_saves);
         let buffers = pane
             .tabs()
             .iter()
             .filter(|item| blurred_items.contains(&item.item_id()))
-            .filter_map(|item| item.multi_buffer(cx))
-            .flat_map(|buffer| buffer.read(cx).file_buffers(cx))
+            .flat_map(|item| item.file_buffers(cx))
             .filter(|(buffer, _)| visited.insert(buffer.entity_id()))
             .collect();
         self.project

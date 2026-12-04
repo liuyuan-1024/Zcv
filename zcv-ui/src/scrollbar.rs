@@ -1,6 +1,7 @@
 //! 可复用于不同滚动容器的滚动条。
 
-use std::{any::Any, cell::Cell, rc::Rc};
+use core::panic::Location;
+use std::{any::Any, cell::Cell, ops::Range, rc::Rc};
 
 use gpui::{
     AnyElement, App, Bounds, Corners, CursorStyle, DispatchPhase, Element, ElementId,
@@ -169,7 +170,7 @@ impl<T: ScrollableHandle> IntoElement for Scrollbar<T> {
 impl<T: ScrollableHandle> UniformListDecoration for Scrollbar<T> {
     fn compute(
         &self,
-        _visible_range: std::ops::Range<usize>,
+        _visible_range: Range<usize>,
         _bounds: Bounds<Pixels>,
         scroll_offset: Point<Pixels>,
         _item_height: Pixels,
@@ -258,7 +259,7 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
         None
     }
 
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+    fn source_location(&self) -> Option<&'static Location<'static>> {
         None
     }
 

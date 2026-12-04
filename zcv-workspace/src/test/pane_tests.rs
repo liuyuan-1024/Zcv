@@ -1020,6 +1020,10 @@ fn tab_bar_is_only_rendered_when_pane_has_an_active_item(cx: &mut TestAppContext
         "空 Pane 不应残留 TabBar 下边框"
     );
 
+    assert!(
+        cx.debug_bounds("default-page-empty").is_some(),
+        "没有活动标签时使用共享默认默认内容"
+    );
     let buffer = test_buffer(cx, "内容");
     cx.update(|window, cx| {
         pane.update(cx, |pane, cx| {
@@ -1055,9 +1059,9 @@ fn clicking_empty_pane_area_moves_focus_to_pane(cx: &mut TestAppContext) {
         assert!(external_focus.is_focused(window), "前置：外部句柄应已聚焦");
     });
 
-    // 点击空白 pane 内容区（窗口中心）。
+    // 点击默认页面操作区之外的空白位置。
     let bounds = cx.update(|window, _| window.bounds());
-    let click: Point<Pixels> = Point::new(bounds.size.width / 2.0, bounds.size.height / 2.0);
+    let click: Point<Pixels> = Point::new(bounds.size.width / 4.0, bounds.size.height / 4.0);
     cx.simulate_mouse_down(click, gpui::MouseButton::Left, gpui::Modifiers::default());
     cx.run_until_parked();
 

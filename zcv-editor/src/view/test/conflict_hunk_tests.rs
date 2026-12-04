@@ -2,6 +2,7 @@ use super::*;
 use crate::display_map::EditorHunkMarkerKind;
 use gpui::SharedString;
 use zcv_buffer_diff::DiffHunkKind;
+use zcv_multi_buffer::MultiBufferRange;
 use zcv_text::{ByteOffset, TextRange};
 
 fn multi_buffer_range(start: usize, end: usize) -> MultiBufferRange {

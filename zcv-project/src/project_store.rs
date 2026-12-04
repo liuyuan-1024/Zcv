@@ -6,9 +6,10 @@
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
+    mem,
     path::{Component, Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::Context as _;
@@ -26,15 +27,16 @@ use zcv_path::{
 use zcv_settings::SettingsStore;
 use zcv_text::{ByteOffset, Edit, Snapshot, TextRange, TextResult, TransactionMetadata};
 
-use crate::search::SearchQuery;
+use crate::{
+    image_store::{ImageDocument, ImageStore},
+    search::SearchQuery,
+};
 
 #[path = "autosave.rs"]
 mod autosave;
 #[path = "discard.rs"]
 mod discard;
 mod platform;
-
-use crate::image_store::{ImageDocument, ImageStore};
 
 use super::{
     buffer_store::{BufferStore, load_buffer},
@@ -312,7 +314,7 @@ impl Project {
 
     /// 取出项目创建期间尚未通过 ProjectEvent 投递的文件监听错误。
     pub fn take_pending_file_watcher_errors(&mut self) -> Vec<FileWatcherError> {
-        std::mem::take(&mut self.pending_file_watcher_errors)
+        mem::take(&mut self.pending_file_watcher_errors)
     }
 
     /// 主根：首个工作区根，供窗口标题等单根展示语义使用。
@@ -1174,7 +1176,7 @@ impl Project {
         mode: SaveMode,
         cx: &mut Context<Self>,
     ) -> Result<(), BufferSaveError> {
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let count = buffers.len();
         let result: Result<(), BufferSaveError> = (|| {
             if !matches!(mode, SaveMode::Manual(FileSaveConflictPolicy::Overwrite))
@@ -1882,7 +1884,7 @@ fn copy_entry_overwrite_inner(source: &Path, destination: &Path, tmp: &Path) -> 
 fn copy_single_entry(
     source: &Path,
     destination: &Path,
-    file_type: std::fs::FileType,
+    file_type: fs::FileType,
 ) -> anyhow::Result<()> {
     if file_type.is_symlink() {
         let target = fs::read_link(source)

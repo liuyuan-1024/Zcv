@@ -1,6 +1,6 @@
 //! 剪贴板与传输执行：复制/剪切/粘贴、拖拽放置、冲突确认会话与批量移动/复制。
 
-use std::collections::HashSet;
+use std::{collections::HashSet, path::Path};
 
 use gpui::{ClipboardEntry, ClipboardItem, Context, ExternalPaths, Window};
 
@@ -61,7 +61,7 @@ impl ProjectTreePanel {
     /// 只写文本，不进入文件复制/剪切会话（面板剪贴板状态不变）。
     fn copy_paths_as_text(
         &mut self,
-        render: impl Fn(&std::path::Path, &std::path::Path) -> String,
+        render: impl Fn(&Path, &Path) -> String,
         cx: &mut Context<Self>,
     ) {
         if self.edit_state.is_some() || self.conflict.is_some() {

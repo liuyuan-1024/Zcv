@@ -16,7 +16,7 @@ use zcv_workspace::{
     ItemHandle, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView, Workspace,
 };
 
-use crate::{SearchBar, SearchBarConfig, SearchBarPresentation, SearchBarSlots};
+use crate::{SearchBar, SearchBarConfig, SearchBarPresentation};
 
 pub(crate) struct DocumentSearchButton {
     search_bar: Entity<SearchBar>,
@@ -167,9 +167,7 @@ impl ToolbarItemView for DocumentSearchRow {
 
 impl Render for DocumentSearchRow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.search_bar.update(cx, |bar, cx| {
-            bar.render(SearchBarSlots::default(), window, cx)
-        })
+        self.search_bar.update(cx, |bar, cx| bar.render(window, cx))
     }
 }
 

@@ -3,7 +3,7 @@
 //! 与文件内搜索复用 SearchBar 会话和快捷键；本 Item 负责跨项目搜索，
 //! 并把按路径排序的 excerpts 写入 MultiBuffer。
 
-use std::{any::TypeId, path::PathBuf, time::Duration};
+use std::{any::TypeId, mem, path::PathBuf, time::Duration};
 
 use gpui::{
     AnyEntity, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
@@ -22,7 +22,7 @@ use zcv_workspace::{
     ToolbarItemLocation, ToolbarItemView, Workspace,
 };
 
-use crate::{SearchBar, SearchBarBinding, SearchBarConfig, SearchBarPresentation, SearchBarSlots};
+use crate::{SearchBar, SearchBarBinding, SearchBarConfig, SearchBarPresentation};
 
 const PROJECT_SEARCH_SERIALIZED_KIND: &str = "project-search";
 
@@ -113,13 +113,25 @@ impl Render for ProjectSearchToolbar {
         let Some(search_bar) = self.binding.active_bar().cloned() else {
             return div().into_any_element();
         };
-        let slots = SearchBarSlots::file_folding(
+        let folding = zcv_editor::file_folding_button(
             "project-search-expansion",
             &view.read(cx).results_editor,
             cx,
         );
-        search_bar
-            .update(cx, |bar, cx| bar.render(slots, window, cx))
+        div()
+            .flex()
+            .items_center()
+            .w_full()
+            .min_w_0()
+            .gap(zcv_theme::scale::S6)
+            .child(folding)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .debug_selector(|| "collection-search-region".into())
+                    .child(search_bar.update(cx, |bar, cx| bar.render(window, cx))),
+            )
             .into_any_element()
     }
 }
@@ -277,7 +289,7 @@ impl ProjectSearchView {
                 if batched_excerpt_count < SEARCH_BATCH_SIZE {
                     continue;
                 }
-                let batch = std::mem::take(&mut batched);
+                let batch = mem::take(&mut batched);
                 batched_excerpt_count = 0;
                 this.update_in(cx, |this, _window, cx| {
                     this.append_search_batch(batch, &results_editor, query.clone(), cx);

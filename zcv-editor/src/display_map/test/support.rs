@@ -26,3 +26,15 @@ pub(crate) fn projected_line_text(
             .line_text(Line::new(projected_line))
     }
 }
+
+pub(crate) trait TextBlockSource {
+    fn text_excerpt(&self) -> &zcv_multi_buffer::ExcerptSnapshot;
+}
+impl TextBlockSource for crate::display_map::DisplayBlockSource {
+    fn text_excerpt(&self) -> &zcv_multi_buffer::ExcerptSnapshot {
+        match self {
+            Self::Text(excerpt) => excerpt,
+            Self::File(_) => panic!("该测试只应出现文本文件块"),
+        }
+    }
+}

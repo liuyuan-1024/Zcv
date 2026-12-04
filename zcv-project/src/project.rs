@@ -7,7 +7,7 @@ mod image_store;
 mod project_store;
 mod search;
 mod text_file;
-pub use text_file::{BufferLoadError, BufferSaveError};
+pub use text_file::{BufferLoadError, BufferSaveError, UnsupportedTextReason};
 
 #[cfg(test)]
 #[path = "test/test_support.rs"]

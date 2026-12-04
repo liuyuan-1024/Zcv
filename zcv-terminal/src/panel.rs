@@ -2,7 +2,10 @@
 //!
 //! 面板复用编辑区的 Pane，多终端标签栏、tab 切换、关闭与编辑区同构。
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use gpui::{
     App, ClickEvent, Context, Entity, EntityId, EventEmitter, FocusHandle, IntoElement, Render,
@@ -134,7 +137,7 @@ impl TerminalPanel {
 
 fn project_terminal_cwd(project: &Project) -> Option<PathBuf> {
     // 多根工作区以主根（首个根）作为终端默认工作目录。
-    project.main_root().map(std::path::Path::to_path_buf)
+    project.main_root().map(Path::to_path_buf)
 }
 
 #[cfg(all(test, unix))]

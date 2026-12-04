@@ -4,6 +4,7 @@ use gpui::{
 };
 use std::{cell::Cell, rc::Rc};
 use zcv_buffer_diff::{BufferDiff, BufferDiffInput, DiffHunkKind, DiffHunkStaging};
+use zcv_multi_buffer::MultiBufferRange;
 use zcv_multi_buffer::{
     DiffExcerptRanges, DiffFile, DisplayHunk, ExcerptRange, MultiBuffer, MultiBufferOffset,
 };
@@ -266,7 +267,7 @@ fn folding_a_later_file_preserves_the_viewport_anchor(cx: &mut TestAppContext) {
         buffer.set_file_path("second.rs".into(), cx)
     });
 
-    let second_buffer_id = cx.read_entity(&second, |buffer, _| buffer.buffer_id());
+    let second_path = cx.read_entity(&second, |buffer, _| buffer.file_path().unwrap());
     let combined = cx.new(MultiBuffer::empty);
     cx.update_entity(&combined, |buffer, cx| {
         buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(first, 0..120, cx)], cx);
@@ -296,7 +297,7 @@ fn folding_a_later_file_preserves_the_viewport_anchor(cx: &mut TestAppContext) {
     });
 
     cx.update_entity(&editor, |editor, cx| {
-        editor.toggle_buffer_fold(second_buffer_id, cx);
+        editor.toggle_file_fold(&second_path, cx);
     });
     cx.run_until_parked();
     cx.refresh().expect("折叠后测试窗口应可刷新");
@@ -1015,8 +1016,8 @@ fn toggle_all_file_folding_uses_current_files_and_mixed_state(cx: &mut TestAppCo
     }
     let editor = cx.new(|cx| Editor::for_multi_buffer(combined.clone(), cx));
     let initial_version = cx.read_entity(&sources[0], |source, _| source.text_snapshot().version());
-    let first_id = cx.read_entity(&sources[0], |source, _| source.buffer_id());
-    editor.update(cx, |editor, cx| editor.toggle_buffer_fold(first_id, cx));
+    let first_path = cx.read_entity(&sources[0], |source, _| source.file_path().unwrap());
+    editor.update(cx, |editor, cx| editor.toggle_file_fold(&first_path, cx));
     assert!(cx.read_entity(&editor, |editor, cx| editor.has_expanded_buffers(cx)));
     editor.update(cx, |editor, cx| editor.toggle_all_buffers_folded(cx));
     assert!(!cx.read_entity(&editor, |editor, cx| editor.has_expanded_buffers(cx)));
@@ -1073,15 +1074,16 @@ fn removing_then_unfolding_a_file_keeps_empty_frames_stable(cx: &mut TestAppCont
     });
     let editor = cx.new(|cx| Editor::for_multi_buffer(multi.clone(), cx));
     cx.run_until_parked();
-    let ids = cx.read_entity(&editor, |editor, cx| editor.file_buffer_ids(cx));
     editor.update(cx, |editor, cx| {
-        editor.set_buffers_folded(ids.clone(), true, cx)
+        editor.set_files_folded([PathBuf::from("src/a.rs")], true, cx)
     });
     multi.update(cx, |buffer, cx| {
         buffer.remove_excerpts_for_path(std::path::Path::new("src/a.rs"), cx)
     });
     cx.run_until_parked();
-    editor.update(cx, |editor, cx| editor.set_buffers_folded(ids, false, cx));
+    editor.update(cx, |editor, cx| {
+        editor.set_files_folded([PathBuf::from("src/a.rs")], false, cx)
+    });
     cx.run_until_parked();
     let version = cx.read_entity(&editor, |editor, cx| editor.display_snapshot(cx).version());
     for _ in 0..10 {

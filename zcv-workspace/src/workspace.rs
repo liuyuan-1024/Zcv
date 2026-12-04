@@ -9,6 +9,7 @@ use zcv_theme::typography::Typography;
 
 mod activity_indicator;
 mod breadcrumbs;
+mod default_page;
 mod dock;
 mod file_actions;
 mod item;
@@ -27,7 +28,6 @@ mod status_bar;
 mod status_color;
 mod toolbar;
 mod top_bar;
-mod unsupported_file;
 mod window_bounds;
 mod workspace_state;
 
@@ -37,6 +37,7 @@ pub(crate) mod test_support;
 
 pub use activity_indicator::ActivityIndicator;
 pub use breadcrumbs::Breadcrumbs;
+pub use default_page::DefaultPage;
 pub use dock::{Dock, DockPosition};
 pub use file_actions::open_in_file_manager;
 pub use item::{Item, ItemEvent, ItemHandle};

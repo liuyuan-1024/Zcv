@@ -23,14 +23,19 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     num::NonZeroUsize,
     ops::Range,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
-use crate::scrollbar::{ScrollbarMarker, marker_geometry};
+use crate::{
+    file_blocks::{FileBlock, FileBlockId},
+    scrollbar::{ScrollbarMarker, marker_geometry},
+};
 
 use block_map::{BlockPointCursor, BlockSnapshot};
 pub(crate) use block_map::{
-    BlockRows, DisplayBlock, DisplayBlockKind, FILE_HEADER_HEIGHT, StickyBufferHeader,
+    BlockRows, DisplayBlock, DisplayBlockKind, DisplayBlockSource, FILE_HEADER_HEIGHT,
+    StickyBufferHeader,
 };
 use chunk::MAX_RENDERED_LINE_LEN;
 pub(crate) use chunk::{
@@ -66,7 +71,7 @@ use zcv_multi_buffer::{
     MultiBufferSource, MultiBufferSubscription,
 };
 use zcv_text::{
-    Affinity, BufferId, Line, LineRange, LogicalColumn, MovementDirection, MovementUnit, Position,
+    Affinity, Line, LineRange, LogicalColumn, MovementDirection, MovementUnit, Position,
     TextChangeBatch, TextResult,
 };
 use zcv_theme::syntax;
@@ -282,6 +287,20 @@ pub(super) struct DisplaySnapshot {
 }
 
 impl DisplaySnapshot {
+    pub(super) fn has_expanded_buffers(&self) -> bool {
+        self.block_snapshot.has_expanded_buffers()
+    }
+
+    pub(crate) fn row_for_file_block(&self, id: FileBlockId) -> Option<DisplayRow> {
+        self.block_snapshot.row_for_file_block(id)
+    }
+    pub(crate) fn file_block_at_row(
+        &self,
+        row: DisplayRow,
+    ) -> Option<(FileBlockId, DisplayRow, MultiBufferAnchor)> {
+        self.block_snapshot.file_block_at_row(row)
+    }
+
     /// diff hunk 装饰的视口投影。
     pub(crate) fn diff_decorations(&self) -> Arc<DiffDecorationSnapshot> {
         self.decorations.diff(self)
@@ -541,10 +560,6 @@ impl DisplaySnapshot {
 
     pub(super) fn tab_width(&self) -> NonZeroUsize {
         self.wrap_snapshot().tab_snapshot().tab_width()
-    }
-
-    pub(super) fn has_expanded_buffers(&self) -> bool {
-        self.block_snapshot.has_expanded_buffers()
     }
 
     pub(super) fn wrap_snapshot(&self) -> &WrapSnapshot {
@@ -992,7 +1007,8 @@ pub(crate) struct DisplayMap {
     /// 换行层实体：它自己拥有配置、变换树、待处理批次与后台重排任务。
     wrap_map: Entity<WrapMap>,
     /// 由 BufferHeader 控制的整文件折叠；BlockMap 在 WrapMap 之上隐藏对应文本行。
-    folded_buffers: Arc<HashSet<BufferId>>,
+    folded_files: Arc<HashSet<PathBuf>>,
+    file_blocks: Arc<[FileBlock]>,
     /// 当前显示管线的持久派生快照；滚动和普通重绘只克隆快照，不重建 BlockSnapshot。
     snapshot: Option<DisplaySnapshot>,
     /// 组合文本源：DisplayMap 是组合文本变更与同步的唯一持有者。
@@ -1052,7 +1068,8 @@ impl DisplayMap {
             fold_map,
             tab_map,
             wrap_map,
-            folded_buffers: Arc::new(HashSet::new()),
+            folded_files: Arc::new(HashSet::new()),
+            file_blocks: Arc::from([]),
             snapshot: None,
             multi_buffer: None,
             buffer_subscription: None,
@@ -1111,6 +1128,20 @@ impl DisplayMap {
             .as_ref()
             .expect("DisplayMap 初始化后必须存在显示快照")
             .clone()
+    }
+
+    pub(crate) fn file_blocks(&self) -> &Arc<[FileBlock]> {
+        &self.file_blocks
+    }
+
+    pub(crate) fn set_file_blocks(&mut self, blocks: Arc<[FileBlock]>, cx: &mut Context<Self>) {
+        if self.file_blocks == blocks {
+            return;
+        }
+        self.file_blocks = blocks;
+        let wrap_snapshot = self.wrap_map.read(cx).snapshot().clone();
+        self.commit_snapshot(&wrap_snapshot, &[], cx);
+        cx.notify();
     }
 
     /// 宿主注入的 hunk 显示输入；只替换显示链上的装饰，不影响显示拓扑。
@@ -1194,7 +1225,8 @@ impl DisplayMap {
                     && same_diff_display(old_buffer.diff_display(), new_buffer.diff_display())
                     && previous
                         .block_snapshot
-                        .folded_buffers_match(&self.folded_buffers)
+                        .folded_files_match(&self.folded_files)
+                    && previous.block_snapshot.file_blocks_match(&self.file_blocks)
             })
         {
             return;
@@ -1241,25 +1273,25 @@ impl DisplayMap {
         self.commit_snapshot(&wrap_snapshot, &wrap_edits, cx);
     }
 
-    pub(crate) fn is_buffer_folded(&self, buffer_id: BufferId) -> bool {
-        self.folded_buffers.contains(&buffer_id)
+    pub(crate) fn is_file_folded(&self, path: &Path) -> bool {
+        self.folded_files.contains(path)
     }
 
-    pub(crate) fn set_buffers_folded(
+    pub(crate) fn set_files_folded(
         &mut self,
-        ids: impl IntoIterator<Item = BufferId>,
+        paths: impl IntoIterator<Item = PathBuf>,
         folded: bool,
         cx: &mut Context<Self>,
     ) -> bool {
         let mut changed = false;
-        for id in ids {
-            if self.folded_buffers.contains(&id) != folded {
+        for path in paths {
+            if self.folded_files.contains(&path) != folded {
                 changed = true;
-                let buffers = Arc::make_mut(&mut self.folded_buffers);
+                let files = Arc::make_mut(&mut self.folded_files);
                 if folded {
-                    buffers.insert(id);
+                    files.insert(path);
                 } else {
-                    buffers.remove(&id);
+                    files.remove(&path);
                 }
             }
         }
@@ -1401,10 +1433,13 @@ impl DisplayMap {
         match &self.snapshot {
             Some(previous) => previous.block_snapshot.sync(
                 wrap_snapshot.clone(),
-                &self.folded_buffers,
+                &self.folded_files,
                 wrap_edits,
+                &self.file_blocks,
             ),
-            None => BlockSnapshot::new(wrap_snapshot.clone(), &self.folded_buffers),
+            None => {
+                BlockSnapshot::new(wrap_snapshot.clone(), &self.folded_files, &self.file_blocks)
+            }
         }
     }
 }

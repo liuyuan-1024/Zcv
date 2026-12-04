@@ -11,7 +11,7 @@ mod search_bar_binding;
 #[cfg(test)]
 mod test;
 
-pub use search_bar::{SearchBar, SearchBarConfig, SearchBarPresentation, SearchBarSlots};
+pub use search_bar::{SearchBar, SearchBarConfig, SearchBarPresentation};
 pub use search_bar_binding::SearchBarBinding;
 
 use gpui::{App, AppContext, Context, Window};

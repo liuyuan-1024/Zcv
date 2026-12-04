@@ -788,59 +788,6 @@ fn results_align_with_input_and_keep_a_gap(cx: &mut TestAppContext) {
     visual.update(|window, _| assert!(previous.is_focused(window)));
 }
 
-#[gpui::test]
-fn confirming_a_file_result_opens_the_workspace_document(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let languages = Arc::new(LanguageRegistry::new());
-    cx.update(|cx| zcv_editor::init(cx, languages.clone()));
-    let directory = tempfile::tempdir().expect("应能创建项目目录");
-    let file = directory.path().join("main.rs");
-    fs::write(&file, "fn main() {}\n").expect("应能创建源文件");
-    let file = AbsolutePathBuf::canonicalize(&file)
-        .expect("测试路径应可规范化")
-        .into_path_buf();
-    let root = AbsolutePathBuf::canonicalize(directory.path())
-        .expect("项目根应可规范化")
-        .into_path_buf();
-    let (host, visual) = cx.add_window_view(|window, cx| {
-        let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
-        FocusHost {
-            search: cx.new(|cx| {
-                QuickAccess::new(
-                    workspace.read(cx).project().clone(),
-                    workspace.downgrade(),
-                    PopoverLayer::default(),
-                    window,
-                    cx,
-                )
-            }),
-            _workspace: workspace,
-            previous: cx.focus_handle(),
-            other: cx.focus_handle(),
-        }
-    });
-    let (search, workspace) = visual.read_entity(&host, |host, _| {
-        (host.search.clone(), host._workspace.clone())
-    });
-    search.update_in(visual, |search, window, cx| {
-        search.focus(window, cx);
-        search.picker.update(cx, |picker, cx| {
-            picker
-                .delegate_mut()
-                .state
-                .set_files(vec![file.clone()], &[root]);
-            picker.set_query("main.rs", cx);
-        });
-    });
-    visual.dispatch_action(PickerConfirm);
-    visual.run_until_parked();
-    visual.read_entity(&workspace, |workspace, cx| {
-        let pane = workspace.pane().read(cx);
-        let active = pane.active_item().expect("确认文件后应打开标签");
-        assert_eq!(active.item_path(cx), Some(file));
-    });
-}
-
 #[test]
 fn ranked_file_result_survives_file_cache_replacement() {
     let mut state = FileSearchState::new();

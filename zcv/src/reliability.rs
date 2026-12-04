@@ -4,6 +4,7 @@ use anyhow::{Context as _, Result};
 use gpui::App;
 use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 use zcv_actions::OpenLogsDirectory;
+use zcv_crash::Runtime as CrashRuntime;
 use zcv_log::{Policy, PreparedSession, Runtime as LogRuntime, Session};
 
 use crate::settings_window::report_open_error;
@@ -17,7 +18,7 @@ struct Capabilities {
     session: Option<PreparedSession>,
     log: Result<LogRuntime, String>,
     emergency: Result<(), String>,
-    crash: RefCell<Result<Option<zcv_crash::Runtime>, String>>,
+    crash: RefCell<Result<Option<CrashRuntime>, String>>,
 }
 impl Reliability {
     pub(crate) fn start() -> Result<Self> {
@@ -57,7 +58,7 @@ impl Reliability {
             }
             Err(error) => Err(format!("启动运行日志失败：{error:#}")),
         };
-        let crash = zcv_crash::Runtime::start(prepared.directory())
+        let crash = CrashRuntime::start(prepared.directory())
             .map(Some)
             .map_err(|error| format!("启动原生崩溃采集失败：{error:#}"));
         Ok(Self(Rc::new(Capabilities {

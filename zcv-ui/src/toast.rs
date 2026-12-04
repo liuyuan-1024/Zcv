@@ -4,6 +4,7 @@
 //! 由宿主窗口持有并叠加在根视图上，各条提示独立计时和关闭。
 //! 容器自身不注册鼠标事件（不创建 hitbox），不会拦截下方视图的交互。
 
+use core::panic::Location;
 use std::{
     rc::Rc,
     time::{Duration, Instant},
@@ -184,7 +185,7 @@ impl Element for ToastStackContent {
         Some("toast-stack-content".into())
     }
 
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+    fn source_location(&self) -> Option<&'static Location<'static>> {
         None
     }
 

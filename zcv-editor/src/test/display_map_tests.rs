@@ -1,3 +1,4 @@
+use crate::display_map::test_support::TextBlockSource;
 use std::{
     iter,
     num::NonZeroUsize,
@@ -314,8 +315,8 @@ fn block_boundaries_reclassify_when_their_file_changes(cx: &mut TestAppContext) 
                 row.block().map(|block| {
                     (
                         block.kind,
-                        block.excerpt.path().to_path_buf(),
-                        block.excerpt.source_start_line(),
+                        block.source.text_excerpt().path().to_path_buf(),
+                        block.source.text_excerpt().source_start_line(),
                     )
                 })
             })
@@ -442,7 +443,7 @@ fn anonymous_buffers_keep_distinct_header_identities(cx: &mut TestAppContext) {
     let headers = iter::from_fn(|| rows.next())
         .filter_map(|row| row.block().cloned())
         .filter(|block| block.kind == DisplayBlockKind::BufferHeader)
-        .map(|block| block.excerpt.buffer_id())
+        .map(|block| block.source.text_excerpt().buffer_id())
         .collect::<Vec<_>>();
     assert_eq!(headers.len(), 2, "两个匿名 Buffer 都必须有独立 header");
     assert_ne!(headers[0], headers[1], "匿名 Buffer 不能共享空路径身份");

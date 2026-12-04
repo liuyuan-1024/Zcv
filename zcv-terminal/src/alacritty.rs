@@ -5,7 +5,7 @@
 
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
-use std::{borrow::Cow, io, path::PathBuf, sync::Arc};
+use std::{borrow::Cow, collections::HashMap, io, path::PathBuf, sync::Arc};
 
 use alacritty_terminal::{
     event::{Event as AlacTermEvent, EventListener, Notify, WindowSize},
@@ -122,7 +122,7 @@ pub(super) fn pty_term_config(scrolling_history: usize, cursor_shape: CursorShap
 pub(super) fn pty_options(
     shell: Option<(String, Vec<String>)>,
     working_directory: Option<PathBuf>,
-    env: std::collections::HashMap<String, String>,
+    env: HashMap<String, String>,
 ) -> tty::Options {
     tty::Options {
         shell: shell.map(|(program, args)| tty::Shell::new(program, args)),

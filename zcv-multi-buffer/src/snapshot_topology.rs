@@ -3,6 +3,7 @@
 //! 本文件的类型与字段仍定义在 crate 根模块 `multi_buffer.rs`。
 
 use super::*;
+use std::ops::RangeInclusive;
 
 impl MultiBufferSnapshot {
     /// 当前逻辑窗口引用的文件身份，按源去重；读取不枚举 excerpts。
@@ -99,7 +100,7 @@ impl MultiBufferSnapshot {
     /// Header、divider 与整文件折叠共用此边界流；单文件文档没有边界。
     pub fn excerpt_boundaries_in_range(
         &self,
-        range: std::ops::RangeInclusive<MultiBufferOffset>,
+        range: RangeInclusive<MultiBufferOffset>,
     ) -> impl Iterator<Item = ExcerptBoundary> + '_ {
         let mut output = MultiBufferCursor::new(
             &self.excerpts,

@@ -22,9 +22,7 @@ use zcv_git::GraphCommit;
 
 use crate::graph::{GraphLayoutState, GraphLine, GraphRowLayout};
 use zcv_project::{GitStoreEvent, Project, SearchQuery};
-use zcv_search::{
-    SearchBar, SearchBarBinding, SearchBarConfig, SearchBarPresentation, SearchBarSlots,
-};
+use zcv_search::{SearchBar, SearchBarBinding, SearchBarConfig, SearchBarPresentation};
 use zcv_theme::{
     color::{self, ThemeColors},
     fixed, scale, typography,
@@ -172,9 +170,7 @@ impl Render for GitGraphToolbar {
             return div().into_any_element();
         };
         search_bar
-            .update(cx, |bar, cx| {
-                bar.render(SearchBarSlots::default(), window, cx)
-            })
+            .update(cx, |bar, cx| bar.render(window, cx))
             .into_any_element()
     }
 }

@@ -9,6 +9,7 @@
 //! EditorElement 只从 DisplaySnapshot 按视口消费，不持有显示坐标副本。
 
 use std::{
+    fmt,
     ops::Range,
     sync::{Arc, OnceLock},
 };
@@ -133,8 +134,8 @@ pub(crate) struct DisplayDecorations {
     search: Option<Arc<SearchDecorationSnapshot>>,
 }
 
-impl std::fmt::Debug for DisplayDecorations {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for DisplayDecorations {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DisplayDecorations").finish_non_exhaustive()
     }
 }

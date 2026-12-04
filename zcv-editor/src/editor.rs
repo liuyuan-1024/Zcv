@@ -10,6 +10,8 @@ use zcv_ui::{EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent};
 mod cursor_animation;
 mod display_map;
 mod element;
+mod file_blocks;
+mod file_display;
 mod gutter;
 mod item_provider;
 mod scroll;
@@ -20,6 +22,8 @@ mod view;
 mod workspace_item;
 
 pub use display_map::decorations::{EditorHunk, HunkControlTarget};
+pub(crate) use file_blocks::FileBlockId;
+pub use file_display::{FileDisplay, FileDisplayContent, FileDisplayEntry};
 pub use status_items::install_status_items;
 pub use view::{
     DiffHunkDelegate, Editor, EditorEvent, OutlineEntry, OutlineSource, OutlineVersion,
@@ -76,3 +80,5 @@ impl ErasedEditor for ErasedEditorHandle {
         self.0.clone().into_any_element()
     }
 }
+
+pub use workspace_item::file_folding_button;

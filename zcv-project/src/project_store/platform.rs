@@ -6,7 +6,7 @@ use anyhow::{Context as _, Result};
 /// 是否真正回收、回收站已满时是否改为永久删除，均由系统（Shell）自行决定并提示用户。
 #[cfg(windows)]
 pub(super) fn recycle(path: &Path) -> Result<()> {
-    use std::os::windows::ffi::OsStrExt as _;
+    use std::{os::windows::ffi::OsStrExt as _, ptr};
 
     use windows_sys::Win32::UI::Shell::{
         FO_DELETE, FOF_ALLOWUNDO, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW,
@@ -19,14 +19,14 @@ pub(super) fn recycle(path: &Path) -> Result<()> {
     // 不设置 FOF_NO_UI / FOF_NOCONFIRMATION：保留系统自身的进度与确认交互，
     // 由 Shell 决定回收还是（条目过大时）在用户确认后永久删除。
     let mut op = SHFILEOPSTRUCTW {
-        hwnd: std::ptr::null_mut(),
+        hwnd: ptr::null_mut(),
         wFunc: FO_DELETE,
         pFrom: from.as_ptr(),
-        pTo: std::ptr::null(),
+        pTo: ptr::null(),
         fFlags: (FOF_ALLOWUNDO | FOF_WANTNUKEWARNING) as u16,
         fAnyOperationsAborted: 0,
-        hNameMappings: std::ptr::null_mut(),
-        lpszProgressTitle: std::ptr::null(),
+        hNameMappings: ptr::null_mut(),
+        lpszProgressTitle: ptr::null(),
     };
 
     let code = unsafe { SHFileOperationW(&mut op) };

@@ -2,6 +2,9 @@
 
 use gpui::{AnyElement, App, Div, Stateful, Window};
 
+#[cfg(not(target_os = "macos"))]
+use gpui::Pixels;
+
 #[cfg(target_os = "macos")]
 use gpui::prelude::*;
 
@@ -39,11 +42,11 @@ pub(super) struct WindowControls;
 
 #[cfg(not(target_os = "macos"))]
 impl WindowControls {
-    pub(super) fn align(&mut self, _: &Window, _: gpui::Pixels) {}
+    pub(super) fn align(&mut self, _: &Window, _: Pixels) {}
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) fn leading_inset(window: &Window) -> gpui::Pixels {
+pub(super) fn leading_inset(window: &Window) -> Pixels {
     scale::to_pixels(scale::S6, window)
 }
 

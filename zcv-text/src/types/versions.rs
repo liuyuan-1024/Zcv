@@ -2,7 +2,10 @@
 //!
 //! 这些值只表达单调编号，不承载文件路径、时间戳或外部项目 ID。
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    fmt,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 /// Buffer 的稳定身份。
 ///
@@ -25,8 +28,8 @@ impl BufferId {
     }
 }
 
-impl std::fmt::Display for BufferId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for BufferId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
     }
 }

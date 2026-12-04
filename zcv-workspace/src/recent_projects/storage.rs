@@ -2,16 +2,21 @@
 //!
 //! 数据存储在统一配置目录（`~/.zcv`）的 `recent_projects.json`，最多保留 20 条。
 
-use std::path::{Path, PathBuf};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
-use serde::{Deserialize, Deserializer, Serialize};
+use anyhow::Context as _;
+
+use serde::{Deserialize, Serialize};
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::config_dir;
 
 // ═══ 数据 ════════════════════════════════════════════════════════
 
 /// 一条最近项目记录：一个工作区的有序根集合。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ProjectEntry {
     pub(crate) paths: Vec<String>,
 }
@@ -37,27 +42,6 @@ impl ProjectEntry {
     }
 }
 
-/// 读取格式：当前多根记录，以及旧版单根记录。
-/// 旧记录读取时迁移为单元素集合；下次写盘即以新格式落盘，全部淘汰后可移除该分支。
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum ProjectEntryRepr {
-    Current { paths: Vec<String> },
-    Legacy { path: String },
-}
-
-impl<'de> Deserialize<'de> for ProjectEntry {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        Ok(match ProjectEntryRepr::deserialize(deserializer)? {
-            ProjectEntryRepr::Current { paths } => Self { paths },
-            ProjectEntryRepr::Legacy { path } => Self { paths: vec![path] },
-        })
-    }
-}
-
 #[derive(Serialize, Deserialize)]
 struct RecentProjectsFile {
     recent: Vec<ProjectEntry>,
@@ -73,24 +57,31 @@ fn recent_path() -> PathBuf {
 
 /// 从磁盘加载最近项目列表。
 pub(crate) fn load_recent_projects() -> Vec<ProjectEntry> {
-    let path = recent_path();
-    if !path.exists() {
-        return Vec::new();
-    }
-    match std::fs::read_to_string(&path) {
-        Ok(content) => serde_json::from_str::<RecentProjectsFile>(&content)
-            .map(|r| r.recent)
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
-    }
+    read_recent_projects(&recent_path()).unwrap_or_default()
+}
+
+fn read_recent_projects(path: &Path) -> anyhow::Result<Vec<ProjectEntry>> {
+    let content = match fs::read(path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).context("读取最近项目列表失败"),
+    };
+    let file: RecentProjectsFile =
+        serde_json::from_slice(&content).context("解析最近项目列表失败")?;
+    Ok(file.recent)
+}
+
+fn write_recent_projects(path: &Path, projects: Vec<ProjectEntry>) -> anyhow::Result<()> {
+    let content = serde_json::to_vec_pretty(&RecentProjectsFile { recent: projects })
+        .context("序列化最近项目列表失败")?;
+    crate::persistence::atomic_write(path, &content)
 }
 
 /// 返回最近的仍有效工作区（至少一个根仍存在）。
 ///
 /// 每个根必须是带名称的绝对目录。这样不会把从 `.app` 启动时的 `/` 或旧版本曾写入的相对路径 `.` 当成项目重新打开。
 ///
-/// 失效记录只在此处读取时跳过，不清理写回；
-/// 重新打开项目写盘时会以新格式覆盖，旧记录自然淘汰。
+/// 失效记录只在此处读取时跳过，不清理写回。
 pub fn most_recent_valid_project() -> Option<Vec<PathBuf>> {
     load_recent_projects().iter().find_map(valid_project_paths)
 }
@@ -114,51 +105,58 @@ fn canonical_project_path(path: &Path) -> Option<PathBuf> {
     (path.is_dir() && path.file_name().is_some()).then_some(path)
 }
 
-/// 保存最近项目列表到磁盘（原子写盘，失败返回错误）。
-pub(crate) fn save_recent_projects(projects: &[ProjectEntry]) -> anyhow::Result<()> {
-    let data = RecentProjectsFile {
-        recent: projects.to_vec(),
-    };
-    let content = serde_json::to_vec_pretty(&data)
-        .map_err(|error| anyhow::anyhow!("序列化最近项目列表失败：{error}"))?;
-    crate::persistence::atomic_write(&recent_path(), &content)
-}
-
 /// 从最近项目列表移除一条工作区记录（幂等，不存在时无副作用）。
 pub fn remove_from_recent(paths: &[String]) -> anyhow::Result<()> {
-    let mut projects = load_recent_projects();
+    let path = recent_path();
+    let mut projects = read_recent_projects(&path)?;
     let before = projects.len();
     projects.retain(|p| p.paths != paths);
     // 列表未变化时不写盘，避免无谓 IO
     if projects.len() == before {
         return Ok(());
     }
-    save_recent_projects(&projects)
+    write_recent_projects(&path, projects)
 }
 
-/// 把一个工作区（有序根集合）添加到最近项目列表前端（去重，首位即最近打开的工作区）。
-///
-/// 全部根失效时不记录；部分失效时只记录仍有效的根。
-/// 不同根集合是不同的工作区，各自成条目；同一工作区变根后的旧条目由调用方移除。
+/// 把工作区记录移到列表首位。
 pub fn add_to_recent(paths: &[PathBuf]) -> anyhow::Result<()> {
-    let paths = paths
+    replace_recent_project(&[], paths)
+}
+
+/// 在一次提交中替换工作区根集合记录；空的新集合只移除旧记录。
+pub(crate) fn replace_recent_project(
+    old_roots: &[PathBuf],
+    new_roots: &[PathBuf],
+) -> anyhow::Result<()> {
+    replace_recent_project_at(&recent_path(), old_roots, new_roots)
+}
+
+fn replace_recent_project_at(
+    path: &Path,
+    old_roots: &[PathBuf],
+    new_roots: &[PathBuf],
+) -> anyhow::Result<()> {
+    // 旧根可能已被重命名或删除，身份比较不能依赖它仍存在。
+    let old_paths = old_roots
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    let new_paths = new_roots
         .iter()
         .filter_map(|path| canonical_project_path(path))
         .map(|path| path.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
-    if paths.is_empty() {
-        return Ok(());
+    let mut projects = read_recent_projects(path)?;
+    let previous = projects.clone();
+    projects.retain(|entry| entry.paths != old_paths && entry.paths != new_paths);
+    if !new_paths.is_empty() {
+        projects.insert(0, ProjectEntry { paths: new_paths });
     }
-
-    let mut projects = load_recent_projects();
-    // 已在首位时不动，避免无谓写盘
-    if projects.first().is_some_and(|p| p.paths == paths) {
-        return Ok(());
-    }
-    projects.retain(|p| p.paths != paths);
-    projects.insert(0, ProjectEntry { paths });
     projects.truncate(20);
-    save_recent_projects(&projects)
+    if projects != previous {
+        write_recent_projects(path, projects)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

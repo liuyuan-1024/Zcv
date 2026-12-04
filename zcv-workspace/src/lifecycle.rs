@@ -34,9 +34,15 @@ impl Workspace {
             return Task::ready(false);
         }
         self.preparing_to_close = true;
-        let restoration = self.restoration.clone();
+        let restoration = match &self.restoration {
+            Restoration::Assembling => panic!("工作区装配期间不能请求关闭"),
+            Restoration::Running(task) => Some(task.clone()),
+            Restoration::Complete { .. } => None,
+        };
         cx.spawn_in(window, async move |workspace, cx| {
-            restoration.await;
+            if let Some(restoration) = restoration {
+                restoration.await;
+            }
             let result: anyhow::Result<bool> = async {
                 workspace.update(cx, |workspace, cx| {
                     workspace
@@ -76,23 +82,18 @@ impl Workspace {
                         1 => break,
                         0 => {
                             for item in dirty {
-                                let task =
-                                    workspace.update_in(cx, |workspace, window, cx| {
-                                        if !item.is_dirty(cx) {
-                                            return Ok(Task::ready(Ok(())));
-                                        }
-                                        anyhow::ensure!(
-                                            item.can_save(cx),
-                                            "该标签无法保存：{}",
-                                            item.tab_content_text(cx)
-                                        );
-                                        Ok(item.save(
-                                            workspace.project.clone(),
-                                            FileSaveConflictPolicy::Reject,
-                                            window,
-                                            cx,
-                                        ))
-                                    })??;
+                                let task = workspace.update_in(cx, |workspace, window, cx| {
+                                    if !item.is_dirty(cx) {
+                                        return Task::ready(Ok(saving::SaveOutcome::Completed));
+                                    }
+                                    saving::save_item(
+                                        item.as_ref(),
+                                        workspace.project.clone(),
+                                        saving::SaveIntent::Manual(FileSaveConflictPolicy::Reject),
+                                        window,
+                                        cx,
+                                    )
+                                })?;
                                 task.await.context("保存文件失败")?;
                             }
                         }

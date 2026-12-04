@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, AppContext, Entity, Task};
 use zcv_project::{Project, image_format_for_path};
-use zcv_workspace::{ItemHandle, ItemProvider};
+use zcv_workspace::{ItemProvider, LoadedFile};
 
 use crate::view::ImagePreviewView;
 
@@ -13,14 +13,19 @@ impl ItemProvider for ImageProvider {
         image_format_for_path(path).is_some()
     }
 
-    fn open_item(
+    fn load(
         &self,
         path: PathBuf,
         project: Entity<Project>,
         cx: &mut App,
-    ) -> Task<anyhow::Result<Box<dyn ItemHandle>>> {
-        let view = cx.new(|cx| ImagePreviewView::new(path, project, cx));
-        Task::ready(Ok(Box::new(view)))
+    ) -> Task<anyhow::Result<LoadedFile>> {
+        let image = match project.update(cx, |project, cx| project.open_image(&path, cx)) {
+            Ok(image) => image,
+            Err(error) => return Task::ready(Err(error)),
+        };
+        Task::ready(Ok(LoadedFile::new(path, move |cx| {
+            Box::new(cx.new(|cx| ImagePreviewView::new(image, cx)))
+        })))
     }
 }
 

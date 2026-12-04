@@ -6,7 +6,7 @@ use gpui::{Context, Entity, Task, Window, prelude::*};
 use zcv_actions::{GitFetch, GitPull, GitPush, SelectGitBranch};
 use zcv_project::{GitOperationKind, GitOperationOutcome, GitStoreEvent};
 use zcv_ui::{ToastAction, ToastKind};
-use zcv_workspace::Workspace;
+use zcv_workspace::{OpenOptions, Workspace};
 
 use crate::{
     branch_picker::GitBranchAction,
@@ -35,9 +35,15 @@ pub fn install(
             VersionControlEvent::Branch(action) => {
                 run_branch_operation(workspace, action.clone(), cx)
             }
-            VersionControlEvent::OpenFile(path) => {
-                workspace.open_path(path.clone(), true, window, cx)
-            }
+            VersionControlEvent::OpenFile(path) => workspace.open_path(
+                path.clone(),
+                OpenOptions {
+                    focus: true,
+                    transient: false,
+                },
+                window,
+                cx,
+            ),
             VersionControlEvent::TrashFiles(paths) => {
                 for path in paths {
                     workspace.trash_path(path.as_path(), window, cx);

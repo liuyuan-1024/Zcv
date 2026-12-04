@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, AppContext, Entity, Task};
 use zcv_multi_buffer::MultiBuffer;
 use zcv_project::{Project, ProjectEvent, translate_path};
-use zcv_workspace::{DefaultPage, ItemHandle, ItemProvider};
+use zcv_workspace::{DefaultPage, ItemHandle, ItemProvider, LoadedFile};
 
 use crate::{Editor, FileDisplay, FileDisplayContent, FileDisplayEntry};
 
@@ -19,52 +19,56 @@ impl ItemProvider for FileDisplayProvider {
         !path.is_dir()
     }
 
-    fn open_item(
+    fn load(
         &self,
         path: PathBuf,
         project: Entity<Project>,
         cx: &mut App,
-    ) -> Task<anyhow::Result<Box<dyn ItemHandle>>> {
+    ) -> Task<anyhow::Result<LoadedFile>> {
         let language_buffer = match project.update(cx, |project, cx| project.open_buffer(&path, cx))
         {
             Ok(language_buffer) => language_buffer,
             Err(error) if error.unsupported_reason().is_some() => {
-                let editor = cx.new(|cx| {
-                    let multi = cx.new(MultiBuffer::empty_tree_ordered);
-                    let mut editor = Editor::for_multi_buffer(multi, cx);
-                    editor.set_file_display(
-                        FileDisplay::single(FileDisplayEntry {
-                            path: path.clone(),
-                            display_path: path.clone(),
-                            content: FileDisplayContent::DefaultPage(
-                                DefaultPage::unsupported_file(path),
-                            ),
-                        }),
-                        cx,
-                    );
-                    cx.subscribe(&project, |editor, _, event, cx| {
-                        if let ProjectEvent::PathChanged { from, to } = event {
-                            let path = editor.file_path(cx).expect("默认文件页面必须有文件位置");
-                            if path.starts_with(from) {
-                                let path = translate_path(&path, from, to);
-                                editor.set_file_display(
-                                    FileDisplay::single(FileDisplayEntry {
-                                        path: path.clone(),
-                                        display_path: path.clone(),
-                                        content: FileDisplayContent::DefaultPage(
-                                            DefaultPage::unsupported_file(path),
-                                        ),
-                                    }),
-                                    cx,
-                                );
-                                cx.emit(crate::EditorEvent::PathChanged);
+                let loaded = LoadedFile::new(path.clone(), move |cx| {
+                    let editor = cx.new(|cx| {
+                        let multi = cx.new(MultiBuffer::empty_tree_ordered);
+                        let mut editor = Editor::for_multi_buffer(multi, cx);
+                        editor.set_file_display(
+                            FileDisplay::single(FileDisplayEntry {
+                                path: path.clone(),
+                                display_path: path.clone(),
+                                content: FileDisplayContent::DefaultPage(
+                                    DefaultPage::unsupported_file(path),
+                                ),
+                            }),
+                            cx,
+                        );
+                        cx.subscribe(&project, |editor, _, event, cx| {
+                            if let ProjectEvent::PathChanged { from, to } = event {
+                                let path =
+                                    editor.file_path(cx).expect("默认文件页面必须有文件位置");
+                                if path.starts_with(from) {
+                                    let path = translate_path(&path, from, to);
+                                    editor.set_file_display(
+                                        FileDisplay::single(FileDisplayEntry {
+                                            path: path.clone(),
+                                            display_path: path.clone(),
+                                            content: FileDisplayContent::DefaultPage(
+                                                DefaultPage::unsupported_file(path),
+                                            ),
+                                        }),
+                                        cx,
+                                    );
+                                    cx.emit(crate::EditorEvent::PathChanged);
+                                }
                             }
-                        }
-                    })
-                    .detach();
-                    editor
+                        })
+                        .detach();
+                        editor
+                    });
+                    Box::new(editor) as Box<dyn ItemHandle>
                 });
-                return Task::ready(Ok(Box::new(editor) as Box<dyn ItemHandle>));
+                return Task::ready(Ok(loaded));
             }
             Err(error) => return Task::ready(Err(error.into())),
         };
@@ -74,22 +78,25 @@ impl ItemProvider for FileDisplayProvider {
             .read(cx)
             .file_path()
             .expect("文件显示必须使用文档模型的规范路径身份");
-        let store = project.read(cx).git_store();
-        let multi_buffer = cx.new(|cx| MultiBuffer::singleton(language_buffer.clone(), cx));
-        let editor = cx.new(|cx| {
-            let mut editor = Editor::for_multi_buffer(multi_buffer, cx);
-            editor.bind_file_git_diff(language_buffer, store, cx);
-            editor.set_file_display(
-                FileDisplay::single(FileDisplayEntry {
-                    path: path.clone(),
-                    display_path: path,
-                    content: FileDisplayContent::Text,
-                }),
-                cx,
-            );
-            editor
+        let loaded = LoadedFile::new(path.clone(), move |cx| {
+            let store = project.read(cx).git_store();
+            let multi_buffer = cx.new(|cx| MultiBuffer::singleton(language_buffer.clone(), cx));
+            let editor = cx.new(|cx| {
+                let mut editor = Editor::for_multi_buffer(multi_buffer, cx);
+                editor.bind_file_git_diff(language_buffer, store, cx);
+                editor.set_file_display(
+                    FileDisplay::single(FileDisplayEntry {
+                        path: path.clone(),
+                        display_path: path,
+                        content: FileDisplayContent::Text,
+                    }),
+                    cx,
+                );
+                editor
+            });
+            Box::new(editor) as Box<dyn ItemHandle>
         });
-        Task::ready(Ok(Box::new(editor) as Box<dyn ItemHandle>))
+        Task::ready(Ok(loaded))
     }
 }
 

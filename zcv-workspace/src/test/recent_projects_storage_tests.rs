@@ -1,8 +1,11 @@
-use std::{env, path::Path};
+use std::{env, fs, path::Path, slice};
 
 use zcv_path::AbsolutePathBuf;
 
-use super::{ProjectEntry, canonical_project_path, valid_project_paths};
+use super::{
+    ProjectEntry, RecentProjectsFile, canonical_project_path, replace_recent_project_at,
+    valid_project_paths,
+};
 
 #[test]
 fn recent_project_rejects_root_relative_and_missing_paths() {
@@ -46,19 +49,13 @@ fn valid_project_paths_returns_none_when_all_stale() {
 }
 
 #[test]
-fn legacy_single_path_entries_migrate_to_paths() {
-    // 旧版最近项目文件是 {"path": "..."}；读取时迁移为单元素集合，下次写盘即为新格式。
-    let legacy: ProjectEntry = serde_json::from_str(r#"{"path": "/tmp/legacy-project"}"#).unwrap();
-    assert_eq!(legacy.paths, ["/tmp/legacy-project"]);
-
-    let current: ProjectEntry = serde_json::from_str(
-        &serde_json::to_string(&ProjectEntry {
-            paths: vec!["/tmp/a".into(), "/tmp/b".into()],
-        })
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(current.paths, ["/tmp/a", "/tmp/b"]);
+fn project_entries_round_trip_current_format() {
+    let entry = ProjectEntry {
+        paths: vec!["/tmp/a".into(), "/tmp/b".into()],
+    };
+    let restored: ProjectEntry =
+        serde_json::from_str(&serde_json::to_string(&entry).unwrap()).unwrap();
+    assert_eq!(restored, entry);
 }
 
 #[test]
@@ -68,4 +65,71 @@ fn multi_root_entries_join_root_names_in_label() {
     };
     assert_eq!(entry.label(), "workspace-a、workspace-b");
     assert_eq!(entry.search_text(), "/tmp/workspace-a /tmp/workspace-b");
+}
+
+#[test]
+fn replacing_recent_roots_deduplicates_and_preserves_other_entries() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = directory.path().join("a");
+    let b = directory.path().join("b");
+    let c = directory.path().join("c");
+    for path in [&a, &b, &c] {
+        fs::create_dir(path).unwrap();
+    }
+    let a = fs::canonicalize(a).unwrap();
+    let b = fs::canonicalize(b).unwrap();
+    let c = fs::canonicalize(c).unwrap();
+    let path = directory.path().join("recent.json");
+    replace_recent_project_at(&path, &[], slice::from_ref(&a)).unwrap();
+    replace_recent_project_at(&path, &[], slice::from_ref(&c)).unwrap();
+    replace_recent_project_at(&path, &[], &[a.clone(), b.clone()]).unwrap();
+    replace_recent_project_at(&path, slice::from_ref(&a), &[a.clone(), b]).unwrap();
+    let saved: RecentProjectsFile = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved.recent.len(), 2);
+    assert_eq!(saved.recent[0].paths.len(), 2);
+    assert_eq!(saved.recent[1].paths, [c.to_string_lossy()]);
+}
+
+#[test]
+fn replacing_renamed_roots_removes_old_record_and_empty_roots_remove_new_record() {
+    let directory = tempfile::tempdir().unwrap();
+    let old = directory.path().join("old");
+    let new = directory.path().join("new");
+    fs::create_dir(&old).unwrap();
+    let old = fs::canonicalize(old).unwrap();
+    let path = directory.path().join("recent.json");
+    replace_recent_project_at(&path, &[], slice::from_ref(&old)).unwrap();
+    fs::rename(&old, &new).unwrap();
+    let new = fs::canonicalize(new).unwrap();
+    replace_recent_project_at(&path, &[old], slice::from_ref(&new)).unwrap();
+    let saved: RecentProjectsFile = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved.recent.len(), 1);
+    assert_eq!(saved.recent[0].paths, [new.to_string_lossy()]);
+    replace_recent_project_at(&path, &[new], &[]).unwrap();
+    let saved: RecentProjectsFile = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(saved.recent.is_empty());
+}
+
+#[test]
+fn failed_recent_replacement_preserves_previous_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let old = fs::canonicalize(directory.path()).unwrap();
+    let new = directory.path().join("new");
+    fs::create_dir(&new).unwrap();
+    let path = directory.path().join("recent.json");
+    replace_recent_project_at(&path, &[], slice::from_ref(&old)).unwrap();
+    let before = fs::read(&path).unwrap();
+    // 阻止临时文件写入，验证替换失败时旧记录尚未被删除。
+    fs::create_dir(path.with_extension("json.tmp")).unwrap();
+    assert!(replace_recent_project_at(&path, &[old], &[new]).is_err());
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn malformed_recent_file_is_not_overwritten_by_replacement() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("recent.json");
+    fs::write(&path, "无效的持久化数据").unwrap();
+    assert!(replace_recent_project_at(&path, &[], &[directory.path().to_path_buf()]).is_err());
+    assert_eq!(fs::read_to_string(path).unwrap(), "无效的持久化数据");
 }

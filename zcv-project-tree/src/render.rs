@@ -1,5 +1,7 @@
 //! 行模型渲染：可见行列表、行元素（背景/拖拽/点击交互）与渲染上下文。
 
+use zcv_workspace::OpenOptions;
+
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
@@ -515,12 +517,25 @@ pub(super) fn render_row(
                                 tree.state.borrow_mut().select(path.clone());
                                 cx.notify();
                                 match action {
-                                    RowClickAction::Toggle | RowClickAction::Activate => {
-                                        tree.activate_entry(&path, true, window, cx)
-                                    }
-                                    RowClickAction::Preview => {
-                                        tree.activate_entry(&path, false, window, cx)
-                                    }
+                                    RowClickAction::Toggle | RowClickAction::Activate => tree
+                                        .activate_entry(
+                                            &path,
+                                            OpenOptions {
+                                                focus: true,
+                                                transient: false,
+                                            },
+                                            window,
+                                            cx,
+                                        ),
+                                    RowClickAction::Preview => tree.activate_entry(
+                                        &path,
+                                        OpenOptions {
+                                            focus: false,
+                                            transient: true,
+                                        },
+                                        window,
+                                        cx,
+                                    ),
                                 }
                             }
                         });

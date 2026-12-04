@@ -53,10 +53,9 @@ pub(crate) fn install_workspace(workspace: &mut Workspace) {
                     .and_then(|manager| manager.update(cx, |manager, _| manager.launch_helper()));
                 match result {
                     Ok(()) => cx.quit(),
-                    Err(error) => crate::settings_window::report_open_error(
-                        format!("无法开始更新：{error:#}"),
-                        cx,
-                    ),
+                    Err(error) => {
+                        crate::feedback::report_error(format!("无法开始更新：{error:#}"), cx)
+                    }
                 }
             });
         })

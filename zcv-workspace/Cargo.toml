@@ -37,5 +37,8 @@ zcv-fs-watch.workspace = true
 zcv-language.workspace = true
 zcv-text.workspace = true
 
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys.workspace = true
+
 [lints]
 workspace = true

@@ -45,13 +45,14 @@ pub trait Panel: Render + Sized + EventEmitter<PanelEvent> {
         None
     }
 
-    /// 恢复面板自持状态（窗口就绪后经布局快照调用）。
+    /// 恢复面板自持状态；失败交给 Workspace 汇总并保护原布局。
     fn restore_state(
         &mut self,
         _state: serde_json::Value,
         _window: &mut Window,
         _cx: &mut Context<Self>,
-    ) {
+    ) -> anyhow::Result<()> {
+        anyhow::bail!("面板 {} 不支持持久化状态恢复", Self::persistent_name())
     }
 }
 
@@ -68,7 +69,12 @@ pub trait PanelHandle: Send + Sync {
     /// 面板自持状态的序列化；None 表示无状态可持久化。
     fn serialized_state(&self, cx: &App) -> Option<serde_json::Value>;
     /// 恢复面板自持状态。
-    fn restore_state(&self, state: serde_json::Value, window: &mut Window, cx: &mut App);
+    fn restore_state(
+        &self,
+        state: serde_json::Value,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> anyhow::Result<()>;
     /// 返回可渲染的 AnyView。
     fn to_any(&self) -> AnyView;
 }
@@ -103,8 +109,13 @@ impl<T: Panel + 'static> PanelHandle for Entity<T> {
         self.read(cx).serialized_state(cx)
     }
 
-    fn restore_state(&self, state: serde_json::Value, window: &mut Window, cx: &mut App) {
-        self.update(cx, |this, cx| this.restore_state(state, window, cx));
+    fn restore_state(
+        &self,
+        state: serde_json::Value,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> anyhow::Result<()> {
+        self.update(cx, |this, cx| this.restore_state(state, window, cx))
     }
 
     fn to_any(&self) -> AnyView {

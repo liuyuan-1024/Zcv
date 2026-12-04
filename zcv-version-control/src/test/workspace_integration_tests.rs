@@ -46,11 +46,17 @@ fn branch_requests_display_creation_checkout_and_deletion_errors(cx: &mut TestAp
     let project = crate::test::test_project(dir.path().to_path_buf(), cx);
     let mut panel = None;
     let (_workspace, visual) = cx.add_window_view(|window, cx| {
-        let mut workspace = Workspace::new_with_project(project, WindowZoom::default(), window, cx);
-        let installed = install(&mut workspace, window, cx);
-        workspace.register_panel(installed.clone(), DockPosition::Left, window, cx);
-        panel = Some(installed);
-        workspace
+        Workspace::new_with_project(
+            project,
+            WindowZoom::default(),
+            window,
+            cx,
+            |workspace, window, cx| {
+                let installed = install(workspace, window, cx);
+                workspace.register_panel(installed.clone(), DockPosition::Left, window, cx);
+                panel = Some(installed);
+            },
+        )
     });
     visual.run_until_parked();
     let panel = panel.unwrap();

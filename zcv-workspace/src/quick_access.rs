@@ -18,7 +18,7 @@ use zcv_ui::{
     ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, SvgIcon, overlay,
 };
 
-use crate::{ItemHandle, Workspace, typography_for_window};
+use crate::{ItemHandle, OpenOptions, Workspace, typography_for_window};
 
 const SEARCH_WIDTH: gpui::DefiniteLength = scale::structural(420.0);
 const MAX_RESULTS: usize = 100;
@@ -339,7 +339,15 @@ impl PickerDelegate for QuickAccessDelegate {
         match result {
             SearchResult::File(file) => {
                 let _ = self.workspace.update(cx, |workspace, cx| {
-                    workspace.open_path(file.path.clone(), true, window, cx)
+                    workspace.open_path(
+                        file.path.clone(),
+                        OpenOptions {
+                            focus: true,
+                            transient: false,
+                        },
+                        window,
+                        cx,
+                    )
                 });
             }
             SearchResult::Command(index) => {

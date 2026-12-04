@@ -13,9 +13,7 @@ use gpui::{
 use super::{DockPosition, LAYOUT_SAVE_THROTTLE, Workspace};
 use crate::test_support::{empty_project, empty_workspace};
 use crate::{
-    Item, Panel, WindowZoom, ZoomChange, ZoomTarget,
-    dock::{Dock, DockData},
-    layout_state,
+    Item, Panel, WindowZoom, ZoomChange, ZoomTarget, dock::DockData, layout_state,
     panel::PanelEvent,
 };
 use zcv_actions::{FocusOrHidePanel, Save};
@@ -141,6 +139,7 @@ fn saving_a_conflicted_item_shows_one_persistent_choice_toast(cx: &mut TestAppCo
     let (workspace, cx) =
         cx.add_window_view(|window, cx| empty_workspace(test_languages(), window, cx));
     cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.run_until_parked();
     let conflicted = Rc::new(Cell::new(true));
     let saves = Rc::new(RefCell::new(Vec::new()));
     let restores = Rc::new(Cell::new(0));
@@ -200,11 +199,12 @@ fn empty_workspace_with_layout(
     let project = empty_project(test_languages(), cx);
     Workspace::build(
         project,
-        layout_path.clone(),
+        layout_path.parent().unwrap().to_path_buf(),
         layout_path.with_file_name("bounds.json"),
         WindowZoom::default(),
         window,
         cx,
+        |_, _, _| {},
     )
 }
 
@@ -361,42 +361,92 @@ fn window_zoom_is_bounded_and_round_trips_without_size_drift(cx: &mut TestAppCon
     });
 }
 
-/// 回归：序列化 visible=true 的 dock 随面板注册恢复打开（重启不展开问题）。
+/// 面板必须在恢复开始前完成装配，Dock 和面板自持状态一起恢复。
 #[gpui::test]
 fn workspace_restores_visible_dock(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (workspace, cx) = cx.add_window_view(|window, cx| {
-        let mut workspace = empty_workspace(test_languages(), window, cx);
-        // 生产重启路径：Dock 创建时携带序列化状态，面板注册后恢复。
-        workspace.bottom_dock = cx.new(|cx| {
-            Dock::new(
-                DockPosition::Bottom,
-                Vec::new(),
-                DockPosition::Bottom.default_size(),
-                Some(DockData {
-                    visible: true,
-                    active_panel: Some("test-panel".into()),
-                    size: Some(200.0),
-                }),
-                window,
-                cx,
-            )
-        });
-        let panel = cx.new(|cx| TestPanel {
-            focus: cx.focus_handle(),
-            activation_focus: cx.focus_handle(),
-        });
-        workspace.register_panel(panel, DockPosition::Bottom, window, cx);
-        workspace
+    let directory = tempfile::tempdir().unwrap();
+    let path = layout_state::path_in(directory.path(), &[]);
+    let layout = layout_state::WorkspaceLayout {
+        version: layout_state::LAYOUT_VERSION,
+        docks: crate::dock::DockStructure {
+            bottom: DockData {
+                visible: true,
+                active_panel: Some("restored-panel".into()),
+                size: Some(200.0),
+            },
+            ..Default::default()
+        },
+        panels: vec![layout_state::PanelState {
+            name: "restored-panel".into(),
+            data: serde_json::json!(42),
+        }],
+        ..Default::default()
+    };
+    layout_state::save(&path, &layout).unwrap();
+    let restored = Rc::new(Cell::new(0));
+    let (workspace, visual) = cx.add_window_view(|window, cx| {
+        let project = empty_project(test_languages(), cx);
+        Workspace::build(
+            project,
+            directory.path().to_path_buf(),
+            directory.path().join("bounds.json"),
+            WindowZoom::default(),
+            window,
+            cx,
+            |workspace, window, cx| {
+                assert_eq!(restored.get(), 0, "装配期间不得开始恢复");
+                let panel = cx.new(|cx| RestoredPanel {
+                    focus: cx.focus_handle(),
+                    value: restored.clone(),
+                });
+                workspace.register_panel(panel, DockPosition::Bottom, window, cx);
+            },
+        )
     });
-    cx.run_until_parked();
+    visual.run_until_parked();
+    assert_eq!(restored.get(), 42, "装配的面板必须收到其持久化状态");
+    visual.read_entity(&workspace, |workspace, cx| {
+        assert!(workspace.bottom_dock.read(cx).is_open());
+    });
+}
 
-    cx.read_entity(&workspace, |workspace, cx| {
-        assert!(
-            workspace.bottom_dock.read(cx).is_open(),
-            "序列化可见的 dock 应随面板注册恢复打开"
-        );
-    });
+struct RestoredPanel {
+    focus: FocusHandle,
+    value: Rc<Cell<u64>>,
+}
+
+impl EventEmitter<PanelEvent> for RestoredPanel {}
+impl Panel for RestoredPanel {
+    fn icon() -> &'static str {
+        "icons/list_tree.svg"
+    }
+    fn label() -> &'static str {
+        "恢复面板"
+    }
+    fn persistent_name() -> &'static str {
+        "restored-panel"
+    }
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+    fn restore_state(
+        &mut self,
+        state: serde_json::Value,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let value = state
+            .as_u64()
+            .ok_or_else(|| anyhow::anyhow!("测试面板状态必须是整数"))?;
+        self.value.set(value);
+        Ok(())
+    }
+}
+impl Render for RestoredPanel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().track_focus(&self.focus)
+    }
 }
 
 /// 回归：dock 开合（set_open 直接调用，非 toggle 路径）应经 DockEvent 触发布局保存。
@@ -404,7 +454,7 @@ fn workspace_restores_visible_dock(cx: &mut TestAppContext) {
 fn dock_open_change_saves_layout(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().unwrap();
-    let layout_path = directory.path().join("layout.json");
+    let layout_path = crate::layout_state::path_in(directory.path(), &[]);
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let mut workspace = empty_workspace(test_languages(), window, cx);
         let panel = cx.new(|cx| TestPanel {
@@ -415,7 +465,7 @@ fn dock_open_change_saves_layout(cx: &mut TestAppContext) {
         workspace
     });
     workspace.update(cx, |workspace, _| {
-        workspace.layout_path = layout_path.clone();
+        workspace.layout_directory = layout_path.parent().unwrap().to_path_buf();
     });
 
     // 直接 set_open(true)：cmd-t 打开终端面板等非 toggle 路径。
@@ -427,7 +477,9 @@ fn dock_open_change_saves_layout(cx: &mut TestAppContext) {
     cx.executor().advance_clock(LAYOUT_SAVE_THROTTLE);
     cx.run_until_parked();
 
-    let saved = layout_state::load(&layout_path).expect("应保存布局快照");
+    let saved = layout_state::load(&layout_path)
+        .unwrap()
+        .expect("应保存布局快照");
     assert!(saved.docks.bottom.visible, "dock 开合应触发保存");
 }
 
@@ -436,7 +488,7 @@ fn dock_open_change_saves_layout(cx: &mut TestAppContext) {
 fn dock_resize_and_reset_save_layout(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().unwrap();
-    let layout_path = directory.path().join("layout.json");
+    let layout_path = crate::layout_state::path_in(directory.path(), &[]);
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let mut workspace = empty_workspace(test_languages(), window, cx);
         let panel = cx.new(|cx| TestPanel {
@@ -447,7 +499,7 @@ fn dock_resize_and_reset_save_layout(cx: &mut TestAppContext) {
         workspace
     });
     workspace.update(cx, |workspace, _| {
-        workspace.layout_path = layout_path.clone();
+        workspace.layout_directory = layout_path.parent().unwrap().to_path_buf();
     });
 
     // 拖拽调整：尺寸应落盘。
@@ -464,7 +516,9 @@ fn dock_resize_and_reset_save_layout(cx: &mut TestAppContext) {
     });
     cx.executor().advance_clock(LAYOUT_SAVE_THROTTLE);
     cx.run_until_parked();
-    let saved = layout_state::load(&layout_path).expect("应保存布局快照");
+    let saved = layout_state::load(&layout_path)
+        .unwrap()
+        .expect("应保存布局快照");
     let dragged = saved.docks.bottom.size.expect("拖拽尺寸应保存");
     assert_ne!(dragged, f32::from(DockPosition::Bottom.default_size()));
 
@@ -476,7 +530,9 @@ fn dock_resize_and_reset_save_layout(cx: &mut TestAppContext) {
     });
     cx.executor().advance_clock(LAYOUT_SAVE_THROTTLE);
     cx.run_until_parked();
-    let saved = layout_state::load(&layout_path).expect("应保存布局快照");
+    let saved = layout_state::load(&layout_path)
+        .unwrap()
+        .expect("应保存布局快照");
     assert_eq!(
         saved.docks.bottom.size,
         Some(f32::from(DockPosition::Bottom.default_size())),
@@ -488,7 +544,7 @@ fn dock_resize_and_reset_save_layout(cx: &mut TestAppContext) {
 fn closed_dock_stays_in_action_lifecycle_and_can_reopen(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().unwrap();
-    let layout_path = directory.path().join("layout.json");
+    let layout_path = crate::layout_state::path_in(directory.path(), &[]);
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let mut workspace = empty_workspace_with_layout(layout_path.clone(), window, cx);
         let panel = cx.new(|cx| TestPanel {
@@ -578,7 +634,9 @@ fn closed_dock_stays_in_action_lifecycle_and_can_reopen(cx: &mut TestAppContext)
 
     cx.executor().advance_clock(LAYOUT_SAVE_THROTTLE);
     cx.run_until_parked();
-    let saved = layout_state::load(&layout_path).expect("应保存布局快照");
+    let saved = layout_state::load(&layout_path)
+        .unwrap()
+        .expect("应保存布局快照");
     assert!(saved.docks.left.visible);
     assert_eq!(saved.docks.left.active_panel.as_deref(), Some("test-panel"));
 }
@@ -587,7 +645,7 @@ fn closed_dock_stays_in_action_lifecycle_and_can_reopen(cx: &mut TestAppContext)
 fn later_workspace_navigation_keeps_the_latest_focus(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时布局目录");
-    let layout_path = directory.path().join("layout.json");
+    let layout_path = crate::layout_state::path_in(directory.path(), &[]);
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let mut workspace = empty_workspace_with_layout(layout_path, window, cx);
         let panel = cx.new(|cx| TestPanel {
@@ -614,7 +672,7 @@ fn later_workspace_navigation_keeps_the_latest_focus(cx: &mut TestAppContext) {
 fn closing_focused_panel_returns_focus_to_the_center_pane(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时布局目录");
-    let layout_path = directory.path().join("layout.json");
+    let layout_path = crate::layout_state::path_in(directory.path(), &[]);
     let panel = cx.new(|cx| TestPanel {
         focus: cx.focus_handle(),
         activation_focus: cx.focus_handle(),
@@ -674,4 +732,49 @@ fn closing_inactive_panel_preserves_active_panel_focus(cx: &mut TestAppContext) 
         workspace.bottom_dock.read(cx).is_panel_active(1)
     }));
     cx.update(|window, _| assert!(active_focus.is_focused(window)));
+}
+
+#[gpui::test]
+fn failed_panel_restoration_preserves_layout_snapshot(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let path = layout_state::path_in(directory.path(), &[]);
+    let layout = layout_state::WorkspaceLayout {
+        version: layout_state::LAYOUT_VERSION,
+        panels: vec![layout_state::PanelState {
+            name: "restored-panel".into(),
+            data: serde_json::json!("无效状态"),
+        }],
+        ..Default::default()
+    };
+    layout_state::save(&path, &layout).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let value = Rc::new(Cell::new(0));
+    let (owner, visual) = cx.add_window_view(|window, cx| {
+        let project = empty_project(test_languages(), cx);
+        Workspace::build(
+            project,
+            directory.path().to_path_buf(),
+            directory.path().join("bounds.json"),
+            WindowZoom::default(),
+            window,
+            cx,
+            |workspace, window, cx| {
+                let panel = cx.new(|cx| RestoredPanel {
+                    focus: cx.focus_handle(),
+                    value: value.clone(),
+                });
+                workspace.register_panel(panel, DockPosition::Bottom, window, cx);
+            },
+        )
+    });
+    visual.run_until_parked();
+    owner.update(visual, |workspace, cx| {
+        assert_eq!(
+            workspace.flush_layout(cx).unwrap(),
+            super::LayoutCommit::Preserved
+        )
+    });
+    assert_eq!(std::fs::read(path).unwrap(), original);
+    assert_eq!(value.get(), 0);
 }

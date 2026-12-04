@@ -11,8 +11,8 @@
 
 ## 所有权
 
-- Provider 只做格式识别与视图创建，不持有状态。
-- 图片文档由 `Project` 的图片存储按路径拥有并复用；预览视图订阅 `ImageDocument` 的重载事件，不自行读盘或缓存字节。
+- Provider 识别格式并从 Project 加载图片文档，返回持有 `ImageDocument` 的延迟构造器；Pane 决定复用还是创建视图，Provider 不持有长期状态。
+- 图片文档由 `Project` 的图片存储按路径拥有并复用；预览视图接收已加载的 `ImageDocument` 并订阅重载事件，不在构造时重新打开文档，也不自行读盘或缓存字节。
 - 预览视图持有自己的 `PreviewViewport`（滚动、居中、缩放）。
 - 图片视图实现普通 `Item` 并提供文件面包屑；没有源码 Item，也不实现源码派生 `PreviewItem`。
 - 固定图片标签通过 `Item` 的文件路径持久化为 `File`，打开和恢复均使用同一个文件 Provider，临时标签由 Pane 排除。

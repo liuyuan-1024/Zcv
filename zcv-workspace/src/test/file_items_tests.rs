@@ -1,14 +1,15 @@
 //! 文件打开、标签持久化及恢复的跨模块行为测试。
 
-use std::{path::Path, sync::Arc};
+use std::{fs, path::Path, slice, sync::Arc};
 
-use crate::{Item, ItemProvider, register_item_provider};
-use gpui::{EventEmitter, Focusable, TestAppContext};
+use crate::{Item, ItemProvider, LoadedFile, OpenOptions, register_item_provider};
+use gpui::{EventEmitter, Focusable, Modifiers, TestAppContext};
 use zcv_fs_watch::{FsEventStream, Watcher};
 use zcv_language::LanguageRegistry;
 use zcv_settings::UserSettings;
 
 use super::*;
+use crate::layout_state::{SerializedPane, SerializedPaneItem};
 
 /// 文件内容由领域模块负责；工作区测试只替换路径到 Item 的创建边界。
 struct FileProvider;
@@ -46,16 +47,18 @@ impl ItemProvider for FileProvider {
     fn supports(&self, _: &Path, _: &App) -> bool {
         true
     }
-    fn open_item(
+    fn load(
         &self,
         path: PathBuf,
         _: Entity<Project>,
-        cx: &mut App,
-    ) -> Task<anyhow::Result<Box<dyn ItemHandle>>> {
-        Task::ready(Ok(Box::new(cx.new(|cx| FileItem {
-            path,
-            focus: cx.focus_handle(),
-        }))))
+        _cx: &mut App,
+    ) -> Task<anyhow::Result<LoadedFile>> {
+        Task::ready(Ok(LoadedFile::new(path.clone(), move |cx| {
+            Box::new(cx.new(|cx| FileItem {
+                path,
+                focus: cx.focus_handle(),
+            }))
+        })))
     }
 }
 
@@ -89,11 +92,11 @@ fn fixed_file_items_survive_layout_round_trip(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().expect("应创建临时目录");
     let image = directory.path().join("pixel.ppm");
     let text = directory.path().join("notes.txt");
-    let layout_path = directory.path().join("layout.json");
-    std::fs::write(&image, b"P6\n1 1\n255\n\xff\x00\x00").expect("应写入图片");
-    std::fs::write(&text, "文本内容").expect("应写入文本");
-    let image = std::fs::canonicalize(image).expect("应规范化图片路径");
-    let text = std::fs::canonicalize(text).expect("应规范化文本路径");
+    let layout_path = crate::layout_state::path_in(directory.path(), &[]);
+    fs::write(&image, b"P6\n1 1\n255\n\xff\x00\x00").expect("应写入图片");
+    fs::write(&text, "文本内容").expect("应写入文本");
+    let image = fs::canonicalize(image).expect("应规范化图片路径");
+    let text = fs::canonicalize(text).expect("应规范化文本路径");
     cx.update(|cx| {
         cx.set_global(SettingsStore::new(UserSettings::default()));
         register_item_provider(FileProvider, cx);
@@ -101,15 +104,24 @@ fn fixed_file_items_survive_layout_round_trip(cx: &mut TestAppContext) {
     let (workspace, visual) = cx.add_window_view(|window, cx| {
         Workspace::build(
             project(cx),
-            layout_path.clone(),
+            layout_path.parent().unwrap().to_path_buf(),
             directory.path().join("bounds.json"),
             WindowZoom::default(),
             window,
             cx,
+            |_, _, _| {},
         )
     });
     workspace.update_in(visual, |workspace, window, cx| {
-        workspace.open_paths(vec![text.clone(), image.clone()], window, cx);
+        workspace.open_paths(
+            vec![text.clone(), image.clone()],
+            OpenOptions {
+                focus: true,
+                transient: false,
+            },
+            window,
+            cx,
+        );
     });
     visual.run_until_parked();
     workspace.update(visual, |workspace, cx| {
@@ -126,17 +138,20 @@ fn fixed_file_items_survive_layout_round_trip(cx: &mut TestAppContext) {
         );
         workspace.flush_layout(cx).expect("应保存布局");
     });
-    let saved = layout_state::load(&layout_path).expect("应保存布局");
+    let saved = layout_state::load(&layout_path)
+        .unwrap()
+        .expect("应保存布局");
     assert_eq!(saved.pane.active_item, Some(1));
 
     let (restored, visual) = cx.add_window_view(|window, cx| {
         Workspace::build(
             project(cx),
-            layout_path.clone(),
+            layout_path.parent().unwrap().to_path_buf(),
             directory.path().join("bounds.json"),
             WindowZoom::default(),
             window,
             cx,
+            |_, _, _| {},
         )
     });
     visual.run_until_parked();
@@ -153,7 +168,7 @@ fn fixed_file_items_survive_layout_round_trip(cx: &mut TestAppContext) {
 fn transient_file_item_is_not_persisted(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().expect("应创建临时目录");
     let image = directory.path().join("pixel.ppm");
-    std::fs::write(&image, b"P6\n1 1\n255\n\xff\x00\x00").expect("应写入图片");
+    fs::write(&image, b"P6\n1 1\n255\n\xff\x00\x00").expect("应写入图片");
     cx.update(|cx| {
         cx.set_global(SettingsStore::new(UserSettings::default()));
         register_item_provider(FileProvider, cx);
@@ -161,15 +176,32 @@ fn transient_file_item_is_not_persisted(cx: &mut TestAppContext) {
     let (workspace, visual) = cx.add_window_view(|window, cx| {
         Workspace::build(
             project(cx),
-            directory.path().join("layout.json"),
+            directory
+                .path()
+                .join(format!(
+                    "{}.json",
+                    crate::persistence::workspace_identity(&[])
+                ))
+                .parent()
+                .unwrap()
+                .to_path_buf(),
             directory.path().join("bounds.json"),
             WindowZoom::default(),
             window,
             cx,
+            |_, _, _| {},
         )
     });
     workspace.update_in(visual, |workspace, window, cx| {
-        workspace.open_path(image, false, window, cx)
+        workspace.open_path(
+            image,
+            OpenOptions {
+                focus: false,
+                transient: true,
+            },
+            window,
+            cx,
+        )
     });
     visual.run_until_parked();
     visual.read_entity(&workspace, |workspace, cx| {
@@ -187,20 +219,21 @@ impl ItemProvider for DelayedProvider {
         path.extension()
             .is_some_and(|extension| extension == "slow")
     }
-    fn open_item(
+    fn load(
         &self,
         path: PathBuf,
         _: Entity<Project>,
         cx: &mut App,
-    ) -> Task<anyhow::Result<Box<dyn ItemHandle>>> {
+    ) -> Task<anyhow::Result<LoadedFile>> {
         let input = self.0.lock().unwrap().take().expect("恢复文件只打开一次");
-        let item: Box<dyn ItemHandle> = Box::new(cx.new(|cx| FileItem {
-            path,
-            focus: cx.focus_handle(),
-        }));
         cx.spawn(async move |_| {
             input.await?;
-            Ok(item)
+            Ok(LoadedFile::new(path.clone(), move |cx| {
+                Box::new(cx.new(|cx| FileItem {
+                    path,
+                    focus: cx.focus_handle(),
+                }))
+            }))
         })
     }
 }
@@ -210,11 +243,11 @@ fn file_open_waits_for_asynchronous_restoration(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
     let old = directory.path().join("restored.slow");
     let new = directory.path().join("requested.txt");
-    std::fs::write(&old, "旧标签").unwrap();
-    std::fs::write(&new, "新请求").unwrap();
-    let old = std::fs::canonicalize(old).unwrap();
-    let new = std::fs::canonicalize(new).unwrap();
-    let layout_path = directory.path().join("layout.json");
+    fs::write(&old, "旧标签").unwrap();
+    fs::write(&new, "新请求").unwrap();
+    let old = fs::canonicalize(old).unwrap();
+    let new = fs::canonicalize(new).unwrap();
+    let layout_path = crate::layout_state::path_in(directory.path(), &[]);
     let layout = WorkspaceLayout {
         version: layout_state::LAYOUT_VERSION,
         pane: SerializedPane {
@@ -233,15 +266,23 @@ fn file_open_waits_for_asynchronous_restoration(cx: &mut TestAppContext) {
     let (owner, visual) = cx.add_window_view(|window, cx| {
         Workspace::build(
             project(cx),
-            layout_path.clone(),
+            layout_path.parent().unwrap().to_path_buf(),
             directory.path().join("bounds.json"),
             WindowZoom::default(),
             window,
             cx,
+            |workspace, window, cx| {
+                workspace.open_path(
+                    new.clone(),
+                    OpenOptions {
+                        focus: true,
+                        transient: false,
+                    },
+                    window,
+                    cx,
+                )
+            },
         )
-    });
-    owner.update_in(visual, |workspace, window, cx| {
-        workspace.open_path(new.clone(), true, window, cx)
     });
     visual.run_until_parked();
     visual.read_entity(&owner, |workspace, cx| {
@@ -263,4 +304,457 @@ fn file_open_waits_for_asynchronous_restoration(cx: &mut TestAppContext) {
         );
         assert_eq!(pane.active_item().unwrap().item_path(cx), Some(new));
     });
+}
+
+#[gpui::test]
+fn changed_project_roots_save_and_restore_layout_under_current_identity(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let layouts = directory.path().join("layouts");
+    let a = directory.path().join("a");
+    let b = directory.path().join("b");
+    fs::create_dir(&a).unwrap();
+    fs::create_dir(&b).unwrap();
+    let a = fs::canonicalize(a).unwrap();
+    let b = fs::canonicalize(b).unwrap();
+    let file = a.join("document.txt");
+    fs::write(&file, "正文").unwrap();
+    cx.update(|cx| {
+        cx.set_global(SettingsStore::new(UserSettings::default()));
+        register_item_provider(FileProvider, cx);
+    });
+    let (workspace, visual) = cx.add_window_view(|window, cx| {
+        Workspace::build(
+            project(cx),
+            layouts.clone(),
+            directory.path().join("bounds.json"),
+            WindowZoom::default(),
+            window,
+            cx,
+            |_, _, _| {},
+        )
+    });
+    visual.run_until_parked();
+    workspace.update(visual, |workspace, cx| workspace.flush_layout(cx).unwrap());
+    let empty_path = layout_state::path_in(&layouts, &[]);
+    let empty = fs::read(&empty_path).unwrap();
+    workspace.update(visual, |workspace, cx| {
+        workspace.project.update(cx, |project, cx| {
+            project.add_worktree(a.clone(), cx).unwrap();
+            project.add_worktree(b.clone(), cx).unwrap();
+        })
+    });
+    workspace.update_in(visual, |workspace, window, cx| {
+        workspace.open_path(
+            file.clone(),
+            OpenOptions {
+                focus: true,
+                transient: false,
+            },
+            window,
+            cx,
+        )
+    });
+    visual.run_until_parked();
+    workspace.update(visual, |workspace, cx| workspace.flush_layout(cx).unwrap());
+    let roots = [a.clone(), b.clone()];
+    let saved = layout_state::load(&layout_state::path_in(&layouts, &roots))
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.pane.items, [SerializedPaneItem::File(file.clone())]);
+    assert_eq!(
+        fs::read(&empty_path).unwrap(),
+        empty,
+        "新增根不能覆盖空工作区布局"
+    );
+    let (restored, visual) = cx.add_window_view(|window, cx| {
+        let project = cx.new(|cx| {
+            Project::new_with_watcher(
+                roots.to_vec(),
+                Arc::new(QuietWatcher),
+                Arc::new(LanguageRegistry::new()),
+                cx,
+            )
+            .unwrap()
+        });
+        Workspace::build(
+            project,
+            layouts.clone(),
+            directory.path().join("bounds.json"),
+            WindowZoom::default(),
+            window,
+            cx,
+            |_, _, _| {},
+        )
+    });
+    visual.run_until_parked();
+    visual.read_entity(&restored, |workspace, cx| {
+        assert_eq!(workspace.pane.read(cx).serialized(cx), saved.pane)
+    });
+    restored.update(visual, |workspace, cx| {
+        workspace
+            .project
+            .update(cx, |project, cx| project.remove_worktree(&b, cx).unwrap())
+    });
+    visual.run_until_parked();
+    restored.update(visual, |workspace, cx| workspace.flush_layout(cx).unwrap());
+    assert!(
+        layout_state::load(&layout_state::path_in(&layouts, slice::from_ref(&a)))
+            .unwrap()
+            .is_some()
+    );
+    let renamed = a.with_file_name("renamed");
+    restored.update(visual, |workspace, cx| {
+        workspace.project.update(cx, |project, cx| {
+            project.rename_path(&a, &renamed, cx).unwrap()
+        })
+    });
+    visual.run_until_parked();
+    restored.update(visual, |workspace, cx| workspace.flush_layout(cx).unwrap());
+    assert!(
+        layout_state::load(&layout_state::path_in(&layouts, &[renamed]))
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        layout_state::load(&layout_state::path_in(&layouts, &roots))
+            .unwrap()
+            .unwrap()
+            .pane,
+        saved.pane,
+        "后续根变化不能覆盖原根集合的布局"
+    );
+}
+
+struct CountingProvider(Arc<std::sync::atomic::AtomicUsize>);
+impl ItemProvider for CountingProvider {
+    fn supports(&self, _: &Path, _: &App) -> bool {
+        true
+    }
+    fn load(
+        &self,
+        path: PathBuf,
+        _: Entity<Project>,
+        _: &mut App,
+    ) -> Task<anyhow::Result<LoadedFile>> {
+        let builds = self.0.clone();
+        Task::ready(Ok(LoadedFile::new(path.clone(), move |cx| {
+            builds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::new(cx.new(|cx| FileItem {
+                path,
+                focus: cx.focus_handle(),
+            }))
+        })))
+    }
+}
+
+#[gpui::test]
+fn concurrent_file_opens_reuse_one_item_without_rebuilding_views(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("same.txt");
+    fs::write(&file, "正文").unwrap();
+    let builds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    cx.update(|cx| {
+        cx.set_global(SettingsStore::new(UserSettings::default()));
+        register_item_provider(CountingProvider(builds.clone()), cx);
+    });
+    let (owner, visual) = cx.add_window_view(|window, cx| {
+        Workspace::build(
+            project(cx),
+            directory.path().to_path_buf(),
+            directory.path().join("bounds.json"),
+            WindowZoom::default(),
+            window,
+            cx,
+            |_, _, _| {},
+        )
+    });
+    owner.update_in(visual, |workspace, window, cx| {
+        for _ in 0..2 {
+            workspace.open_path(
+                file.clone(),
+                OpenOptions {
+                    focus: true,
+                    transient: false,
+                },
+                window,
+                cx,
+            );
+        }
+    });
+    visual.run_until_parked();
+    assert_eq!(builds.load(std::sync::atomic::Ordering::SeqCst), 1);
+    visual.read_entity(&owner, |workspace, cx| {
+        assert_eq!(workspace.pane.read(cx).tabs().len(), 1)
+    });
+    owner.update_in(visual, |workspace, window, cx| {
+        workspace.open_path(
+            file,
+            OpenOptions {
+                focus: false,
+                transient: false,
+            },
+            window,
+            cx,
+        )
+    });
+    visual.run_until_parked();
+    assert_eq!(builds.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[gpui::test]
+fn focus_and_transient_tab_options_are_independent(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("options.txt");
+    fs::write(&file, "正文").unwrap();
+    cx.update(|cx| {
+        cx.set_global(SettingsStore::new(UserSettings::default()));
+        register_item_provider(FileProvider, cx);
+    });
+    let (owner, visual) = cx.add_window_view(|window, cx| {
+        Workspace::build(
+            project(cx),
+            directory.path().to_path_buf(),
+            directory.path().join("bounds.json"),
+            WindowZoom::default(),
+            window,
+            cx,
+            |_, _, _| {},
+        )
+    });
+    owner.update_in(visual, |workspace, window, cx| {
+        workspace.open_path(
+            file.clone(),
+            OpenOptions {
+                focus: true,
+                transient: true,
+            },
+            window,
+            cx,
+        )
+    });
+    visual.run_until_parked();
+    owner.update_in(visual, |workspace, window, cx| {
+        let pane = workspace.pane.read(cx);
+        assert!(pane.serialized(cx).items.is_empty());
+        assert!(
+            pane.active_item()
+                .unwrap()
+                .item_focus_handle(cx)
+                .is_focused(window)
+        );
+        window.focus(&workspace.focus, cx);
+        workspace.open_path(
+            file,
+            OpenOptions {
+                focus: false,
+                transient: false,
+            },
+            window,
+            cx,
+        );
+    });
+    visual.run_until_parked();
+    owner.update_in(visual, |workspace, window, cx| {
+        assert_eq!(workspace.pane.read(cx).serialized(cx).items.len(), 1);
+        assert!(
+            workspace.focus.is_focused(window),
+            "固定标签不应隐式取得焦点"
+        );
+    });
+}
+
+struct FailingProvider;
+impl ItemProvider for FailingProvider {
+    fn supports(&self, path: &Path, _: &App) -> bool {
+        path.extension()
+            .is_some_and(|extension| extension == "broken")
+    }
+    fn load(
+        &self,
+        _: PathBuf,
+        _: Entity<Project>,
+        _: &mut App,
+    ) -> Task<anyhow::Result<LoadedFile>> {
+        Task::ready(Err(anyhow::anyhow!("测试文件加载失败")))
+    }
+}
+
+#[gpui::test]
+fn partial_restoration_preserves_original_layout_until_user_resets_it(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let good = directory.path().join("good.txt");
+    let bad = directory.path().join("bad.broken");
+    fs::write(&good, "可恢复").unwrap();
+    fs::write(&bad, "暂不可恢复").unwrap();
+    let good = fs::canonicalize(good).unwrap();
+    let bad = fs::canonicalize(bad).unwrap();
+    let path = layout_state::path_in(directory.path(), &[]);
+    let layout = WorkspaceLayout {
+        version: layout_state::LAYOUT_VERSION,
+        pane: SerializedPane {
+            items: vec![
+                SerializedPaneItem::File(good.clone()),
+                SerializedPaneItem::File(bad),
+            ],
+            active_item: Some(0),
+        },
+        ..Default::default()
+    };
+    layout_state::save(&path, &layout).unwrap();
+    let original = fs::read(&path).unwrap();
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        cx.set_global(SettingsStore::new(UserSettings::default()));
+        register_item_provider(FileProvider, cx);
+        register_item_provider(FailingProvider, cx);
+    });
+    let (owner, visual) = cx.add_window_view(|window, cx| {
+        Workspace::build(
+            project(cx),
+            directory.path().to_path_buf(),
+            directory.path().join("bounds.json"),
+            WindowZoom::default(),
+            window,
+            cx,
+            |_, _, _| {},
+        )
+    });
+    visual.run_until_parked();
+    owner.update(visual, |workspace, cx| {
+        assert_eq!(workspace.pane.read(cx).tabs().len(), 1);
+        assert_eq!(workspace.flush_layout(cx).unwrap(), LayoutCommit::Preserved);
+    });
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let blocked_commit = path.with_extension("json.tmp");
+    fs::create_dir(&blocked_commit).unwrap();
+    let action = visual
+        .debug_bounds("toast-action-0-0")
+        .expect("应提供重置布局操作");
+    visual.simulate_click(action.center(), Modifiers::default());
+    visual.run_until_parked();
+    owner.update(visual, |workspace, cx| {
+        assert_eq!(workspace.flush_layout(cx).unwrap(), LayoutCommit::Preserved);
+    });
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        original,
+        "重置写入失败不能提前解除保护"
+    );
+    fs::remove_dir(blocked_commit).unwrap();
+    let retry = visual
+        .debug_bounds("toast-action-1-0")
+        .expect("重置失败后应能重试");
+    visual.simulate_click(retry.center(), Modifiers::default());
+    visual.run_until_parked();
+    owner.update(visual, |workspace, cx| {
+        assert_eq!(workspace.flush_layout(cx).unwrap(), LayoutCommit::Written);
+    });
+    let current = layout_state::load(&path).unwrap().unwrap();
+    assert_eq!(current.pane.items, [SerializedPaneItem::File(good)]);
+}
+
+#[gpui::test]
+fn malformed_layout_is_preserved_when_workspace_closes(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = layout_state::path_in(directory.path(), &[]);
+    fs::write(&path, "损坏的布局内容").unwrap();
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (owner, visual) = cx.add_window_view(|window, cx| {
+        Workspace::build(
+            project(cx),
+            directory.path().to_path_buf(),
+            directory.path().join("bounds.json"),
+            WindowZoom::default(),
+            window,
+            cx,
+            |_, _, _| {},
+        )
+    });
+    visual.run_until_parked();
+    owner.update(visual, |workspace, cx| {
+        assert_eq!(workspace.flush_layout(cx).unwrap(), LayoutCommit::Preserved)
+    });
+    owner.update_in(visual, |workspace, window, cx| {
+        workspace.close_window(window, cx)
+    });
+    visual.run_until_parked();
+    assert_eq!(fs::read_to_string(path).unwrap(), "损坏的布局内容");
+}
+
+#[gpui::test]
+fn missing_custom_item_provider_does_not_erase_serialized_item(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = layout_state::path_in(directory.path(), &[]);
+    let layout = WorkspaceLayout {
+        version: layout_state::LAYOUT_VERSION,
+        pane: SerializedPane {
+            items: vec![SerializedPaneItem::Custom {
+                kind: "missing-provider".into(),
+                state: serde_json::json!({"value": 42}),
+            }],
+            active_item: Some(0),
+        },
+        ..Default::default()
+    };
+    layout_state::save(&path, &layout).unwrap();
+    let original = fs::read(&path).unwrap();
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (owner, visual) = cx.add_window_view(|window, cx| {
+        Workspace::build(
+            project(cx),
+            directory.path().to_path_buf(),
+            directory.path().join("bounds.json"),
+            WindowZoom::default(),
+            window,
+            cx,
+            |_, _, _| {},
+        )
+    });
+    visual.run_until_parked();
+    owner.update(visual, |workspace, cx| {
+        assert_eq!(workspace.flush_layout(cx).unwrap(), LayoutCommit::Preserved)
+    });
+    assert_eq!(fs::read(path).unwrap(), original);
+}
+
+#[gpui::test]
+fn obsolete_layout_resets_silently_and_normal_save_replaces_the_same_file(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let layouts = directory.path().join("layouts");
+    fs::create_dir(&layouts).unwrap();
+    let path = layout_state::path_in(&layouts, &[]);
+    let legacy = serde_json::json!({
+        "version": layout_state::LAYOUT_VERSION - 1,
+        "pane": { "items": [{ "Source": "/old/document.txt" }] }
+    });
+    fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (owner, visual) = cx.add_window_view(|window, cx| {
+        Workspace::build(
+            project(cx),
+            layouts.clone(),
+            directory.path().join("bounds.json"),
+            WindowZoom::default(),
+            window,
+            cx,
+            |_, _, _| {},
+        )
+    });
+    visual.run_until_parked();
+    owner.update(visual, |workspace, cx| {
+        assert!(workspace.pane.read(cx).tabs().is_empty());
+        assert_eq!(workspace.flush_layout(cx).unwrap(), LayoutCommit::Written);
+    });
+    assert!(
+        visual.debug_bounds("toast-0").is_none(),
+        "淘汰旧版本布局不应产生用户提示"
+    );
+    let saved = layout_state::load(&path).unwrap().unwrap();
+    assert_eq!(saved.version, layout_state::LAYOUT_VERSION);
+    assert!(saved.pane.items.is_empty());
+    assert_eq!(
+        fs::read_dir(&layouts).unwrap().count(),
+        1,
+        "正常保存只替换原路径，不生成另一份布局文件"
+    );
 }

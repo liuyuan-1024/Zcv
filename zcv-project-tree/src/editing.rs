@@ -220,7 +220,15 @@ impl ProjectTreePanel {
                 );
                 if !new_entry.is_dir {
                     self.clear_edit_state(cx);
-                    self.open_path(new_entry.path, true, window, cx);
+                    self.open_path(
+                        new_entry.path,
+                        zcv_workspace::OpenOptions {
+                            focus: true,
+                            transient: false,
+                        },
+                        window,
+                        cx,
+                    );
                     return;
                 }
             }

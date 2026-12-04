@@ -35,8 +35,7 @@ mod window_zoom;
 mod workspace_state;
 
 #[cfg(test)]
-#[path = "test/support.rs"]
-pub(crate) mod test_support;
+pub(crate) use workspace_state::test_support;
 
 pub use activity_indicator::ActivityIndicator;
 pub use breadcrumbs::Breadcrumbs;
@@ -45,7 +44,8 @@ pub use dock::{Dock, DockPosition};
 pub use file_actions::open_in_file_manager;
 pub use item::{Item, ItemEvent, ItemHandle};
 pub use item_provider::{
-    ItemProvider, SerializedItemProvider, register_item_provider, register_serialized_item_provider,
+    ItemProvider, LoadedFile, SerializedItemProvider, register_item_provider,
+    register_serialized_item_provider,
 };
 pub use layout_state::SerializedPaneItem;
 pub use pane::{Pane, PaneEvent};
@@ -69,7 +69,7 @@ pub use toolbar::{Toolbar, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemVie
 pub use top_bar::TopBar;
 pub use window_bounds::load_window_bounds;
 pub use window_zoom::{WindowZoom, ZoomChange, ZoomTarget};
-pub use workspace_state::{Workspace, lifecycle::CloseIntent};
+pub use workspace_state::{OpenOptions, Workspace, lifecycle::CloseIntent};
 
 /// 读取窗口根工作区的排版快照。
 ///

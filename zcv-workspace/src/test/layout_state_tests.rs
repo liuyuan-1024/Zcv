@@ -4,7 +4,7 @@ use super::*;
 use crate::dock::DockData;
 
 #[test]
-fn layout_round_trip_and_version_guard() {
+fn current_layout_round_trip_and_newer_version_guard() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("layout.json");
     let layout = WorkspaceLayout {
@@ -32,16 +32,79 @@ fn layout_round_trip_and_version_guard() {
         panels: Vec::new(),
     };
     save(&path, &layout).unwrap();
-    assert_eq!(load(&path), Some(layout));
-
-    // 版本不匹配（旧版或未知版本）一律不加载，回到全新默认布局。
-    fs::write(
-        &path,
-        r#"{"version":1,"docks":{"left":{"visible":true,"active_panel":"project-tree","size":320.0},"right":{"visible":false},"bottom":{"visible":false}},"pane":{"items":[],"active_item":null},"panels":[]}"#,
-    )
-    .unwrap();
-    assert_eq!(load(&path), None);
+    assert_eq!(load(&path).unwrap(), Some(layout));
 
     fs::write(&path, r#"{"version":999,"docks":{}}"#).unwrap();
-    assert_eq!(load(&path), None);
+    assert!(load(&path).is_err());
+}
+
+#[test]
+fn missing_and_malformed_layouts_have_distinct_results() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("layout.json");
+    assert!(load(&path).unwrap().is_none());
+    fs::write(&path, "无效 JSON").unwrap();
+    assert!(load(&path).is_err());
+}
+
+#[test]
+fn invalid_active_item_index_is_reported_without_treating_layout_as_absent() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("layout.json");
+    let layout = WorkspaceLayout {
+        version: LAYOUT_VERSION,
+        pane: SerializedPane {
+            items: Vec::new(),
+            active_item: Some(0),
+        },
+        ..Default::default()
+    };
+    save(&path, &layout).unwrap();
+    assert!(load(&path).is_err());
+}
+
+#[test]
+fn obsolete_layout_is_discarded_before_decoding_its_payload() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("layout.json");
+    let legacy = serde_json::json!({
+        "version": LAYOUT_VERSION - 1,
+        "docks": "旧格式结构",
+        "pane": { "items": [{ "Source": "/old/document.txt" }] }
+    });
+    fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let original = fs::read(&path).unwrap();
+    assert!(load(&path).unwrap().is_none());
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        original,
+        "读取旧记录不应提前改写文件"
+    );
+}
+
+#[test]
+fn current_layout_with_unknown_item_type_is_corrupt_instead_of_obsolete() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("layout.json");
+    let mut corrupt = serde_json::to_value(WorkspaceLayout {
+        version: LAYOUT_VERSION,
+        ..Default::default()
+    })
+    .unwrap();
+    corrupt["pane"]["items"] = serde_json::json!([{ "Source": "/old/document.txt" }]);
+    fs::write(&path, serde_json::to_vec(&corrupt).unwrap()).unwrap();
+    assert!(load(&path).is_err());
+}
+
+#[test]
+fn missing_or_invalid_layout_version_is_not_silently_reset() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("layout.json");
+    for invalid in [
+        serde_json::json!({}),
+        serde_json::json!({"version": LAYOUT_VERSION.to_string()}),
+    ] {
+        fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+        assert!(load(&path).is_err());
+    }
 }

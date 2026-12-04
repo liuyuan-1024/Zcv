@@ -62,7 +62,7 @@ fn test_workspace_with_roots(
         )
         .expect("测试项目根目录应可规范化")
     });
-    Workspace::new_with_project(project, WindowZoom::default(), window, cx)
+    Workspace::new_with_project(project, WindowZoom::default(), window, cx, |_, _, _| {})
 }
 
 #[gpui::test]

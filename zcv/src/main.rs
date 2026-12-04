@@ -3,6 +3,7 @@
 mod app_menus;
 mod appearance;
 mod auto_update;
+mod feedback;
 mod harness;
 mod open_with;
 mod reliability;
@@ -173,13 +174,7 @@ fn main() {
         zcv_search::init(cx);
         zcv_version_control::init(cx);
         zcv_keymap::init(cx).expect("内置快捷键应能注册");
-        workspace::install_open_local_file_action(cx);
-        workspace::install_open_local_directory_action(
-            Arc::clone(&languages),
-            Arc::clone(&watcher_factory),
-            cx,
-        );
-        workspace::install_add_directory_to_project_action(cx);
+        workspace::install_open_actions(Arc::clone(&languages), Arc::clone(&watcher_factory), cx);
         app_menus::install(cx);
         settings_window::install(cx, Arc::clone(&languages), Arc::clone(&watcher_factory));
         auto_update::init(cx, update_error);
@@ -188,7 +183,7 @@ fn main() {
         // 项目恢复和窗口创建可能较慢，不能把它们放在启动确认之前。
         if let Err(error) = auto_update::acknowledge_started_update() {
             log::error!("event=更新启动确认失败");
-            settings_window::report_open_error(format!("无法确认新版本启动：{error:#}"), cx);
+            feedback::report_error(format!("无法确认新版本启动：{error:#}"), cx);
         }
 
         open_initial(

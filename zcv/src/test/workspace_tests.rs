@@ -4,17 +4,14 @@ use futures::channel::oneshot;
 use gpui::{AppContext, BorrowAppContext as _, TestAppContext};
 use url::Url;
 
-use crate::app_menus;
+use crate::{app_menus, feedback::retain_prompt_until_answer};
 use zcv_actions::{About, AddDirectoryToProject, OpenLocalFile, OpenSettings};
 use zcv_language::LanguageRegistry;
 use zcv_settings::SettingsStore;
 
-use zcv_workspace::WindowZoom;
+use zcv_workspace::{DockPosition, OpenOptions, WindowZoom};
 
-use super::{
-    DockPosition, Workspace, build_workspace, file_path_from_url, handle_open_urls,
-    retain_prompt_until_answer,
-};
+use super::{Workspace, build_workspace, file_path_from_url, handle_open_urls};
 use crate::test_support::{init_test_settings, quiet_watcher_factory};
 
 #[gpui::test]
@@ -175,7 +172,15 @@ fn unsupported_files_open_as_tabs_without_a_toast(cx: &mut TestAppContext) {
 
     for path in [&binary, &invalid_utf8, &binary] {
         workspace.update_in(visual, |workspace, window, cx| {
-            workspace.open_path(path.clone(), true, window, cx);
+            workspace.open_path(
+                path.clone(),
+                OpenOptions {
+                    focus: true,
+                    transient: false,
+                },
+                window,
+                cx,
+            );
         });
         visual.run_until_parked();
         visual.read_entity(&workspace, |workspace, cx| {
@@ -278,7 +283,15 @@ fn latex_preview_precedes_search_on_the_document_toolbar(cx: &mut TestAppContext
     });
 
     workspace.update_in(visual, |workspace, window, cx| {
-        workspace.open_path(latex, true, window, cx);
+        workspace.open_path(
+            latex,
+            OpenOptions {
+                focus: true,
+                transient: false,
+            },
+            window,
+            cx,
+        );
     });
     visual.run_until_parked();
     let breadcrumbs = visual
@@ -295,7 +308,15 @@ fn latex_preview_precedes_search_on_the_document_toolbar(cx: &mut TestAppContext
     assert!(preview.right() <= search.origin.x);
 
     workspace.update_in(visual, |workspace, window, cx| {
-        workspace.open_path(text, true, window, cx);
+        workspace.open_path(
+            text,
+            OpenOptions {
+                focus: true,
+                transient: false,
+            },
+            window,
+            cx,
+        );
     });
     visual.run_until_parked();
     assert!(visual.debug_bounds("document-preview").is_none());
@@ -366,7 +387,7 @@ fn add_directory_action_prompts_for_directories_and_ignores_empty_selection(
         init_test_settings(cx);
         zcv_editor::init(cx, languages.clone());
         app_menus::install(cx);
-        super::install_add_directory_to_project_action(cx);
+        super::install_open_actions(languages.clone(), quiet_watcher_factory(), cx);
     });
     let (workspace, visual) = cx.add_window_view(|window, cx| {
         build_workspace(
@@ -410,7 +431,7 @@ fn add_directory_action_skips_unaddable_paths_without_changing_roots(cx: &mut Te
         init_test_settings(cx);
         zcv_editor::init(cx, languages.clone());
         app_menus::install(cx);
-        super::install_add_directory_to_project_action(cx);
+        super::install_open_actions(languages.clone(), quiet_watcher_factory(), cx);
     });
     let (workspace, visual) = cx.add_window_view(|window, cx| {
         build_workspace(
@@ -456,7 +477,7 @@ fn open_local_file_action_opens_file_outside_current_project(cx: &mut TestAppCon
         init_test_settings(cx);
         zcv_editor::init(cx, languages.clone());
         app_menus::install(cx);
-        super::install_open_local_file_action(cx);
+        super::install_open_actions(languages.clone(), quiet_watcher_factory(), cx);
     });
     let (workspace, visual) = cx.add_window_view(|window, cx| {
         build_workspace(
@@ -678,7 +699,15 @@ fn switching_projects_can_be_cancelled_before_creating_a_new_watcher(cx: &mut Te
         )
     });
     workspace.update_in(visual, |workspace, window, cx| {
-        workspace.open_path(file.clone(), true, window, cx)
+        workspace.open_path(
+            file.clone(),
+            OpenOptions {
+                focus: true,
+                transient: false,
+            },
+            window,
+            cx,
+        )
     });
     visual.run_until_parked();
     let editor = visual.read_entity(&workspace, |workspace, cx| {
@@ -744,14 +773,30 @@ fn autosave_distinguishes_document_focus_from_window_deactivation(cx: &mut TestA
     });
     cx.update(|window, _| window.activate_window());
     workspace.update_in(cx, |workspace, window, cx| {
-        workspace.open_path(first.clone(), true, window, cx);
+        workspace.open_path(
+            first.clone(),
+            OpenOptions {
+                focus: true,
+                transient: false,
+            },
+            window,
+            cx,
+        );
     });
     cx.run_until_parked();
 
     cx.simulate_input("新");
     cx.run_until_parked();
     workspace.update_in(cx, |workspace, window, cx| {
-        workspace.open_path(second.clone(), true, window, cx);
+        workspace.open_path(
+            second.clone(),
+            OpenOptions {
+                focus: true,
+                transient: false,
+            },
+            window,
+            cx,
+        );
     });
     cx.run_until_parked();
     assert_eq!(fs::read_to_string(&first).unwrap(), "一\n");
@@ -766,13 +811,29 @@ fn autosave_distinguishes_document_focus_from_window_deactivation(cx: &mut TestA
         window.activate_window();
     });
     workspace.update_in(cx, |workspace, window, cx| {
-        workspace.open_path(first.clone(), true, window, cx);
+        workspace.open_path(
+            first.clone(),
+            OpenOptions {
+                focus: true,
+                transient: false,
+            },
+            window,
+            cx,
+        );
     });
     cx.run_until_parked();
     cx.simulate_input("新");
     cx.run_until_parked();
     workspace.update_in(cx, |workspace, window, cx| {
-        workspace.open_path(second.clone(), true, window, cx);
+        workspace.open_path(
+            second.clone(),
+            OpenOptions {
+                focus: true,
+                transient: false,
+            },
+            window,
+            cx,
+        );
     });
     cx.run_until_parked();
     assert_eq!(fs::read_to_string(&first).unwrap(), "新新一\n");
@@ -823,7 +884,15 @@ fn closing_file_with_autosave_conflict_waits_for_discard(cx: &mut TestAppContext
         )
     });
     workspace.update_in(visual, |workspace, window, cx| {
-        workspace.open_path(path.clone(), true, window, cx);
+        workspace.open_path(
+            path.clone(),
+            OpenOptions {
+                focus: true,
+                transient: false,
+            },
+            window,
+            cx,
+        );
     });
     visual.run_until_parked();
     visual.simulate_input("编辑");
@@ -1047,5 +1116,44 @@ fn zoom_actions_follow_settings_and_survive_project_root_replacement(cx: &mut Te
         );
         assert_eq!(SettingsStore::get(cx).ui_font_size, 20.);
         assert_eq!(SettingsStore::get(cx).content_font_size, 30.);
+    });
+}
+
+#[gpui::test]
+fn local_file_action_from_settings_window_routes_to_workspace(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("应创建临时目录");
+    let path = directory.path().join("settings.jsonc");
+    fs::write(&path, "{}").expect("应写入临时设置文件");
+    let path = zcv_path::AbsolutePathBuf::canonicalize(&path)
+        .expect("应解析设置文件路径")
+        .into_path_buf();
+    let languages = test_languages();
+    cx.update(|cx| {
+        init_test_settings(cx);
+        zcv_editor::init(cx, languages.clone());
+        app_menus::install(cx);
+        super::install_open_actions(languages.clone(), quiet_watcher_factory(), cx);
+    });
+    let (workspace, _) = cx.add_window_view(|window, cx| {
+        build_workspace(
+            &[],
+            languages.clone(),
+            quiet_watcher_factory(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
+    });
+    let (_, settings_visual) = cx.add_window_view(zcv_settings_window::SettingsWindow::new);
+    settings_visual.update(|window, _| window.activate_window());
+    settings_visual.dispatch_action(OpenLocalFile);
+    settings_visual.simulate_path_prompt_response(|_| Some(vec![path.clone()]));
+    cx.run_until_parked();
+    cx.read_entity(&workspace, |workspace, cx| {
+        let pane = workspace.pane().read(cx);
+        assert_eq!(
+            pane.active_item().and_then(|item| item.item_path(cx)),
+            Some(path)
+        );
     });
 }

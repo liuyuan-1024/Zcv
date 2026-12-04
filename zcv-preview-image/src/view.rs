@@ -9,15 +9,15 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, ObjectFit, Render, SharedString,
     Size, Subscription, Window, div, img, prelude::*,
 };
-use zcv_project::{ImageDocument, ImageDocumentEvent, Project};
+use zcv_project::{ImageDocument, ImageDocumentEvent};
 use zcv_theme::color;
 use zcv_workspace::{Item, ItemEvent, PreviewViewport, PreviewViewportOptions};
 
 pub(crate) struct ImagePreviewView {
     focus: FocusHandle,
-    image: Result<Entity<ImageDocument>, (PathBuf, String)>,
+    image: Entity<ImageDocument>,
     viewport: PreviewViewport,
-    _subscription: Option<Subscription>,
+    _subscription: Subscription,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,23 +27,15 @@ pub(crate) enum ImagePreviewEvent {
 
 impl ImagePreviewView {
     fn path(&self, cx: &App) -> PathBuf {
-        match &self.image {
-            Ok(image) => image.read(cx).path().to_path_buf(),
-            Err((path, _)) => path.clone(),
-        }
+        self.image.read(cx).path().to_path_buf()
     }
 
-    pub(crate) fn new(path: PathBuf, project: Entity<Project>, cx: &mut Context<Self>) -> Self {
-        let image = project
-            .update(cx, |project, cx| project.open_image(&path, cx))
-            .map_err(|error| (path, format!("打开图片失败：{error:#}")));
-        let subscription = image.as_ref().ok().map(|image| {
-            cx.subscribe(image, |_, _, event: &ImageDocumentEvent, cx| {
-                if matches!(event, ImageDocumentEvent::FileChanged) {
-                    cx.emit(ImagePreviewEvent::PathChanged);
-                }
-                cx.notify();
-            })
+    pub(crate) fn new(image: Entity<ImageDocument>, cx: &mut Context<Self>) -> Self {
+        let subscription = cx.subscribe(&image, |_, _, event: &ImageDocumentEvent, cx| {
+            if matches!(event, ImageDocumentEvent::FileChanged) {
+                cx.emit(ImagePreviewEvent::PathChanged);
+            }
+            cx.notify();
         });
         Self {
             focus: cx.focus_handle(),
@@ -65,8 +57,8 @@ impl Focusable for ImagePreviewView {
 impl Render for ImagePreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted_text_color = color::current(cx).text_muted;
-        let (content_size, image, error) = if let Ok(document) = &self.image {
-            let document = document.read(cx);
+        let (content_size, image, error) = {
+            let document = self.image.read(cx);
             match (document.image(), document.error()) {
                 (Some(image), _) => (
                     Some(image.size(0).to_pixels(window.scale_factor())),
@@ -76,12 +68,6 @@ impl Render for ImagePreviewView {
                 (None, Some(error)) => (None, None, Some(error.to_owned())),
                 (None, None) => (None, None, None),
             }
-        } else {
-            (
-                None,
-                None,
-                self.image.as_ref().err().map(|(_, error)| error.clone()),
-            )
         };
 
         self.viewport.render(

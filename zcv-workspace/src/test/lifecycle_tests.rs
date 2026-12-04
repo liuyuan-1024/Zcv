@@ -74,11 +74,12 @@ fn workspace(dir: &Path, window: &mut Window, cx: &mut Context<Workspace>) -> Wo
     });
     Workspace::build(
         project,
-        dir.join("layout.json"),
+        dir.to_path_buf(),
         dir.join("bounds.json"),
         WindowZoom::default(),
         window,
         cx,
+        |_, _, _| {},
     )
 }
 
@@ -134,7 +135,7 @@ fn replacing_workspace_with_autosave_off_can_be_cancelled(cx: &mut TestAppContex
     assert_eq!(result.get(), Some(false));
     assert!(dirty.get());
     assert!(
-        !dir.path().join("layout.json").exists(),
+        !crate::layout_state::path_in(dir.path(), &[]).exists(),
         "取消不能提交替换布局"
     );
 }
@@ -153,7 +154,7 @@ fn closing_saves_dirty_items_before_committing_layout(cx: &mut TestAppContext) {
     visual.run_until_parked();
     assert_eq!(result.get(), Some(true));
     assert!(!dirty.get());
-    assert!(dir.path().join("layout.json").exists());
+    assert!(crate::layout_state::path_in(dir.path(), &[]).exists());
     assert!(dir.path().join("bounds.json").exists());
 }
 
@@ -171,7 +172,7 @@ fn saving_failure_prevents_workspace_destruction(cx: &mut TestAppContext) {
     visual.run_until_parked();
     assert_eq!(result.get(), Some(false));
     assert!(dirty.get());
-    assert!(!dir.path().join("layout.json").exists());
+    assert!(!crate::layout_state::path_in(dir.path(), &[]).exists());
 }
 
 #[gpui::test]
@@ -256,11 +257,11 @@ fn persistence_failure_prevents_close_and_can_be_retried(cx: &mut TestAppContext
     });
     let result = prepare(&owner, visual, CloseIntent::ReplaceWorkspace);
     assert_eq!(result.get(), Some(false));
-    assert!(!dir.path().join("layout.json").exists());
+    assert!(!crate::layout_state::path_in(dir.path(), &[]).exists());
     owner.update(visual, |workspace, _| {
         workspace.window_bounds_path = dir.path().join("bounds.json")
     });
     let result = prepare(&owner, visual, CloseIntent::ReplaceWorkspace);
     assert_eq!(result.get(), Some(true));
-    assert!(dir.path().join("layout.json").exists());
+    assert!(crate::layout_state::path_in(dir.path(), &[]).exists());
 }

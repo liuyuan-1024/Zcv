@@ -1,15 +1,14 @@
 //! 应用级设置命令与独立窗口装配。
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
-use gpui::{App, AppContext as _, Focusable as _, PromptLevel};
+use gpui::{App, AppContext as _, Focusable as _};
 use zcv_actions::{OpenSettings, OpenSettingsFile};
 use zcv_language::LanguageRegistry;
 use zcv_settings_window::SettingsWindow;
-use zcv_ui::ToastKind;
 
 use crate::{
-    reliability,
+    feedback::report_error,
     workspace::{self, FileWatcherFactory},
 };
 
@@ -21,7 +20,7 @@ pub(crate) fn install(
     cx.on_action(|_: &OpenSettings, cx| {
         cx.defer(|cx| {
             if let Err(error) = open(cx) {
-                report_open_error(format!("打开设置窗口失败：{error:#}"), cx);
+                report_error(format!("打开设置窗口失败：{error:#}"), cx);
             }
         });
     });
@@ -39,7 +38,7 @@ pub(crate) fn install(
                 )
             });
             if let Err(error) = result {
-                report_open_error(format!("打开设置文件失败：{error:#}"), cx);
+                report_error(format!("打开设置文件失败：{error:#}"), cx);
             }
         });
     });
@@ -69,42 +68,4 @@ fn open(cx: &mut App) -> anyhow::Result<()> {
         settings
     })?;
     Ok(())
-}
-
-pub(crate) fn report_open_error(message: String, cx: &mut App) {
-    if let Some(settings) = cx
-        .active_window()
-        .and_then(|window| window.downcast::<SettingsWindow>())
-        && settings
-            .update(cx, |settings, _, cx| {
-                settings.show_error(message.clone(), cx)
-            })
-            .is_ok()
-    {
-        return;
-    }
-    if let Some(window) = workspace::active_workspace_window(cx)
-        && window
-            .update(cx, |workspace, _, cx| {
-                workspace.show_toast(
-                    ToastKind::Error,
-                    message.clone(),
-                    vec![],
-                    Some(Duration::from_secs(8)),
-                    cx,
-                );
-            })
-            .is_ok()
-    {
-        return;
-    }
-    // 没有可承载提示层的窗口时，仍通过系统提示报告窗口创建失败。
-    if let Some(window) = cx.active_window() {
-        let _ = window.update(cx, |_, window, cx| {
-            let prompt = window.prompt(PromptLevel::Critical, &message, None, &["知道了"], cx);
-            workspace::retain_prompt_until_answer(prompt, cx);
-        });
-    } else {
-        reliability::startup_error(&message);
-    }
 }

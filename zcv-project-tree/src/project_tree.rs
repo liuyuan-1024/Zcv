@@ -28,7 +28,9 @@ use zcv_ui::{
     ConfirmOverlay, ContextMenu, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer,
     RowClickAction, Scrollbar, ToastKind, TreeState, overlay,
 };
-use zcv_workspace::{DockPosition, PaneEvent, Panel, PanelEvent, Workspace, typography_for_window};
+use zcv_workspace::{
+    DockPosition, OpenOptions, PaneEvent, Panel, PanelEvent, Workspace, typography_for_window,
+};
 
 mod actions;
 mod context_menu;
@@ -528,10 +530,10 @@ impl ProjectTreePanel {
         context
     }
 
-    fn open_path(&self, path: PathBuf, focus: bool, window: &mut Window, cx: &mut App) {
+    fn open_path(&self, path: PathBuf, options: OpenOptions, window: &mut Window, cx: &mut App) {
         if let Some(workspace) = self.workspace.upgrade() {
             workspace.update(cx, |workspace, cx| {
-                workspace.open_path(path, focus, window, cx)
+                workspace.open_path(path, options, window, cx)
             });
         }
     }
@@ -539,7 +541,7 @@ impl ProjectTreePanel {
     fn activate_entry(
         &mut self,
         path: &AbsolutePathBuf,
-        focus_opened_item: bool,
+        options: OpenOptions,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -558,7 +560,7 @@ impl ProjectTreePanel {
             self.state.borrow_mut().toggle_expand(path);
             self.rebuild_rows(cx);
         } else {
-            self.open_path(path.clone().into_path_buf(), focus_opened_item, window, cx);
+            self.open_path(path.clone().into_path_buf(), options, window, cx);
         }
         window.refresh();
     }
@@ -572,7 +574,15 @@ impl ProjectTreePanel {
     ) {
         let path = self.state.borrow().selected().cloned();
         if let Some(path) = path {
-            self.activate_entry(&path, true, window, cx);
+            self.activate_entry(
+                &path,
+                OpenOptions {
+                    focus: true,
+                    transient: false,
+                },
+                window,
+                cx,
+            );
         }
     }
 

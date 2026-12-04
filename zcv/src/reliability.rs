@@ -7,7 +7,7 @@ use zcv_actions::OpenLogsDirectory;
 use zcv_crash::Runtime as CrashRuntime;
 use zcv_log::{Policy, PreparedSession, Runtime as LogRuntime, Session};
 
-use crate::settings_window::report_open_error;
+use crate::feedback::report_error;
 
 #[derive(Clone)]
 pub(crate) struct Reliability(Rc<Capabilities>);
@@ -78,12 +78,12 @@ impl Reliability {
                 .with_context(|| format!("创建实际日志目录失败：{}", root.display()))
             {
                 Ok(()) => cx.open_with_system(&root),
-                Err(error) => report_open_error(format!("打开日志文件夹失败：{error:#}"), cx),
+                Err(error) => report_error(format!("打开日志文件夹失败：{error:#}"), cx),
             }
         });
         if self.0.session.is_none() {
             if let Err(error) = &self.0.log {
-                report_open_error(
+                report_error(
                     format!(
                         "诊断会话不可用：{error}；运行日志、panic 记录和原生崩溃采集均不可用。"
                     ),
@@ -102,7 +102,7 @@ impl Reliability {
                 failures.push(format!("原生崩溃采集不可用：{error}"));
             }
             if !failures.is_empty() {
-                report_open_error(format!("诊断能力受限：\n{}", failures.join("\n")), cx);
+                report_error(format!("诊断能力受限：\n{}", failures.join("\n")), cx);
             }
         }
         if self.0.session.is_some() {
@@ -120,7 +120,7 @@ impl Reliability {
                 if let Err(error) = result {
                     log::error!(target: "zcv::diagnostics", "历史诊断材料维护失败：{error:#}");
                     cx.update(|cx| {
-                        report_open_error(
+                        report_error(
                             format!("历史诊断材料清理未完成，保留预算未能落实：{error:#}"),
                             cx,
                         )
@@ -152,10 +152,10 @@ impl Reliability {
                 if crash_failure.is_some() || log_failure.is_some() {
                     cx.update(|cx| {
                         if let Some(error) = crash_failure {
-                            report_open_error(format!("崩溃采集不可用：{error:#}"), cx);
+                            report_error(format!("崩溃采集不可用：{error:#}"), cx);
                         }
                         if let Some(error) = log_failure {
-                            report_open_error(error, cx);
+                            report_error(error, cx);
                         }
                     });
                 }

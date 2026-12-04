@@ -33,7 +33,7 @@ pub(crate) fn workspace_identity(roots: &[PathBuf]) -> String {
 }
 
 /// 原子写盘：先写临时文件再重命名提交，避免中断留下半截文件。
-/// 目录按需创建；Windows 上先移除已存在的目标（rename 无法覆盖）。
+/// 目录按需创建；平台后端直接覆盖提交，不提前删除旧文件。
 pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
     let parent = path.parent().context("持久化路径没有父目录")?;
     fs::create_dir_all(parent)
@@ -43,3 +43,7 @@ pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
         .with_context(|| format!("无法写入临时文件 {}", temporary.display()))?;
     platform::replace_file(&temporary, path)
 }
+
+#[cfg(test)]
+#[path = "test/persistence_tests.rs"]
+mod tests;

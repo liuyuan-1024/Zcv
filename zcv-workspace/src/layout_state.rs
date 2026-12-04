@@ -3,17 +3,23 @@
 //! 键控与写盘复用 persistence 共享原语，与窗口边界保持同一项目身份。
 
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
-use anyhow::Result;
+use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 use zcv_settings::config_dir;
 
 use crate::{dock::DockStructure, persistence};
 
-pub(crate) const LAYOUT_VERSION: u32 = 5;
+pub(crate) const LAYOUT_VERSION: u32 = 6;
+
+/// 版本信封独立于布局正文，淘汰旧记录时不解析已经废弃的内部类型。
+#[derive(Deserialize)]
+struct LayoutHeader {
+    version: u32,
+}
 
 /// 可持久化的 Pane 标签类型。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,16 +31,6 @@ pub enum SerializedPaneItem {
         kind: String,
         state: serde_json::Value,
     },
-}
-
-impl SerializedPaneItem {
-    /// 文件标签的路径；非文件标签没有可替代的单一路径。
-    pub(crate) fn path(&self) -> Option<&Path> {
-        match self {
-            Self::File(path) | Self::Preview(path) => Some(path),
-            Self::Custom { .. } => None,
-        }
-    }
 }
 
 /// 中心 Pane 的固定标签快照；临时标签不写入布局。
@@ -61,16 +57,41 @@ pub(crate) struct WorkspaceLayout {
     pub(crate) panels: Vec<PanelState>,
 }
 
-pub(crate) fn path_for_workspace(roots: &[PathBuf]) -> PathBuf {
-    config_dir()
-        .join("workspaces")
-        .join(format!("{}.json", persistence::workspace_identity(roots)))
+pub(crate) fn directory() -> PathBuf {
+    config_dir().join("workspaces")
 }
 
-pub(crate) fn load(path: &Path) -> Option<WorkspaceLayout> {
-    let content = fs::read_to_string(path).ok()?;
-    let layout: WorkspaceLayout = serde_json::from_str(&content).ok()?;
-    (layout.version == LAYOUT_VERSION).then_some(layout)
+pub(crate) fn path_in(directory: &Path, roots: &[PathBuf]) -> PathBuf {
+    directory.join(format!("{}.json", persistence::workspace_identity(roots)))
+}
+
+/// 不存在或旧版本的记录使用初始布局；读取失败、格式损坏及较新版本必须保留原记录。
+pub(crate) fn load(path: &Path) -> Result<Option<WorkspaceLayout>> {
+    let content = match fs::read(path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).context("读取工作区布局失败"),
+    };
+    let header: LayoutHeader =
+        serde_json::from_slice(&content).context("读取工作区布局版本失败")?;
+    if header.version < LAYOUT_VERSION {
+        return Ok(None);
+    }
+    ensure!(
+        header.version == LAYOUT_VERSION,
+        "该布局由较新版本的应用创建（布局版本 {}，当前支持 {}）",
+        header.version,
+        LAYOUT_VERSION
+    );
+    let layout: WorkspaceLayout = serde_json::from_slice(&content).context("解析工作区布局失败")?;
+    ensure!(
+        layout
+            .pane
+            .active_item
+            .is_none_or(|index| index < layout.pane.items.len()),
+        "工作区布局的活动标签索引越界"
+    );
+    Ok(Some(layout))
 }
 
 pub(crate) fn save(path: &Path, layout: &WorkspaceLayout) -> Result<()> {

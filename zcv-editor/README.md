@@ -70,7 +70,7 @@ EditorElement
 `zcv-editor::init` 完成两项应用级接入：
 
 1. 向 `zcv-ui` 提供类型擦除的单行编辑器工厂，使设计系统无需反向依赖编辑器。
-2. 注册工作区 `ItemProvider`，使文件能够由工作区恢复和打开。
+2. 注册工作区 `ItemProvider`，使文件能够由工作区恢复和打开。Provider 加载源文档并返回延迟构造器，Pane 确认需要新标签后才创建 MultiBuffer、Editor 和视图订阅；重复打开复用已有 Item。
 
 调用应用必须在创建依赖这些能力的 UI 或恢复工作区之前执行初始化。
 

@@ -91,9 +91,9 @@ fn editor_for_file(
     project: &Entity<Project>,
     cx: &mut TestAppContext,
 ) -> Entity<Editor> {
-    let task =
-        cx.update(|cx| FileDisplayProvider.open_item(path.to_path_buf(), project.clone(), cx));
-    let item = futures_lite::future::block_on(task).expect("应打开文本文件");
+    let task = cx.update(|cx| FileDisplayProvider.load(path.to_path_buf(), project.clone(), cx));
+    let file = futures_lite::future::block_on(task).expect("应加载文本文件");
+    let item = cx.update(|cx| file.build(cx));
     cx.read(|cx| item.act_as::<Editor>(cx).expect("文本文件应打开为编辑器"))
 }
 
@@ -215,8 +215,9 @@ async fn unsupported_file_follows_project_rename_without_item_path_writes(cx: &m
     let old = root.join("old.bin");
     let new = root.join("new.bin");
     fs::write(&old, [0, 0xff, 0]).unwrap();
-    let task = cx.update(|cx| FileDisplayProvider.open_item(old.clone(), project.clone(), cx));
-    let item = task.await.unwrap();
+    let task = cx.update(|cx| FileDisplayProvider.load(old.clone(), project.clone(), cx));
+    let file = task.await.unwrap();
+    let item = cx.update(|cx| file.build(cx));
     project
         .update(cx, |project, cx| project.rename_path(&old, &new, cx))
         .unwrap();

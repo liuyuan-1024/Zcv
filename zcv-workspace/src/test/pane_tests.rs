@@ -21,6 +21,29 @@ fn test_pane(cx: &mut Context<Pane>) -> Pane {
     Pane::new(project, cx)
 }
 
+struct PaneTestHost {
+    pane: Entity<Pane>,
+}
+
+impl Render for PaneTestHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.pane.clone())
+    }
+}
+
+fn close_tab_in_test(
+    cx: &mut TestAppContext,
+    pane: &Entity<Pane>,
+    item_id: EntityId,
+) -> Task<anyhow::Result<()>> {
+    let (_, visual) = cx.add_window_view(|_, _| PaneTestHost { pane: pane.clone() });
+    visual.update(|window, cx| {
+        // GPUI 在渲染时登记实体的窗口归属，异步交互必须使用已挂载的 Pane。
+        window.draw(cx).clear(cx);
+        pane.update(cx, |pane, cx| pane.close_tab(item_id, window, cx))
+    })
+}
+
 thread_local! {
     /// 记录假预览最近一次收到的源码锚点，用于断言源码→预览滚动交接。
     static LAST_REVEALED: RefCell<Option<MultiBufferAnchor>> = const { RefCell::new(None) };
@@ -759,7 +782,7 @@ fn unsupported_file_does_not_open_a_preview_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn closing_preview_keeps_the_source_tab(cx: &mut TestAppContext) {
+async fn closing_preview_keeps_the_source_tab(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     init_previews(cx);
     let pane = cx.new(test_pane);
@@ -768,10 +791,9 @@ fn closing_preview_keeps_the_source_tab(cx: &mut TestAppContext) {
     toggle_preview_in_test(cx, &pane);
     let preview_id = cx.read_entity(&pane, |pane, _| pane.active.unwrap());
 
-    cx.add_window_view(|window, cx| {
-        pane.update(cx, |pane, cx| pane.close_tab(preview_id, window, cx));
-        TestView
-    });
+    close_tab_in_test(cx, &pane, preview_id)
+        .await
+        .expect("已挂载 Pane 的关闭任务应成功");
     cx.read_entity(&pane, |pane, cx| {
         assert_eq!(pane.tabs.len(), 1);
         assert!(!is_preview_item(pane.active_item().unwrap(), cx));
@@ -780,7 +802,7 @@ fn closing_preview_keeps_the_source_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn closing_source_keeps_its_preview(cx: &mut TestAppContext) {
+async fn closing_source_keeps_its_preview(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     init_previews(cx);
     let pane = cx.new(test_pane);
@@ -795,10 +817,9 @@ fn closing_source_keeps_its_preview(cx: &mut TestAppContext) {
             .item_id()
     });
 
-    cx.add_window_view(|window, cx| {
-        pane.update(cx, |pane, cx| pane.close_tab(source_id, window, cx));
-        TestView
-    });
+    close_tab_in_test(cx, &pane, source_id)
+        .await
+        .expect("已挂载 Pane 的关闭任务应成功");
     cx.read_entity(&pane, |pane, cx| {
         assert_eq!(pane.tabs.len(), 1);
         assert!(is_preview_item(pane.active_item().unwrap(), cx));
@@ -807,7 +828,7 @@ fn closing_source_keeps_its_preview(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn showing_source_from_an_orphaned_preview_appends_a_tab(cx: &mut TestAppContext) {
+async fn showing_source_from_an_orphaned_preview_appends_a_tab(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     init_previews(cx);
     let pane = cx.new(test_pane);
@@ -822,10 +843,9 @@ fn showing_source_from_an_orphaned_preview_appends_a_tab(cx: &mut TestAppContext
             .item_id()
     });
 
-    cx.add_window_view(|window, cx| {
-        pane.update(cx, |pane, cx| pane.close_tab(source_id, window, cx));
-        TestView
-    });
+    close_tab_in_test(cx, &pane, source_id)
+        .await
+        .expect("已挂载 Pane 的关闭任务应成功");
     let text_buffer = test_buffer(cx, "另一个标签");
     open_file_in_test(cx, &pane, PathBuf::from("other.txt"), text_buffer);
     cx.add_window_view(|window, cx| {
@@ -957,7 +977,7 @@ fn move_tab_reorders_tabs_correctly(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn every_close_path_emits_removed(cx: &mut TestAppContext) {
+async fn every_close_path_emits_removed(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     // 用户关闭标签和删除文件都必须通知项目树等订阅方。
     let buffer = test_buffer(cx, "内容");
@@ -976,12 +996,9 @@ fn every_close_path_emits_removed(cx: &mut TestAppContext) {
     });
 
     // 路径 1：close_tab 直接关闭 → Removed。
-    cx.add_window_view(|window, cx| {
-        pane.update(cx, |pane, cx| {
-            pane.close_tab(item_id, window, cx);
-        });
-        TestView
-    });
+    close_tab_in_test(cx, &pane, item_id)
+        .await
+        .expect("已挂载 Pane 的关闭任务应成功");
     assert_eq!(removed.borrow().len(), 1, "close_tab 应发射 Removed");
 
     // 路径 2：删除文件触发 remove_path 关闭 → Removed。
@@ -1133,4 +1150,23 @@ fn external_preview_opens_only_on_explicit_toggle(cx: &mut TestAppContext) {
     cx.read_entity(&pane, |pane, cx| {
         assert!(pane.active_item().unwrap().as_preview_item(cx).is_some());
     });
+}
+
+#[gpui::test]
+async fn closing_an_unmounted_pane_reports_failure_without_removing_the_item(
+    cx: &mut TestAppContext,
+) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let pane = cx.new(test_pane);
+    let buffer = test_buffer(cx, "未挂载的文档");
+    open_file_in_test(cx, &pane, PathBuf::from("unmounted.txt"), buffer);
+    let item_id = cx.read_entity(&pane, |pane, _| pane.active.unwrap());
+    let mut close = None;
+    cx.add_window_view(|window, cx| {
+        close = Some(pane.update(cx, |pane, cx| pane.close_tab(item_id, window, cx)));
+        TestView
+    });
+    let result = close.expect("关闭入口必须返回任务").await;
+    assert!(result.is_err(), "缺少真实窗口归属不能伪装为关闭成功");
+    cx.read_entity(&pane, |pane, _| assert_eq!(pane.tabs.len(), 1));
 }

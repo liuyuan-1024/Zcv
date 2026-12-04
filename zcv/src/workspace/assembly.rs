@@ -1,0 +1,163 @@
+//! 应用界面装配：按产品顺序组合顶栏、面板、工具栏、状态栏和应用订阅。
+
+use std::{sync::Arc, time::Duration};
+
+use gpui::{Context, PromptLevel, Window, prelude::*};
+use zcv_actions::{
+    About, FocusLineColumn, FocusQuickAccess, ToggleHarnessMode, ToggleRecentProjects,
+};
+use zcv_activity::ActivitySource;
+use zcv_language::LanguageRegistry;
+use zcv_outline::OutlinePanel;
+use zcv_project::GitStore;
+use zcv_settings::GlobalSettingsErrorReporter;
+use zcv_ui::ToastKind;
+use zcv_workspace::{
+    ActivityIndicator, Breadcrumbs, DockPosition, PanelButtons, PreviewButton, TopBar, Workspace,
+};
+
+use super::{FileWatcherFactory, switch_project_callback};
+use crate::{
+    auto_update::UpdateButton, feedback::retain_prompt_until_answer, harness::HarnessButton,
+};
+
+pub(super) fn assemble_workspace(
+    workspace: &mut Workspace,
+    languages: Arc<LanguageRegistry>,
+    watcher_factory: FileWatcherFactory,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    // ═══ 顶栏注入 ═══════════════════════════════════════════════════
+
+    let workspace_handle = cx.weak_entity();
+    let top_bar = cx.new(|cx| {
+        TopBar::new(
+            switch_project_callback(languages, watcher_factory),
+            workspace_handle.clone(),
+            workspace.project().clone(),
+            window,
+            cx,
+        )
+    });
+    let update_button = cx.new(|cx| UpdateButton::new(workspace_handle, cx));
+    top_bar.update(cx, |bar, cx| {
+        bar.set_update_control(update_button.into(), cx);
+    });
+    workspace.set_top_bar(top_bar.clone().into(), cx);
+    // TopBar 组件不在主焦点链上：把搜索框与选择器的命令 handler 注册到 Workspace 根节点。
+    let quick_access_bar = top_bar.clone();
+    workspace.register_action(move |_workspace, _: &FocusQuickAccess, window, cx| {
+        quick_access_bar.update(cx, |bar, cx| bar.focus_quick_access(window, cx));
+    });
+    let line_column_bar = top_bar.clone();
+    workspace.register_action(move |workspace, _: &FocusLineColumn, window, cx| {
+        let Some(target) = workspace
+            .pane()
+            .read(cx)
+            .active_item()
+            .map(|item| item.boxed_clone())
+        else {
+            return;
+        };
+        line_column_bar.update(cx, |bar, cx| bar.focus_line_column(target, window, cx));
+    });
+    let recent_projects = top_bar.read(cx).recent_projects.clone();
+    workspace.register_action(move |_workspace, _: &ToggleRecentProjects, window, cx| {
+        recent_projects.update(cx, |recent_projects, cx| recent_projects.toggle(window, cx));
+    });
+
+    // 面板的创建顺序同时决定 Dock 中的排列顺序。
+    zcv_project_tree::install(workspace, DockPosition::Left, window, cx);
+    workspace.register_action(|_, _: &About, window, cx| {
+        let prompt = window.prompt(
+            PromptLevel::Info,
+            "关于 Zcv",
+            Some(&format!("当前版本：{}", env!("CARGO_PKG_VERSION"))),
+            &["知道了"],
+            cx,
+        );
+        retain_prompt_until_answer(prompt, cx);
+    });
+    crate::auto_update::install_workspace(workspace);
+
+    let outline = cx.new(|cx| {
+        OutlinePanel::new(
+            workspace.pane().clone(),
+            workspace.project().read(cx).language_registry(),
+            cx,
+        )
+    });
+    workspace.register_panel(outline, DockPosition::Left, window, cx);
+    zcv_terminal::install(workspace, DockPosition::Bottom, window, cx);
+
+    let status_bar = workspace.status_bar().clone();
+    let left_dock = workspace.dock(DockPosition::Left).clone();
+    let bottom_dock = workspace.dock(DockPosition::Bottom).clone();
+    let workspace_entity = cx.weak_entity();
+    zcv_editor::install_status_items(workspace, cx);
+    status_bar.update(cx, |bar, cx| {
+        bar.add_left_item(
+            cx.new(|cx| PanelButtons::new(left_dock.clone(), workspace_entity.clone(), cx)),
+            cx,
+        );
+        bar.add_right_item(
+            cx.new(|cx| PanelButtons::new(bottom_dock.clone(), workspace_entity.clone(), cx)),
+            cx,
+        );
+        let harness_button = cx.new(|_| HarnessButton::new());
+        bar.add_right_item(harness_button.clone(), cx);
+        workspace.register_action(move |_workspace, _: &ToggleHarnessMode, _window, cx| {
+            harness_button.update(cx, |button, cx| button.toggle(cx));
+        });
+    });
+
+    let pane = workspace.pane();
+    let toolbar = pane.read(cx).toolbar().clone();
+    let breadcrumbs = cx.new(|cx| Breadcrumbs::new(workspace.project().clone(), cx));
+    let preview_button = cx.new(|_| PreviewButton::new(pane.downgrade()));
+    toolbar.update(cx, |toolbar, cx| {
+        toolbar.add_item(breadcrumbs, window, cx);
+        toolbar.add_item(preview_button, window, cx);
+    });
+    // 预览类工具项排在文件搜索按钮之前。
+    zcv_search::install(workspace, window, cx);
+    let project = workspace.project().clone();
+    let version_control = zcv_version_control::install(workspace, window, cx);
+    workspace.register_panel(version_control, DockPosition::Left, window, cx);
+
+    // ═══ 状态栏注册 ═══════════════════════════════════════════════
+
+    let git_store = project.read(cx).git_store();
+    let mut sources: Vec<Box<dyn ActivitySource>> =
+        vec![Box::new(GitStore::activity_source(git_store))];
+    sources.extend(zcv_preview_latex::activity_source(
+        cx.entity().entity_id(),
+        cx,
+    ));
+    status_bar.update(cx, |bar, cx| {
+        bar.add_left_item(cx.new(|cx| ActivityIndicator::new(sources, cx)), cx);
+    });
+
+    let error_reporter = cx.global::<GlobalSettingsErrorReporter>().0.clone();
+    let error_subscription = cx.subscribe(&error_reporter, |workspace, _, event, cx| {
+        workspace.show_toast(
+            ToastKind::Error,
+            event.0.clone(),
+            vec![],
+            Some(Duration::from_secs(8)),
+            cx,
+        );
+    });
+    if let Some(error) = error_reporter.update(cx, |reporter, _| reporter.take_pending()) {
+        workspace.show_toast(
+            ToastKind::Error,
+            error,
+            vec![],
+            Some(Duration::from_secs(8)),
+            cx,
+        );
+    }
+
+    workspace.add_subscription(error_subscription);
+}

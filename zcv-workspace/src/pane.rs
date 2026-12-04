@@ -9,9 +9,11 @@ use std::{
     rc::Rc,
 };
 
+use anyhow::Context as _;
+
 use gpui::{
     AnyElement, App, Context, Entity, EntityId, EventEmitter, Fill, FocusHandle, IntoElement,
-    Pixels, PromptLevel, Render, ScrollHandle, StyleRefinement, Window, div, prelude::*, px,
+    Pixels, PromptLevel, Render, ScrollHandle, StyleRefinement, Task, Window, div, prelude::*, px,
 };
 use zcv_actions::{CloseTab, NextTab, PrevTab, TogglePreview};
 use zcv_multi_buffer::MultiBuffer;
@@ -216,6 +218,35 @@ impl Pane {
         self.update_toolbar(window, cx);
         cx.notify();
         focus
+    }
+
+    /// 文档加载完成后按路径复用源码或预览持有的源码，避免重复创建视图。
+    pub(crate) fn source_for_file(
+        &self,
+        file: crate::LoadedFile,
+        cx: &mut App,
+    ) -> Box<dyn ItemHandle> {
+        if let Some(index) = self.source_index_for_path(file.path(), cx) {
+            return self.tabs[index].boxed_clone();
+        }
+        if let Some(index) = self.preview_index_for_path(file.path(), cx) {
+            return self.tabs[index]
+                .as_preview_item(cx)
+                .expect("预览标签必须提供源码")
+                .source_item(cx);
+        }
+        file.build(cx)
+    }
+
+    pub(crate) fn open_loaded_file(
+        &mut self,
+        file: crate::LoadedFile,
+        allow_transient: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FocusHandle {
+        let source = self.source_for_file(file, cx);
+        self.open_item(source, allow_transient, window, cx)
     }
 
     /// 打开一个 Item；`allow_transient` 为 true 时创建可被下一个单击替换的临时标签。
@@ -595,34 +626,74 @@ impl Pane {
         self.update_toolbar(window, cx);
     }
 
-    /// 用户关闭标签前，委托 Project 按当前自动保存策略处理其文件文档。
-    fn close_tab(&mut self, item_id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = self.tabs.iter().find(|item| item.item_id() == item_id) else {
-            return;
-        };
-        let buffers = item.file_buffers(cx);
-        let saved = self
-            .project
-            .update(cx, |project, cx| project.autosave_file_buffers(buffers, cx));
-        if saved {
-            self.remove_tab(item_id, window, cx);
-            return;
-        }
-
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            "自动保存未完成",
-            Some("保留标签页以处理保存问题，或放弃未保存编辑并关闭。"),
-            &["保留标签页", "放弃编辑"],
-            cx,
-        );
-        cx.spawn_in(window, async move |pane, cx| {
-            if answer.await == Ok(1) {
-                pane.update_in(cx, |pane, window, cx| pane.remove_tab(item_id, window, cx))
-                    .ok();
+    /// 发起用户关闭操作；交互入口统一拥有任务与失败反馈。
+    fn request_close_tab(
+        &mut self,
+        item_id: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let close = self.close_tab(item_id, window, cx);
+        cx.spawn(async move |pane, cx| {
+            if let Err(error) = close.await {
+                let _ = pane.update(cx, |_, cx| {
+                    cx.emit(PaneEvent::ItemError {
+                        message: format!("关闭标签失败：{error:#}"),
+                    })
+                });
             }
         })
         .detach();
+    }
+
+    /// 按自动保存策略关闭标签；窗口或实体生命周期失效时返回错误。
+    fn close_tab(
+        &mut self,
+        item_id: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<()>> {
+        let Some(item) = self
+            .tabs
+            .iter()
+            .find(|item| item.item_id() == item_id)
+            .map(|item| item.boxed_clone())
+        else {
+            return Task::ready(Ok(()));
+        };
+        let save = crate::workspace_state::saving::save_item(
+            item.as_ref(),
+            self.project.clone(),
+            crate::workspace_state::saving::SaveIntent::Automatic,
+            window,
+            cx,
+        );
+        cx.spawn_in(window, async move |pane, cx| {
+            match save.await? {
+                crate::workspace_state::saving::SaveOutcome::Completed => {
+                    pane.update_in(cx, |pane, window, cx| pane.remove_tab(item_id, window, cx))
+                        .context("无法在标签所属窗口完成关闭")?;
+                }
+                crate::workspace_state::saving::SaveOutcome::NeedsAttention => {
+                    let answer = pane
+                        .update_in(cx, |_, window, cx| {
+                            window.prompt(
+                                PromptLevel::Warning,
+                                "自动保存未完成",
+                                Some("保留标签页以处理保存问题，或放弃未保存编辑并关闭。"),
+                                &["保留标签页", "放弃编辑"],
+                                cx,
+                            )
+                        })
+                        .context("无法在标签所属窗口确认关闭")?;
+                    if answer.await.context("标签关闭确认未完成")? == 1 {
+                        pane.update_in(cx, |pane, window, cx| pane.remove_tab(item_id, window, cx))
+                            .context("无法在标签所属窗口放弃编辑并关闭")?;
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 
     /// 直接移除标签，释放资源并通知宿主。会话替换等程序操作可直接调用。
@@ -694,7 +765,7 @@ impl Pane {
 
     /// 把当前活动 Item 同步给工具区，让每个工具项重新选择位置与显隐。
     fn update_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let active_item = self.active_item().map(ItemHandle::boxed_clone);
+        let active_item = self.active_item().map(|item| item.boxed_clone());
         self.toolbar.update(cx, |toolbar, cx| {
             toolbar.set_active_item(active_item.as_deref(), window, cx);
         });
@@ -743,7 +814,7 @@ impl Pane {
 impl Pane {
     fn handle_close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(item_id) = self.active {
-            self.close_tab(item_id, window, cx);
+            self.request_close_tab(item_id, window, cx);
         }
     }
 
@@ -1014,7 +1085,7 @@ fn close_button(pane_entity: &Entity<Pane>, item_id: EntityId, cx: &App) -> impl
         .label("关闭")
         .shortcut(zcv_keymap::display_shortcut(&CloseTab, cx))
         .on_click(move |_: &gpui::ClickEvent, window, cx: &mut App| {
-            entity.update(cx, |pane, cx| pane.close_tab(item_id, window, cx));
+            entity.update(cx, |pane, cx| pane.request_close_tab(item_id, window, cx));
         })
 }
 

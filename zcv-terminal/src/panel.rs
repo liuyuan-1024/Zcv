@@ -220,10 +220,9 @@ impl Panel for TerminalPanel {
         state: serde_json::Value,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let Ok(items) = serde_json::from_value::<Vec<SerializedTerminal>>(state) else {
-            return;
-        };
+    ) -> anyhow::Result<()> {
+        let items = serde_json::from_value::<Vec<SerializedTerminal>>(state)
+            .map_err(|error| anyhow::anyhow!("终端会话状态无效：{error}"))?;
         // 先恢复会话，成功后再移除 Dock 激活时懒创建的终端。
         let preexisting: Vec<EntityId> = self
             .pane
@@ -253,8 +252,9 @@ impl Panel for TerminalPanel {
             });
         }
         if let Some(error) = first_error {
-            self.report_error(format!("恢复 {failures} 个终端会话失败：{error:#}"), cx);
+            return Err(error.context(format!("恢复 {failures} 个终端会话失败")));
         }
+        Ok(())
     }
 }
 

@@ -88,6 +88,7 @@ fn test_tree(project: Entity<Project>, cx: &mut Context<ProjectTreePanel>) -> Pr
                     zcv_workspace::WindowZoom::default(),
                     window,
                     cx,
+                    |_, _, _| {},
                 )
             })
         })
@@ -143,6 +144,7 @@ fn workspace_tree(
                 zcv_workspace::WindowZoom::default(),
                 window,
                 cx,
+                |_, _, _| {},
             )
         });
         let tree = cx.new(|cx| ProjectTreePanel::new(project, workspace.downgrade(), cx));
@@ -3808,19 +3810,32 @@ fn installed_tree_follows_workspace_pane_activation(cx: &mut TestAppContext) {
     let file = std::fs::canonicalize(file).unwrap();
     let project = test_project(directory.path().to_path_buf(), cx);
     let (workspace, visual) = cx.add_window_view(|window, cx| {
-        let mut workspace = Workspace::new_with_project(project, WindowZoom::default(), window, cx);
-        install(&mut workspace, DockPosition::Left, window, cx);
-        workspace
+        Workspace::new_with_project(
+            project,
+            WindowZoom::default(),
+            window,
+            cx,
+            |workspace, window, cx| {
+                install(workspace, DockPosition::Left, window, cx);
+            },
+        )
     });
     let tree = visual.read_entity(&workspace, |workspace, cx| {
         workspace.dock(DockPosition::Left).read(cx).panels()[0]
             .to_any()
             .downcast::<ProjectTreePanel>()
-            .ok()
             .expect("应安装项目树面板")
     });
     workspace.update_in(visual, |workspace, window, cx| {
-        workspace.open_path(file.clone(), true, window, cx)
+        workspace.open_path(
+            file.clone(),
+            OpenOptions {
+                focus: true,
+                transient: false,
+            },
+            window,
+            cx,
+        )
     });
     visual.run_until_parked();
     visual.read_entity(&tree, |tree, _| {

@@ -10,14 +10,26 @@ use zcv_project::Project;
 
 use crate::{WindowZoom, Workspace};
 
-/// 按应用装配层的组合方式创建空工作区：无 worktree 项目 + 默认文件监视。
+/// 每个工作区使用独立的持久化目录；夹具不读取或覆盖用户布局。
 pub(crate) fn empty_workspace(
     languages: Arc<LanguageRegistry>,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Workspace {
     let project = empty_project(languages, cx);
-    Workspace::new_with_project(project, WindowZoom::default(), window, cx)
+    let directory = tempfile::tempdir().expect("应创建独立的工作区存储目录");
+    let layout_directory = directory.path().to_path_buf();
+    let bounds_path = directory.path().join("bounds.json");
+    cx.on_release(move |_, _| drop(directory)).detach();
+    Workspace::build(
+        project,
+        layout_directory,
+        bounds_path,
+        WindowZoom::default(),
+        window,
+        cx,
+        |_, _, _| {},
+    )
 }
 
 pub(crate) fn empty_project(languages: Arc<LanguageRegistry>, cx: &mut App) -> Entity<Project> {

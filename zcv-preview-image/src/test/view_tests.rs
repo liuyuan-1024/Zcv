@@ -54,10 +54,11 @@ async fn image_preview_loads_a_png_in_the_background(cx: &mut TestAppContext) {
 
     let project = test_project(cx);
     let path = std::fs::canonicalize(path).expect("应规范化图片路径");
-    let item = cx
-        .update(|cx| ImageProvider.open_item(path.clone(), project, cx))
+    let file = cx
+        .update(|cx| ImageProvider.load(path.clone(), project, cx))
         .await
-        .expect("文件工厂应创建图片 Item");
+        .expect("文件工厂应加载图片");
+    let item = cx.update(|cx| file.build(cx));
     let view = cx.read(|cx| {
         assert!(item.as_preview_item(cx).is_none());
         assert_eq!(
@@ -68,7 +69,7 @@ async fn image_preview_loads_a_png_in_the_background(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     cx.read_entity(&view, |view, cx| {
-        let document = view.image.as_ref().expect("应打开图片文档");
+        let document = &view.image;
         assert!(
             document.read(cx).image().is_some(),
             "后台加载完成后应持有解码后的图片"
@@ -78,16 +79,20 @@ async fn image_preview_loads_a_png_in_the_background(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn image_preview_provides_breadcrumbs_without_a_source_item(cx: &mut TestAppContext) {
-    let path = PathBuf::from("/project/assets/icon.png");
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("icon.png");
+    std::fs::write(&path, []).unwrap();
+    let path = std::fs::canonicalize(path).unwrap();
     let project = test_project(cx);
-    let view = cx.new(|cx| ImagePreviewView::new(path, project, cx));
+    let image = project
+        .update(cx, |project, cx| project.open_image(&path, cx))
+        .unwrap();
+    let view = cx.new(|cx| ImagePreviewView::new(image, cx));
     cx.read(|cx| {
         assert!(view.read(cx).as_preview_item(&view, cx).is_none());
         assert_eq!(
             view.read(cx).serialized_pane_item(cx),
-            Some(SerializedPaneItem::File(PathBuf::from(
-                "/project/assets/icon.png"
-            ))),
+            Some(SerializedPaneItem::File(path.clone())),
             "固定图片必须通过普通文件身份恢复",
         );
         let (segments, _) = view

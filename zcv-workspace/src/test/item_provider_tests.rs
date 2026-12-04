@@ -13,12 +13,12 @@ impl ItemProvider for TextProvider {
             .is_some_and(|extension| extension == "txt")
     }
 
-    fn open_item(
+    fn load(
         &self,
         _path: PathBuf,
         _project: Entity<Project>,
         _cx: &mut App,
-    ) -> Task<anyhow::Result<Box<dyn ItemHandle>>> {
+    ) -> Task<anyhow::Result<LoadedFile>> {
         panic!("注册表匹配测试不应创建 Item")
     }
 }
@@ -28,12 +28,12 @@ impl ItemProvider for LaterTextProvider {
         path.extension().is_some_and(|extension| extension == "txt")
     }
 
-    fn open_item(
+    fn load(
         &self,
         _path: PathBuf,
         _project: Entity<Project>,
         _cx: &mut App,
-    ) -> Task<anyhow::Result<Box<dyn ItemHandle>>> {
+    ) -> Task<anyhow::Result<LoadedFile>> {
         panic!("注册表优先级测试不应创建 Item")
     }
 }

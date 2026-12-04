@@ -9,21 +9,49 @@ use std::{
 };
 
 use gpui::{App, Context, Entity, Task, Window};
+use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
 
 use crate::{Workspace, item::ItemHandle, provider_registry::ProviderRegistry};
 
-/// 文件路径 → Workspace Item 的工厂接口。
+type ItemBuilder = Box<dyn FnOnce(&mut App) -> Box<dyn ItemHandle>>;
+
+/// 已加载的文件与按需构造器；文档模型由闭包持有，只有 Pane 确认需要新标签时才创建视图。
+pub struct LoadedFile {
+    path: PathBuf,
+    build: ItemBuilder,
+}
+
+impl LoadedFile {
+    pub fn new(
+        path: PathBuf,
+        build: impl FnOnce(&mut App) -> Box<dyn ItemHandle> + 'static,
+    ) -> Self {
+        Self {
+            path,
+            build: Box::new(build),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn build(self, cx: &mut App) -> Box<dyn ItemHandle> {
+        (self.build)(cx)
+    }
+}
+
+/// 文件加载协议；视图构造与标签复用由 Pane 决定。
 pub trait ItemProvider: Send + Sync + 'static {
     fn supports(&self, path: &Path, cx: &App) -> bool;
 
-    /// 为路径构造 Item；项目 buffer 打开等异步工作由 provider 自行完成。
-    fn open_item(
+    fn load(
         &self,
         path: PathBuf,
         project: Entity<Project>,
         cx: &mut App,
-    ) -> Task<anyhow::Result<Box<dyn ItemHandle>>>;
+    ) -> Task<anyhow::Result<LoadedFile>>;
 }
 
 /// 注册文件 Item Provider。同一具体 Provider 类型只注册一次。
@@ -61,19 +89,23 @@ pub(crate) fn item_provider_for_path(path: &Path, cx: &App) -> Option<Arc<dyn It
     ProviderRegistry::<dyn ItemProvider>::find(cx, |provider| provider.supports(path, cx))
 }
 
-/// 打开文件标签；文本与默认页面的选择由已注册的文件显示 Provider 负责。
-pub(crate) fn open_file_item(
+/// 普通打开与布局恢复共用的文件规范化和加载入口。
+pub(crate) fn load_file(
     path: PathBuf,
     project: Entity<Project>,
     cx: &mut App,
-) -> Task<anyhow::Result<Box<dyn ItemHandle>>> {
+) -> Task<anyhow::Result<LoadedFile>> {
+    let path = match AbsolutePathBuf::canonicalize(&path) {
+        Ok(path) => path.into_path_buf(),
+        Err(error) => return Task::ready(Err(error.into())),
+    };
     let Some(provider) = item_provider_for_path(&path, cx) else {
         return Task::ready(Err(anyhow::anyhow!(
             "文件没有已注册的显示 Provider：{}",
             path.display()
         )));
     };
-    provider.open_item(path, project, cx)
+    provider.load(path, project, cx)
 }
 
 /// 返回指定持久化类型的恢复工厂。

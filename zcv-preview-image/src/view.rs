@@ -17,11 +17,8 @@ use zcv_workspace::{
 };
 
 pub(crate) struct ImagePreviewView {
-    path: PathBuf,
-    project: Entity<Project>,
     focus: FocusHandle,
-    image: Option<Entity<ImageDocument>>,
-    error: Option<String>,
+    image: Result<Entity<ImageDocument>, (PathBuf, String)>,
     viewport: PreviewViewport,
     _subscription: Option<Subscription>,
 }
@@ -32,23 +29,28 @@ pub(crate) enum ImagePreviewEvent {
 }
 
 impl ImagePreviewView {
+    fn path(&self, cx: &App) -> PathBuf {
+        match &self.image {
+            Ok(image) => image.read(cx).path().to_path_buf(),
+            Err((path, _)) => path.clone(),
+        }
+    }
+
     pub(crate) fn new(path: PathBuf, project: Entity<Project>, cx: &mut Context<Self>) -> Self {
-        let (image, error, subscription) =
-            match project.update(cx, |project, cx| project.open_image(&path, cx)) {
-                Ok(image) => {
-                    let subscription = cx.subscribe(&image, |_, _, _: &ImageDocumentEvent, cx| {
-                        cx.notify();
-                    });
-                    (Some(image), None, Some(subscription))
+        let image = project
+            .update(cx, |project, cx| project.open_image(&path, cx))
+            .map_err(|error| (path, format!("打开图片失败：{error:#}")));
+        let subscription = image.as_ref().ok().map(|image| {
+            cx.subscribe(image, |_, _, event: &ImageDocumentEvent, cx| {
+                if matches!(event, ImageDocumentEvent::FileChanged) {
+                    cx.emit(ImagePreviewEvent::PathChanged);
                 }
-                Err(error) => (None, Some(format!("打开图片失败：{error:#}")), None),
-            };
+                cx.notify();
+            })
+        });
         Self {
-            path,
-            project,
             focus: cx.focus_handle(),
             image,
-            error,
             viewport: PreviewViewport::new(),
             _subscription: subscription,
         }
@@ -66,7 +68,7 @@ impl Focusable for ImagePreviewView {
 impl Render for ImagePreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted_text_color = color::current(cx).text_muted;
-        let (content_size, image, error) = if let Some(document) = &self.image {
+        let (content_size, image, error) = if let Ok(document) = &self.image {
             let document = document.read(cx);
             match (document.image(), document.error()) {
                 (Some(image), _) => (
@@ -78,7 +80,11 @@ impl Render for ImagePreviewView {
                 (None, None) => (None, None, None),
             }
         } else {
-            (None, None, self.error.clone())
+            (
+                None,
+                None,
+                self.image.as_ref().err().map(|(_, error)| error.clone()),
+            )
         };
 
         self.viewport.render(
@@ -118,12 +124,35 @@ impl Render for ImagePreviewView {
 impl Item for ImagePreviewView {
     type Event = ImagePreviewEvent;
 
-    fn tab_content_text(&self, _cx: &App) -> SharedString {
-        self.path
+    fn tab_content_text(&self, cx: &App) -> SharedString {
+        self.path(cx)
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "图片预览".to_owned())
             .into()
+    }
+
+    fn item_path(&self, cx: &App) -> Option<PathBuf> {
+        Some(self.path(cx))
+    }
+
+    fn serialized_pane_item(&self, cx: &App) -> Option<SerializedPaneItem> {
+        Some(SerializedPaneItem::StandalonePreview(self.path(cx)))
+    }
+
+    fn breadcrumbs(
+        &self,
+        relative_path: Option<&Path>,
+        cx: &App,
+    ) -> Option<(Vec<SharedString>, Option<gpui::Font>)> {
+        let path = self.path(cx);
+        let path = relative_path.unwrap_or(&path);
+        Some((
+            path.components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned().into())
+                .collect(),
+            None,
+        ))
     }
 
     fn tab_icon(&self, _cx: &App) -> Option<SharedString> {
@@ -140,57 +169,12 @@ impl Item for ImagePreviewView {
         }
     }
 
-    fn item_path(&self, _cx: &App) -> Option<PathBuf> {
-        Some(self.path.clone())
-    }
-
-    fn serialized_pane_item(&self, _cx: &App) -> Option<SerializedPaneItem> {
-        Some(SerializedPaneItem::StandalonePreview(self.path.clone()))
-    }
-
     fn as_preview_item(
         &self,
         self_handle: &Entity<Self>,
         _cx: &App,
     ) -> Option<Box<dyn PreviewItemHandle>> {
         Some(Box::new(self_handle.clone()))
-    }
-
-    fn breadcrumbs(
-        &self,
-        relative_path: Option<&Path>,
-        _cx: &App,
-    ) -> Option<(Vec<SharedString>, Option<gpui::Font>)> {
-        let path = relative_path.unwrap_or(&self.path);
-        let segments = path
-            .components()
-            .map(|component| component.as_os_str().to_string_lossy().into_owned().into())
-            .collect();
-        Some((segments, None))
-    }
-
-    fn rename_path(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
-        if let Ok(relative) = self.path.strip_prefix(from) {
-            self.path = to.join(relative);
-            match self
-                .project
-                .update(cx, |project, cx| project.open_image(&self.path, cx))
-            {
-                Ok(image) => {
-                    self._subscription =
-                        Some(cx.subscribe(&image, |_, _, _: &ImageDocumentEvent, cx| cx.notify()));
-                    self.image = Some(image);
-                    self.error = None;
-                }
-                Err(error) => {
-                    self.image = None;
-                    self._subscription = None;
-                    self.error = Some(format!("打开图片失败：{error:#}"));
-                }
-            }
-            cx.emit(ImagePreviewEvent::PathChanged);
-            cx.notify();
-        }
     }
 }
 

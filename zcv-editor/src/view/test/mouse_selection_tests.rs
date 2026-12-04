@@ -9,7 +9,7 @@ use zcv_language::LanguageBuffer;
 use zcv_multi_buffer::{MultiBufferOffset, MultiBufferRange};
 use zcv_text::{Buffer, BufferConfig};
 
-use super::common::{buffer_text, focus_editor, scrolling_text, test_buffer};
+use super::common::{buffer_text, focus_editor, scrolling_text, test_buffer, test_file};
 use super::*;
 use crate::{
     display_map::{DisplayColumn, DisplayPoint, DisplayRow},
@@ -527,7 +527,7 @@ fn selection_extension_crosses_folded_placeholder_and_continues(cx: &mut TestApp
     let buffer = cx.new(|cx| {
         LanguageBuffer::new(
             raw_buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(test_file(PathBuf::from("main.rs"))),
             std::sync::Arc::new(zcv_language::LanguageRegistry::new()),
             cx,
         )

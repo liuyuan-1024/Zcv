@@ -10,12 +10,9 @@ use std::{
     time::Instant,
 };
 
-use crate::{
-    text_file::{BufferLoadError, decode_to_string},
-    translate_path,
-};
+use crate::text_file::{BufferLoadError, decode_to_string};
 use gpui::{App, AppContext, Entity, EntityId, WeakEntity};
-use zcv_language::{LanguageBuffer, LanguageRegistry};
+use zcv_language::{FileHandle, LanguageBuffer, LanguageRegistry};
 use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
 use zcv_text::{Buffer, BufferConfig, Snapshot};
 
@@ -101,13 +98,10 @@ impl BufferStore {
             return Ok(buffer);
         }
         let buffer = load()?;
+        let file = crate::text_file::local_file_handle(path.as_path().to_path_buf())
+            .map_err(BufferLoadError::Io)?;
         let language_buffer = cx.new(|cx| {
-            LanguageBuffer::new(
-                buffer,
-                Some(path.as_path().to_path_buf()),
-                Arc::clone(&self.language_registry),
-                cx,
-            )
+            LanguageBuffer::new(buffer, Some(file), Arc::clone(&self.language_registry), cx)
         });
         self.opened_buffers
             .insert(path, language_buffer.downgrade());
@@ -157,16 +151,48 @@ impl BufferStore {
         });
     }
 
-    /// 将已打开 Buffer 的路径索引随文件或目录重命名一起迁移。
-    pub(crate) fn rename_path(&mut self, from: &Path, to: &Path) {
-        self.opened_buffers = self
-            .opened_buffers
-            .drain()
-            .filter_map(|(path, buffer)| {
-                let path = AbsolutePathBuf::new(translate_path(path.as_path(), from, to)).ok()?;
-                Some((path, buffer))
-            })
-            .collect();
+    pub(crate) fn validate_relocation(&self, from: &Path, to: &Path) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !self
+                .opened_buffers
+                .iter()
+                .any(|(path, document)| path.as_path().starts_with(to)
+                    && !path.as_path().starts_with(from)
+                    && document.upgrade().is_some()),
+            "移动目标包含已打开的文本文档，请先关闭目标文档：{}",
+            to.display()
+        );
+        Ok(())
+    }
+
+    pub(crate) fn relocate(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        cx: &mut App,
+    ) -> Vec<(Entity<LanguageBuffer>, FileHandle)> {
+        let mut next = HashMap::new();
+        let mut updates = Vec::new();
+        for (path, weak) in self.opened_buffers.drain() {
+            let Some(buffer) = weak.upgrade() else {
+                continue;
+            };
+            let target = crate::translate_path(path.as_path(), from, to);
+            if target != path.as_path() {
+                let file = buffer
+                    .read(cx)
+                    .file()
+                    .expect("文件索引中的文档必须关联文件")
+                    .relocated(target.clone());
+                updates.push((buffer, file));
+            }
+            next.insert(
+                AbsolutePathBuf::new(target).expect("绝对路径迁移仍然是绝对路径"),
+                weak,
+            );
+        }
+        self.opened_buffers = next;
+        updates
     }
 }
 

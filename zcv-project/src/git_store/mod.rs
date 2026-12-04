@@ -12,6 +12,7 @@
 //!
 //! 同 key 的 job 保留最新请求：入队不丢弃，worker 弹出时跳过被更新取代的过时任务。
 
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 mod background;
 mod conflict_set;
 mod jobs;
@@ -42,7 +43,6 @@ use zcv_git::{
     Branch, DiffStat, FileStatus, GitCancellation, GitHunkOperation, GitRepository, GitRevision,
     GraphCommit, HunkEdit, WorkingCopySnapshot, apply_hunk_edits_to_text,
 };
-use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_path::{AbsolutePathBuf, RelativePathBuf, normalize_for_comparison};
 use zcv_text::{Anchor, Buffer, BufferConfig, ByteOffset, Snapshot, TextRange};
 
@@ -1696,7 +1696,10 @@ impl GitStore {
                     cx.new(|cx| {
                         LanguageBuffer::new(
                             buffer,
-                            Some(path.as_path().to_path_buf()),
+                            Some(FileHandle::new(
+                                path.as_path().to_path_buf(),
+                                FileDiskState::Historic,
+                            )),
                             registry,
                             cx,
                         )
@@ -1784,7 +1787,12 @@ impl GitStore {
                 let buffer = Buffer::from_text(String::new(), BufferConfig::default())
                     .expect("缺失修订的 diff 空侧必须能创建 Buffer");
                 let document = cx.new(|cx| {
-                    LanguageBuffer::new(buffer, Some(absolute_path), language_registry, cx)
+                    LanguageBuffer::new(
+                        buffer,
+                        Some(FileHandle::new(absolute_path, FileDiskState::Historic)),
+                        language_registry,
+                        cx,
+                    )
                 });
                 *empty_diff_source = Some(document.clone());
                 Some(document)

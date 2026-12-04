@@ -224,6 +224,15 @@ impl Workspace {
 
         let autosave_activation =
             cx.observe_window_activation(window, Self::autosave_window_activation);
+        cx.subscribe_in(&project, window, |this, _, event, window, cx| {
+            if let ProjectEvent::PathsDeleted { paths } = event {
+                for path in paths {
+                    this.pane
+                        .update(cx, |pane, cx| pane.remove_path(path, window, cx));
+                }
+            }
+        })
+        .detach();
         let autosave_failures = cx.subscribe(&project, |this, _, event, cx| {
             this.report_autosave_failure(event, cx);
         });
@@ -863,49 +872,11 @@ impl Workspace {
 
     // ═══ 文件与路径操作 ═══════════════════════════════════════════
 
-    pub fn rename_path(
-        &mut self,
-        from: &Path,
-        to: &Path,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        self.project
-            .update(cx, |project, cx| project.rename_path(from, to, cx))?;
-        self.pane
-            .update(cx, |pane, cx| pane.rename_path(from, to, cx));
-        Ok(())
-    }
-
-    /// 在项目内移动文件或目录，并让打开的标签页跟随新路径。
-    pub fn move_path(
-        &mut self,
-        from: &Path,
-        to: &Path,
-        overwrite: bool,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        self.project
-            .update(cx, |project, cx| project.move_path(from, to, overwrite, cx))?;
-        self.pane
-            .update(cx, |pane, cx| pane.rename_path(from, to, cx));
-        Ok(())
-    }
-
-    pub fn create_path(
-        &mut self,
-        path: &Path,
-        is_dir: bool,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        self.project
-            .update(cx, |project, cx| project.create_path(path, is_dir, cx))
-    }
-
     /// 将文件或目录交给系统回收站，完成后关闭对应标签页。
     ///
     /// 只负责「移到回收站」：是否真正回收、回收站已满时如何处置，交由系统（Shell）自行决定。
     /// 删除在后台执行（`Project::trash_path` 返回任务），避免 Shell 模态框在 UI 线程重入 gpui。
-    /// 成功关闭标签页，失败以 toast 告知。
+    /// 删除成功由项目事件通知工作区关闭标签；本入口负责操作失败的反馈。
     pub fn trash_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let path = path.to_path_buf();
         let created = self
@@ -914,13 +885,7 @@ impl Workspace {
         match created {
             Ok(task) => {
                 cx.spawn_in(window, async move |this, cx| match task.await {
-                    Ok(()) => {
-                        let _ = this.update_in(cx, |workspace, window, cx| {
-                            workspace
-                                .pane
-                                .update(cx, |pane, cx| pane.remove_path(&path, window, cx));
-                        });
-                    }
+                    Ok(()) => {}
                     Err(error) => {
                         let message = format!("删除失败：{error:#}");
                         let _ = this.update(cx, |workspace, cx| {

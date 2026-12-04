@@ -13,7 +13,7 @@ use zcv_text::{
 };
 
 use crate::{
-    Language,
+    FileHandle, Language,
     highlight_cache::HighlightCache,
     language_settings::LanguageSettings,
     registry::LanguageRegistry,
@@ -29,6 +29,7 @@ pub enum LanguageBufferEvent {
     TextChanged,
     Reparsed,
     MetadataChanged,
+    FileChanged,
     /// 文件边界需要在当前文档仍存活时从磁盘重载。
     ReloadNeeded,
 }
@@ -83,7 +84,7 @@ impl EditedLanguageBufferSnapshot {
 struct LanguageState {
     syntax_map: SyntaxMap,
     detection_first_line: String,
-    file_path: Option<PathBuf>,
+    file: Option<FileHandle>,
     settings: Arc<LanguageSettings>,
     highlight_cache: Arc<HighlightCache>,
 }
@@ -108,14 +109,15 @@ pub struct LanguageBuffer {
 impl LanguageBuffer {
     pub fn new(
         buffer: Buffer,
-        file_path: Option<PathBuf>,
+        file: Option<FileHandle>,
         registry: Arc<LanguageRegistry>,
         cx: &mut Context<Self>,
     ) -> Self {
         let snapshot = buffer.snapshot();
         let first_line = first_line(&snapshot);
         let mut syntax_map = SyntaxMap::new(Arc::clone(&registry), &snapshot);
-        if let Some(path) = file_path.as_deref() {
+        if let Some(file) = &file {
+            let path = file.path();
             syntax_map.set_language_for_file(path, Some(&first_line), &snapshot);
         }
         let settings = resolve_settings(&syntax_map, cx);
@@ -131,7 +133,7 @@ impl LanguageBuffer {
             state: Mutex::new(LanguageState {
                 syntax_map,
                 detection_first_line: first_line,
-                file_path,
+                file,
                 settings,
                 highlight_cache: Arc::new(HighlightCache::new()),
             }),
@@ -162,7 +164,7 @@ impl LanguageBuffer {
             text,
             syntax: state.syntax_map.snapshot(),
             settings: Arc::clone(&state.settings),
-            file_path: state.file_path.clone(),
+            file_path: state.file.as_ref().map(|file| file.path().to_path_buf()),
             highlight_cache: Arc::clone(&state.highlight_cache),
             is_dirty: self.has_unsaved_edits(),
         }
@@ -237,12 +239,21 @@ impl LanguageBuffer {
         self.buffer.can_redo()
     }
 
+    pub fn file(&self) -> Option<FileHandle> {
+        self.state
+            .lock()
+            .expect("语言 Buffer 状态锁不应中毒")
+            .file
+            .clone()
+    }
+
     pub fn file_path(&self) -> Option<PathBuf> {
         self.state
             .lock()
             .expect("语言 Buffer 状态锁不应中毒")
-            .file_path
-            .clone()
+            .file
+            .as_ref()
+            .map(|file| file.path().to_path_buf())
     }
 
     /// 底层文本 Buffer 的稳定身份。
@@ -254,11 +265,21 @@ impl LanguageBuffer {
 
     pub fn language_name(&self) -> Option<&'static str> {
         let state = self.state.lock().expect("语言 Buffer 状态锁不应中毒");
-        state.file_path.as_ref()?;
+        state.file.as_ref()?;
         state.syntax_map.language().map(Language::name)
     }
 
-    pub fn set_file_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub fn file_updated(&mut self, file: FileHandle, cx: &mut Context<Self>) {
+        let previous = self.file();
+        if previous.as_ref() == Some(&file) {
+            return;
+        }
+        let path = file.path();
+        let path_changed = previous.as_ref().is_none_or(|previous| {
+            previous.path() != file.path()
+                || previous.project_path() != file.project_path()
+                || previous.display_path() != file.display_path()
+        });
         let text = self.buffer.snapshot();
         let language_changed = {
             let mut state = self.state.lock().expect("语言 Buffer 状态锁不应中毒");
@@ -268,8 +289,8 @@ impl LanguageBuffer {
             let language_changed =
                 state
                     .syntax_map
-                    .set_language_for_file(&path, Some(&first_line), &text);
-            state.file_path = Some(path);
+                    .set_language_for_file(path, Some(&first_line), &text);
+            state.file = Some(file);
             if language_changed {
                 state.settings = resolve_settings(&state.syntax_map, cx);
                 state.highlight_cache = Arc::new(HighlightCache::new());
@@ -279,7 +300,11 @@ impl LanguageBuffer {
         if language_changed {
             self.start_reparse(false, cx);
         }
-        cx.emit(LanguageBufferEvent::MetadataChanged);
+        cx.emit(if path_changed {
+            LanguageBufferEvent::FileChanged
+        } else {
+            LanguageBufferEvent::MetadataChanged
+        });
         cx.notify();
     }
 
@@ -425,11 +450,15 @@ impl LanguageBuffer {
                 false
             } else {
                 state.detection_first_line = next_first_line.clone();
-                let changed = state.file_path.clone().is_some_and(|path| {
-                    state
-                        .syntax_map
-                        .set_language_for_file(&path, Some(&next_first_line), &text)
-                });
+                let changed = state
+                    .file
+                    .as_ref()
+                    .map(|file| file.path().to_path_buf())
+                    .is_some_and(|path| {
+                        state
+                            .syntax_map
+                            .set_language_for_file(&path, Some(&next_first_line), &text)
+                    });
                 if changed {
                     state.settings = resolve_settings(&state.syntax_map, cx);
                 }
@@ -524,7 +553,7 @@ impl LanguageBuffer {
             if next_first_line != state.detection_first_line {
                 state.detection_first_line = next_first_line;
                 let detection_first_line = state.detection_first_line.clone();
-                if let Some(path) = state.file_path.clone()
+                if let Some(path) = state.file.as_ref().map(|file| file.path().to_path_buf())
                     && state.syntax_map.set_language_for_file(
                         &path,
                         Some(&detection_first_line),

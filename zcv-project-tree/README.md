@@ -1,6 +1,6 @@
 # zcv-project-tree
 
-`zcv-project-tree` 实现项目文件树面板 `ProjectTreePanel`：行渲染、选择、拖拽移动、行内重命名与文件操作动作转发。
+`zcv-project-tree` 实现项目文件树面板 `ProjectTreePanel`：行渲染、选择、拖拽移动、行内重命名与项目文件操作。
 
 公共入口是 [`src/project_tree.rs`](src/project_tree.rs)。模块按职责拆分：`render`（行渲染）、`drag`（拖拽）、`editing`（行内编辑）、`transfer`（文件移动/复制）、`execute`（动作执行）、`actions`（命令）。
 
@@ -8,7 +8,8 @@
 
 - 订阅 `Project` 的条目快照变化并刷新可见行。
 - 把树行渲染为 `zcv-ui` 的通用树行几何。
-- 把用户操作转换为项目文件操作并处理错误反馈。
+- 直接调用 `Project` 执行文件操作并处理错误反馈；订阅已完成的路径变化迁移面板状态。
+- 构造时取得工作区弱引用，仅用于文件导航与 Toast；不保存操作回调，不接管扫描设置。
 
 ## 所有权
 

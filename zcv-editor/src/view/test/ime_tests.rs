@@ -2,7 +2,7 @@ use zcv_multi_buffer::MultiBufferOffset;
 
 use gpui::{EntityInputHandler, TestAppContext, px, size};
 
-use super::common::{buffer_text, test_buffer};
+use super::common::{buffer_text, test_buffer, test_file};
 use super::*;
 use crate::selection::SelectionSet;
 use zcv_settings::{SettingsStore, UserSettings};
@@ -146,7 +146,7 @@ fn ime_candidate_remains_in_the_syntax_highlight_pipeline(cx: &mut TestAppContex
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             raw_buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(test_file(PathBuf::from("main.rs"))),
             std::sync::Arc::new(zcv_language::LanguageRegistry::new()),
             cx,
         )

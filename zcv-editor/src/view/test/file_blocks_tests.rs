@@ -1,3 +1,4 @@
+use super::common::test_file;
 use super::*;
 use crate::{display_map::DisplayBlockKind, scroll::ScrollViewport};
 use gpui::TestAppContext;
@@ -13,7 +14,7 @@ fn mixed_editor(
         cx.new(|cx| {
             LanguageBuffer::new(
                 Buffer::from_text(text.into(), BufferConfig::default()).unwrap(),
-                Some(PathBuf::from(path)),
+                Some(test_file(PathBuf::from(path))),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )
@@ -302,7 +303,7 @@ fn single_and_multiple_files_use_one_display_contract_and_default_page(cx: &mut 
 }
 
 #[gpui::test]
-fn single_default_page_keeps_file_identity_when_renamed_or_selection_changes(
+fn single_default_page_keeps_file_identity_when_display_or_selection_changes(
     cx: &mut TestAppContext,
 ) {
     use crate::{FileDisplay, FileDisplayContent, FileDisplayEntry};
@@ -327,7 +328,10 @@ fn single_default_page_keeps_file_identity_when_renamed_or_selection_changes(
         editor
     });
     editor.update(cx, |editor, cx| {
-        <Editor as Item>::rename_path(editor, &old, &renamed, cx);
+        editor.set_file_display(FileDisplay::single(FileDisplayEntry {
+            path: renamed.clone(), display_path: renamed.clone(),
+            content: FileDisplayContent::DefaultPage(DefaultPage::unsupported_file(renamed.clone())),
+        }), cx);
         editor.select_byte_range(0..0, cx);
         assert_eq!(editor.file_path(cx), Some(renamed.clone()));
         assert_eq!(editor.tab_content_text(cx), "renamed.bin");

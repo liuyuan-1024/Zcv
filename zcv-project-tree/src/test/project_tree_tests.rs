@@ -1,7 +1,6 @@
 use std::{
-    cell::{Cell, RefCell},
     collections::HashSet,
-    fs::{self, File},
+    fs,
     path::{Path, PathBuf},
     process::Command,
     rc::Rc,
@@ -10,7 +9,7 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext, AvailableSpace, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths,
+    AppContext, AvailableSpace, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths,
     FileDropEvent, FocusHandle, Focusable, KeyBinding, Modifiers, MouseButton, Render,
     TestAppContext, VisualTestContext, Window, div, point, px,
 };
@@ -79,6 +78,24 @@ fn test_project(root: PathBuf, cx: &mut TestAppContext) -> Entity<Project> {
     })
 }
 
+fn test_tree(project: Entity<Project>, cx: &mut Context<ProjectTreePanel>) -> ProjectTreePanel {
+    let owner_project = project.clone();
+    let owner = cx
+        .open_window(gpui::WindowOptions::default(), move |window, cx| {
+            cx.new(|cx| {
+                Workspace::new_with_project(
+                    owner_project,
+                    zcv_workspace::WindowZoom::default(),
+                    window,
+                    cx,
+                )
+            })
+        })
+        .expect("应创建测试工作区窗口");
+    let workspace = owner.root(cx).expect("应读取测试工作区");
+    ProjectTreePanel::new(project, workspace.downgrade(), cx)
+}
+
 fn abs(path: impl Into<PathBuf>) -> AbsolutePathBuf {
     let path = path.into();
     AbsolutePathBuf::canonicalize(&path)
@@ -94,11 +111,53 @@ impl Render for TestView {
     }
 }
 
+struct WorkspaceTreeHost {
+    workspace: Entity<Workspace>,
+    tree: Entity<ProjectTreePanel>,
+}
+
+impl Render for WorkspaceTreeHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .relative()
+            .child(self.workspace.clone())
+            .child(div().absolute().inset_0().child(self.tree.clone()))
+    }
+}
+
+fn workspace_tree(
+    project: Entity<Project>,
+    cx: &mut TestAppContext,
+) -> (
+    Entity<ProjectTreePanel>,
+    Entity<Workspace>,
+    &mut VisualTestContext,
+) {
+    let (host, visual) = cx.add_window_view(|window, cx| {
+        let languages = project.read(cx).language_registry();
+        zcv_editor::init(cx, languages);
+        let workspace = cx.new(|cx| {
+            Workspace::new_with_project(
+                project.clone(),
+                zcv_workspace::WindowZoom::default(),
+                window,
+                cx,
+            )
+        });
+        let tree = cx.new(|cx| ProjectTreePanel::new(project, workspace.downgrade(), cx));
+        WorkspaceTreeHost { workspace, tree }
+    });
+    let (tree, workspace) =
+        visual.read_entity(&host, |host, _| (host.tree.clone(), host.workspace.clone()));
+    visual.run_until_parked();
+    (tree, workspace, visual)
+}
+
 struct TreeFocusHost {
     tree: Entity<ProjectTreePanel>,
     editor_focus: FocusHandle,
 }
-
 impl Render for TreeFocusHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -123,7 +182,7 @@ fn project_tree_visible_render_cost(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
     let root = abs(directory.path()).into_path_buf();
     let project = test_project(root.clone(), cx);
-    let (tree, visual) = cx.add_window_view(move |_, cx| ProjectTreePanel::new(project, cx));
+    let (tree, visual) = cx.add_window_view(move |_, cx| test_tree(project, cx));
     visual.run_until_parked();
     tree.update(&mut *visual, |tree, cx| {
         let rows = (0..8_192)
@@ -236,7 +295,7 @@ fn revealing_active_file_expands_ancestors_and_keeps_mark_separate_from_selectio
     let file = nested.join("mod.rs");
     fs::write(&file, "content").expect("应创建测试文件");
     let project = test_project(root.clone(), cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
 
     tree.update(cx, |tree, cx| {
         tree.reveal_active_path(Some(file.clone()), cx)
@@ -286,7 +345,7 @@ fn revealing_path_outside_project_clears_active_mark(cx: &mut TestAppContext) {
     let file = directory.path().join("active.txt");
     fs::write(&file, "content").expect("应创建测试文件");
     let project = test_project(directory.path().to_path_buf(), cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
 
     tree.update(cx, |tree, cx| {
         tree.reveal_active_path(Some(file.clone()), cx)
@@ -311,7 +370,7 @@ fn applying_directory_rename_migrates_tree_paths(cx: &mut TestAppContext) {
     let other = old_directory.join("other.rs");
     fs::write(&other, "content").expect("应写入第二个测试文件");
     let project = test_project(root.clone(), cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
 
     // reveal 展开祖先并标记活动文件。
     tree.update(cx, |tree, cx| {
@@ -329,9 +388,6 @@ fn applying_directory_rename_migrates_tree_paths(cx: &mut TestAppContext) {
             project
                 .rename_path(&old_directory, &new_directory, cx)
                 .expect("应通过项目重命名目录");
-        });
-        tree.update(cx, |tree, cx| {
-            tree.apply_rename(&old_directory, &new_directory, cx)
         });
     });
     // 行重建异步进行：跑完事件循环后新路径行才出现。
@@ -378,42 +434,28 @@ fn space_edits_the_name_instead_of_activating_the_row_while_renaming(cx: &mut Te
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
     let root = abs(directory.path()).into_path_buf();
-    let file = root.join("old.txt");
-    fs::write(&file, "content").expect("应创建测试文件");
-    let project_root = root;
-    let selected_file = file.clone();
-    let open_count = Rc::new(Cell::new(0));
-    let callback_count = Rc::clone(&open_count);
-
-    let project = test_project(project_root.clone(), cx);
-    let (tree, cx) = cx.add_window_view(move |_, cx| {
-        cx.bind_keys([
-            KeyBinding::new("enter", TreeRename, Some("ProjectTree && not_editing")),
-            KeyBinding::new("space", TreeActivate, Some("ProjectTree && not_editing")),
-        ]);
-        let mut tree = ProjectTreePanel::new(project.clone(), cx);
-        tree.set_on_open_file(Rc::new(move |_, _, _, _| {
-            callback_count.set(callback_count.get() + 1);
-        }));
-        tree.state.borrow_mut().select(abs(selected_file.clone()));
-        tree
-    });
-    focus_tree(&tree, cx);
-
-    cx.simulate_keystrokes("enter");
-    let entry_name_editor = cx.read_entity(&tree, |tree, _| {
-        assert!(matches!(
-            tree.edit_state.as_ref().map(|state| &state.operation),
-            Some(EditOperation::Rename { source, .. }) if source.as_path() == file
-        ));
-        tree.entry_name_editor.clone()
+    let file = root.join("a.txt");
+    fs::write(&file, "hello").expect("应创建测试文件");
+    let project = test_project(root, cx);
+    let (tree, workspace, cx) = workspace_tree(project, cx);
+    cx.update(|window, cx| {
+        tree.update(cx, |tree, cx| {
+            tree.state.borrow_mut().select(abs(&file));
+            tree.handle_tree_rename(&TreeRename, window, cx);
+        });
+        cx.bind_keys([KeyBinding::new(
+            "space",
+            TreeActivate,
+            Some("ProjectTree && not_editing"),
+        )]);
     });
     cx.simulate_keystrokes("space");
-
-    assert_eq!(open_count.get(), 0);
-    cx.read_entity(&tree, |tree, _| assert!(tree.edit_state.is_some()));
-    cx.read_entity(&entry_name_editor, |editor, cx| {
-        assert_eq!(editor.text(cx), " .txt");
+    cx.read_entity(&tree, |tree, cx| {
+        assert!(tree.edit_state.is_some());
+        assert_eq!(tree.entry_name_editor.read(cx).text(cx), " .txt");
+    });
+    cx.read_entity(&workspace, |workspace, cx| {
+        assert!(workspace.pane().read(cx).tabs().is_empty())
     });
 }
 
@@ -421,57 +463,21 @@ fn space_edits_the_name_instead_of_activating_the_row_while_renaming(cx: &mut Te
 fn first_click_on_unfocused_tree_focuses_and_opens(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let project_root = abs(directory.path()).into_path_buf();
-    let file = project_root.join("a.txt");
+    let root = abs(directory.path()).into_path_buf();
+    let file = root.join("a.txt");
     fs::write(&file, "hello").expect("应创建测试文件");
-
-    // 记录每次打开回调的 focus_opened_item：单击临时打开应为 false，双击激活应为 true。
-    let open_count = Rc::new(Cell::new(0));
-    let last_focus_opened = Rc::new(Cell::new(true));
-    let callback_count = Rc::clone(&open_count);
-    let callback_focus = Rc::clone(&last_focus_opened);
-
-    let project = test_project(project_root.clone(), cx);
-    let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project.clone(), cx);
-        tree.set_on_open_file(Rc::new(move |_, focus_opened_item, _, _| {
-            callback_count.set(callback_count.get() + 1);
-            callback_focus.set(focus_opened_item);
-        }));
-        // 展开根目录使文件行可见；不聚焦项目树（模拟焦点在别处）。
-        let root = tree.roots.first().cloned().expect("测试项目应包含根目录");
-        tree.state.borrow_mut().expand(root);
-        tree.rebuild_rows(cx);
-        tree
-    });
+    let project = test_project(root, cx);
+    let (tree, workspace, cx) = workspace_tree(project, cx);
+    let height = cx.update(|window, cx| tree_row_height(window, cx));
+    cx.simulate_click(point(px(10.), height + px(1.)), Modifiers::default());
     cx.run_until_parked();
-
-    // 单击第二行（a.txt，depth 1）：行高为 ui_line()。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let click = |cx: &mut VisualTestContext| {
-        cx.simulate_click(
-            point(px(10.), px(f32::from(row_height) + 1.)),
-            Modifiers::default(),
-        );
-        cx.run_until_parked();
-    };
-
-    // 首击同时完成聚焦、选中与单击预览，用户无需先额外点击一次聚焦。
-    click(cx);
-    assert_eq!(open_count.get(), 1, "未聚焦首击也应打开文件");
-    let tree_focused = cx.update(|window, cx| tree.read(cx).focus.contains_focused(window, cx));
-    assert!(tree_focused, "首击应聚焦项目树");
-    let selected = cx.read_entity(&tree, |tree, _| tree.state.borrow().selected().cloned());
-    assert_eq!(
-        selected.as_deref(),
-        Some(file.as_path()),
-        "首击应选中被点行"
-    );
-
-    assert!(
-        !last_focus_opened.get(),
-        "单击文件应打开临时标签但焦点留在项目树（focus_opened_item=false）"
-    );
+    cx.read_entity(&workspace, |workspace, cx| {
+        assert_eq!(
+            workspace.pane().read(cx).active_path(cx).as_deref(),
+            Some(file.as_path())
+        )
+    });
+    cx.update(|window, cx| assert!(tree.read(cx).focus.contains_focused(window, cx)));
 }
 
 #[gpui::test]
@@ -483,12 +489,8 @@ fn rename_actions_edit_and_confirm_the_selected_row(cx: &mut TestAppContext) {
     let new_path = root.join("new.txt");
     fs::write(&old_path, "content").expect("应创建测试文件");
     let project = test_project(root, cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
-    let project_for_rename = project.clone();
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     tree.update(cx, |tree, _| {
-        tree.set_on_rename(Rc::new(move |from, to, cx| {
-            project_for_rename.update(cx, |project, cx| project.rename_path(&from, &to, cx))
-        }));
         tree.state.borrow_mut().select(abs(old_path.clone()));
     });
     // 面板初始行重建异步完成，选中键才能解析到行。
@@ -523,7 +525,7 @@ fn canceling_tree_edit_keeps_focus_that_already_moved_elsewhere(cx: &mut TestApp
     let path = root.join("entry.txt");
     fs::write(&path, "content").expect("应创建测试文件");
     let project = test_project(root, cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project, cx));
+    let tree = cx.new(|cx| test_tree(project, cx));
     tree.update(cx, |tree, _| tree.state.borrow_mut().select(abs(path)));
     let (host, visual) = cx.add_window_view(|_, cx| TreeFocusHost {
         tree: tree.clone(),
@@ -553,7 +555,7 @@ fn creating_entry_reveals_the_name_editor_outside_the_viewport(cx: &mut TestAppC
     }
     fs::create_dir(&parent).expect("应创建目标目录");
     let project = test_project(root.clone(), cx);
-    let (tree, visual) = cx.add_window_view(move |_, cx| ProjectTreePanel::new(project, cx));
+    let (tree, visual) = cx.add_window_view(move |_, cx| test_tree(project, cx));
     visual.run_until_parked();
 
     for selected in [&parent, &root] {
@@ -605,13 +607,7 @@ fn one_create_action_infers_nested_files_and_directories_from_the_path(cx: &mut 
     let file = root.join("src/components/button.rs");
     let folder = root.join("assets/icons");
     let project = test_project(root.clone(), cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
-    let project_for_create = project.clone();
-    tree.update(cx, |tree, _| {
-        tree.set_on_create(Rc::new(move |path, is_dir, cx| {
-            project_for_create.update(cx, |project, cx| project.create_path(&path, is_dir, cx))
-        }));
-    });
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     // 面板初始行重建异步完成，ensure_selected 才有可选行。
     cx.run_until_parked();
 
@@ -659,81 +655,33 @@ fn creating_file_leaves_focus_in_the_opened_editor(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
     let root = abs(directory.path()).into_path_buf();
-    let file = root.join("new.txt");
-    let project = test_project(root.clone(), cx);
-    let project_tree = cx.new(|cx| ProjectTreePanel::new(project, cx));
-    let editor_focus = Rc::new(RefCell::new(None));
-    let (_host, visual) = cx.add_window_view({
-        let tree = project_tree.clone();
-        let saved_focus = Rc::clone(&editor_focus);
-        move |_, cx| {
-            let editor_focus = cx.focus_handle();
-            *saved_focus.borrow_mut() = Some(editor_focus.clone());
-            tree.update(cx, |tree, _| {
-                tree.set_on_create(Rc::new(|path, is_dir, _| {
-                    assert!(!is_dir);
-                    File::create(path)?;
-                    Ok(())
-                }));
-                let editor_focus = editor_focus.clone();
-                tree.set_on_open_file(Rc::new(move |_, focus_opened_item, window, cx| {
-                    assert!(focus_opened_item);
-                    window.focus(&editor_focus, cx);
-                }));
-            });
-            TreeFocusHost {
-                tree: tree.clone(),
-                editor_focus,
-            }
-        }
-    });
-    let editor_focus = editor_focus
-        .borrow()
-        .clone()
-        .expect("测试编辑器应创建焦点句柄");
-    visual.run_until_parked();
-
-    visual.update(|window, cx| {
-        project_tree.update(cx, |tree, cx| {
-            tree.state.borrow_mut().ensure_selected();
+    let file = root.join("a.txt");
+    fs::write(&file, "hello").expect("应创建测试文件");
+    let project = test_project(root, cx);
+    let (tree, workspace, cx) = workspace_tree(project, cx);
+    cx.update(|window, cx| {
+        tree.update(cx, |tree, cx| {
+            let root = tree.roots[0].clone();
+            tree.state.borrow_mut().select(root);
             tree.handle_tree_new_entry(&TreeNewEntry, window, cx);
-        });
-    });
-    visual.run_until_parked();
-    let name_editor_focus = visual.update(|window, cx| {
-        let focus = project_tree
-            .read(cx)
-            .entry_name_editor
-            .read(cx)
-            .focus_handle();
-        assert!(focus.is_focused(window), "新建条目时应先聚焦名称输入框");
-        focus
-    });
-
-    visual.update(|window, cx| {
-        project_tree.update(cx, |tree, cx| {
             tree.entry_name_editor
                 .update(cx, |editor, cx| editor.set_text("new.txt", cx));
             tree.handle_tree_confirm_edit(&TreeConfirmEdit, window, cx);
-        });
+        })
     });
-
-    assert!(file.is_file());
-    visual.run_until_parked();
-    visual.update(|window, _| {
-        assert!(
-            !name_editor_focus.is_focused(window),
-            "打开文件后名称输入框应失焦"
-        );
-        assert!(
-            editor_focus.is_focused(window),
-            "新建文件后应保留打开编辑器的焦点"
-        );
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let pane = workspace.read(cx).pane().read(cx);
+        let item = pane.active_item().expect("创建后应打开标签");
+        assert_eq!(item.item_path(cx).unwrap().file_name().unwrap(), "new.txt");
+        assert!(item.item_focus_handle(cx).contains_focused(window, cx));
     });
 }
 
 #[gpui::test]
-fn trash_action_moves_the_selected_row_to_trash_and_selects_the_next_row(cx: &mut TestAppContext) {
+async fn trash_action_moves_the_selected_row_to_trash_and_selects_the_next_row(
+    cx: &mut TestAppContext,
+) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
     let root = abs(directory.path()).into_path_buf();
@@ -742,27 +690,16 @@ fn trash_action_moves_the_selected_row_to_trash_and_selects_the_next_row(cx: &mu
     fs::write(&trashed_file, "content").expect("应创建测试文件");
     fs::write(&kept_file, "content").expect("应创建测试文件");
     let project = test_project(root, cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
-    let trashed = Rc::new(RefCell::new(None));
-    let trashed_path = Rc::clone(&trashed);
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     tree.update(cx, |tree, _| {
-        tree.set_on_trash(Rc::new(move |path, _, _| {
-            fs::remove_file(&path).expect("应删除测试文件");
-            *trashed_path.borrow_mut() = Some(path);
-        }));
         tree.state.borrow_mut().select(abs(trashed_file.clone()));
     });
     // 面板初始行重建异步完成，删除前才能定位被删行与邻居。
     cx.run_until_parked();
 
-    cx.add_window_view(|window, cx| {
-        tree.update(cx, |tree, cx| {
-            tree.handle_tree_trash(&TreeTrash, window, cx);
-        });
-        TestView
-    });
-
-    assert_eq!(trashed.borrow().as_deref(), Some(trashed_file.as_path()));
+    let task = tree.update(cx, |tree, cx| tree.trash_selected(cx));
+    task.await.expect("应完成项目树的回收操作");
+    cx.run_until_parked();
     assert!(!trashed_file.exists());
     assert!(kept_file.exists());
     cx.read_entity(&tree, |tree, _| {
@@ -779,13 +716,8 @@ fn trash_action_ignores_the_root_row(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
     let project = test_project(directory.path().to_path_buf(), cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
-    let called = Rc::new(Cell::new(false));
-    let callback_called = Rc::clone(&called);
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     tree.update(cx, |tree, _| {
-        tree.set_on_trash(Rc::new(move |_, _, _| {
-            callback_called.set(true);
-        }));
         tree.state
             .borrow_mut()
             .select(abs(directory.path().to_path_buf()));
@@ -798,7 +730,6 @@ fn trash_action_ignores_the_root_row(cx: &mut TestAppContext) {
         TestView
     });
 
-    assert!(!called.get(), "根目录行不应触发删除");
     assert!(directory.path().exists());
 }
 
@@ -810,11 +741,8 @@ fn trash_action_selects_the_last_row_after_deleting_the_final_entry(cx: &mut Tes
     let only_file = root.join("only.txt");
     fs::write(&only_file, "content").expect("应创建测试文件");
     let project = test_project(root.clone(), cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     tree.update(cx, |tree, _| {
-        tree.set_on_trash(Rc::new(|path, _, _| {
-            fs::remove_file(path).expect("应删除测试文件");
-        }));
         tree.state.borrow_mut().select(abs(only_file.clone()));
     });
     // 面板初始行重建异步完成，删除前才能定位被删行与邻居。
@@ -841,7 +769,7 @@ fn git_status_events_update_row_colors(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (root, _temp) = test_git_repo();
     let project = test_project(root.clone(), cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     // 修改文件 → git 增量刷新 → StatusesChanged 事件 → 行颜色更新。
@@ -873,7 +801,7 @@ fn unchanged_git_status_refresh_keeps_row_snapshot(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (root, _temp) = test_git_repo();
     let project = test_project(root.clone(), cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     let file = root.join("tracked.txt");
@@ -901,7 +829,7 @@ fn irrelevant_git_events_do_not_rebuild_tree_snapshot(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (root, _temp) = test_git_repo();
     let project = test_project(root.clone(), cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     let file = root.join("tracked.txt");
@@ -972,7 +900,7 @@ fn git_status_events_color_directories_with_changed_children(cx: &mut TestAppCon
     run(&["commit", "-q", "-m", "add src"]);
 
     let project = test_project(root.clone(), cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     // 修改目录内文件 → 增量刷新 → 目录行聚合为 modified。
@@ -1009,7 +937,7 @@ fn expanding_directory_fills_git_status_for_new_rows(cx: &mut TestAppContext) {
     fs::write(&sub_file, "x\n").expect("应创建文件");
 
     let project = test_project(root.clone(), cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     // 展开 sub 目录（模拟 handle_tree_expand 的行重建路径）。
@@ -1045,7 +973,7 @@ fn activating_directory_fills_git_status_for_new_rows(cx: &mut TestAppContext) {
     fs::write(&sub_file, "x\n").expect("应创建文件");
 
     let project = test_project(root.clone(), cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     // 键盘激活当前选中行。
@@ -1113,7 +1041,7 @@ fn ignored_directory_expands_with_ignored_children(cx: &mut TestAppContext) {
     fs::write(child.join("note.md"), "x\n").expect("应创建文件");
 
     let project = test_project(root.clone(), cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     // 模拟鼠标/键盘逐级展开 tmp 与子目录。
@@ -1154,7 +1082,7 @@ fn empty_project_has_no_root_and_empty_rows(cx: &mut TestAppContext) {
     let project = cx.update(|cx| {
         cx.new(|cx| Project::empty_with_watcher(test_languages(), Arc::new(FsWatcher::new()), cx))
     });
-    let (tree, cx) = cx.add_window_view(move |_, cx| ProjectTreePanel::new(project, cx));
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project, cx));
 
     cx.read_entity(&tree, |tree, _| {
         assert!(tree.roots.is_empty());
@@ -1174,7 +1102,7 @@ fn rapid_clicks_toggle_directory_each_click(cx: &mut TestAppContext) {
     let project = test_project(root.clone(), cx);
     let (tree, cx) = cx.add_window_view({
         let project = project.clone();
-        move |_, cx| ProjectTreePanel::new(project, cx)
+        move |_, cx| test_tree(project, cx)
     });
     cx.run_until_parked();
 
@@ -1233,42 +1161,28 @@ fn three_file_project(
 #[gpui::test]
 fn clicking_marked_file_activates_clicked_row_and_collapses_selection(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let secondary = cx.update(|cx| Modifiers::secondary_key(cx));
     let (_temp, project, file_a, file_b, _) = three_file_project(cx);
-    let opened = Rc::new(RefCell::new(Vec::new()));
-    let opened_for_callback = Rc::clone(&opened);
-    let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project, cx);
-        tree.set_on_open_file(Rc::new(move |path, focus, _, _| {
-            opened_for_callback.borrow_mut().push((path, focus));
-        }));
-        tree
-    });
+    let (tree, workspace, cx) = workspace_tree(project, cx);
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    let height = cx.update(|window, cx| tree_row_height(window, cx));
+    cx.simulate_click(point(px(10.), height + px(1.)), Modifiers::default());
+    cx.simulate_click(point(px(10.), height * 2. + px(1.)), secondary);
+    cx.simulate_click(point(px(10.), height + px(1.)), Modifiers::default());
     cx.run_until_parked();
-    focus_tree(&tree, cx);
-
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
-    cx.simulate_click(point(px(10.), row_y(1)), Modifiers::default());
-    cx.simulate_click(point(px(10.), row_y(2)), secondary);
+    cx.read_entity(&workspace, |workspace, cx| {
+        assert_eq!(
+            workspace.pane().read(cx).active_path(cx).as_deref(),
+            Some(file_a.as_path())
+        )
+    });
     cx.read_entity(&tree, |tree, _| {
+        assert_eq!(tree.state.borrow().selected_set().len(), 0);
         assert_eq!(
             tree.state.borrow().selected().map(AbsolutePathBuf::as_path),
-            Some(abs(file_b.clone()).as_path())
+            Some(file_a.as_path())
         );
-        assert_eq!(tree.state.borrow().selected_set().len(), 2);
     });
-
-    cx.simulate_click(point(px(10.), row_y(1)), Modifiers::default());
-    assert_eq!(opened.borrow().last(), Some(&(file_a.clone(), false)));
-    cx.read_entity(&tree, |tree, _| {
-        let state = tree.state.borrow();
-        assert_eq!(
-            state.selected().map(AbsolutePathBuf::as_path),
-            Some(abs(file_a).as_path())
-        );
-        assert!(state.selected_set().is_empty());
-    });
+    assert!(file_b.exists());
 }
 
 #[gpui::test]
@@ -1282,7 +1196,7 @@ fn clicking_marked_directory_toggles_clicked_row(cx: &mut TestAppContext) {
     fs::create_dir(&dir_a).expect("应创建目录 a");
     fs::create_dir(&dir_b).expect("应创建目录 b");
     let project = test_project(root, cx);
-    let (tree, cx) = cx.add_window_view(move |_, cx| ProjectTreePanel::new(project, cx));
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project, cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
@@ -1318,7 +1232,7 @@ fn shift_click_extends_selection_range(cx: &mut TestAppContext) {
     let (tree, cx) = cx.add_window_view({
         let project = project.clone();
         move |_, cx| {
-            let mut tree = ProjectTreePanel::new(project, cx);
+            let mut tree = test_tree(project, cx);
             let root = tree.roots.first().cloned().expect("测试项目应包含根目录");
             tree.state.borrow_mut().expand(root);
             tree.rebuild_rows(cx);
@@ -1373,7 +1287,7 @@ fn secondary_click_toggles_selection_membership(cx: &mut TestAppContext) {
     let (tree, cx) = cx.add_window_view({
         let project = project.clone();
         move |_, cx| {
-            let mut tree = ProjectTreePanel::new(project, cx);
+            let mut tree = test_tree(project, cx);
             let root = tree.roots.first().cloned().expect("测试项目应包含根目录");
             tree.state.borrow_mut().expand(root);
             tree.rebuild_rows(cx);
@@ -1450,7 +1364,7 @@ fn shift_down_keystroke_extends_selection_to_next_row(cx: &mut TestAppContext) {
                 TreeSelectNextExtend,
                 Some("ProjectTree && not_editing"),
             )]);
-            let mut tree = ProjectTreePanel::new(project, cx);
+            let mut tree = test_tree(project, cx);
             let root = tree.roots.first().cloned().expect("测试项目应包含根目录");
             tree.state.borrow_mut().expand(root);
             tree.rebuild_rows(cx);
@@ -1478,17 +1392,11 @@ fn shift_down_keystroke_extends_selection_to_next_row(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn trash_action_deletes_multiple_selected_rows(cx: &mut TestAppContext) {
+async fn trash_action_deletes_multiple_selected_rows(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, file_a, file_b, file_c) = three_file_project(cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
-    let trashed_paths = Rc::new(RefCell::new(Vec::new()));
-    let recorded = Rc::clone(&trashed_paths);
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     tree.update(cx, |tree, _| {
-        tree.set_on_trash(Rc::new(move |path, _, _| {
-            fs::remove_file(&path).expect("应删除测试文件");
-            recorded.borrow_mut().push(path);
-        }));
         let mut state = tree.state.borrow_mut();
         state.select(abs(file_a.clone()));
         state.toggle_selection(&abs(file_a.clone()));
@@ -1497,17 +1405,9 @@ fn trash_action_deletes_multiple_selected_rows(cx: &mut TestAppContext) {
     // 面板初始行重建异步完成，有效选中集才能从行模型解析。
     cx.run_until_parked();
 
-    cx.add_window_view(|window, cx| {
-        tree.update(cx, |tree, cx| {
-            tree.handle_tree_trash(&TreeTrash, window, cx);
-        });
-        TestView
-    });
-
-    let trashed = trashed_paths.borrow().clone();
-    assert_eq!(trashed.len(), 2, "应删除两条路径");
-    assert!(trashed.contains(&file_a), "应包含 {}", file_a.display());
-    assert!(trashed.contains(&file_b), "应包含 {}", file_b.display());
+    let task = tree.update(cx, |tree, cx| tree.trash_selected(cx));
+    task.await.expect("应完成项目树的回收操作");
+    cx.run_until_parked();
     assert!(!file_a.exists());
     assert!(!file_b.exists());
     assert!(file_c.exists(), "未选中文件不应被删除");
@@ -1524,7 +1424,7 @@ fn trash_action_deletes_multiple_selected_rows(cx: &mut TestAppContext) {
 fn project_tree_updates_when_worktree_snapshot_changes(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (temp, project, _file_a, _file_b, _file_c) = three_file_project(cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     // 新建条目经 Project 的扫描层进入快照，面板订阅快照变化自行更新。
@@ -1581,7 +1481,7 @@ fn pasting_external_file_uses_selected_directory(cx: &mut TestAppContext) {
     fs::write(&source, "导入内容").expect("应创建外部文件");
     let selected = target.clone();
     let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project, cx);
+        let mut tree = test_tree(project, cx);
         tree.clipboard = Some(TreeClipboard::Copied(vec![abs(file_a)]));
         tree.state.borrow_mut().select(abs(selected));
         tree
@@ -1619,7 +1519,7 @@ fn external_paste_conflict_uses_existing_confirmation(cx: &mut TestAppContext) {
     fs::write(target.join("a.txt"), "旧内容").expect("应创建目标文件");
     let selected = target.clone();
     let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let tree = ProjectTreePanel::new(project, cx);
+        let tree = test_tree(project, cx);
         tree.state.borrow_mut().select(abs(selected));
         tree
     });
@@ -1689,7 +1589,7 @@ fn drag_project(
 fn copy_paste_duplicates_files_into_selected_directory(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, file_a, file_b, target) = paste_project(cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     // 多选 a.txt 与 b.txt 后复制，选中目标目录粘贴。
@@ -1745,7 +1645,7 @@ fn copy_paste_duplicates_files_into_selected_directory(cx: &mut TestAppContext) 
 fn copy_paste_reports_progress_middle_state_and_clears_on_completion(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, file_a, file_b, target) = paste_project(cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     // 直接驱动两项复制（粘贴的 Copy 执行入口）：派发后后台任务尚未被驱动，
@@ -1791,7 +1691,7 @@ fn copy_paste_reports_progress_middle_state_and_clears_on_completion(cx: &mut Te
 fn paste_during_active_copy_is_ignored(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, file_a, _file_b, target) = paste_project(cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     // 模拟进行中的异步传输：进度 0/3 与剪贴板单项不同，便于观察进度是否被新传输重置。
@@ -1840,7 +1740,7 @@ fn copy_paste_recurses_into_directories_with_chinese_names(cx: &mut TestAppConte
     let target = root.join("备份");
     fs::create_dir(&target).expect("应创建目标目录");
     let project = test_project(root.clone(), cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     cx.add_window_view(|window, cx| {
@@ -1869,20 +1769,8 @@ fn copy_paste_recurses_into_directories_with_chinese_names(cx: &mut TestAppConte
 fn cut_paste_moves_file_and_degrades_clipboard(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, file_a, _file_b, target) = paste_project(cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
-
-    // on_move 转发数据层 move_path（装配层注入的真实回调）。
-    let project_for_move = project.clone();
-    tree.update(cx, |tree, _| {
-        tree.set_on_move(Rc::new(
-            move |from: PathBuf, to: PathBuf, overwrite: bool, cx: &mut App| {
-                project_for_move.update(cx, |project, cx| {
-                    project.move_path(&from, &to, overwrite, cx)
-                })
-            },
-        ));
-    });
 
     cx.add_window_view(|window, cx| {
         tree.update(cx, |tree, cx| {
@@ -1926,7 +1814,7 @@ fn paste_into_file_row_targets_parent_directory(cx: &mut TestAppContext) {
     fs::create_dir_all(root.join("src")).expect("应创建源目录");
     fs::write(&source, "x").expect("应创建测试文件");
     let project = test_project(root.clone(), cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     cx.add_window_view(|window, cx| {
@@ -1952,7 +1840,7 @@ fn paste_conflict_confirm_overwrites_target_item_by_item(cx: &mut TestAppContext
     // 预置两个同名冲突目标。
     fs::write(target.join("a.txt"), "旧 a").expect("应创建冲突目标");
     fs::write(target.join("b.txt"), "旧 b").expect("应创建冲突目标");
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     cx.add_window_view(|window, cx| {
@@ -2016,7 +1904,7 @@ fn conflict_session_defers_clean_items_until_resolved(cx: &mut TestAppContext) {
     let (_temp, project, _root, file_a, file_b, target) = paste_project(cx);
     // 仅 b.txt 与目标同名冲突；a.txt 为非冲突项。
     fs::write(target.join("b.txt"), "旧 b").expect("应创建冲突目标");
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     cx.add_window_view(|window, cx| {
@@ -2063,7 +1951,7 @@ fn paste_conflict_skip_keeps_both_sides(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, file_a, _file_b, target) = paste_project(cx);
     fs::write(target.join("a.txt"), "旧 a").expect("应创建冲突目标");
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     cx.add_window_view(|window, cx| {
@@ -2101,7 +1989,7 @@ fn paste_conflict_cancel_changes_nothing(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, file_a, file_b, target) = paste_project(cx);
     fs::write(target.join("b.txt"), "旧 b").expect("应创建冲突目标");
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     cx.add_window_view(|window, cx| {
@@ -2140,7 +2028,7 @@ fn paste_conflict_cancel_changes_nothing(cx: &mut TestAppContext) {
 fn paste_without_clipboard_is_noop(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, _file_a, _file_b, target) = paste_project(cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     cx.add_window_view(|window, cx| {
@@ -2177,7 +2065,7 @@ fn escape_keystroke_cancels_conflict_session(cx: &mut TestAppContext) {
             TreeCancelConflict,
             Some("ProjectTree && conflict"),
         )]);
-        let tree = ProjectTreePanel::new(project, cx);
+        let tree = test_tree(project, cx);
         tree.state.borrow_mut().select(abs(file_a.clone()));
         tree
     });
@@ -2211,7 +2099,7 @@ fn escape_keystroke_cancels_conflict_session(cx: &mut TestAppContext) {
 fn cut_marks_clipboard_paths_for_dimming(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, file_a, file_b, _target) = paste_project(cx);
-    let tree = cx.new(|cx| ProjectTreePanel::new(project.clone(), cx));
+    let tree = cx.new(|cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     tree.update(cx, |tree, _| {
@@ -2264,7 +2152,7 @@ fn escape_clears_cut_clipboard_and_dimming(cx: &mut TestAppContext) {
             TreeClearClipboard,
             Some("ProjectTree && not_editing"),
         )]);
-        let tree = ProjectTreePanel::new(project, cx);
+        let tree = test_tree(project, cx);
         tree.state.borrow_mut().select(abs(file_a.clone()));
         tree
     });
@@ -2296,7 +2184,7 @@ fn escape_clears_copied_clipboard(cx: &mut TestAppContext) {
             TreeClearClipboard,
             Some("ProjectTree && not_editing"),
         )]);
-        let tree = ProjectTreePanel::new(project, cx);
+        let tree = test_tree(project, cx);
         tree.state.borrow_mut().select(abs(file_a.clone()));
         tree
     });
@@ -2327,7 +2215,7 @@ fn escape_without_clipboard_is_noop(cx: &mut TestAppContext) {
             TreeClearClipboard,
             Some("ProjectTree && not_editing"),
         )]);
-        let tree = ProjectTreePanel::new(project, cx);
+        let tree = test_tree(project, cx);
         tree.state.borrow_mut().select(abs(file_a.clone()));
         tree
     });
@@ -2368,7 +2256,7 @@ fn escape_during_conflict_cancels_conflict_and_keeps_clipboard(cx: &mut TestAppC
                 Some("ProjectTree && conflict"),
             ),
         ]);
-        let tree = ProjectTreePanel::new(project, cx);
+        let tree = test_tree(project, cx);
         tree.state.borrow_mut().select(abs(file_a.clone()));
         tree
     });
@@ -2435,16 +2323,7 @@ fn simulate_drag(cx: &mut VisualTestContext, from_row: usize, to_row: usize) {
 fn dropping_multi_selection_on_its_own_directory_cancels_entire_move(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, file_a, _file_b, _file_c, target) = drag_project(cx);
-    let move_count = Rc::new(Cell::new(0));
-    let move_count_for_callback = Rc::clone(&move_count);
-    let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project, cx);
-        tree.set_on_move(Rc::new(move |_, _, _, _| {
-            move_count_for_callback.set(move_count_for_callback.get() + 1);
-            Ok(())
-        }));
-        tree
-    });
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project, cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
     cx.update(|_, cx| {
@@ -2491,7 +2370,6 @@ fn dropping_multi_selection_on_its_own_directory_cancels_entire_move(cx: &mut Te
     simulate_drag(cx, 1, 1);
     simulate_drag(cx, 2, 2);
     simulate_drag(cx, 2, 1);
-    assert_eq!(move_count.get(), 0);
     assert!(file_a.is_file());
     assert!(!target.join("a.txt").exists());
 }
@@ -2500,14 +2378,9 @@ fn dropping_multi_selection_on_its_own_directory_cancels_entire_move(cx: &mut Te
 fn dragging_file_does_not_consume_cut_clipboard(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, file_a, _file_b, file_c, target) = drag_project(cx);
-    let project_for_move = project.clone();
     let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project, cx);
-        tree.set_on_move(Rc::new(move |from, to, overwrite, cx| {
-            project_for_move.update(cx, |project, cx| {
-                project.move_path(&from, &to, overwrite, cx)
-            })
-        }));
+        let mut tree = test_tree(project, cx);
+
         tree.clipboard = Some(TreeClipboard::Cut(vec![abs(file_c)]));
         tree
     });
@@ -2528,7 +2401,7 @@ fn dragging_external_file_into_directory_copies_it(cx: &mut TestAppContext) {
     let external = tempfile::tempdir().expect("应创建外部目录");
     let source = external.path().join("拖入.txt");
     fs::write(&source, "拖入内容").expect("应创建外部文件");
-    let (_tree, cx) = cx.add_window_view(move |_, cx| ProjectTreePanel::new(project, cx));
+    let (_tree, cx) = cx.add_window_view(move |_, cx| test_tree(project, cx));
     cx.run_until_parked();
 
     let row_height = cx.update(|window, cx| tree_row_height(window, cx));
@@ -2562,7 +2435,7 @@ fn external_drag_keeps_scrolling_at_edge_and_stops_on_exit(cx: &mut TestAppConte
     let source = external.path().join("外部.txt");
     fs::write(&source, "外部内容").expect("应创建外部文件");
     let project = test_project(directory.path().to_path_buf(), cx);
-    let (tree, cx) = cx.add_window_view(move |_, cx| ProjectTreePanel::new(project, cx));
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project, cx));
     cx.run_until_parked();
 
     let bounds = cx.update(|window, _| window.bounds());
@@ -2642,7 +2515,7 @@ fn internal_drag_keeps_scrolling_at_edge(cx: &mut TestAppContext) {
         .expect("应创建项目文件");
     }
     let project = test_project(directory.path().to_path_buf(), cx);
-    let (tree, cx) = cx.add_window_view(move |_, cx| ProjectTreePanel::new(project, cx));
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project, cx));
     cx.run_until_parked();
 
     let row_height = cx.update(|window, cx| tree_row_height(window, cx));
@@ -2683,19 +2556,7 @@ fn internal_drag_keeps_scrolling_at_edge(cx: &mut TestAppContext) {
 fn drag_file_into_directory_moves_it_via_move_pipeline(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, file_a, _file_b, target) = paste_project(cx);
-    let project_for_move = project.clone();
-    let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project.clone(), cx);
-        // 装配层注入的真实回调：转发数据层 move_path。
-        tree.set_on_move(Rc::new(
-            move |from: PathBuf, to: PathBuf, overwrite: bool, cx: &mut App| {
-                project_for_move.update(cx, |project, cx| {
-                    project.move_path(&from, &to, overwrite, cx)
-                })
-            },
-        ));
-        tree
-    });
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     // 行序 [根, dst, a.txt, b.txt]：拖 a.txt（行 2）放到 dst（行 1）。
@@ -2730,20 +2591,13 @@ fn drag_file_into_directory_moves_it_via_move_pipeline(cx: &mut TestAppContext) 
 fn drag_from_marked_row_moves_the_whole_multi_selection(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, file_a, file_b, target) = paste_project(cx);
-    let project_for_move = project.clone();
     // move 闭包捕获选中路径的克隆，原值留给闭包后的文件系统断言。
     let select_a = file_a.clone();
     let toggle_a = file_a.clone();
     let toggle_b = file_b.clone();
     let (_tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project.clone(), cx);
-        tree.set_on_move(Rc::new(
-            move |from: PathBuf, to: PathBuf, overwrite: bool, cx: &mut App| {
-                project_for_move.update(cx, |project, cx| {
-                    project.move_path(&from, &to, overwrite, cx)
-                })
-            },
-        ));
+        let tree = test_tree(project.clone(), cx);
+
         // 多选 a.txt 与 b.txt（标记集合）。
         let mut state = tree.state.borrow_mut();
         state.select(abs(select_a));
@@ -2771,48 +2625,30 @@ fn drag_from_marked_row_moves_the_whole_multi_selection(cx: &mut TestAppContext)
 #[gpui::test]
 fn drag_does_not_open_file_preview_and_keeps_selection(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let secondary = cx.update(|cx| Modifiers::secondary_key(cx));
     let (_temp, project, _root, file_a, file_b, _file_c, target) = drag_project(cx);
-    let project_for_move = project.clone();
-    let open_count = Rc::new(Cell::new(0));
-    let callback_count = Rc::clone(&open_count);
-    let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project.clone(), cx);
-        tree.set_on_move(Rc::new(
-            move |from: PathBuf, to: PathBuf, overwrite: bool, cx: &mut App| {
-                project_for_move.update(cx, |project, cx| {
-                    project.move_path(&from, &to, overwrite, cx)
-                })
-            },
-        ));
-        tree.set_on_open_file(Rc::new(move |_, _, _, _| {
-            callback_count.set(callback_count.get() + 1);
-        }));
-        tree
+    let (tree, workspace, cx) = workspace_tree(project, cx);
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    let height = cx.update(|window, cx| tree_row_height(window, cx));
+    cx.simulate_click(point(px(10.), height * 2. + px(1.)), Modifiers::default());
+    cx.simulate_click(point(px(10.), height * 3. + px(1.)), secondary);
+    cx.run_until_parked();
+    let before = cx.read_entity(&workspace, |workspace, cx| {
+        workspace.pane().read(cx).tabs().len()
     });
-    cx.run_until_parked();
-    focus_tree(&tree, cx);
-
-    // 多选 {a, b} 并完成渲染（普通点击 a 预览打开一次属正常点击行为），
-    // 记录打开次数后从 a 行拖起放到 dst。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
-    cx.simulate_click(point(px(10.), row_y(2)), Modifiers::default());
-    cx.simulate_click(point(px(10.), row_y(3)), secondary);
-    cx.run_until_parked();
-    let opened_before_drag = open_count.get();
     simulate_drag(cx, 2, 1);
-
-    assert_eq!(open_count.get(), opened_before_drag, "拖动不应打开文件预览");
-    assert!(!file_a.exists() && !file_b.exists(), "多选各项都应被移动");
-    assert!(
-        target.join("a.txt").is_file() && target.join("b.txt").is_file(),
-        "多选各项都应落入目标目录"
-    );
+    cx.read_entity(&workspace, |workspace, cx| {
+        assert_eq!(workspace.pane().read(cx).tabs().len(), before)
+    });
+    assert!(!file_a.exists() && !file_b.exists());
+    assert!(target.join("a.txt").is_file() && target.join("b.txt").is_file());
+    cx.read_entity(&tree, |tree, _| {
+        assert_eq!(
+            tree.state.borrow().selected().map(AbsolutePathBuf::as_path),
+            Some(target.as_path())
+        );
+    });
 }
 
-/// 缺陷回归：拖动目录行不应触发展开/折叠。
-/// 展开/折叠动作在 click（mouse_up 未拖拽）派发，拖拽消费了 click 则不执行。
 #[gpui::test]
 fn drag_directory_row_does_not_toggle_expansion(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
@@ -2822,18 +2658,7 @@ fn drag_directory_row_does_not_toggle_expansion(cx: &mut TestAppContext) {
     fs::create_dir(&src).expect("应创建源目录");
     fs::write(src.join("inner.txt"), "x").expect("应创建测试文件");
     let project = test_project(root.clone(), cx);
-    let project_for_move = project.clone();
-    let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project.clone(), cx);
-        tree.set_on_move(Rc::new(
-            move |from: PathBuf, to: PathBuf, overwrite: bool, cx: &mut App| {
-                project_for_move.update(cx, |project, cx| {
-                    project.move_path(&from, &to, overwrite, cx)
-                })
-            },
-        ));
-        tree
-    });
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
@@ -2861,18 +2686,7 @@ fn drag_after_cmd_click_multi_selection_moves_all_items(cx: &mut TestAppContext)
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let secondary = cx.update(|cx| Modifiers::secondary_key(cx));
     let (_temp, project, _root, file_a, file_b, file_c, target) = drag_project(cx);
-    let project_for_move = project.clone();
-    let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project.clone(), cx);
-        tree.set_on_move(Rc::new(
-            move |from: PathBuf, to: PathBuf, overwrite: bool, cx: &mut App| {
-                project_for_move.update(cx, |project, cx| {
-                    project.move_path(&from, &to, overwrite, cx)
-                })
-            },
-        ));
-        tree
-    });
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
@@ -2912,18 +2726,7 @@ fn drag_uses_updated_selection_with_same_item_count(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let secondary = cx.update(|cx| Modifiers::secondary_key(cx));
     let (_temp, project, _root, file_a, file_b, file_c, target) = drag_project(cx);
-    let project_for_move = project.clone();
-    let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project.clone(), cx);
-        tree.set_on_move(Rc::new(
-            move |from: PathBuf, to: PathBuf, overwrite: bool, cx: &mut App| {
-                project_for_move.update(cx, |project, cx| {
-                    project.move_path(&from, &to, overwrite, cx)
-                })
-            },
-        ));
-        tree
-    });
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
@@ -2957,18 +2760,7 @@ fn drop_trusts_snapshot_frozen_at_drag_start(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let secondary = cx.update(|cx| Modifiers::secondary_key(cx));
     let (_temp, project, _root, file_a, file_b, _file_c, target) = drag_project(cx);
-    let project_for_move = project.clone();
-    let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project.clone(), cx);
-        tree.set_on_move(Rc::new(
-            move |from: PathBuf, to: PathBuf, overwrite: bool, cx: &mut App| {
-                project_for_move.update(cx, |project, cx| {
-                    project.move_path(&from, &to, overwrite, cx)
-                })
-            },
-        ));
-        tree
-    });
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
@@ -3035,18 +2827,7 @@ fn drag_after_unfocused_first_cmd_click_moves_all_items(cx: &mut TestAppContext)
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let secondary = cx.update(|cx| Modifiers::secondary_key(cx));
     let (_temp, project, _root, file_a, file_b, _file_c, target) = drag_project(cx);
-    let project_for_move = project.clone();
-    let (_tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project.clone(), cx);
-        tree.set_on_move(Rc::new(
-            move |from: PathBuf, to: PathBuf, overwrite: bool, cx: &mut App| {
-                project_for_move.update(cx, |project, cx| {
-                    project.move_path(&from, &to, overwrite, cx)
-                })
-            },
-        ));
-        tree
-    });
+    let (_tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     // 不预先聚焦，模拟用户从编辑器转向项目树的真实入口。
     let row_height = cx.update(|window, cx| tree_row_height(window, cx));
@@ -3073,18 +2854,7 @@ fn drag_after_unfocused_first_cmd_click_moves_all_items(cx: &mut TestAppContext)
 fn drag_after_shift_range_selection_moves_all_items(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, file_a, file_b, file_c, target) = drag_project(cx);
-    let project_for_move = project.clone();
-    let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project.clone(), cx);
-        tree.set_on_move(Rc::new(
-            move |from: PathBuf, to: PathBuf, overwrite: bool, cx: &mut App| {
-                project_for_move.update(cx, |project, cx| {
-                    project.move_path(&from, &to, overwrite, cx)
-                })
-            },
-        ));
-        tree
-    });
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
@@ -3123,18 +2893,7 @@ fn second_drag_after_successful_move_still_moves_multi_selection(cx: &mut TestAp
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let secondary = cx.update(|cx| Modifiers::secondary_key(cx));
     let (_temp, project, _root, file_a, file_b, _file_c, target) = drag_project(cx);
-    let project_for_move = project.clone();
-    let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project.clone(), cx);
-        tree.set_on_move(Rc::new(
-            move |from: PathBuf, to: PathBuf, overwrite: bool, cx: &mut App| {
-                project_for_move.update(cx, |project, cx| {
-                    project.move_path(&from, &to, overwrite, cx)
-                })
-            },
-        ));
-        tree
-    });
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
@@ -3182,16 +2941,11 @@ fn drag_directory_into_its_own_subtree_is_rejected(cx: &mut TestAppContext) {
     fs::create_dir(&src).expect("应创建源目录");
     fs::write(&inner, "inner").expect("应创建测试文件");
     let project = test_project(root.clone(), cx);
-    let move_called = Rc::new(Cell::new(false));
-    let callback_called = Rc::clone(&move_called);
     let (tree, cx) = cx.add_window_view({
         let src = src.clone();
         move |_, cx| {
-            let mut tree = ProjectTreePanel::new(project.clone(), cx);
-            tree.set_on_move(Rc::new(move |_, _, _, _| {
-                callback_called.set(true);
-                Ok(())
-            }));
+            let mut tree = test_tree(project.clone(), cx);
+
             // 展开 src 使 inner.txt 行可见；
             // 目录切换延迟到 click，拖拽不会触发，因而拖拽全程行序稳定。
             tree.state.borrow_mut().expand(abs(src));
@@ -3204,7 +2958,6 @@ fn drag_directory_into_its_own_subtree_is_rejected(cx: &mut TestAppContext) {
     // 行序 [根, src, src/inner.txt]：拖 src（行 1）放到 inner.txt（行 2）。
     simulate_drag(cx, 1, 2);
 
-    assert!(!move_called.get(), "移入自身子树不应触发移动服务");
     assert!(inner.is_file(), "文件应保持原位");
     cx.read_entity(&tree, |tree, _| {
         assert!(tree.conflict.is_none(), "非法落点不应进入冲突会话");
@@ -3215,18 +2968,7 @@ fn drag_directory_into_its_own_subtree_is_rejected(cx: &mut TestAppContext) {
 fn drag_hover_expansion_is_temporary_after_cancel_and_drop(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, _file_a, _file_b, target) = paste_project(cx);
-    let project_for_move = project.clone();
-    let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project.clone(), cx);
-        tree.set_on_move(Rc::new(
-            move |from: PathBuf, to: PathBuf, overwrite: bool, cx: &mut App| {
-                project_for_move.update(cx, |project, cx| {
-                    project.move_path(&from, &to, overwrite, cx)
-                })
-            },
-        ));
-        tree
-    });
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     // 拖起 a.txt（行 2）后悬停在折叠的 dst 行（行 1）上不释放。
@@ -3388,7 +3130,7 @@ fn clicking_blank_area_clears_selection_and_focuses_panel(cx: &mut TestAppContex
     let (tree, cx) = cx.add_window_view({
         let project = project.clone();
         move |_, cx| {
-            let mut tree = ProjectTreePanel::new(project, cx);
+            let mut tree = test_tree(project, cx);
             // 展开根目录使文件行可见：仅 [根, a.txt] 两行，填不满面板。
             let root = tree.roots.first().cloned().expect("测试项目应包含根目录");
             tree.state.borrow_mut().expand(root);
@@ -3440,18 +3182,7 @@ fn blank_click_clears_multi_selection_before_drag(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let secondary = cx.update(|cx| Modifiers::secondary_key(cx));
     let (_temp, project, _root, file_a, file_b, _file_c, target) = drag_project(cx);
-    let project_for_move = project.clone();
-    let (tree, cx) = cx.add_window_view(move |_, cx| {
-        let mut tree = ProjectTreePanel::new(project.clone(), cx);
-        tree.set_on_move(Rc::new(
-            move |from: PathBuf, to: PathBuf, overwrite: bool, cx: &mut App| {
-                project_for_move.update(cx, |project, cx| {
-                    project.move_path(&from, &to, overwrite, cx)
-                })
-            },
-        ));
-        tree
-    });
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
@@ -3500,7 +3231,7 @@ fn panel_starts_unselected_and_blank_click_keeps_selection_empty(cx: &mut TestAp
     let (tree, cx) = cx.add_window_view({
         let project = project.clone();
         move |_, cx| {
-            let mut tree = ProjectTreePanel::new(project, cx);
+            let mut tree = test_tree(project, cx);
             let root = tree.roots.first().cloned().expect("测试项目应包含根目录");
             tree.state.borrow_mut().expand(root);
             tree.rebuild_rows(cx);
@@ -3534,7 +3265,7 @@ fn panel_starts_unselected_and_blank_click_keeps_selection_empty(cx: &mut TestAp
 fn context_menu_opens_at_blank_area_as_root(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, root, _file_a, _file_b, _file_c, _target) = drag_project(cx);
-    let (tree, cx) = cx.add_window_view(move |_, cx| ProjectTreePanel::new(project.clone(), cx));
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
@@ -3578,18 +3309,11 @@ fn dropping_on_blank_area_moves_entry_to_root(cx: &mut TestAppContext) {
     let file = target.join("a.txt");
     fs::write(&file, "a").expect("应创建测试文件");
     let project = test_project(root.clone(), cx);
-    let project_for_move = project.clone();
     let (tree, cx) = cx.add_window_view({
         let project = project.clone();
         move |_, cx| {
-            let mut tree = ProjectTreePanel::new(project, cx);
-            tree.set_on_move(Rc::new(
-                move |from: PathBuf, to: PathBuf, overwrite: bool, cx: &mut App| {
-                    project_for_move.update(cx, |project, cx| {
-                        project.move_path(&from, &to, overwrite, cx)
-                    })
-                },
-            ));
+            let mut tree = test_tree(project, cx);
+
             // 展开 dst 使 a.txt 可见：行序 [根, dst, a.txt]。
             tree.state.borrow_mut().expand(abs(target.clone()));
             tree.rebuild_rows(cx);
@@ -3630,7 +3354,7 @@ fn dropping_on_blank_area_moves_entry_to_root(cx: &mut TestAppContext) {
 fn drag_moving_to_blank_area_cancels_hover_expand(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, _file_a, _file_b, target) = paste_project(cx);
-    let (tree, cx) = cx.add_window_view(move |_, cx| ProjectTreePanel::new(project.clone(), cx));
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
 
     // 拖起 a.txt（行 2）后悬停在折叠的 dst 行（行 1）上：调度展开计时器。
@@ -3709,7 +3433,7 @@ fn new_entry_after_blank_click_creates_in_root(cx: &mut TestAppContext) {
     let (tree, cx) = cx.add_window_view({
         let project = project.clone();
         move |_, cx| {
-            let mut tree = ProjectTreePanel::new(project, cx);
+            let mut tree = test_tree(project, cx);
             let root = tree.roots.first().cloned().expect("测试项目应包含根目录");
             tree.state.borrow_mut().expand(root);
             tree.rebuild_rows(cx);
@@ -3762,7 +3486,7 @@ fn new_entry_after_blank_click_creates_in_root(cx: &mut TestAppContext) {
 fn context_menu_opens_at_right_clicked_row(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, _file_a, file_b, _file_c, _target) = drag_project(cx);
-    let (tree, cx) = cx.add_window_view(move |_, cx| ProjectTreePanel::new(project.clone(), cx));
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
@@ -3800,7 +3524,7 @@ fn context_menu_opens_at_right_clicked_row(cx: &mut TestAppContext) {
 fn context_menu_redeploy_switches_face_in_session(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, _file_a, _file_b, _file_c, _target) = drag_project(cx);
-    let (tree, cx) = cx.add_window_view(move |_, cx| ProjectTreePanel::new(project.clone(), cx));
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
@@ -3868,7 +3592,7 @@ fn context_menu_redeploy_switches_face_in_session(cx: &mut TestAppContext) {
 fn context_menu_confirm_runs_action_on_panel(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, _file_a, _file_b, _file_c, _target) = drag_project(cx);
-    let (tree, cx) = cx.add_window_view(move |_, cx| ProjectTreePanel::new(project.clone(), cx));
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
@@ -3917,7 +3641,7 @@ fn context_menu_confirm_runs_action_on_panel(cx: &mut TestAppContext) {
 fn context_menu_root_row_disables_entry_actions(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, _root, _file_a, _file_b, _file_c, _target) = drag_project(cx);
-    let (tree, cx) = cx.add_window_view(move |_, cx| ProjectTreePanel::new(project.clone(), cx));
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
@@ -3971,7 +3695,7 @@ fn context_menu_entries_show_shortcuts(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     cx.update(|cx| zcv_keymap::init(cx).expect("内置键位应可加载"));
     let (_temp, project, _root, _file_a, _file_b, _file_c, _target) = drag_project(cx);
-    let (tree, cx) = cx.add_window_view(move |_, cx| ProjectTreePanel::new(project.clone(), cx));
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
@@ -3997,7 +3721,7 @@ fn context_menu_copy_paths_to_system_clipboard(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, root, _file_a, _file_b, _file_c, _target) = drag_project(cx);
     let file_a = root.join("a.txt");
-    let (tree, cx) = cx.add_window_view(move |_, cx| ProjectTreePanel::new(project.clone(), cx));
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     focus_tree(&tree, cx);
 

@@ -1,3 +1,4 @@
+use crate::{FileDiskState, FileHandle};
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::TestAppContext;
@@ -43,7 +44,10 @@ fn parsing_finishes_without_blocking_buffer_edits(cx: &mut TestAppContext) {
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             test_buffer("fn main() {}\n"),
-            Some(PathBuf::from("main.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("main.rs"),
+                FileDiskState::Historic,
+            )),
             test_registry(),
             cx,
         )
@@ -72,7 +76,10 @@ fn disk_conflict_survives_brief_return_to_saved_text(cx: &mut TestAppContext) {
     let buffer = cx.new(|cx| {
         LanguageBuffer::new(
             test_buffer("磁盘旧内容"),
-            Some(PathBuf::from("open.txt")),
+            Some(FileHandle::new(
+                PathBuf::from("open.txt"),
+                FileDiskState::Historic,
+            )),
             test_registry(),
             cx,
         )
@@ -100,7 +107,10 @@ fn language_name_and_syntax_follow_first_line_changes(cx: &mut TestAppContext) {
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             test_buffer(""),
-            Some(PathBuf::from("script")),
+            Some(FileHandle::new(
+                PathBuf::from("script"),
+                FileDiskState::Historic,
+            )),
             test_registry(),
             cx,
         )
@@ -140,7 +150,10 @@ fn distinguishes_text_parse_and_metadata_events(cx: &mut TestAppContext) {
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             test_buffer("fn main() {}\n"),
-            Some(PathBuf::from("main.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("main.rs"),
+                FileDiskState::Historic,
+            )),
             test_registry(),
             cx,
         )
@@ -155,6 +168,7 @@ fn distinguishes_text_parse_and_metadata_events(cx: &mut TestAppContext) {
                 LanguageBufferEvent::TextChanged => "text",
                 LanguageBufferEvent::Reparsed => "reparsed",
                 LanguageBufferEvent::MetadataChanged => "metadata",
+                LanguageBufferEvent::FileChanged => "file",
                 LanguageBufferEvent::ReloadNeeded => "reload",
             });
         })
@@ -189,7 +203,10 @@ fn text_event_wakes_consumers_after_language_snapshot_reaches_the_batch_version(
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             test_buffer("fn main() {}\n"),
-            Some(PathBuf::from("main.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("main.rs"),
+                FileDiskState::Historic,
+            )),
             test_registry(),
             cx,
         )
@@ -239,7 +256,10 @@ fn rapid_edits_install_only_the_latest_parse(cx: &mut TestAppContext) {
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             test_buffer("fn main() {}\n"),
-            Some(PathBuf::from("main.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("main.rs"),
+                FileDiskState::Historic,
+            )),
             test_registry(),
             cx,
         )
@@ -254,6 +274,7 @@ fn rapid_edits_install_only_the_latest_parse(cx: &mut TestAppContext) {
                 LanguageBufferEvent::TextChanged => "text",
                 LanguageBufferEvent::Reparsed => "reparsed",
                 LanguageBufferEvent::MetadataChanged => "metadata",
+                LanguageBufferEvent::FileChanged => "file",
                 LanguageBufferEvent::ReloadNeeded => "reload",
             });
         })
@@ -310,7 +331,10 @@ fn language_switch_during_parse_installs_the_new_grammar(cx: &mut TestAppContext
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             test_buffer("print('ok')\n"),
-            Some(PathBuf::from("script.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("script.rs"),
+                FileDiskState::Historic,
+            )),
             test_registry(),
             cx,
         )
@@ -319,7 +343,10 @@ fn language_switch_during_parse_installs_the_new_grammar(cx: &mut TestAppContext
 
     language_buffer.update(cx, |language_buffer, cx| {
         language_buffer.start_reparse(false, cx);
-        language_buffer.set_file_path(PathBuf::from("script.py"), cx);
+        language_buffer.file_updated(
+            crate::FileHandle::new(PathBuf::from("script.py"), crate::FileDiskState::Historic),
+            cx,
+        );
         assert!(language_buffer.parse_task.is_some());
     });
     cx.run_until_parked();
@@ -347,7 +374,10 @@ fn text_and_syntax_share_the_version_after_same_entity_edit(cx: &mut TestAppCont
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             test_buffer("fn main() {}\n"),
-            Some(PathBuf::from("main.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("main.rs"),
+                FileDiskState::Historic,
+            )),
             test_registry(),
             cx,
         )
@@ -377,7 +407,10 @@ fn versioned_incremental_batch_is_still_available(cx: &mut TestAppContext) {
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             test_buffer("fn main() {}\n"),
-            Some(PathBuf::from("main.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("main.rs"),
+                FileDiskState::Historic,
+            )),
             test_registry(),
             cx,
         )

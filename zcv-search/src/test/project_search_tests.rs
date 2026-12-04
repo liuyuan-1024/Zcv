@@ -3,12 +3,12 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 
 use gpui::{Context, Entity, TestAppContext, VisualTestContext, Window};
 use zcv_actions::DeployProjectSearch;
 use zcv_editor::init;
 use zcv_fs_watch::{FsEventStream, FsWatcher, Watcher};
-use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::ExcerptRange;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
@@ -112,7 +112,14 @@ fn project_search_folds_all_files_in_one_display_update(cx: &mut TestAppContext)
     let view = cx.new(|cx| ProjectSearchView::new(project, cx));
     let source = |path: &str, text: &str, cx: &mut TestAppContext| {
         let buffer = Buffer::from_text(text.into(), BufferConfig::default()).unwrap();
-        cx.new(|cx| LanguageBuffer::new(buffer, Some(path.into()), registry.clone(), cx))
+        cx.new(|cx| {
+            LanguageBuffer::new(
+                buffer,
+                Some(FileHandle::new(path.into(), FileDiskState::Historic)),
+                registry.clone(),
+                cx,
+            )
+        })
     };
     let first = source("src/first.rs", "a\nb\nc\nd\n", cx);
     let second = source("src/second.rs", "x\ny\n", cx);
@@ -502,7 +509,7 @@ async fn cmd_f_in_project_search_results_reuses_project_query(cx: &mut TestAppCo
     let source = cx.new(|cx| {
         LanguageBuffer::new(
             Buffer::from_text("alpha beta\n".into(), BufferConfig::default()).unwrap(),
-            Some(result_path),
+            Some(FileHandle::new(result_path, FileDiskState::Historic)),
             Arc::new(LanguageRegistry::new()),
             cx,
         )

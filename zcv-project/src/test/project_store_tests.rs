@@ -2571,3 +2571,103 @@ fn discard_unstaged_files_keeps_edits_made_after_confirmation(cx: &mut TestAppCo
     assert!(format!("{error:#}").contains("新编辑已保留"));
     assert!(buffer.read_with(cx, |buffer, _| buffer.is_dirty()));
 }
+
+#[gpui::test]
+fn rename_updates_source_document_without_a_workspace(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let old = root.join("old.rs");
+    let new = root.join("new.py");
+    fs::write(&old, "hello\n").unwrap();
+    let project = test_project(root, cx);
+    let source = project
+        .update(cx, |project, cx| project.open_buffer(&old, cx))
+        .unwrap();
+    let version = source.read_with(cx, |buffer, _| buffer.version());
+    project
+        .update(cx, |project, cx| project.rename_path(&old, &new, cx))
+        .unwrap();
+    source.read_with(cx, |buffer, _| {
+        assert_eq!(buffer.file_path(), Some(new));
+        assert_eq!(buffer.version(), version);
+        assert!(!buffer.is_dirty());
+        assert_eq!(buffer.language_name(), Some("Python"));
+    });
+}
+
+#[gpui::test]
+async fn pending_file_load_follows_a_project_rename(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let old = root.join("old.txt");
+    let new = root.join("new.txt");
+    fs::write(&old, "hello\n").unwrap();
+    let project = test_project(root, cx);
+    let loaded = project.update(cx, |project, cx| project.open_buffer_async(old.clone(), cx));
+    project
+        .update(cx, |project, cx| project.rename_path(&old, &new, cx))
+        .unwrap();
+    let source = loaded.await.unwrap();
+    assert_eq!(
+        source.read_with(cx, |buffer, _| buffer.file_path()),
+        Some(new.clone())
+    );
+    let reopened = project
+        .update(cx, |project, cx| project.open_buffer(&new, cx))
+        .unwrap();
+    assert_eq!(source, reopened);
+}
+
+#[gpui::test]
+fn moving_over_a_living_target_rejects_before_touching_disk(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let from = root.join("source.txt");
+    let to = root.join("target.txt");
+    fs::write(&from, "source").unwrap();
+    fs::write(&to, "target").unwrap();
+    let project = test_project(root, cx);
+    let target = project
+        .update(cx, |project, cx| project.open_buffer(&to, cx))
+        .unwrap();
+    assert!(
+        project
+            .update(cx, |project, cx| project.move_path(&from, &to, true, cx))
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&from).unwrap(), "source");
+    assert_eq!(fs::read_to_string(&to).unwrap(), "target");
+    assert_eq!(
+        target.read_with(cx, |buffer, _| buffer.file_path()),
+        Some(to)
+    );
+}
+
+#[gpui::test]
+async fn project_owns_scan_settings_without_a_tree_panel(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings {
+        file_scan_exclusions: vec!["**/hidden.txt".into()],
+        ..UserSettings::default()
+    }));
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    fs::write(root.join("hidden.txt"), "hidden").unwrap();
+    fs::write(root.join("visible.txt"), "visible").unwrap();
+    let project = test_project(root.clone(), cx);
+    let files = project
+        .read_with(cx, |project, cx| project.searchable_file_paths(cx))
+        .await;
+    assert_eq!(files, vec![root.join("visible.txt")]);
+    cx.set_global(SettingsStore::new(UserSettings {
+        file_scan_exclusions: vec!["**/visible.txt".into()],
+        ..UserSettings::default()
+    }));
+    cx.run_until_parked();
+    let files = project
+        .read_with(cx, |project, cx| project.searchable_file_paths(cx))
+        .await;
+    assert_eq!(files, vec![root.join("hidden.txt")]);
+}

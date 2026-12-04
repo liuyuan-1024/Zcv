@@ -4,12 +4,12 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 
 use gpui::{AppContext as _, Context, Entity, TestAppContext};
 
 use crate::{DiffFile, DisplayHunk};
 use zcv_buffer_diff::{BufferDiff, BufferDiffInput, DiffHunkKind, DiffHunkStaging, DiffOperations};
-use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_path::{ProjectPath, ProjectRootId, RelativePathBuf};
 use zcv_text::{
     Buffer, BufferConfig, ByteOffset, CharOffset, Edit, LargeFilePolicy, Line, StorageError,
@@ -1186,7 +1186,10 @@ fn singleton(path: &str, text: &str, cx: &mut TestAppContext) -> Entity<Language
     cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from(path)),
+            Some(FileHandle::new(
+                PathBuf::from(path),
+                FileDiskState::Historic,
+            )),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -1524,7 +1527,10 @@ fn read_only_singleton(path: &str, text: &str, cx: &mut TestAppContext) -> Entit
     cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from(path)),
+            Some(FileHandle::new(
+                PathBuf::from(path),
+                FileDiskState::Historic,
+            )),
             Arc::new(LanguageRegistry::new()),
             cx,
         )

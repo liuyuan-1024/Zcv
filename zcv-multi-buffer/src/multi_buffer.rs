@@ -279,6 +279,13 @@ impl MultiBufferAnchor {
 
 impl ExcerptAnchor {
     fn path_key<'a>(&self, snapshot: &'a MultiBufferSnapshot) -> &'a PathKey {
+        if let Some(source) = self
+            .source_id
+            .and_then(|id| snapshot.source_indices.get(&id))
+            .and_then(|index| snapshot.excerpt_sources.get(index))
+        {
+            return &source.path;
+        }
         &snapshot.path_keys[self.path.get() as usize]
     }
 }
@@ -295,6 +302,8 @@ struct ExcerptSource {
     file_path: PathBuf,
     /// 项目根作用域身份；项目搜索/大纲等跨根来源才有值。
     project_path: Option<ProjectPath>,
+    /// 根移除后暂时没有项目坐标，但重新加入根时仍采用项目坐标排序。
+    project_scoped: bool,
     /// 源 Buffer 的稳定身份；无文件路径时参与 PathKey 与显示块分类。
     buffer_id: BufferId,
     text: Snapshot,
@@ -323,6 +332,7 @@ pub(crate) struct SourceRegistration {
 /// 不可变快照帧中的源状态（不携带实体引用）。
 #[derive(Clone, Debug)]
 struct ExcerptSourceSnapshot {
+    path: PathKey,
     text: Snapshot,
     syntax: SyntaxSnapshot,
     highlight_cache: Arc<HighlightCache>,
@@ -2612,6 +2622,7 @@ pub enum MultiBufferEvent {
     ProjectionAppended,
     Reparsed(EntityId),
     MetadataChanged,
+    FileChanged,
     /// 差异状态或显示输入变化；组合文本可能保持不变。
     DiffChanged,
     /// diff 展开/折叠状态变化；输出变换已同步，逻辑窗口保持不变。
@@ -2968,6 +2979,7 @@ impl From<Snapshot> for MultiBufferSnapshot {
             excerpt_sources: TreeMap::from_ordered_entries([(
                 0,
                 ExcerptSourceSnapshot {
+                    path: PathKey::min(),
                     text,
                     syntax,
                     highlight_cache: Arc::new(HighlightCache::new()),
@@ -3304,15 +3316,22 @@ fn source_content_neighbor(
 /// 组合锚点保存源 `zcv_text::Anchor`，解析时必须用当前源快照把锚点版本推进到当前坐标。
 trait SourceTexts {
     fn source_text(&self, source_index: usize) -> Option<&Snapshot>;
+    fn source_path(&self, source_index: usize) -> Option<&PathKey>;
 }
 
 impl SourceTexts for [ExcerptSource] {
+    fn source_path(&self, source_index: usize) -> Option<&PathKey> {
+        self.get(source_index).map(|source| &source.path)
+    }
     fn source_text(&self, source_index: usize) -> Option<&Snapshot> {
         self.get(source_index).map(|source| &source.text)
     }
 }
 
 impl SourceTexts for TreeMap<usize, ExcerptSourceSnapshot> {
+    fn source_path(&self, source_index: usize) -> Option<&PathKey> {
+        self.get(&source_index).map(|source| &source.path)
+    }
     fn source_text(&self, source_index: usize) -> Option<&Snapshot> {
         self.get(&source_index).map(|source| &source.text)
     }
@@ -3338,6 +3357,12 @@ impl<'a> Sources<'a> {
 }
 
 impl SourceTexts for Sources<'_> {
+    fn source_path(&self, source_index: usize) -> Option<&PathKey> {
+        match self {
+            Self::Workspace(sources) => sources.source_path(source_index),
+            Self::Snapshot(sources) => sources.source_path(source_index),
+        }
+    }
     fn source_text(&self, source_index: usize) -> Option<&Snapshot> {
         (*self).source_text(source_index)
     }
@@ -3548,13 +3573,20 @@ fn resolve_anchor_in_mappings<S: SourceTexts + ?Sized>(
         }
         MultiBufferAnchor::Excerpt(anchor) => anchor,
     };
-    let path_key =
+    let path_key = if let Some(path) = anchor
+        .source_id
+        .and_then(|id| source_indices.get(&id))
+        .and_then(|index| sources.source_path(*index))
+    {
+        path
+    } else {
         path_keys
             .get(anchor.path.get() as usize)
             .ok_or_else(|| TextError::InvariantViolation {
                 location: "MultiBuffer::anchor_offset",
                 detail: "组合 Anchor 的路径索引不属于当前 MultiBuffer".into(),
-            })?;
+            })?
+    };
     let source = source_for_id(sources, source_indices, anchor.source_id);
     let source_offset = source
         .map(|source| anchor.text_anchor.resolve_in(source))

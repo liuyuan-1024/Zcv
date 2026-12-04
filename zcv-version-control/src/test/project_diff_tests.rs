@@ -1,10 +1,10 @@
 use std::{fs, path::Path, process::Command, slice, sync::Arc};
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 
 use gpui::{AvailableSpace, Context, TestAppContext, px};
 
 use zcv_actions::DeployFind;
 use zcv_buffer_diff::{DiffHunkKind, DiffHunkStaging, PendingHunk};
-use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{
     DiffExcerptRanges, DisplayHunk, ExcerptDiffKind, MultiBuffer, MultiBufferOffset,
 };
@@ -590,7 +590,7 @@ fn project_diff_control_render_cost(cx: &mut TestAppContext) {
                 let source = cx.new(|cx| {
                     LanguageBuffer::new(
                         Buffer::from_text(working.clone(), BufferConfig::default()).unwrap(),
-                        Some(path.clone()),
+                        Some(FileHandle::new(path.clone(), FileDiskState::Historic)),
                         registry.clone(),
                         cx,
                     )
@@ -746,7 +746,7 @@ fn hunk_actions_keep_the_source_after_display_indices_change(cx: &mut TestAppCon
         let working = cx.new(|cx| {
             LanguageBuffer::new(
                 Buffer::from_text("before\nnew\nafter\n".into(), BufferConfig::default()).unwrap(),
-                Some(path.clone()),
+                Some(FileHandle::new(path.clone(), FileDiskState::Historic)),
                 registry.clone(),
                 cx,
             )
@@ -2225,7 +2225,7 @@ fn assert_project_diff_find_seeds_query_from_editor_selection(
             let source = cx.new(|cx| {
                 LanguageBuffer::new(
                     Buffer::from_text(text.to_string(), BufferConfig::default()).unwrap(),
-                    Some(path.clone()),
+                    Some(FileHandle::new(path.clone(), FileDiskState::Historic)),
                     Arc::new(LanguageRegistry::new()),
                     cx,
                 )
@@ -2311,7 +2311,7 @@ fn diff_view_scroll_keeps_host_quiet_and_folding_notifies(cx: &mut TestAppContex
             let source = cx.new(|cx| {
                 LanguageBuffer::new(
                     Buffer::from_text("line\n".repeat(100), BufferConfig::default()).unwrap(),
-                    Some(path.clone()),
+                    Some(FileHandle::new(path.clone(), FileDiskState::Historic)),
                     Arc::new(LanguageRegistry::new()),
                     cx,
                 )

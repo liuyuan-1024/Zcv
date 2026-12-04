@@ -6,7 +6,7 @@ use zcv_actions::{Backspace, Delete};
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{Edit, TransactionId, TransactionMetadata};
 
-use super::common::{buffer_text, focus_editor, inject_file_diff, test_buffer};
+use super::common::{buffer_text, focus_editor, inject_file_diff, test_buffer, test_file};
 use super::*;
 use crate::{
     display_map::{DisplayPoint, DisplayRow},
@@ -294,7 +294,7 @@ fn multibuffer_editor_edits_the_underlying_file(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let source = test_buffer(cx, "abc\n");
     cx.update_entity(&source, |buffer, cx| {
-        buffer.set_file_path(std::path::PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(std::path::PathBuf::from("src/a.rs")), cx)
     });
     let source_multi = source.clone();
     let combined = cx.new(MultiBuffer::empty);
@@ -396,7 +396,7 @@ fn outline_entries_filter_and_navigate_using_current_snapshot(cx: &mut TestAppCo
         move |cx| {
             LanguageBuffer::new(
                 raw_buffer,
-                Some(PathBuf::from("main.rs")),
+                Some(test_file(PathBuf::from("main.rs"))),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )
@@ -440,7 +440,7 @@ fn stale_outline_label_survives_utf8_shift_and_navigates_by_anchor(cx: &mut Test
     let language_buffer = cx.new(move |cx| {
         LanguageBuffer::new(
             raw_buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(test_file(PathBuf::from("main.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -498,7 +498,7 @@ fn diff_injection_keeps_outline_entries_spanning_hunks(cx: &mut TestAppContext) 
         move |cx| {
             LanguageBuffer::new(
                 raw_buffer,
-                Some(PathBuf::from("README.md")),
+                Some(test_file(PathBuf::from("README.md"))),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )
@@ -887,7 +887,7 @@ fn select_larger_smaller_syntax_node_uses_tree_sitter_ancestors(cx: &mut TestApp
         move |cx| {
             LanguageBuffer::new(
                 raw_buffer,
-                Some(PathBuf::from("main.rs")),
+                Some(test_file(PathBuf::from("main.rs"))),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )
@@ -983,7 +983,7 @@ fn select_larger_syntax_node_reaches_file_root_from_rust_imports_and_structures(
         move |cx| {
             LanguageBuffer::new(
                 raw_buffer,
-                Some(PathBuf::from("main.rs")),
+                Some(test_file(PathBuf::from("main.rs"))),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )
@@ -1026,7 +1026,7 @@ fn matching_brackets_come_from_tree_sitter_query(cx: &mut TestAppContext) {
         move |cx| {
             LanguageBuffer::new(
                 raw_buffer,
-                Some(PathBuf::from("main.rs")),
+                Some(test_file(PathBuf::from("main.rs"))),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )
@@ -1624,7 +1624,7 @@ fn newline_uses_tree_sitter_indent_query(cx: &mut TestAppContext) {
         move |cx| {
             LanguageBuffer::new(
                 raw_buffer,
-                Some(PathBuf::from("main.rs")),
+                Some(test_file(PathBuf::from("main.rs"))),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )
@@ -1656,7 +1656,7 @@ fn composite_excerpt_uses_its_source_tree_sitter_indent_query(cx: &mut TestAppCo
         move |cx| {
             LanguageBuffer::new(
                 raw_buffer,
-                Some(PathBuf::from("main.rs")),
+                Some(test_file(PathBuf::from("main.rs"))),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )
@@ -1704,7 +1704,7 @@ fn newline_does_not_compound_indent_inside_an_outer_rust_block(cx: &mut TestAppC
         move |cx| {
             LanguageBuffer::new(
                 raw_buffer,
-                Some(PathBuf::from("main.rs")),
+                Some(test_file(PathBuf::from("main.rs"))),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )
@@ -1740,7 +1740,7 @@ fn newline_uses_the_nearest_code_line_as_its_indent_basis(cx: &mut TestAppContex
         move |cx| {
             LanguageBuffer::new(
                 raw_buffer,
-                Some(PathBuf::from("main.rs")),
+                Some(test_file(PathBuf::from("main.rs"))),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )

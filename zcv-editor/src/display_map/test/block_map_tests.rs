@@ -6,9 +6,9 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer};
 
 use gpui::{AppContext as _, TestAppContext, font, px};
-use zcv_language::LanguageBuffer;
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer};
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{Buffer, BufferConfig};
@@ -25,7 +25,10 @@ fn language_buffer(
         LanguageBuffer::new(
             Buffer::from_text(text.to_owned(), BufferConfig::default())
                 .expect("测试 Buffer 应能创建"),
-            Some(PathBuf::from(path)),
+            Some(FileHandle::new(
+                PathBuf::from(path),
+                FileDiskState::Historic,
+            )),
             Arc::new(zcv_language::LanguageRegistry::new()),
             cx,
         )

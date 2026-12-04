@@ -1,6 +1,6 @@
 //! 项目树键盘导航与行操作动作：选中移动、展开/折叠、删除。行级鼠标交互见 render.rs。
 
-use gpui::{Context, Window};
+use gpui::{Context, Task, Window};
 use std::collections::HashSet;
 
 use zcv_actions::{
@@ -125,15 +125,27 @@ impl ProjectTreePanel {
     pub(super) fn handle_tree_trash(
         &mut self,
         _: &TreeTrash,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let task = self.trash_selected(cx);
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = task.await {
+                let _ = this.update(cx, |tree, cx| {
+                    tree.report_error(format!("项目树删除失败：{error:#}"), cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn trash_selected(&mut self, cx: &mut Context<Self>) -> Task<anyhow::Result<()>> {
         if self.roots.is_empty() {
-            return;
+            return Task::ready(Ok(()));
         }
         let targets = self.sanitized_selection();
         if targets.is_empty() {
-            return;
+            return Task::ready(Ok(()));
         }
         let neighbor_path = {
             let state = self.state.borrow();
@@ -154,18 +166,30 @@ impl ProjectTreePanel {
                     .map(|row| row.path.clone())
             })
         };
-        let Some(on_trash) = self.on_trash.clone() else {
-            self.report_error("项目树删除失败：未配置项目删除服务".into(), cx);
-            return;
-        };
-        // 命令式删除：每条都派发到后台执行，错误由实现方（Workspace）以 toast 反馈；
-        // 面板先行把游标收拢到预计算邻居并重建行，真正的行消失由 EntriesChanged 刷新完成。
-        for path in &targets {
-            on_trash(path.clone().into_path_buf(), window, cx);
-        }
+        let tasks = targets
+            .iter()
+            .map(|path| {
+                self.project
+                    .update(cx, |project, cx| project.trash_path(path.as_path(), cx))
+            })
+            .collect::<Vec<_>>();
         if let Some(neighbor) = neighbor_path {
             self.state.borrow_mut().move_cursor(neighbor);
         }
         self.rebuild_rows(cx);
+        cx.spawn(async move |_, _| {
+            let mut errors = Vec::new();
+            for task in tasks {
+                let result = match task {
+                    Ok(task) => task.await,
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = result {
+                    errors.push(format!("{error:#}"));
+                }
+            }
+            anyhow::ensure!(errors.is_empty(), "{}", errors.join("；"));
+            Ok(())
+        })
     }
 }

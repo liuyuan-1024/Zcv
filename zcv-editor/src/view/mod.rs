@@ -38,10 +38,7 @@ use zcv_theme::{color, typography};
 use zcv_ui::{AUTOSCROLL_INTERVAL, BlinkManager, DragAutoscroll};
 use zcv_workspace::typography_for_window;
 
-use crate::{
-    FileDisplay, FileDisplayContent, FileDisplayEntry,
-    scrollbar::{ScrollbarMarker, ScrollbarMarkerState},
-};
+use crate::scrollbar::{ScrollbarMarker, ScrollbarMarkerState};
 
 use super::{
     cursor_animation::{CursorAnimation, CursorViewport},
@@ -635,28 +632,6 @@ impl Editor {
         // 组合文档按光标所在 excerpt 的源语言显示。
         let offset = self.resolved_selections(cx).primary().head();
         self.multi_buffer.read(cx).language_at(offset, cx)
-    }
-
-    pub fn set_file_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.is_single_default_page(cx) {
-            let properties = self.display_map.read(cx).file_blocks()[0]
-                .properties
-                .clone();
-            let page = properties.page.with_file_path(path.clone());
-            self.set_file_display(
-                FileDisplay::single(FileDisplayEntry {
-                    path: path.clone(),
-                    display_path: path,
-                    content: FileDisplayContent::DefaultPage(page),
-                }),
-                cx,
-            );
-            cx.emit(EditorEvent::PathChanged);
-            return;
-        }
-        self.multi_buffer
-            .update(cx, |buffer, cx| buffer.set_file_path(path, cx));
-        cx.emit(EditorEvent::PathChanged);
     }
 
     /// 为当前编辑器文档安装 Git diff projection。
@@ -1902,6 +1877,10 @@ impl Editor {
                     | MultiBufferEvent::ProjectionAppended
                     | MultiBufferEvent::Reparsed(_)
                     | MultiBufferEvent::MetadataChanged => {
+                        cx.emit(EditorEvent::DocumentChanged);
+                    }
+                    MultiBufferEvent::FileChanged => {
+                        cx.emit(EditorEvent::PathChanged);
                         cx.emit(EditorEvent::DocumentChanged);
                     }
                     MultiBufferEvent::DiffChanged => {}

@@ -2,7 +2,7 @@ use std::{cell::RefCell, fs, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{AppContext as _, Empty, TestAppContext};
 use zcv_fs_watch::{FsEventStream, Watcher};
-use zcv_language::LanguageRegistry;
+use zcv_language::{FileDiskState, FileHandle, LanguageRegistry};
 use zcv_multi_buffer::ExcerptRange;
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
@@ -46,7 +46,14 @@ fn item_events_preserve_distinct_semantics() {
 
     events.clear();
     Editor::to_item_events(&EditorEvent::PathChanged, &mut |event| events.push(event));
-    assert_eq!(events, vec![ItemEvent::PathChanged]);
+    assert_eq!(
+        events,
+        vec![
+            ItemEvent::PathChanged,
+            ItemEvent::UpdateTab,
+            ItemEvent::UpdateBreadcrumbs
+        ]
+    );
 }
 
 #[gpui::test]
@@ -54,7 +61,20 @@ fn breadcrumbs_use_the_supplied_relative_path(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
     cx.update_entity(&editor, |editor, cx| {
-        editor.set_file_path(PathBuf::from("/project/src/main.rs"), cx);
+        editor
+            .multi_buffer()
+            .read(cx)
+            .singleton_source()
+            .expect("测试应为单文件文档")
+            .update(cx, |buffer, cx| {
+                buffer.file_updated(
+                    FileHandle::new(
+                        PathBuf::from("/project/src/main.rs"),
+                        FileDiskState::Historic,
+                    ),
+                    cx,
+                )
+            });
     });
 
     let breadcrumbs = cx.read_entity(&editor, |editor, cx| {
@@ -285,8 +305,6 @@ fn rename_then_save_writes_to_new_path(cx: &mut TestAppContext) {
             project.rename_path(&old_path, &new_path, cx)
         })
         .expect("应重命名文件");
-    let item: Box<dyn ItemHandle> = Box::new(editor.clone());
-    cx.update(|cx| item.rename_path(&old_path, &new_path, cx));
     let path = cx.read_entity(&editor, |editor, cx| {
         editor.file_path(cx).expect("重命名后应有路径")
     });
@@ -309,4 +327,113 @@ fn rename_then_save_writes_to_new_path(cx: &mut TestAppContext) {
         "新内容\n"
     );
     assert!(!old_path.exists(), "旧路径不应再存在");
+}
+
+#[gpui::test]
+fn shared_source_rename_updates_single_and_composite_editors(cx: &mut TestAppContext) {
+    use zcv_multi_buffer::ExcerptRange;
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let other_root = root.join("second");
+    fs::create_dir(&other_root).unwrap();
+    let old = root.join("old.rs");
+    let new = root.join("new.rs");
+    fs::write(&old, "abcdef\n").unwrap();
+    let project = cx.new(|cx| {
+        Project::new_with_watcher(
+            vec![root, other_root.clone()],
+            Arc::new(TestWatcher),
+            Arc::new(LanguageRegistry::new()),
+            cx,
+        )
+        .unwrap()
+    });
+    let source = project
+        .update(cx, |project, cx| project.open_buffer(&old, cx))
+        .unwrap();
+    let single = cx.new(|cx| MultiBuffer::singleton(source.clone(), cx));
+    let composite = cx.new(MultiBuffer::empty_tree_ordered);
+    composite.update(cx, |buffer, cx| {
+        let file = source.read(cx).file().unwrap();
+        buffer.set_excerpts_for_path(
+            vec![
+                ExcerptRange::line_range(source.clone(), 0..1, cx)
+                    .with_project_path(file.project_path().unwrap().clone())
+                    .with_display_path(file.display_path().unwrap().to_path_buf()),
+            ],
+            cx,
+        );
+    });
+    let first = cx.new(|cx| Editor::for_multi_buffer(single, cx));
+    let second = cx.new(|cx| Editor::for_multi_buffer(composite, cx));
+    for editor in [&first, &second] {
+        editor.update(cx, |editor, cx| editor.select_byte_range(2..5, cx));
+    }
+    project
+        .update(cx, |project, cx| project.rename_path(&old, &new, cx))
+        .unwrap();
+    cx.run_until_parked();
+    for editor in [&first, &second] {
+        editor.read_with(cx, |editor, cx| {
+            assert_eq!(editor.file_path(cx), Some(new.clone()));
+            assert_eq!(editor.selections(cx).primary().head().get(), 5);
+            assert_eq!(editor.selections(cx).primary().tail().get(), 2);
+        });
+    }
+    assert_eq!(
+        project
+            .update(cx, |project, cx| project.open_buffer(&new, cx))
+            .unwrap(),
+        source
+    );
+    let moved = other_root.join("moved.rs");
+    project
+        .update(cx, |project, cx| project.move_path(&new, &moved, false, cx))
+        .unwrap();
+    cx.run_until_parked();
+    let file = source.read_with(cx, |source, _| source.file().unwrap());
+    assert_eq!(
+        file.project_path().unwrap().relative().as_path(),
+        Path::new("moved.rs")
+    );
+    for editor in [&first, &second] {
+        editor.read_with(cx, |editor, cx| {
+            assert_eq!(editor.file_path(cx), Some(moved.clone()));
+            assert_eq!(editor.selections(cx).primary().head().get(), 5);
+            assert_eq!(editor.selections(cx).primary().tail().get(), 2);
+        });
+    }
+
+    let roots = project.read_with(cx, |project, _| {
+        project.roots().map(Path::to_path_buf).collect::<Vec<_>>()
+    });
+    for root in roots {
+        project
+            .update(cx, |project, cx| project.remove_worktree(&root, cx))
+            .unwrap();
+    }
+    cx.run_until_parked();
+    assert!(source.read_with(cx, |source, _| {
+        source.file().unwrap().project_path().is_none()
+    }));
+    project
+        .update(cx, |project, cx| {
+            project.add_worktree(other_root.clone(), cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let composite = second.read_with(cx, |editor, _| editor.multi_buffer());
+    let snapshot = composite.update(cx, |buffer, cx| buffer.snapshot(cx));
+    assert_eq!(
+        snapshot.excerpts().next().unwrap().path(),
+        Path::new("moved.rs")
+    );
+    assert_eq!(
+        snapshot.excerpts().next().unwrap().display_path(),
+        Path::new("second/moved.rs")
+    );
+    second.read_with(cx, |editor, cx| {
+        assert_eq!(editor.selections(cx).primary().head().get(), 5)
+    });
 }

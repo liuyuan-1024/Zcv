@@ -1,7 +1,7 @@
 use gpui::{Context, Entity, Render, TestAppContext, Window, div};
 use zcv_multi_buffer::ExcerptRange;
 
-use super::common::test_buffer;
+use super::common::{test_buffer, test_file};
 use super::*;
 use zcv_settings::{SettingsStore, UserSettings};
 
@@ -63,7 +63,7 @@ fn focused_read_only_editor_keeps_editor_selection_and_shows_a_steady_caret(
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let source = test_buffer(cx, "已暂存内容\n");
     cx.update_entity(&source, |buffer, cx| {
-        buffer.set_file_path("staged.rs".into(), cx)
+        buffer.file_updated(test_file("staged.rs".into()), cx)
     });
     let combined = cx.new(MultiBuffer::empty_tree_ordered_read_only);
     cx.update_entity(&combined, |buffer, cx| {

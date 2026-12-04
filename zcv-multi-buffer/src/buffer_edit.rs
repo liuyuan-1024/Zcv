@@ -194,6 +194,11 @@ impl MultiBuffer {
         let mut entries = self.state.excerpts.iter().cloned().collect::<Vec<_>>();
         for excerpt in &mut entries {
             let source = &mut self.state.sources[excerpt.source_index];
+            let file = source.entity.read(cx).file();
+            let project_scoped = source.project_scoped;
+            if project_scoped && let Some(file) = &file {
+                source.project_path = file.project_path().cloned();
+            }
             let path = match &source.project_path {
                 Some(project_path) => {
                     PathKey::for_project_path(project_path.clone(), self.path_order)
@@ -204,7 +209,12 @@ impl MultiBuffer {
             source.file_path = source.entity.read(cx).file_path().unwrap_or_default();
             let old_path = excerpt.path.clone();
             excerpt.path = path.clone();
-            if excerpt.display_path == old_path {
+            if project_scoped {
+                excerpt.display_path = match file.as_ref().and_then(|file| file.display_path()) {
+                    Some(display) => PathKey::new(display.to_path_buf()),
+                    None => PathKey::new(source.file_path.clone()),
+                };
+            } else if excerpt.display_path == old_path {
                 excerpt.display_path = path.clone();
             }
             excerpt.file_path = source.file_path.clone();

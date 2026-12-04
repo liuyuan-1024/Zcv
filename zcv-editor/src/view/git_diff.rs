@@ -38,7 +38,7 @@ impl Editor {
                 LanguageBufferEvent::TextChanged => {
                     editor.sync_file_conflicts(&working, &store, cx);
                 }
-                LanguageBufferEvent::MetadataChanged => {
+                LanguageBufferEvent::MetadataChanged | LanguageBufferEvent::FileChanged => {
                     let current_path = working.read(cx).file_path();
                     if current_path != path {
                         path = current_path;

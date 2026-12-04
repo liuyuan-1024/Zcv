@@ -10,14 +10,15 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use zcv_language::{
+    EditedLanguageBufferSnapshot, FileDiskState, FileHandle, LanguageBuffer, LanguageBufferEvent,
+    LanguageRegistry,
+};
 
 use futures::join;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Task};
 use imara_diff::{Algorithm, Diff, InternedInput};
 use sum_tree::{Item, SumTree};
-use zcv_language::{
-    EditedLanguageBufferSnapshot, LanguageBuffer, LanguageBufferEvent, LanguageRegistry,
-};
 use zcv_text::{
     Anchor, Buffer as TextBuffer, BufferConfig, BufferVersion, ByteOffset, Line, Snapshot,
     TextRange, TextResult, normalize_arc_to_lf,
@@ -553,7 +554,14 @@ fn empty_revision_buffer(
 ) -> Entity<LanguageBuffer> {
     let buffer = TextBuffer::from_text(String::new(), BufferConfig::default())
         .expect("空修订文本必须能创建 Buffer");
-    cx.new(|cx| LanguageBuffer::new(buffer, Some(path.to_path_buf()), Arc::clone(registry), cx))
+    cx.new(|cx| {
+        LanguageBuffer::new(
+            buffer,
+            Some(FileHandle::new(path.to_path_buf(), FileDiskState::Historic)),
+            Arc::clone(registry),
+            cx,
+        )
+    })
 }
 
 impl EventEmitter<BufferDiffEvent> for BufferDiff {}

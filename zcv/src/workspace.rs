@@ -30,7 +30,7 @@ use zcv_project::{
     FileWatcherError, FileWatcherOperation, GitOperationKind, GitOperationOutcome, GitStore,
     GitStoreEvent, Project, ProjectEvent,
 };
-use zcv_settings::{GlobalSettingsErrorReporter, SettingsStore};
+use zcv_settings::GlobalSettingsErrorReporter;
 use zcv_ui::{ToastAction, ToastKind};
 use zcv_workspace::{
     ActivityIndicator, Breadcrumbs, DockPosition, OnProjectSelected, PaneEvent, PanelButtons,
@@ -44,7 +44,7 @@ use crate::{
 };
 use zcv_outline::OutlinePanel;
 use zcv_path::AbsolutePathBuf;
-use zcv_project_tree::{OnCreate, OnMove, OnOpenFile, OnRename, OnTrash, ProjectTreePanel};
+use zcv_project_tree::ProjectTreePanel;
 use zcv_terminal::TerminalPanel;
 use zcv_version_control::{
     GitBranchAction, OnBranchSelected, OnGitOperation, OnOpenGitDiff, OnOpenGitGraph,
@@ -60,20 +60,6 @@ pub(crate) type FileWatcherFactory = Arc<dyn Fn() -> Arc<dyn Watcher> + Send + S
 /// 生产环境的文件监听后端工厂：每个工作区一份独立的 `FsWatcher`。
 pub(crate) fn default_file_watcher_factory() -> FileWatcherFactory {
     Arc::new(|| Arc::new(FsWatcher::new()) as Arc<dyn Watcher>)
-}
-
-/// 构造打开文件回调（两个面板共用同一契约）。
-fn on_open_file_callback(weak: &WeakEntity<Workspace>) -> OnOpenFile {
-    let weak = weak.clone();
-    Rc::new(
-        move |path: PathBuf, focus_opened_item: bool, window: &mut Window, cx: &mut App| {
-            if let Some(ws) = weak.upgrade() {
-                ws.update(cx, |ws, cx| {
-                    ws.open_path(path, focus_opened_item, window, cx);
-                });
-            }
-        },
-    )
 }
 
 /// 构造版本管理面板的项目差异回调。
@@ -1015,46 +1001,8 @@ fn initialize_workspace(
 
     let project = workspace.project().clone();
 
-    let project_tree: Entity<ProjectTreePanel> = cx.new(|cx| {
-        let mut tree = ProjectTreePanel::new(project.clone(), cx);
-        tree.set_on_open_file(on_open_file_callback(&weak_self));
-        tree.set_workspace(weak_self.clone());
-        let weak_rename = weak_self.clone();
-        let on_rename: OnRename = Rc::new(move |from, to, cx| {
-            let Some(workspace) = weak_rename.upgrade() else {
-                anyhow::bail!("工作区已关闭");
-            };
-            workspace.update(cx, |workspace, cx| workspace.rename_path(&from, &to, cx))
-        });
-        tree.set_on_rename(on_rename);
-        let weak_create = weak_self.clone();
-        let on_create: OnCreate = Rc::new(move |path, is_dir, cx| {
-            let Some(workspace) = weak_create.upgrade() else {
-                anyhow::bail!("工作区已关闭");
-            };
-            workspace.update(cx, |workspace, cx| workspace.create_path(&path, is_dir, cx))
-        });
-        tree.set_on_create(on_create);
-        let weak_trash = weak_self.clone();
-        let on_trash: OnTrash = Rc::new(move |path, window, cx| {
-            let Some(workspace) = weak_trash.upgrade() else {
-                return;
-            };
-            workspace.update(cx, |workspace, cx| workspace.trash_path(&path, window, cx));
-        });
-        tree.set_on_trash(on_trash);
-        let weak_move = weak_self.clone();
-        let on_move: OnMove = Rc::new(move |from, to, overwrite, cx| {
-            let Some(workspace) = weak_move.upgrade() else {
-                anyhow::bail!("工作区已关闭");
-            };
-            workspace.update(cx, |workspace, cx| {
-                workspace.move_path(&from, &to, overwrite, cx)
-            })
-        });
-        tree.set_on_move(on_move);
-        tree
-    });
+    let project_tree: Entity<ProjectTreePanel> =
+        cx.new(|cx| ProjectTreePanel::new(project.clone(), weak_self.clone(), cx));
 
     let version_control: Entity<VersionControlPanel> = cx.new(|cx| {
         let mut panel = VersionControlPanel::new(project.clone(), window, cx);
@@ -1143,7 +1091,6 @@ fn initialize_workspace(
     });
 
     // 项目事件订阅：根集合变化同步项目树与最近项目；条目快照由面板自行订阅。
-    let project_tree_for_project = project_tree.clone();
     let recent_roots = Rc::new(RefCell::new(
         project
             .read(cx)
@@ -1163,11 +1110,10 @@ fn initialize_workspace(
                     .collect();
                 let old_roots = recent_roots.replace(new_roots.clone());
                 swap_recent_project_entry(workspace, &old_roots, &new_roots, cx);
-                project_tree_for_project.update(cx, |tree, cx| {
-                    tree.worktree_set_changed(cx);
-                });
             }
-            ProjectEvent::EntriesChanged
+            ProjectEvent::PathChanged { .. }
+            | ProjectEvent::PathsDeleted { .. }
+            | ProjectEvent::EntriesChanged
             | ProjectEvent::WorktreeScanCompleted
             | ProjectEvent::FileSystemChanged
             | ProjectEvent::AutosaveFailed { .. } => {}
@@ -1190,12 +1136,6 @@ fn initialize_workspace(
     for error in &pending_file_watcher_errors {
         show_file_watcher_error(workspace, error, cx);
     }
-
-    let project_tree_for_settings = project_tree.clone();
-    let settings_subscription = cx.observe_global_in::<SettingsStore>(window, move |_, _, cx| {
-        project_tree_for_settings.update(cx, |tree, cx| tree.settings_changed(cx));
-        cx.notify();
-    });
 
     let error_reporter = cx.global::<GlobalSettingsErrorReporter>().0.clone();
     let error_subscription = cx.subscribe(&error_reporter, |workspace, _, event, cx| {
@@ -1232,7 +1172,6 @@ fn initialize_workspace(
         git_subscription,
         pane_subscription,
         project_subscription,
-        settings_subscription,
         error_subscription,
     ] {
         workspace.add_subscription(subscription);

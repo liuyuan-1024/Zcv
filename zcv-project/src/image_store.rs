@@ -2,7 +2,8 @@
 //!
 //! 图片和文本一样是文件文档：`Project` 的文件监听按路径把磁盘变化交给这里，文档持有解码后的 `Arc<RenderImage>`，预览只消费文档句柄，不自行读盘或缓存字节。
 
-use std::{collections::HashMap, fs, path::Path, sync::Arc, time::SystemTime};
+use std::{collections::HashMap, fs, path::Path, sync::Arc};
+use zcv_language::FileHandle;
 
 use gpui::{
     App, AppContext, Context, Entity, EntityId, EventEmitter, Image, ImageFormat, RenderImage,
@@ -10,36 +11,16 @@ use gpui::{
 };
 use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
 
-use crate::translate_path;
-
-/// 图片文件在磁盘上的可比较状态；
-/// 只用于判断是否需要重载，不参与内容身份。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct DiskState {
-    modified: Option<SystemTime>,
-    size: u64,
-}
-
-impl DiskState {
-    fn read(path: &Path) -> Option<Self> {
-        let metadata = fs::metadata(path).ok()?;
-        Some(Self {
-            modified: metadata.modified().ok(),
-            size: metadata.len(),
-        })
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageDocumentEvent {
     /// 图片内容已从磁盘重新加载：初次加载完成或文件变化后重载。
     Reloaded,
+    FileChanged,
 }
 
 /// 一张已打开的图片文档。
 pub struct ImageDocument {
-    path: AbsolutePathBuf,
-    disk_state: Option<DiskState>,
+    file: FileHandle,
     image: Option<Arc<RenderImage>>,
     error: Option<String>,
     load_generation: u64,
@@ -50,11 +31,9 @@ pub struct ImageDocument {
 impl EventEmitter<ImageDocumentEvent> for ImageDocument {}
 
 impl ImageDocument {
-    fn new(path: AbsolutePathBuf, cx: &mut Context<Self>) -> Self {
-        let disk_state = DiskState::read(path.as_path());
+    fn new(file: FileHandle, cx: &mut Context<Self>) -> Self {
         let mut document = Self {
-            path,
-            disk_state,
+            file,
             image: None,
             error: None,
             load_generation: 0,
@@ -65,7 +44,16 @@ impl ImageDocument {
     }
 
     pub fn path(&self) -> &Path {
-        self.path.as_path()
+        self.file.path()
+    }
+
+    pub(crate) fn file_updated(&mut self, file: FileHandle, cx: &mut Context<Self>) {
+        let path_changed = self.file.path() != file.path();
+        self.file = file;
+        self.start_load(cx);
+        if path_changed {
+            cx.emit(ImageDocumentEvent::FileChanged);
+        }
     }
 
     pub fn image(&self) -> Option<Arc<RenderImage>> {
@@ -80,7 +68,7 @@ impl ImageDocument {
     fn start_load(&mut self, cx: &mut Context<Self>) {
         self.load_generation = self.load_generation.wrapping_add(1);
         let generation = self.load_generation;
-        let path = self.path.as_path().to_path_buf();
+        let path = self.file.path().to_path_buf();
         let renderer = cx.svg_renderer();
         let load = cx.background_spawn(async move {
             let bytes = fs::read(&path).map_err(|error| format!("读取图片失败：{error}"))?;
@@ -119,12 +107,15 @@ impl ImageDocument {
 
     /// 文件监听通知：只有磁盘状态变化才重载。
     pub(crate) fn file_changed_on_disk(&mut self, cx: &mut Context<Self>) {
-        let state = DiskState::read(self.path.as_path());
-        if state == self.disk_state {
-            return;
+        match crate::text_file::local_file_handle(self.file.path().to_path_buf()) {
+            Ok(file) if file != self.file => self.file_updated(file, cx),
+            Ok(_) => {}
+            Err(error) => {
+                self.error = Some(format!("读取图片元数据失败：{error}"));
+                cx.emit(ImageDocumentEvent::Reloaded);
+                cx.notify();
+            }
         }
-        self.disk_state = state;
-        self.start_load(cx);
     }
 }
 
@@ -167,7 +158,8 @@ impl ImageStore {
         if let Some(document) = self.opened_images.get(&path).and_then(WeakEntity::upgrade) {
             return Ok(document);
         }
-        let document = cx.new(|cx| ImageDocument::new(path.clone(), cx));
+        let file = crate::text_file::local_file_handle(path.as_path().to_path_buf())?;
+        let document = cx.new(|cx| ImageDocument::new(file, cx));
         self.opened_images.insert(path, document.downgrade());
         Ok(document)
     }
@@ -189,16 +181,37 @@ impl ImageStore {
         });
     }
 
-    /// 将已打开图片文档的路径索引随文件或目录重命名一起迁移。
-    pub(crate) fn rename_path(&mut self, from: &Path, to: &Path) {
-        self.opened_images = self
-            .opened_images
-            .drain()
-            .filter_map(|(path, document)| {
-                let path = AbsolutePathBuf::new(translate_path(path.as_path(), from, to)).ok()?;
-                Some((path, document))
-            })
-            .collect();
+    pub(crate) fn validate_relocation(&self, from: &Path, to: &Path) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !self
+                .opened_images
+                .iter()
+                .any(|(path, document)| path.as_path().starts_with(to)
+                    && !path.as_path().starts_with(from)
+                    && document.upgrade().is_some()),
+            "移动目标包含已打开的图片文档，请先关闭目标文档：{}",
+            to.display()
+        );
+        Ok(())
+    }
+
+    pub(crate) fn relocate(&mut self, from: &Path, to: &Path, cx: &mut App) {
+        let mut next = HashMap::new();
+        for (path, weak) in self.opened_images.drain() {
+            let Some(document) = weak.upgrade() else {
+                continue;
+            };
+            let target = crate::translate_path(path.as_path(), from, to);
+            if target != path.as_path() {
+                let file = document.read(cx).file.relocated(target.clone());
+                document.update(cx, |document, cx| document.file_updated(file, cx));
+            }
+            next.insert(
+                AbsolutePathBuf::new(target).expect("绝对路径迁移仍然是绝对路径"),
+                weak,
+            );
+        }
+        self.opened_images = next;
     }
 }
 

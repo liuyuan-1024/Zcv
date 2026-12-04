@@ -2,11 +2,12 @@
 //!
 //! 每个样例同时校验输入后的文本与光标；撤销、重做、重复触发与手动闭合另列专测。
 
+use super::common::test_file;
 use std::{path::PathBuf, sync::Arc};
+use zcv_language::{LanguageBuffer, LanguageRegistry};
 
 use gpui::{AppContext, Entity, EntityInputHandler, TestAppContext, VisualTestContext};
 use zcv_actions::Backspace;
-use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferOffset, MultiBufferRange};
 use zcv_text::{Buffer, BufferConfig};
 
@@ -55,7 +56,7 @@ pub(super) fn editor_with_state<'a>(
     let language_buffer = cx.new(move |cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from(path)),
+            Some(test_file(PathBuf::from(path))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -314,7 +315,7 @@ fn tsx_tag_autoclose_applies_per_excerpt_in_composite_document(cx: &mut TestAppC
             LanguageBuffer::new(
                 Buffer::from_text("<div ".to_owned(), BufferConfig::default())
                     .expect("测试 Buffer 应能创建"),
-                Some(PathBuf::from("a.tsx")),
+                Some(test_file(PathBuf::from("a.tsx"))),
                 registry,
                 cx,
             )
@@ -326,7 +327,7 @@ fn tsx_tag_autoclose_applies_per_excerpt_in_composite_document(cx: &mut TestAppC
             LanguageBuffer::new(
                 Buffer::from_text("<span ".to_owned(), BufferConfig::default())
                     .expect("测试 Buffer 应能创建"),
-                Some(PathBuf::from("b.tsx")),
+                Some(test_file(PathBuf::from("b.tsx"))),
                 registry,
                 cx,
             )

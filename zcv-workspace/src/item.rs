@@ -84,8 +84,6 @@ pub trait Item: Focusable + EventEmitter<Self::Event> + Render + Sized + 'static
         None
     }
 
-    fn rename_path(&mut self, _from: &Path, _to: &Path, _cx: &mut Context<Self>) {}
-
     /// 在 Pane 移除 Item 前释放其拥有的外部资源，由 Pane 转交关闭错误。
     fn close(&mut self, _cx: &mut Context<Self>) -> anyhow::Result<()> {
         Ok(())
@@ -210,7 +208,6 @@ pub trait ItemHandle: Send + 'static {
     fn item_path(&self, cx: &App) -> Option<PathBuf>;
     fn serialized_pane_item(&self, cx: &App) -> Option<SerializedPaneItem>;
     fn active_path(&self, cx: &App) -> Option<PathBuf>;
-    fn rename_path(&self, from: &Path, to: &Path, cx: &mut App);
     fn close(&self, cx: &mut App) -> anyhow::Result<()>;
     fn multi_buffer(&self, cx: &App) -> Option<Entity<MultiBuffer>>;
     fn file_buffers(&self, cx: &App) -> Vec<(Entity<LanguageBuffer>, PathBuf)>;
@@ -302,10 +299,6 @@ impl<T: Item> ItemHandle for Entity<T> {
         self.read(cx).active_path(cx)
     }
 
-    fn rename_path(&self, from: &Path, to: &Path, cx: &mut App) {
-        self.update(cx, |item, cx| item.rename_path(from, to, cx));
-    }
-
     fn close(&self, cx: &mut App) -> anyhow::Result<()> {
         self.update(cx, |item, cx| item.close(cx))
     }
@@ -384,11 +377,8 @@ impl<T: Item> ItemHandle for Entity<T> {
     }
 
     fn subscribe_to_item_events(&self, cx: &mut App, handler: ItemEventHandler) -> Subscription {
-        let entity = self.clone();
-        self.update(cx, |_item, cx| {
-            cx.subscribe::<T, T::Event>(&entity, move |_, _, event, cx| {
-                T::to_item_events(event, &mut |event| handler(event, cx));
-            })
+        cx.subscribe(self, move |_, event: &T::Event, cx| {
+            T::to_item_events(event, &mut |event| handler(event, cx));
         })
     }
 

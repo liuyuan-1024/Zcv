@@ -358,10 +358,6 @@ impl ProjectTreePanel {
         overwrite_set: &HashSet<AbsolutePathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let Some(on_move) = self.on_move.clone() else {
-            self.report_error("项目树移动失败：未配置项目移动服务".into(), cx);
-            return;
-        };
         let mut moved: Vec<(AbsolutePathBuf, AbsolutePathBuf)> = Vec::new();
         for (source, dest) in items {
             // 剪贴板过期（源已被移动/删除）或无操作项：静默跳过。
@@ -369,24 +365,14 @@ impl ProjectTreePanel {
                 continue;
             }
             let overwrite = overwrite_set.contains(&source);
-            match on_move(
-                source.clone().into_path_buf(),
-                dest.clone().into_path_buf(),
-                overwrite,
-                cx,
-            ) {
+            match self.project.update(cx, |project, cx| {
+                project.move_path(source.as_path(), dest.as_path(), overwrite, cx)
+            }) {
                 Ok(()) => moved.push((source, dest)),
                 Err(error) => self.report_error(format!("项目树移动失败：{error:#}"), cx),
             }
         }
-        // 批量迁移树状态：translate_path 按路径前缀替换，逐对调用叠加；
-        // 行模型统一重建一次（migrate_rename 不触发重建）。
-        // 全部失败时无迁移也无需重建。
         if !moved.is_empty() {
-            for (from, to) in &moved {
-                self.migrate_rename(from, to);
-            }
-            self.rebuild_rows(cx);
             // 剪切降级为复制（首次粘贴后剪贴板项可再次粘贴）；
             // 全部失败时保持剪切可重试。
             if origin == TransferOrigin::Paste {

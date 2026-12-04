@@ -44,9 +44,11 @@ async fn file_candidates_share_project_search_exclusions(cx: &mut TestAppContext
     fs::write(root.join("src/main.rs"), "main").expect("应创建源码文件");
 
     let project = test_project(root.clone(), cx);
-    project.update(cx, |project, _| {
-        project.set_exclusions(&["**/target".to_string()]);
-    });
+    cx.set_global(SettingsStore::new(UserSettings {
+        file_scan_exclusions: vec!["**/target".to_owned()],
+        ..UserSettings::default()
+    }));
+    cx.run_until_parked();
     let files = project.read_with(cx, |project, cx| project.searchable_file_paths(cx));
     assert_eq!(files.await, vec![root.join("src/main.rs")]);
 }
@@ -135,9 +137,11 @@ async fn honors_exclusions_and_reports_invalid_regex(cx: &mut TestAppContext) {
     fs::write(root.join("visible.txt"), "needle").expect("应创建文件");
 
     let project = test_project(root, cx);
-    project.update(cx, |project, _| {
-        project.set_exclusions(&["**/target".to_string()]);
-    });
+    cx.set_global(SettingsStore::new(UserSettings {
+        file_scan_exclusions: vec!["**/target".to_owned()],
+        ..UserSettings::default()
+    }));
+    cx.run_until_parked();
     let results = collect_search(
         &project,
         SearchQuery {

@@ -2,12 +2,12 @@ use criterion::{
     BatchSize, BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main,
 };
 use std::{path::PathBuf, sync::Arc, time::Duration};
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 
 use gpui::{AppContext as _, TestAppContext, TestDispatcher};
 mod common;
 
 use common::cached_rust_document;
-use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferSnapshot};
 use zcv_text::{Buffer, BufferConfig, ByteOffset, Line};
 
@@ -28,7 +28,10 @@ fn projection_setup(
             cx.new(|cx| {
                 LanguageBuffer::new(
                     buffer,
-                    Some(PathBuf::from(format!("src/source_{index}.rs"))),
+                    Some(FileHandle::new(
+                        PathBuf::from(format!("src/source_{index}.rs")),
+                        FileDiskState::Historic,
+                    )),
                     Arc::new(LanguageRegistry::new()),
                     cx,
                 )
@@ -88,7 +91,10 @@ fn source_range_fixture(source_count: usize) -> MultiBufferSnapshot {
         let source = cx.new(|cx| {
             LanguageBuffer::new(
                 Buffer::from_text("let value = 1;\n".repeat(512), BufferConfig::default()).unwrap(),
-                Some(PathBuf::from(format!("src/source_{index:03}.rs"))),
+                Some(FileHandle::new(
+                    PathBuf::from(format!("src/source_{index:03}.rs")),
+                    FileDiskState::Historic,
+                )),
                 registry.clone(),
                 cx,
             )

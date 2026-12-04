@@ -5,10 +5,10 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 
 use gpui::{AppContext, Pixels, TestAppContext, TextRun, font, px};
 use zcv_buffer_diff::{BufferDiff, BufferDiffInput};
-use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{DiffExcerptRanges, DiffFile, ExcerptRange, MultiBuffer, MultiBufferOffset};
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{Affinity, Buffer, BufferConfig, Edit, Line, TextRange, TransactionMetadata};
@@ -77,7 +77,10 @@ fn display_snapshot_resolves_syntax_styles_from_current_theme(cx: &mut TestAppCo
     let source = cx.new(|cx| {
         LanguageBuffer::new(
             source_buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("main.rs"),
+                FileDiskState::Historic,
+            )),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -108,7 +111,10 @@ fn syntax_fold_candidates_project_across_diff_fragments(cx: &mut TestAppContext)
     let source = cx.new(|cx| {
         LanguageBuffer::new(
             Buffer::from_text(working, BufferConfig::default()).unwrap(),
-            Some(PathBuf::from("folds.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("folds.rs"),
+                FileDiskState::Historic,
+            )),
             registry.clone(),
             cx,
         )
@@ -227,7 +233,10 @@ fn display_pipeline_receives_the_source_transaction_batch(cx: &mut TestAppContex
     let source = cx.new(|cx| {
         LanguageBuffer::new(
             source_buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("main.rs"),
+                FileDiskState::Historic,
+            )),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -280,7 +289,10 @@ fn block_boundaries_reclassify_when_their_file_changes(cx: &mut TestAppContext) 
         LanguageBuffer::new(
             Buffer::from_text("a0\na1\n".to_owned(), BufferConfig::default())
                 .expect("测试 Buffer 应能创建"),
-            Some(PathBuf::from("src/a.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("src/a.rs"),
+                FileDiskState::Historic,
+            )),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -289,7 +301,10 @@ fn block_boundaries_reclassify_when_their_file_changes(cx: &mut TestAppContext) 
         LanguageBuffer::new(
             Buffer::from_text("b0\n".to_owned(), BufferConfig::default())
                 .expect("测试 Buffer 应能创建"),
-            Some(PathBuf::from("src/b.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("src/b.rs"),
+                FileDiskState::Historic,
+            )),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -1381,7 +1396,7 @@ fn soft_wrap_stays_active_after_editing_an_expanded_diff_excerpt(cx: &mut TestAp
     let source = cx.new(|cx| {
         LanguageBuffer::new(
             Buffer::from_text(working_text, BufferConfig::default()).expect("测试 Buffer 应能创建"),
-            Some(path.clone()),
+            Some(FileHandle::new(path.clone(), FileDiskState::Historic)),
             Arc::clone(&registry),
             cx,
         )

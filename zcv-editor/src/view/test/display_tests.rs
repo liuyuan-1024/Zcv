@@ -12,7 +12,7 @@ use zcv_text::{Buffer, BufferConfig, ByteOffset, Edit, Line, TextRange, Transact
 
 use super::common::{
     buffer_text, diff_hunk_expanded, diff_hunk_old_ranges, diff_hunk_word_diffs, diff_hunks,
-    focus_editor, inject_editor_diff, inject_file_diff, test_buffer,
+    focus_editor, inject_editor_diff, inject_file_diff, test_buffer, test_file,
 };
 use super::*;
 use crate::display_map::{
@@ -244,7 +244,7 @@ fn index_only_diff_change_updates_editor_decorations(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let source = test_buffer(cx, "a\nc\n");
     source.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let base: Arc<str> = Arc::from("a\nold\nc\n");
     let diff = cx.new(|cx| {
@@ -315,7 +315,7 @@ fn staging_one_hunk_preserves_the_remaining_hunk_decoration(cx: &mut TestAppCont
     let staged = original.replace("line3\n", "first change\n");
     let source = test_buffer(cx, &working);
     source.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let base: Arc<str> = Arc::from(original);
     let diff = cx.new(|cx| {
@@ -418,7 +418,7 @@ fn staging_another_hunk_preserves_deleted_row_status(cx: &mut TestAppContext) {
         let working = first_staged.replace(&format!("line{deleted_line}\n"), "");
         let source = test_buffer(cx, &working);
         source.update(cx, |buffer, cx| {
-            buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+            buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
         });
         let base: Arc<str> = Arc::from(original);
         let diff = cx.new(|cx| {
@@ -637,7 +637,7 @@ fn clicking_deep_after_fold_preserves_the_visual_column(cx: &mut TestAppContext)
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             raw_buffer,
-            Some(PathBuf::from("default-macos.json")),
+            Some(test_file(PathBuf::from("default-macos.json"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -802,7 +802,7 @@ fn deleted_hunk_expands_and_collapses_readonly_excerpt(cx: &mut TestAppContext) 
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = test_buffer(cx, "a\nb\nc");
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let (editor, cx) = cx.add_window_view({
         let buffer = buffer.clone();
@@ -882,7 +882,7 @@ fn added_hunk_strip_expands_from_any_row(cx: &mut TestAppContext) {
     // 普通文档中的纯新增块：多行色条的每一行都应可点击展开 / 折叠。
     let buffer = test_buffer(cx, "a\nx1\nx2\nx3\nb");
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let (editor, cx) = cx.add_window_view({
         let buffer = buffer.clone();
@@ -984,7 +984,7 @@ fn toggle_fold_collapses_and_expands_the_cursor_block(cx: &mut TestAppContext) {
     let buffer = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(test_file(PathBuf::from("main.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -1045,7 +1045,7 @@ fn indent_guides_follow_the_editor_fold_projection(cx: &mut TestAppContext) {
     let buffer = cx.new(|cx| {
         LanguageBuffer::new(
             raw,
-            Some(PathBuf::from("main.rs")),
+            Some(test_file(PathBuf::from("main.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -1103,7 +1103,7 @@ fn toggling_crease_renders_ellipsis_element(cx: &mut TestAppContext) {
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(test_file(PathBuf::from("main.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -1136,7 +1136,7 @@ fn clicking_the_crease_toggles_fold_without_selecting_the_line(cx: &mut TestAppC
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(test_file(PathBuf::from("main.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -1177,7 +1177,7 @@ fn expanding_diff_hunk_preserves_code_fold(cx: &mut TestAppContext) {
     let base = "fn main() {\n    let a = 1;\n    let b = 99;\n}\nfn other() {\n    let x = 1;\n    let y = 2;\n}\n";
     let buffer = test_buffer(cx, working);
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/main.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/main.rs")), cx)
     });
     let (editor, cx) = cx.add_window_view({
         let buffer = buffer.clone();
@@ -1218,7 +1218,7 @@ fn expanding_diff_hunk_keeps_crease_of_enclosing_fold(cx: &mut TestAppContext) {
     let base = "fn main() {\n    let a = 1;\n    let b = 99;\n    let c = 3;\n}\n";
     let buffer = test_buffer(cx, working);
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/main.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/main.rs")), cx)
     });
     let (editor, cx) = cx.add_window_view({
         let buffer = buffer.clone();
@@ -1260,7 +1260,7 @@ fn fold_ranges_survive_edits_and_folded_state_follows(cx: &mut TestAppContext) {
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(test_file(PathBuf::from("main.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -1322,7 +1322,7 @@ fn folded_bracket_highlight_lands_on_merged_row(cx: &mut TestAppContext) {
     let buffer = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(test_file(PathBuf::from("main.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -1381,7 +1381,7 @@ fn horizontal_movement_jumps_over_folded_content(cx: &mut TestAppContext) {
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(test_file(PathBuf::from("main.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -1446,7 +1446,7 @@ fn folded_rows_keep_the_following_line_clickable_and_editable(cx: &mut TestAppCo
     let buffer = cx.new(|cx| {
         LanguageBuffer::new(
             raw_buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(test_file(PathBuf::from("main.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -1531,7 +1531,7 @@ fn unfold_all_expands_every_fold(cx: &mut TestAppContext) {
     let buffer = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(test_file(PathBuf::from("main.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -1571,7 +1571,7 @@ fn diff_hunks_follow_buffer_edits_without_losing_highlight(cx: &mut TestAppConte
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = test_buffer(cx, "line 0\nCHANGED\nline 2\n");
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let editor = cx.new(|cx| Editor::for_language_buffer(buffer.clone(), cx));
     let source = buffer.clone();
@@ -1637,7 +1637,7 @@ fn soft_wrap_diff_rebuild_keeps_wrap_input_coverage(cx: &mut TestAppContext) {
     let text: String = (0..200).map(|row| format!("s{row:03}\n")).collect();
     let buffer = test_buffer(cx, &text);
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let editor = cx.new(|cx| Editor::for_language_buffer(buffer.clone(), cx));
     let source = buffer.clone();
@@ -1691,7 +1691,7 @@ fn plain_editor_batched_edits_and_reload_keep_display_aligned(cx: &mut TestAppCo
         let initial = "fn main() {\n    let name = \"中文🙂\";\n}\n";
         let source = test_buffer(cx, initial);
         source.update(cx, |source, cx| {
-            source.set_file_path(PathBuf::from("src/main.rs"), cx);
+            source.file_updated(test_file(PathBuf::from("src/main.rs")), cx);
         });
         let editor = cx.new(|cx| Editor::for_language_buffer(source.clone(), cx));
         if with_diff {
@@ -1796,7 +1796,7 @@ fn external_reparse_refreshes_added_diff_syntax_highlights(cx: &mut TestAppConte
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let source = test_buffer(cx, "fn main() {\n    let value = 1;\n}\n");
     source.update(cx, |source, cx| {
-        source.set_file_path(PathBuf::from("src/main.rs"), cx);
+        source.file_updated(test_file(PathBuf::from("src/main.rs")), cx);
     });
     let editor = cx.new(|cx| Editor::for_language_buffer(source.clone(), cx));
     inject_file_diff(
@@ -1944,7 +1944,7 @@ fn multibuffer_soft_wrap_uses_the_regular_display_map_pipeline(cx: &mut TestAppC
         "    引擎内容很长，需要在多文件编辑器中正常软换行。".repeat(30),
     );
     source.update(cx, |source, cx| {
-        source.set_file_path(PathBuf::from("文档/引擎.md"), cx)
+        source.file_updated(test_file(PathBuf::from("文档/引擎.md")), cx)
     });
     let source_end = cx.read_entity(&source, |source, _| source.len_bytes());
     let source_path = cx.read_entity(&source, |source, _| source.file_path().unwrap());
@@ -2006,11 +2006,11 @@ fn wrapped_multibuffer_reuses_block_rows_across_within_line_edits(cx: &mut TestA
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let first = test_buffer(cx, "let alpha = 1;\nlet beta = 2;\n");
     first.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("a.rs")), cx)
     });
     let second = test_buffer(cx, "let gamma = 3;\n");
     second.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("b.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("b.rs")), cx)
     });
 
     let combined = cx.new(MultiBuffer::empty);
@@ -2104,11 +2104,11 @@ fn wrapped_multibuffer_relocates_blocks_when_wrap_rows_change(cx: &mut TestAppCo
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let first = test_buffer(cx, "let alpha = 1;\nlet beta = 2;\n");
     first.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("a.rs")), cx)
     });
     let second = test_buffer(cx, "let gamma = 3;\n");
     second.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("b.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("b.rs")), cx)
     });
 
     let combined = cx.new(MultiBuffer::empty);
@@ -2207,7 +2207,7 @@ fn long_line_highlight_query_is_clipped_to_render_budget(cx: &mut TestAppContext
     let buffer = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(test_file(PathBuf::from("main.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -2248,7 +2248,7 @@ fn horizontal_windowing_clips_wide_rows_to_the_visible_window(cx: &mut TestAppCo
     let buffer = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(test_file(PathBuf::from("main.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -2301,7 +2301,7 @@ fn cursor_text_maps_excerpt_output_to_real_source_line(cx: &mut TestAppContext) 
     // 源文件 8 行（0 起始 0..7）；excerpt 只取 0 起始第 5、6 行（a5 / a6）。
     let source = test_buffer(cx, "a0\na1\na2\na3\na4\na5\na6\n");
     source.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let source_multi = source;
     let combined = cx.new(MultiBuffer::empty);
@@ -2336,7 +2336,7 @@ fn materialized_deleted_excerpt_keeps_editing_and_cursor(cx: &mut TestAppContext
     // 工作区（新侧）与 HEAD（旧侧，含被删行 old1/old2）。
     let work = test_buffer(cx, "a\nb\nc");
     work.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let combined = cx.new(MultiBuffer::empty);
     combined.update(cx, |combined, cx| {
@@ -2377,7 +2377,7 @@ fn combined_diff_dirty_edit_keeps_document_and_cursor(cx: &mut TestAppContext) {
     // 普通组合文档的范围由文档构造方提供；Git 项目视图另在视图装配处传入裁剪范围。
     let source = test_buffer(cx, working_text);
     source.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let combined_source = source.clone();
     let combined = cx.new(|cx| MultiBuffer::singleton(combined_source.clone(), cx));
@@ -2421,7 +2421,7 @@ fn combined_diff_toggle_hunk_keeps_cursor_at_same_source_position(cx: &mut TestA
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = test_buffer(cx, "a\nb\nc");
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let editor = cx.new(|cx| Editor::from_language_buffer(buffer.clone(), EditorMode::Full, cx));
     let source = buffer.clone();
@@ -2467,7 +2467,7 @@ fn external_source_edit_moves_combined_diff_cursor_like_plain_editor(cx: &mut Te
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = test_buffer(cx, "alpha\nbravo\ncharlie");
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let editor = cx.new(|cx| Editor::from_language_buffer(buffer.clone(), EditorMode::Full, cx));
     let source = buffer.clone();
@@ -2520,7 +2520,7 @@ fn combined_diff_undo_redo_restores_cursor_parity_with_plain_editor(cx: &mut Tes
     let head_text = "L0\nL1\nL2\nL3\nL5\nL6\nL7\nL8\n";
     let source = test_buffer(cx, working_text);
     source.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let combined_source = source.clone();
     let combined = cx.new(|cx| MultiBuffer::singleton(combined_source.clone(), cx));
@@ -2575,7 +2575,7 @@ fn single_file_diff_expansion_uses_composite_projection(cx: &mut TestAppContext)
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = test_buffer(cx, "a\nb\nc");
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let (editor, cx) = cx.add_window_view({
         let buffer = buffer.clone();
@@ -2658,7 +2658,7 @@ fn folded_deleted_hunk_anchor_is_at_the_deletion_row_boundary(cx: &mut TestAppCo
         .join("\n");
     let buffer = test_buffer(cx, working_text.clone());
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let (editor, cx) = cx.add_window_view({
         let buffer = buffer.clone();
@@ -2696,7 +2696,7 @@ fn refreshing_diff_hunks_removes_stale_expanded_excerpt(cx: &mut TestAppContext)
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = test_buffer(cx, "a\nb\nc");
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let editor = cx.new(|cx| Editor::from_language_buffer(buffer.clone(), EditorMode::Full, cx));
     let source = buffer.clone();
@@ -2725,7 +2725,7 @@ fn refreshing_diff_hunks_migrates_expansion_across_hunk_boundary_changes(cx: &mu
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = test_buffer(cx, "a\nb\nc");
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let editor = cx.new(|cx| Editor::from_language_buffer(buffer.clone(), EditorMode::Full, cx));
     let source = buffer.clone();
@@ -2766,7 +2766,7 @@ fn refreshing_diff_hunks_drops_state_of_disappeared_hunk_only(cx: &mut TestAppCo
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = test_buffer(cx, "a\nb\nc\nd\ne");
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let editor = cx.new(|cx| Editor::from_language_buffer(buffer.clone(), EditorMode::Full, cx));
     let source = buffer.clone();
@@ -2809,7 +2809,7 @@ fn refreshing_diff_hunks_preserves_collapsed_hunk_in_default_expanded_mode(
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = test_buffer(cx, "a\nb\nc");
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let editor = cx.new(|cx| Editor::from_language_buffer(buffer.clone(), EditorMode::Full, cx));
     editor.update(cx, |editor, cx| {
@@ -2868,7 +2868,7 @@ fn reset_diff_hunk_expansion_state_restores_default_strategy(cx: &mut TestAppCon
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = test_buffer(cx, "a\nb\nc");
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let editor = cx.new(|cx| Editor::from_language_buffer(buffer.clone(), EditorMode::Full, cx));
     let source = buffer.clone();
@@ -2909,7 +2909,7 @@ fn plain_editor_expanded_modified_hunk_keeps_old_rows_and_gutter_strip(cx: &mut 
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = test_buffer(cx, "a\nnew\nc");
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let (editor, cx) = cx.add_window_view({
         let buffer = buffer.clone();
@@ -2996,7 +2996,7 @@ fn diff_refresh_keeps_line_terminators_out_of_renderer_chunks(cx: &mut TestAppCo
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = test_buffer(cx, "a\r\nnew\r\nc\r\n");
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let (editor, cx) = cx.add_window_view({
         let buffer = buffer.clone();
@@ -3060,7 +3060,7 @@ fn staging_a_hunk_with_soft_wrap_keeps_wrap_map_invariant(cx: &mut TestAppContex
     }
     let buffer = test_buffer(cx, &working);
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let (editor, cx) = cx.add_window_view({
         let buffer = buffer.clone();
@@ -3120,7 +3120,7 @@ fn soft_wrap_cjk_normalized_input_stays_inside_line_content(cx: &mut TestAppCont
     }
     let buffer = test_buffer(cx, &working);
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let (editor, cx) = cx.add_window_view({
         let buffer = buffer.clone();
@@ -3171,7 +3171,7 @@ fn staging_a_deleted_hunk_with_soft_wrap_keeps_wrap_map_invariant(cx: &mut TestA
     }
     let buffer = test_buffer(cx, &working);
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let (editor, cx) = cx.add_window_view({
         let buffer = buffer.clone();
@@ -3205,7 +3205,7 @@ fn editing_readonly_deleted_row_then_editing_working_text_still_works(cx: &mut T
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = test_buffer(cx, "a\nb\nc");
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let (editor, cx) = cx.add_window_view({
         let buffer = buffer.clone();
@@ -3250,7 +3250,7 @@ fn test_file_buffer(cx: &mut TestAppContext, path: &str, text: &str) -> Entity<L
     cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from(path)),
+            Some(test_file(PathBuf::from(path))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -3420,7 +3420,7 @@ fn folding_a_section_with_soft_wrap_enabled_keeps_wrap_map_invariant(cx: &mut Te
     let source = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from("docs/架构决策记录.md")),
+            Some(test_file(PathBuf::from("docs/架构决策记录.md"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -3452,7 +3452,7 @@ fn toggling_a_diff_hunk_emits_expansion_changed_once(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = test_buffer(cx, "a\nb\nc");
     buffer.update(cx, |buffer, cx| {
-        buffer.set_file_path(PathBuf::from("src/a.rs"), cx)
+        buffer.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
     let (editor, cx) = cx.add_window_view({
         let buffer = buffer.clone();

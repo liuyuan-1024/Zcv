@@ -1,6 +1,6 @@
-use std::ops::Range;
+use std::{ops::Range, path::PathBuf};
 
-use zcv_language::LanguageRegistry;
+use zcv_language::{FileDiskState, FileHandle, LanguageRegistry};
 use zcv_multi_buffer::{
     DiffExcerptRanges, DiffFile, DisplayHunk, MultiBufferOffset, ResolvedDiffHunk, WordDiffs,
 };
@@ -69,6 +69,10 @@ pub(super) fn diff_hunk_word_diffs(editor: &Editor, cx: &App) -> Vec<WordDiffs> 
         .into_iter()
         .map(|(_, resolved)| resolved.word_diffs)
         .collect()
+}
+
+pub(super) fn test_file(path: PathBuf) -> FileHandle {
+    FileHandle::new(path, FileDiskState::Deleted)
 }
 
 pub(super) fn test_buffer(

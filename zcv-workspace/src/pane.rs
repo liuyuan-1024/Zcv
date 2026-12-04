@@ -537,14 +537,6 @@ impl Pane {
         &self.toolbar
     }
 
-    /// 将已打开编辑器的文件路径随文件或目录重命名一起迁移。
-    pub fn rename_path(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
-        for item in &self.tabs {
-            item.rename_path(from, to, cx);
-        }
-        cx.notify();
-    }
-
     /// 关闭已删除条目对应的标签页；目录删除时连同其中打开的文件一起关闭。
     pub(crate) fn remove_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let closed: Vec<EntityId> = self

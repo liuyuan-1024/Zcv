@@ -1,13 +1,13 @@
 use std::{path::PathBuf, sync::Arc};
+use zcv_language::{LanguageBuffer, LanguageRegistry};
 
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
-use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferOffset, MultiBufferRange};
 use zcv_project::SearchQuery;
 use zcv_text::{Buffer, BufferConfig};
 use zcv_workspace::SearchableItem;
 
-use super::common::{buffer_text, focus_editor};
+use super::common::{buffer_text, focus_editor, test_file};
 use super::*;
 use crate::selection::{Selection, SelectionSet};
 use zcv_settings::{SettingsStore, UserSettings};
@@ -25,7 +25,7 @@ fn editor_with_path<'a>(
     let source = cx.new(move |cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from(path)),
+            Some(test_file(PathBuf::from(path))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -302,7 +302,9 @@ fn language_change_recomputes_word_policy_without_a_source_copy(cx: &mut TestApp
     cx.dispatch_action(MoveToNextWord);
     assert_eq!(head(&editor, cx), 7);
 
-    buffer.update(cx, |buffer, cx| buffer.set_file_path("main.rs".into(), cx));
+    buffer.update(cx, |buffer, cx| {
+        buffer.file_updated(test_file("main.rs".into()), cx)
+    });
     cx.run_until_parked();
     caret(&editor, cx, 0);
     cx.dispatch_action(MoveToNextWord);
@@ -317,7 +319,7 @@ fn read_only_word_delete_keeps_text_and_selection(cx: &mut TestAppContext) {
     let buffer = cx.new(move |cx| {
         LanguageBuffer::new(
             buffer,
-            Some("main.js".into()),
+            Some(test_file("main.js".into())),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -388,9 +390,10 @@ fn composite_excerpt_word_movement_stops_at_source_boundary(cx: &mut TestAppCont
     let registry = Arc::new(LanguageRegistry::new());
     let first = cx.new({
         let registry = Arc::clone(&registry);
-        move |cx| LanguageBuffer::new(first, Some("a.js".into()), registry, cx)
+        move |cx| LanguageBuffer::new(first, Some(test_file("a.js".into())), registry, cx)
     });
-    let second = cx.new(move |cx| LanguageBuffer::new(second, Some("b.rs".into()), registry, cx));
+    let second =
+        cx.new(move |cx| LanguageBuffer::new(second, Some(test_file("b.rs".into())), registry, cx));
     let combined = cx.new(MultiBuffer::empty);
     combined.update(cx, |combined, cx| {
         for (source, len) in [(first.clone(), 7), (second.clone(), 3)] {

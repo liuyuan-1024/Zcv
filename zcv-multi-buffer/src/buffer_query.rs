@@ -38,6 +38,7 @@ impl MultiBuffer {
         // `MultiBufferSnapshot` 同时拥有 excerpts、变换树和每个源的 `BufferSnapshot`。
         // 这里必须整帧替换：不能先更新源表、再等 excerpts 树在下一次读取时补齐，否则同一快照会把旧范围解析到新文本上。
         let source_snapshot = |source: &ExcerptSource| ExcerptSourceSnapshot {
+            path: source.path.clone(),
             text: source.text.clone(),
             syntax: source.syntax.clone(),
             highlight_cache: Arc::clone(&source.highlight_cache),
@@ -389,15 +390,6 @@ impl MultiBuffer {
     /// 从 excerpt 树的权威 match_ranges 按需派生，不维护文档级扁平副本。
     pub fn match_ranges(&self) -> Vec<MultiBufferRange> {
         self.match_ranges_from_tree()
-    }
-
-    /// 更新工作区源的文件路径并重建投影（路径参与 excerpt 元数据与锚点解析）。
-    pub fn set_file_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(source) = self.singleton_source.clone() else {
-            return;
-        };
-        source.update(cx, |source, cx| source.set_file_path(path, cx));
-        self.rebuild_display(cx);
     }
 
     /// `offset` 处所在 excerpt 的源语言名（组合文档按光标所在源文件显示语言）。

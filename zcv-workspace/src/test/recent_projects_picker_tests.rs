@@ -21,7 +21,6 @@ fn filter_query(delegate: &mut RecentProjectsDelegate, query: String) {
 }
 
 fn confirm_delegate(delegate: RecentProjectsDelegate, cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     cx.update(|cx| zcv_editor::init(cx, Arc::new(LanguageRegistry::new())));
     let (picker, visual) =
         cx.add_window_view(|window, cx| Picker::new(delegate, PICKER_WIDTH, window, cx));
@@ -63,6 +62,7 @@ fn test_project_roots(
 
 #[gpui::test]
 fn confirm_invokes_on_selected(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
     let triggered = Rc::new(Cell::new(None::<Vec<PathBuf>>));
     let on_selected: OnProjectSelected = {
         let triggered = triggered.clone();
@@ -199,6 +199,7 @@ fn test_delegate(cx: &mut App) -> RecentProjectsDelegate {
 
 #[gpui::test]
 fn remove_project_drops_entry_and_keeps_filter(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
     let mut delegate = cx.update(test_delegate);
     filter_query(&mut delegate, "tmp".into());
     delegate.remove_project_in_memory(2);
@@ -214,6 +215,7 @@ fn remove_project_drops_entry_and_keeps_filter(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn project_query_matches_noncontiguous_name_characters(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
     let mut delegate = cx.update(|cx| {
         RecentProjectsDelegate::new(
             cx.new(|cx| {
@@ -242,6 +244,7 @@ fn project_query_matches_noncontiguous_name_characters(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn remove_selected_project_selects_the_next_entry(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
     let mut delegate = cx.update(test_delegate);
     delegate.selected_index = 1;
     delegate.remove_project_in_memory(1);
@@ -252,6 +255,7 @@ fn remove_selected_project_selects_the_next_entry(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn remove_last_project_clamps_selection(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
     let mut delegate = cx.update(test_delegate);
     delegate.selected_index = 1;
     delegate.remove_project_in_memory(2);
@@ -261,6 +265,7 @@ fn remove_last_project_clamps_selection(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn current_project_cannot_be_removed_from_recent_projects(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
     let current_dir = tempfile::tempdir().expect("应创建当前项目目录");
     let other_dir = tempfile::tempdir().expect("应创建其他项目目录");
     let languages = Arc::new(LanguageRegistry::new());
@@ -469,6 +474,7 @@ fn reopening_selects_current_project_and_clears_previous_search(cx: &mut TestApp
 
 #[gpui::test]
 fn project_button_uses_active_repository_root_and_remaining_count(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
     let frontend = directory.path().join("frontend");
     let backend = directory.path().join("backend");

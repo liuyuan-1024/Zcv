@@ -25,6 +25,9 @@ impl Watcher for TestWatcher {
 }
 
 fn test_project(cx: &mut TestAppContext) -> Entity<Project> {
+    cx.set_global(zcv_settings::SettingsStore::new(
+        zcv_settings::UserSettings::default(),
+    ));
     cx.new(|cx| {
         Project::empty_with_watcher(Arc::new(LanguageRegistry::new()), Arc::new(TestWatcher), cx)
     })

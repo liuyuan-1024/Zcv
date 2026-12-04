@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, AppContext, Entity, Task};
 use zcv_multi_buffer::MultiBuffer;
-use zcv_project::Project;
+use zcv_project::{Project, ProjectEvent, translate_path};
 use zcv_workspace::{DefaultPage, ItemHandle, ItemProvider};
 
 use crate::{Editor, FileDisplay, FileDisplayContent, FileDisplayEntry};
@@ -42,6 +42,26 @@ impl ItemProvider for FileDisplayProvider {
                         }),
                         cx,
                     );
+                    cx.subscribe(&project, |editor, _, event, cx| {
+                        if let ProjectEvent::PathChanged { from, to } = event {
+                            let path = editor.file_path(cx).expect("默认文件页面必须有文件位置");
+                            if path.starts_with(from) {
+                                let path = translate_path(&path, from, to);
+                                editor.set_file_display(
+                                    FileDisplay::single(FileDisplayEntry {
+                                        path: path.clone(),
+                                        display_path: path.clone(),
+                                        content: FileDisplayContent::DefaultPage(
+                                            DefaultPage::unsupported_file(path),
+                                        ),
+                                    }),
+                                    cx,
+                                );
+                                cx.emit(crate::EditorEvent::PathChanged);
+                            }
+                        }
+                    })
+                    .detach();
                     editor
                 });
                 return Task::ready(Ok(Box::new(editor) as Box<dyn ItemHandle>));

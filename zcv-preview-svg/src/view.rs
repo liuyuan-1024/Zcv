@@ -3,7 +3,7 @@
 //! 标签元数据（标题、路径、脏状态等）全部转发给源码 Item；
 //! [`Item::source_item`] 让 Pane 能在预览与源码之间切换而不依赖具体视图类型。
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ObjectFit, Render,
@@ -40,11 +40,6 @@ pub(crate) struct SvgPreviewView {
     _item_subscription: Subscription,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SvgPreviewEvent {
-    SourcePathChanged,
-}
-
 impl SvgPreviewView {
     pub(crate) fn new(document: PreviewDocument, cx: &mut Context<Self>) -> Self {
         let PreviewDocument::Source {
@@ -60,21 +55,25 @@ impl SvgPreviewView {
         let document_subscription = cx.observe(&multi_buffer, |view, _, cx| {
             view.start_render(1., cx);
         });
-        // 源码路径变化（UpdateBreadcrumbs）时刷新渲染资源目录并重新渲染。
+        // 源码文件位置变化时刷新资源目录；后续渲染始终读取当前源快照。
         let this = cx.entity().downgrade();
         let item = source_item.boxed_clone();
         let item_subscription = source_item.subscribe_to_item_events(
             cx,
             Box::new(move |event, cx| {
-                if matches!(event, ItemEvent::UpdateBreadcrumbs)
-                    && let Some(path) = item.item_path(cx)
-                {
-                    this.update(cx, |view, cx| {
-                        view.resources_dir = path.parent().map(PathBuf::from);
-                        view.start_render(1., cx);
-                        cx.emit(SvgPreviewEvent::SourcePathChanged);
-                    })
-                    .ok();
+                if matches!(
+                    event,
+                    ItemEvent::PathChanged | ItemEvent::UpdateTab | ItemEvent::UpdateBreadcrumbs
+                ) {
+                    let _ = this.update(cx, |view, cx| {
+                        if matches!(event, ItemEvent::PathChanged) {
+                            let path = item.item_path(cx).expect("源码 SVG 必须有文件位置");
+                            view.resources_dir = path.parent().map(PathBuf::from);
+                            view.start_render(1., cx);
+                        }
+                        cx.emit(event.clone());
+                        cx.notify();
+                    });
                 }
             }),
         );
@@ -139,7 +138,7 @@ impl SvgPreviewView {
     }
 }
 
-impl EventEmitter<SvgPreviewEvent> for SvgPreviewView {}
+impl EventEmitter<ItemEvent> for SvgPreviewView {}
 
 impl Focusable for SvgPreviewView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
@@ -217,7 +216,7 @@ fn svg_display_scale(image_size: gpui::Size<gpui::Pixels>, raster_scale: f32) ->
 }
 
 impl Item for SvgPreviewView {
-    type Event = SvgPreviewEvent;
+    type Event = ItemEvent;
 
     fn tab_content_text(&self, cx: &App) -> SharedString {
         self.source_item
@@ -231,9 +230,7 @@ impl Item for SvgPreviewView {
     }
 
     fn to_item_events(event: &Self::Event, emit: &mut dyn FnMut(ItemEvent)) {
-        match event {
-            SvgPreviewEvent::SourcePathChanged => emit(ItemEvent::UpdateBreadcrumbs),
-        }
+        emit(event.clone());
     }
 
     fn is_dirty(&self, cx: &App) -> bool {
@@ -242,10 +239,6 @@ impl Item for SvgPreviewView {
 
     fn item_path(&self, cx: &App) -> Option<PathBuf> {
         self.source_item.item_path(cx)
-    }
-
-    fn rename_path(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
-        self.source_item.rename_path(from, to, cx);
     }
 
     fn multi_buffer(&self, _cx: &App) -> Option<Entity<MultiBuffer>> {

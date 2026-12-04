@@ -207,3 +207,22 @@ fn file_display_uses_document_identity_when_opened_through_an_alias(cx: &mut Tes
         assert_eq!(editor.file_path(cx), Some(root.join("tracked.txt")))
     });
 }
+
+#[gpui::test]
+async fn unsupported_file_follows_project_rename_without_item_path_writes(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (_directory, root, project) = project_with_repo(cx);
+    let old = root.join("old.bin");
+    let new = root.join("new.bin");
+    fs::write(&old, [0, 0xff, 0]).unwrap();
+    let task = cx.update(|cx| FileDisplayProvider.open_item(old.clone(), project.clone(), cx));
+    let item = task.await.unwrap();
+    project
+        .update(cx, |project, cx| project.rename_path(&old, &new, cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert_eq!(item.item_path(cx), Some(new));
+        assert_eq!(item.tab_content_text(cx), "new.bin");
+    });
+}

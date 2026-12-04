@@ -19,6 +19,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 
 use gpui::{
     App, AppContext as _, Application, AsyncApp, Bounds, Context, DispatchPhase, Entity,
@@ -28,7 +29,6 @@ use gpui::{
 use zcv_assets::Assets;
 use zcv_buffer_diff::{BufferDiff, BufferDiffInput};
 use zcv_editor::Editor;
-use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{DiffExcerptRanges, DiffFile, MultiBuffer};
 use zcv_text::{Buffer, BufferConfig};
 
@@ -101,8 +101,14 @@ fn build_editor(
             let path = PathBuf::from(format!("src/file_{file:03}.rs"));
             let buffer = Buffer::from_text(working.clone(), BufferConfig::default())
                 .expect("夹具文本必须合法 UTF-8");
-            let source =
-                cx.new(|cx| LanguageBuffer::new(buffer, Some(path.clone()), registry.clone(), cx));
+            let source = cx.new(|cx| {
+                LanguageBuffer::new(
+                    buffer,
+                    Some(FileHandle::new(path.clone(), FileDiskState::Historic)),
+                    registry.clone(),
+                    cx,
+                )
+            });
             let diff = cx.new(|cx| {
                 BufferDiff::new(
                     BufferDiffInput {

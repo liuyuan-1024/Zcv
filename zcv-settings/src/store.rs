@@ -62,11 +62,9 @@ impl SettingsStore {
         cx.global::<Self>().settings.clone()
     }
 
+    /// 读取自动保存策略；Store 必须已在应用初始化时注册。
     pub fn autosave(cx: &App) -> AutosaveSetting {
-        cx.try_global::<Self>().map_or_else(
-            || UserSettings::default().autosave,
-            |store| store.settings.autosave,
-        )
+        cx.global::<Self>().settings.autosave
     }
 
     /// 读取用户显式填写的覆盖值；未填写的字段为 `None`。

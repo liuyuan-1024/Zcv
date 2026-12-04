@@ -3,6 +3,7 @@ use std::os::unix::fs::PermissionsExt as _;
 #[cfg(unix)]
 use std::time::{Duration, Instant};
 use std::{fs, slice};
+use zcv_language::{FileDiskState, FileHandle};
 
 use gpui::{AppContext, TestAppContext};
 use zcv_buffer_diff::BufferDiffInput;
@@ -1463,7 +1464,10 @@ fn file_diff_is_shared_by_working_base_and_index(cx: &mut TestAppContext) {
         cx.new(|cx| {
             LanguageBuffer::new(
                 buffer,
-                Some(native_path.clone()),
+                Some(FileHandle::new(
+                    native_path.clone(),
+                    FileDiskState::Historic,
+                )),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )
@@ -1560,7 +1564,10 @@ fn diff_operations_stage_hunk_suppresses_source_and_marks_uncommitted_diff_pendi
         cx.new(|cx| {
             LanguageBuffer::new(
                 buffer,
-                Some(native_path.clone()),
+                Some(FileHandle::new(
+                    native_path.clone(),
+                    FileDiskState::Historic,
+                )),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )
@@ -1698,7 +1705,10 @@ fn staging_resolves_hunk_anchors_on_the_current_working_snapshot(cx: &mut TestAp
         cx.new(|cx| {
             LanguageBuffer::new(
                 buffer,
-                Some(native_path.clone()),
+                Some(FileHandle::new(
+                    native_path.clone(),
+                    FileDiskState::Historic,
+                )),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )
@@ -1798,7 +1808,10 @@ fn staging_two_hunks_without_waiting_merges_pending_edits(cx: &mut TestAppContex
         cx.new(|cx| {
             LanguageBuffer::new(
                 buffer,
-                Some(native_path.clone()),
+                Some(FileHandle::new(
+                    native_path.clone(),
+                    FileDiskState::Historic,
+                )),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )

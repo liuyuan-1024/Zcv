@@ -174,13 +174,21 @@ impl MultiBuffer {
                 cx.emit(MultiBufferEvent::Reparsed(source_id));
                 cx.notify();
             }
-            LanguageBufferEvent::MetadataChanged => {
+            LanguageBufferEvent::MetadataChanged | LanguageBufferEvent::FileChanged => {
+                if matches!(event, LanguageBufferEvent::FileChanged) {
+                    this.rebuild_display(cx);
+                }
+
                 this.state
                     .pending_source_syncs
                     .entry(source_id)
                     .or_default()
                     .refresh_metadata = true;
-                cx.emit(MultiBufferEvent::MetadataChanged);
+                cx.emit(if matches!(event, LanguageBufferEvent::FileChanged) {
+                    MultiBufferEvent::FileChanged
+                } else {
+                    MultiBufferEvent::MetadataChanged
+                });
                 cx.notify();
             }
             LanguageBufferEvent::ReloadNeeded => {}

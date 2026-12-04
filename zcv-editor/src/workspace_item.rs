@@ -8,7 +8,6 @@ use std::{
 
 use gpui::{AnyEntity, App, Context, Entity, SharedString, Task, Window};
 use zcv_multi_buffer::{MultiBuffer, MultiBufferAnchor};
-use zcv_path::simplify_native;
 use zcv_project::{FileSaveConflictPolicy, Project};
 use zcv_workspace::{Item, ItemEvent, SearchableItemHandle};
 
@@ -33,7 +32,11 @@ impl Item for Editor {
 
     fn to_item_events(event: &Self::Event, emit: &mut dyn FnMut(ItemEvent)) {
         match event {
-            EditorEvent::PathChanged => emit(ItemEvent::PathChanged),
+            EditorEvent::PathChanged => {
+                emit(ItemEvent::PathChanged);
+                emit(ItemEvent::UpdateTab);
+                emit(ItemEvent::UpdateBreadcrumbs);
+            }
             EditorEvent::DirtyChanged => emit(ItemEvent::UpdateTab),
             EditorEvent::Edited { .. } => emit(ItemEvent::Edit),
             EditorEvent::OpenExcerptsRequested { .. } => {}
@@ -76,27 +79,6 @@ impl Item for Editor {
             .map(Path::to_path_buf)
             .or_else(|| self.file_path(cx))?;
         Some((vec![path.to_string_lossy().into_owned().into()], None))
-    }
-
-    fn rename_path(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
-        let Some(path) = self.file_path(cx) else {
-            return;
-        };
-        // 文件系统事件可能携带 Windows 平台扩展路径，而编辑器文档身份使用普通路径。
-        // 在匹配路径前统一表示形式，避免同一文件因 `\\?\` 前缀无法迁移。
-        let from = simplify_native(from);
-        let to = simplify_native(to);
-        let Ok(suffix) = path.strip_prefix(&from) else {
-            return;
-        };
-        // 条目自身重命名时后缀为空：直接取 to。
-        // `to.join(空路径)` 会追加尾随斜杠，保存这类路径会触发 Not a directory。
-        let renamed_path = if suffix.as_os_str().is_empty() {
-            to
-        } else {
-            to.join(suffix)
-        };
-        self.set_file_path(renamed_path, cx);
     }
 
     fn multi_buffer(&self, cx: &App) -> Option<Entity<MultiBuffer>> {

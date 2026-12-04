@@ -9,6 +9,7 @@ use std::{
     path::PathBuf,
     str,
 };
+use zcv_language::{FileDiskState, FileHandle};
 
 use zcv_text::{
     BufferVersion, ByteOffset, Snapshot, TextError, TextRange, TextRead, TransactionError,
@@ -297,4 +298,17 @@ fn classify_utf8(bytes: &[u8]) -> ValidPrefix {
             }
         }
     }
+}
+
+/// 本地文件元数据只在文件边界读取；缺失与读取失败具有不同语义。
+pub(crate) fn local_file_handle(path: PathBuf) -> io::Result<FileHandle> {
+    let state = match std::fs::metadata(&path) {
+        Ok(metadata) => FileDiskState::Present {
+            modified: metadata.modified().ok(),
+            size: metadata.len(),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => FileDiskState::Deleted,
+        Err(error) => return Err(error),
+    };
+    Ok(FileHandle::new(path, state))
 }

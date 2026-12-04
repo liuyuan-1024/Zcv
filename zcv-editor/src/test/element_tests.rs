@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use zcv_buffer_diff::DiffHunkStaging;
-use zcv_language::{LanguageBuffer, LanguageRegistry};
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{
     DisplayHunk, ExcerptRange, MultiBuffer, MultiBufferSnapshot, ResolvedDiffHunk, WordDiffs,
 };
@@ -327,7 +327,10 @@ fn expanded_diff_snapshot(old: &str, new: &str, cx: &mut TestAppContext) -> Mult
     let working = cx.new(|cx| {
         LanguageBuffer::new(
             Buffer::from_text(new.into(), BufferConfig::default()).unwrap(),
-            Some(PathBuf::from("src/example.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("src/example.rs"),
+                FileDiskState::Historic,
+            )),
             registry.clone(),
             cx,
         )
@@ -691,7 +694,10 @@ fn background_fragments_include_line_origin_x(cx: &mut TestAppContext) {
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from("README.md")),
+            Some(FileHandle::new(
+                PathBuf::from("README.md"),
+                FileDiskState::Historic,
+            )),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -942,7 +948,10 @@ fn multibuffer_header_can_start_above_viewport(cx: &mut TestAppContext) {
         move |cx| {
             LanguageBuffer::new(
                 source_text,
-                Some(PathBuf::from("文档/引擎.md")),
+                Some(FileHandle::new(
+                    PathBuf::from("文档/引擎.md"),
+                    FileDiskState::Historic,
+                )),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )
@@ -1029,7 +1038,10 @@ fn sticky_buffer_header_follows_visible_excerpts(cx: &mut TestAppContext) {
     let first = cx.new(move |cx| {
         LanguageBuffer::new(
             first_buffer,
-            Some(PathBuf::from("src/a.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("src/a.rs"),
+                FileDiskState::Historic,
+            )),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -1041,7 +1053,10 @@ fn sticky_buffer_header_follows_visible_excerpts(cx: &mut TestAppContext) {
     let second = cx.new(move |cx| {
         LanguageBuffer::new(
             second_buffer,
-            Some(PathBuf::from("src/b.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("src/b.rs"),
+                FileDiskState::Historic,
+            )),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -1139,7 +1154,10 @@ fn wrapped_unicode_markdown_queries_highlights_from_source_chunks(cx: &mut TestA
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from("README.md")),
+            Some(FileHandle::new(
+                PathBuf::from("README.md"),
+                FileDiskState::Historic,
+            )),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -2054,7 +2072,10 @@ fn multibuffer_excerpt_uses_the_same_text_selection_geometry_as_a_single_buffer(
     let source = cx.new(move |cx| {
         LanguageBuffer::new(
             source_buffer,
-            Some(PathBuf::from("src/example.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("src/example.rs"),
+                FileDiskState::Historic,
+            )),
             Arc::new(LanguageRegistry::new()),
             cx,
         )

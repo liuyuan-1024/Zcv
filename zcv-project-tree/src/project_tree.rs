@@ -30,26 +30,6 @@ use zcv_ui::{
 };
 use zcv_workspace::{Panel, PanelEvent, Workspace, typography_for_window};
 
-use zcv_settings::SettingsStore;
-
-/// 打开文件回调：面板请求 Workspace 打开路径（弱引用防循环持有）。
-pub type OnOpenFile = Rc<dyn Fn(PathBuf, bool, &mut Window, &mut App)>;
-
-/// 重命名文件或目录回调。
-pub type OnRename = Rc<dyn Fn(PathBuf, PathBuf, &mut App) -> anyhow::Result<()>>;
-
-/// 新建文件或目录回调。
-pub type OnCreate = Rc<dyn Fn(PathBuf, bool, &mut App) -> anyhow::Result<()>>;
-
-/// 将文件或目录移到系统废纸篓回调。
-///
-/// 带 `Window`：删除文件后需要关闭打开它的 tab。
-/// 命令式：实现方在内部把回收站调用放到后台执行并自行反馈错误，面板不等待完成。
-pub type OnTrash = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
-
-/// 在项目内移动文件或目录回调（from, to, overwrite：覆盖已存在目标）。
-pub type OnMove = Rc<dyn Fn(PathBuf, PathBuf, bool, &mut App) -> anyhow::Result<()>>;
-
 mod actions;
 mod context_menu;
 mod drag;
@@ -112,13 +92,7 @@ pub struct ProjectTreePanel {
     entry_name_editor: Entity<Editor>,
     name_edit_focus_subscription: Option<gpui::Subscription>,
     edit_state: Option<EditState>,
-    on_open_file: Option<OnOpenFile>,
-    on_rename: Option<OnRename>,
-    on_create: Option<OnCreate>,
-    on_trash: Option<OnTrash>,
-    /// 在项目内移动文件或目录回调（剪切粘贴/拖拽共用）。
-    on_move: Option<OnMove>,
-    workspace: Option<WeakEntity<Workspace>>,
+    workspace: WeakEntity<Workspace>,
     /// 项目树复制／剪切状态；系统剪贴板中的外部文件路径由粘贴入口直接读取。
     clipboard: Option<TreeClipboard>,
     /// 进行中的冲突确认会话（浮层数据源；存在时阻塞其他命令）。
@@ -156,7 +130,11 @@ pub struct ProjectTreePanel {
 }
 
 impl ProjectTreePanel {
-    pub fn new(project: Entity<Project>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        project: Entity<Project>,
+        workspace: WeakEntity<Workspace>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         let menu_host = PopoverHost::new(focus.clone(), PopoverLayer::default());
         // 复用 Project 持有的唯一语言注册表，编辑内嵌输入框不自建。
@@ -164,8 +142,6 @@ impl ProjectTreePanel {
         let entry_name_editor = cx.new(move |cx| Editor::single_line(language_registry, cx));
         cx.observe(&entry_name_editor, |_, _, cx| cx.notify())
             .detach();
-        let exclusions = SettingsStore::file_scan_exclusions(cx);
-        project.update(cx, |project, _| project.set_exclusions(&exclusions));
         // 项目根集合从 Project 派生：无 worktree 时为空态，面板同样注册。
         let mut state = TreeState::new(|row: &ProjectTreeRow| Some(row.path.clone()));
         let roots: Vec<AbsolutePathBuf> = project
@@ -186,6 +162,10 @@ impl ProjectTreePanel {
         })
         .detach();
         cx.subscribe(&project, |tree, _, event, cx| match event {
+            ProjectEvent::PathChanged { from, to } => tree.apply_rename(from, to, cx),
+            ProjectEvent::WorktreeAdded { .. }
+            | ProjectEvent::WorktreeRemoved { .. }
+            | ProjectEvent::WorktreeRootChanged { .. } => tree.worktree_set_changed(cx),
             ProjectEvent::EntriesChanged => tree.rebuild_rows(cx),
             ProjectEvent::WorktreeScanCompleted if tree.awaiting_scan => tree.rebuild_rows(cx),
             _ => {}
@@ -204,12 +184,7 @@ impl ProjectTreePanel {
             entry_name_editor,
             name_edit_focus_subscription: None,
             edit_state: None,
-            on_open_file: None,
-            on_rename: None,
-            on_create: None,
-            on_trash: None,
-            on_move: None,
-            workspace: None,
+            workspace,
             clipboard: None,
             conflict: None,
             pending_click_intent: None,
@@ -368,8 +343,7 @@ impl ProjectTreePanel {
         }));
     }
 
-    /// 重命名后迁移树状态（根/展开/选中/活动路径）。行模型重建由调用方负责：
-    /// 单个重命名立即重建；批量移动（execute_move）先逐对迁移、完成后统一重建一次，避免 N 项移动派发 N 次后台收集。
+    /// 消费已完成的项目路径变化，迁移面板自己的根、展开、选择与活动位置。
     fn migrate_rename(&mut self, from: &Path, to: &Path) {
         self.roots = self
             .roots
@@ -401,57 +375,22 @@ impl ProjectTreePanel {
         self.rebuild_rows(cx);
     }
 
-    /// 设置打开文件的回调（由 Workspace 在创建后调用）。
-    pub fn set_on_open_file(&mut self, callback: OnOpenFile) {
-        self.on_open_file = Some(callback);
-    }
-
-    /// 设置重命名回调（由 Workspace 在创建后调用）。
-    pub fn set_on_rename(&mut self, callback: OnRename) {
-        self.on_rename = Some(callback);
-    }
-
-    /// 设置新建条目回调（由 Workspace 在创建后调用）。
-    pub fn set_on_create(&mut self, callback: OnCreate) {
-        self.on_create = Some(callback);
-    }
-
-    /// 设置删除（移到废纸篓）回调（由 Workspace 在创建后调用）。
-    pub fn set_on_trash(&mut self, callback: OnTrash) {
-        self.on_trash = Some(callback);
-    }
-
-    /// 设置移动回调（由 Workspace 在创建后调用）。
-    pub fn set_on_move(&mut self, callback: OnMove) {
-        self.on_move = Some(callback);
-    }
-
-    /// 设置宿主 Workspace，用于展示用户操作失败 toast。
-    pub fn set_workspace(&mut self, workspace: WeakEntity<Workspace>) {
-        self.workspace = Some(workspace);
-    }
-
     pub(crate) fn report_error(&self, message: String, cx: &mut App) {
-        if let Some(workspace) = &self.workspace {
-            workspace
-                .update(cx, |workspace, cx| {
-                    workspace.show_toast(
-                        ToastKind::Error,
-                        message,
-                        vec![],
-                        Some(Duration::from_secs(5)),
-                        cx,
-                    );
-                })
-                .ok();
+        if let Some(workspace) = self.workspace.upgrade() {
+            workspace.update(cx, |workspace, cx| {
+                workspace.show_toast(
+                    ToastKind::Error,
+                    message,
+                    vec![],
+                    Some(Duration::from_secs(5)),
+                    cx,
+                );
+            });
         }
     }
 
-    /// 工作区根集合变化（增删/重命名）后由事件订阅方调用：从 Project 同步根集合并重建行模型。
-    ///
-    /// 新增根默认展开；选中项随所属根离开工作区时清空选中。
-    /// 面板自身的重命名流程已先行迁移视图状态（migrate_rename），同步结果一致时此处为无操作。
-    pub fn worktree_set_changed(&mut self, cx: &mut Context<Self>) {
+    /// 消费项目根集合变化：新增根默认展开，根离开工作区时清理其下的选择。
+    fn worktree_set_changed(&mut self, cx: &mut Context<Self>) {
         let roots: Vec<AbsolutePathBuf> = self
             .project
             .read(cx)
@@ -478,15 +417,6 @@ impl ProjectTreePanel {
         }
         self.roots = roots;
         // 行集合全变：重建时现查 git 状态，无需单独补齐。
-        self.rebuild_rows(cx);
-        cx.notify();
-    }
-
-    /// 设置变化时同步扫描排除名单并重建可见行。
-    pub fn settings_changed(&mut self, cx: &mut Context<Self>) {
-        let exclusions = SettingsStore::file_scan_exclusions(cx);
-        self.project
-            .update(cx, |project, _| project.set_exclusions(&exclusions));
         self.rebuild_rows(cx);
         cx.notify();
     }
@@ -572,6 +502,14 @@ impl ProjectTreePanel {
         context
     }
 
+    fn open_path(&self, path: PathBuf, focus: bool, window: &mut Window, cx: &mut App) {
+        if let Some(workspace) = self.workspace.upgrade() {
+            workspace.update(cx, |workspace, cx| {
+                workspace.open_path(path, focus, window, cx)
+            });
+        }
+    }
+
     fn activate_entry(
         &mut self,
         path: &AbsolutePathBuf,
@@ -593,8 +531,8 @@ impl ProjectTreePanel {
         if is_dir {
             self.state.borrow_mut().toggle_expand(path);
             self.rebuild_rows(cx);
-        } else if let Some(callback) = self.on_open_file.clone() {
-            callback(path.clone().into_path_buf(), focus_opened_item, window, cx);
+        } else {
+            self.open_path(path.clone().into_path_buf(), focus_opened_item, window, cx);
         }
         window.refresh();
     }

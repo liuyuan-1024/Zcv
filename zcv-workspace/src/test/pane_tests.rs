@@ -314,10 +314,6 @@ impl Item for FakePreviewItem {
         self.source_item.breadcrumbs(relative_path, cx)
     }
 
-    fn rename_path(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
-        self.source_item.rename_path(from, to, cx);
-    }
-
     fn multi_buffer(&self, cx: &App) -> Option<Entity<MultiBuffer>> {
         self.source_item.multi_buffer(cx)
     }

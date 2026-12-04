@@ -1,9 +1,10 @@
 //! Editor 选区编辑行为测试。
 
+use super::common::test_file;
 use std::{path::PathBuf, sync::Arc};
+use zcv_language::{LanguageBuffer, LanguageRegistry};
 
 use gpui::{AppContext, Entity, TestAppContext};
-use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferOffset};
 use zcv_text::{Buffer, BufferConfig};
 
@@ -105,7 +106,7 @@ fn editing_a_later_composite_excerpt_keeps_following_input_in_that_source(cx: &m
     let first = cx.new(|cx| {
         LanguageBuffer::new(
             first,
-            Some(PathBuf::from("src/first.rs")),
+            Some(test_file(PathBuf::from("src/first.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -113,7 +114,7 @@ fn editing_a_later_composite_excerpt_keeps_following_input_in_that_source(cx: &m
     let second = cx.new(|cx| {
         LanguageBuffer::new(
             second,
-            Some(PathBuf::from("src/second.rs")),
+            Some(test_file(PathBuf::from("src/second.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )

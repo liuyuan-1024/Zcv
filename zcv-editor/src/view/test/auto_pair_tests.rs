@@ -1,12 +1,13 @@
 //! 自动闭合配对行为测试：自动补全闭合符、跳过已存在闭合符、包裹选区、退格删除整对与撤销回放。
 
+use super::common::test_file;
 use std::{path::PathBuf, sync::Arc};
+use zcv_language::{LanguageBuffer, LanguageRegistry};
 
 use gpui::{
     AppContext, BorrowAppContext, Entity, EntityInputHandler, TestAppContext, VisualTestContext,
 };
 use zcv_actions::Backspace;
-use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferOffset, MultiBufferRange};
 use zcv_text::{Buffer, BufferConfig};
 
@@ -30,7 +31,7 @@ fn editor_with_path<'a>(
     let language_buffer = cx.new(move |cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from(path)),
+            Some(test_file(PathBuf::from(path))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -151,7 +152,7 @@ fn each_composite_selection_uses_its_source_language_pairs(cx: &mut TestAppConte
         LanguageBuffer::new(
             Buffer::from_text("y ".to_owned(), BufferConfig::default())
                 .expect("测试 Buffer 应能创建"),
-            Some(PathBuf::from("test.rs")),
+            Some(test_file(PathBuf::from("test.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -237,7 +238,7 @@ fn composite_rust_selections_use_each_sources_current_scope(cx: &mut TestAppCont
         move |cx| {
             LanguageBuffer::new(
                 Buffer::from_text("x  ".to_owned(), BufferConfig::default()).unwrap(),
-                Some(PathBuf::from("a.rs")),
+                Some(test_file(PathBuf::from("a.rs"))),
                 registry,
                 cx,
             )
@@ -246,7 +247,7 @@ fn composite_rust_selections_use_each_sources_current_scope(cx: &mut TestAppCont
     let second = cx.new(move |cx| {
         LanguageBuffer::new(
             Buffer::from_text("\"ab\"".to_owned(), BufferConfig::default()).unwrap(),
-            Some(PathBuf::from("b.rs")),
+            Some(test_file(PathBuf::from("b.rs"))),
             registry,
             cx,
         )
@@ -1027,7 +1028,7 @@ fn newline_at_composite_excerpt_boundary_does_not_borrow_next_scope(cx: &mut Tes
     let markdown = cx.new(|cx| {
         LanguageBuffer::new(
             Buffer::from_text("- item".to_owned(), BufferConfig::default()).unwrap(),
-            Some(PathBuf::from("README.md")),
+            Some(test_file(PathBuf::from("README.md"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -1035,7 +1036,7 @@ fn newline_at_composite_excerpt_boundary_does_not_borrow_next_scope(cx: &mut Tes
     let rust = cx.new(|cx| {
         LanguageBuffer::new(
             Buffer::from_text("fn main() {}".to_owned(), BufferConfig::default()).unwrap(),
-            Some(PathBuf::from("z.rs")),
+            Some(test_file(PathBuf::from("z.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )

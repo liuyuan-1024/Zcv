@@ -1,4 +1,5 @@
 use gpui::TestAppContext;
+use zcv_settings::{SettingsStore, UserSettings};
 
 use crate::test_support::test_project;
 
@@ -9,6 +10,7 @@ const LARGE_SVG: &[u8] =
 
 #[gpui::test]
 fn image_document_reloads_when_disk_content_changes(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时目录");
     let path = directory.path().join("diagram.svg");
     std::fs::write(&path, SMALL_SVG).expect("应写入初始图片");
@@ -39,6 +41,7 @@ fn image_document_reloads_when_disk_content_changes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn open_image_reuses_the_living_document(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时目录");
     let path = directory.path().join("pixel.svg");
     std::fs::write(&path, SMALL_SVG).expect("应写入图片");
@@ -54,5 +57,65 @@ fn open_image_reuses_the_living_document(cx: &mut TestAppContext) {
         first.entity_id(),
         second.entity_id(),
         "同一路径必须复用仍然存活的图片文档"
+    );
+}
+
+#[gpui::test]
+fn renamed_image_keeps_identity_and_reloads_from_new_path(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().expect("应创建临时目录");
+    let root = directory.path().canonicalize().unwrap();
+    let old = root.join("old.svg");
+    let new = root.join("new.svg");
+    std::fs::write(&old, SMALL_SVG).unwrap();
+    let project = test_project(root, cx);
+    let image = project
+        .update(cx, |project, cx| project.open_image(&old, cx))
+        .unwrap();
+    cx.run_until_parked();
+    let first_width = image.read_with(cx, |image, _| image.image().unwrap().size(0).width);
+    project
+        .update(cx, |project, cx| project.rename_path(&old, &new, cx))
+        .unwrap();
+    assert_eq!(
+        image.read_with(cx, |image, _| image.path().to_path_buf()),
+        new
+    );
+    let reopened = project
+        .update(cx, |project, cx| project.open_image(&new, cx))
+        .unwrap();
+    assert_eq!(image, reopened);
+    std::fs::write(&new, LARGE_SVG).unwrap();
+    image.update(cx, |image, cx| image.file_changed_on_disk(cx));
+    cx.run_until_parked();
+    image.read_with(cx, |image, _| {
+        assert!(image.error().is_none());
+        assert!(image.image().unwrap().size(0).width > first_width);
+    });
+}
+
+#[gpui::test]
+fn moved_image_keeps_identity_and_uses_destination(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().expect("应创建临时目录");
+    let root = directory.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("target")).unwrap();
+    let old = root.join("image.svg");
+    let new = root.join("target/image.svg");
+    std::fs::write(&old, SMALL_SVG).unwrap();
+    let project = test_project(root, cx);
+    let image = project
+        .update(cx, |project, cx| project.open_image(&old, cx))
+        .unwrap();
+    project
+        .update(cx, |project, cx| project.move_path(&old, &new, false, cx))
+        .unwrap();
+    let reopened = project
+        .update(cx, |project, cx| project.open_image(&new, cx))
+        .unwrap();
+    assert_eq!(image, reopened);
+    assert_eq!(
+        image.read_with(cx, |image, _| image.path().to_path_buf()),
+        new
     );
 }

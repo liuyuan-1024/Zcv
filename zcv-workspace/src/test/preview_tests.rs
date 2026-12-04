@@ -3,6 +3,7 @@ use gpui::{Focusable, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, To
 use super::*;
 use zcv_fs_watch::FsWatcher;
 use zcv_project::Project;
+use zcv_settings::{SettingsStore, UserSettings};
 
 use crate::Breadcrumbs;
 
@@ -295,6 +296,7 @@ impl Render for TestView {
 /// 独立预览显示面包屑行但没有「返回源码」，源码派生预览才显示该按钮。
 #[gpui::test]
 fn preview_controls_follow_preview_items(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
     let project = cx.new(|cx| {
         Project::empty_with_watcher(
             Arc::new(zcv_language::LanguageRegistry::new()),

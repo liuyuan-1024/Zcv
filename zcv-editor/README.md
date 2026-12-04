@@ -22,7 +22,7 @@ zcv-editor::Editor
 EditorElement
 ```
 
-- `LanguageBuffer` 直接持有文本 `Buffer` 与 Tree-sitter 语言、语法状态；文本内容的权威数据源仍是它持有的 `Buffer`。
+- `LanguageBuffer` 直接持有文本 `Buffer`、不可变文件句柄与 Tree-sitter 语言、语法状态；文本内容的权威数据源仍是它持有的 `Buffer`。项目边界通过 `file_updated` 发布文件位置；`FileChanged` 沿组合文档传到编辑器，更新路径投影、标题与面包屑。Editor 和 Item 不提供修改源文件路径的入口。
 - `MultiBuffer` 负责把一个或多个缓冲区组织成 `Editor` 消费的文档内容与坐标映射：工作区源是唯一逻辑事实，普通完整文件、excerpt 组合和 diff 都通过同一条显示快照流消费。
 - `Editor` 持有选择、选择历史、滚动、输入法组合、焦点、搜索、折叠和编辑模式等交互状态。
 - 选区变化由 `Editor` 统一恢复光标可见性并暂停闪烁；鼠标点击和拖拽、键盘导航共用这一反馈路径。

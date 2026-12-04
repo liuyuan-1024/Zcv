@@ -148,11 +148,6 @@ pub(crate) struct MarkdownPreviewView {
     image_subscriptions: HashMap<EntityId, Subscription>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MarkdownPreviewEvent {
-    SourceMetadataChanged,
-}
-
 impl MarkdownPreviewView {
     pub(crate) fn new(document: PreviewDocument, cx: &mut Context<Self>) -> Self {
         let PreviewDocument::Source {
@@ -188,7 +183,7 @@ impl MarkdownPreviewView {
                     ItemEvent::PathChanged | ItemEvent::UpdateTab | ItemEvent::UpdateBreadcrumbs
                 ) {
                     this.update(cx, |_view, cx| {
-                        cx.emit(MarkdownPreviewEvent::SourceMetadataChanged);
+                        cx.emit(event.clone());
                         cx.notify();
                     })
                     .ok();
@@ -457,7 +452,7 @@ impl MarkdownPreviewView {
     }
 }
 
-impl EventEmitter<MarkdownPreviewEvent> for MarkdownPreviewView {}
+impl EventEmitter<ItemEvent> for MarkdownPreviewView {}
 
 impl Focusable for MarkdownPreviewView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
@@ -2290,7 +2285,7 @@ fn heading_scale(level: u8) -> f32 {
 }
 
 impl Item for MarkdownPreviewView {
-    type Event = MarkdownPreviewEvent;
+    type Event = ItemEvent;
 
     fn tab_content_text(&self, cx: &App) -> SharedString {
         self.source_item
@@ -2304,13 +2299,7 @@ impl Item for MarkdownPreviewView {
     }
 
     fn to_item_events(event: &Self::Event, emit: &mut dyn FnMut(ItemEvent)) {
-        match event {
-            MarkdownPreviewEvent::SourceMetadataChanged => {
-                emit(ItemEvent::PathChanged);
-                emit(ItemEvent::UpdateTab);
-                emit(ItemEvent::UpdateBreadcrumbs);
-            }
-        }
+        emit(event.clone());
     }
 
     fn is_dirty(&self, cx: &App) -> bool {
@@ -2357,10 +2346,6 @@ impl Item for MarkdownPreviewView {
         *self.pending_reveal.borrow_mut() = Some(anchor);
         cx.notify();
         true
-    }
-
-    fn rename_path(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
-        self.source_item.rename_path(from, to, cx);
     }
 
     fn multi_buffer(&self, _cx: &App) -> Option<Entity<MultiBuffer>> {

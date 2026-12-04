@@ -27,7 +27,9 @@ use super::{
     list_marker_char_count, render_block, render_math, render_mermaid, render_mermaid_svg,
     resolve_markdown_file_link, visible_highlights_for_line,
 };
-use zcv_language::{HighlightSpan, LanguageRegistry, SnippetHighlightCancellation};
+use zcv_language::{
+    FileDiskState, FileHandle, HighlightSpan, LanguageRegistry, SnippetHighlightCancellation,
+};
 use zcv_settings::{SettingsStore, UserSettings};
 
 /// 无事件监听器：避免真实 OS 监听线程在测试调度器上投递事件。
@@ -124,7 +126,17 @@ fn navigating_to_a_heading_reveals_it_in_preview(cx: &mut TestAppContext) {
     let editor = cx.new(|cx| Editor::auto_height(1, None, Arc::new(LanguageRegistry::new()), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text(&source, cx);
-        editor.set_file_path(PathBuf::from("README.md"), cx);
+        editor
+            .multi_buffer()
+            .read(cx)
+            .singleton_source()
+            .expect("测试应为单文件文档")
+            .update(cx, |buffer, cx| {
+                buffer.file_updated(
+                    FileHandle::new(PathBuf::from("README.md"), FileDiskState::Historic),
+                    cx,
+                )
+            });
     });
     let multi_buffer = cx.read_entity(&editor, |editor, _| editor.multi_buffer());
     let target_start = source.find("# 目标标题").expect("源文档应包含目标标题");
@@ -358,7 +370,17 @@ fn preview_rebuilds_when_source_document_changes(cx: &mut TestAppContext) {
     let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text("# 初始标题", cx);
-        editor.set_file_path(PathBuf::from("README.md"), cx);
+        editor
+            .multi_buffer()
+            .read(cx)
+            .singleton_source()
+            .expect("测试应为单文件文档")
+            .update(cx, |buffer, cx| {
+                buffer.file_updated(
+                    FileHandle::new(PathBuf::from("README.md"), FileDiskState::Historic),
+                    cx,
+                )
+            });
     });
     let multi_buffer = cx.read_entity(&editor, |editor, _| editor.multi_buffer());
     let project = test_project(cx);
@@ -407,7 +429,17 @@ fn preview_coalesces_rapid_document_changes(cx: &mut TestAppContext) {
     let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text("初始正文", cx);
-        editor.set_file_path(PathBuf::from("README.md"), cx);
+        editor
+            .multi_buffer()
+            .read(cx)
+            .singleton_source()
+            .expect("测试应为单文件文档")
+            .update(cx, |buffer, cx| {
+                buffer.file_updated(
+                    FileHandle::new(PathBuf::from("README.md"), FileDiskState::Historic),
+                    cx,
+                )
+            });
     });
     let multi_buffer = cx.read_entity(&editor, |editor, _| editor.multi_buffer());
     let project = test_project(cx);
@@ -451,7 +483,17 @@ fn preview_exposes_associated_editor(cx: &mut TestAppContext) {
     let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text("# 标题", cx);
-        editor.set_file_path(PathBuf::from("README.md"), cx);
+        editor
+            .multi_buffer()
+            .read(cx)
+            .singleton_source()
+            .expect("测试应为单文件文档")
+            .update(cx, |buffer, cx| {
+                buffer.file_updated(
+                    FileHandle::new(PathBuf::from("README.md"), FileDiskState::Historic),
+                    cx,
+                )
+            });
     });
     let multi_buffer = cx.read_entity(&editor, |editor, _| editor.multi_buffer());
     let project = test_project(cx);
@@ -492,7 +534,17 @@ fn line_column_navigation_updates_source_selection_and_reveals_preview(cx: &mut 
     let editor = cx.new(|cx| Editor::auto_height(1, None, Arc::new(LanguageRegistry::new()), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text("# 标题\n\n正文", cx);
-        editor.set_file_path(PathBuf::from("README.md"), cx);
+        editor
+            .multi_buffer()
+            .read(cx)
+            .singleton_source()
+            .expect("测试应为单文件文档")
+            .update(cx, |buffer, cx| {
+                buffer.file_updated(
+                    FileHandle::new(PathBuf::from("README.md"), FileDiskState::Historic),
+                    cx,
+                )
+            });
     });
     let multi_buffer = cx.read_entity(&editor, |editor, _| editor.multi_buffer());
     let project = test_project(cx);
@@ -815,7 +867,17 @@ fn selection_survives_renders_and_presentation_updates(cx: &mut TestAppContext) 
     let editor = cx.new(|cx| Editor::auto_height(1, None, Arc::new(LanguageRegistry::new()), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text(source, cx);
-        editor.set_file_path(PathBuf::from("README.md"), cx);
+        editor
+            .multi_buffer()
+            .read(cx)
+            .singleton_source()
+            .expect("测试应为单文件文档")
+            .update(cx, |buffer, cx| {
+                buffer.file_updated(
+                    FileHandle::new(PathBuf::from("README.md"), FileDiskState::Historic),
+                    cx,
+                )
+            });
     });
     let multi_buffer = cx.read_entity(&editor, |editor, _| editor.multi_buffer());
     let project = test_project(cx);
@@ -885,7 +947,17 @@ fn keyboard_actions_extend_selection_from_click_anchor(cx: &mut TestAppContext) 
     let editor = cx.new(|cx| Editor::auto_height(1, None, Arc::new(LanguageRegistry::new()), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text(source, cx);
-        editor.set_file_path(PathBuf::from("README.md"), cx);
+        editor
+            .multi_buffer()
+            .read(cx)
+            .singleton_source()
+            .expect("测试应为单文件文档")
+            .update(cx, |buffer, cx| {
+                buffer.file_updated(
+                    FileHandle::new(PathBuf::from("README.md"), FileDiskState::Historic),
+                    cx,
+                )
+            });
     });
     let multi_buffer = cx.read_entity(&editor, |editor, _| editor.multi_buffer());
     let project = test_project(cx);
@@ -951,7 +1023,17 @@ fn table_cell_click_hits_the_clicked_cell(cx: &mut TestAppContext) {
     let editor = cx.new(|cx| Editor::auto_height(1, None, Arc::new(LanguageRegistry::new()), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text(source, cx);
-        editor.set_file_path(PathBuf::from("TABLE.md"), cx);
+        editor
+            .multi_buffer()
+            .read(cx)
+            .singleton_source()
+            .expect("测试应为单文件文档")
+            .update(cx, |buffer, cx| {
+                buffer.file_updated(
+                    FileHandle::new(PathBuf::from("TABLE.md"), FileDiskState::Historic),
+                    cx,
+                )
+            });
     });
     let multi_buffer = cx.read_entity(&editor, |editor, _| editor.multi_buffer());
     let project = test_project(cx);
@@ -1006,7 +1088,20 @@ fn clicking_file_link_in_preview_opens_the_path(cx: &mut TestAppContext) {
     let editor = cx.new(|cx| Editor::auto_height(1, None, Arc::new(LanguageRegistry::new()), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text(source, cx);
-        editor.set_file_path(PathBuf::from("/project/docs/LINK.md"), cx);
+        editor
+            .multi_buffer()
+            .read(cx)
+            .singleton_source()
+            .expect("测试应为单文件文档")
+            .update(cx, |buffer, cx| {
+                buffer.file_updated(
+                    FileHandle::new(
+                        PathBuf::from("/project/docs/LINK.md"),
+                        FileDiskState::Historic,
+                    ),
+                    cx,
+                )
+            });
     });
     let multi_buffer = cx.read_entity(&editor, |editor, _| editor.multi_buffer());
     let opened_path = Rc::new(RefCell::new(None));
@@ -1064,7 +1159,14 @@ fn local_markdown_images_resolve_to_reloadable_project_documents(cx: &mut TestAp
     let editor = cx.new(|cx| Editor::auto_height(1, None, Arc::new(LanguageRegistry::new()), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text("![图](img.svg)\n", cx);
-        editor.set_file_path(document_path, cx);
+        editor
+            .multi_buffer()
+            .read(cx)
+            .singleton_source()
+            .expect("测试应为单文件文档")
+            .update(cx, |buffer, cx| {
+                buffer.file_updated(FileHandle::new(document_path, FileDiskState::Historic), cx)
+            });
     });
     let multi_buffer = cx.read_entity(&editor, |editor, _| editor.multi_buffer());
     let project = test_project(cx);

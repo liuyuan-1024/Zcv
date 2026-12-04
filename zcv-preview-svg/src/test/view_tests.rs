@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use gpui::{Entity, TestAppContext, px, size};
 use zcv_editor::Editor;
 use zcv_fs_watch::{FsEventStream, Watcher};
-use zcv_language::LanguageRegistry;
+use zcv_language::{FileDiskState, FileHandle, LanguageRegistry};
 use zcv_project::Project;
 
 use super::*;
@@ -58,7 +58,17 @@ fn preview_starts_loading_and_installs_background_result(cx: &mut TestAppContext
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"/>"#,
             cx,
         );
-        editor.set_file_path(PathBuf::from("icon.svg"), cx);
+        editor
+            .multi_buffer()
+            .read(cx)
+            .singleton_source()
+            .expect("测试应为单文件文档")
+            .update(cx, |buffer, cx| {
+                buffer.file_updated(
+                    FileHandle::new(PathBuf::from("icon.svg"), FileDiskState::Historic),
+                    cx,
+                )
+            });
     });
     let multi_buffer = cx.read_entity(&editor, |editor, _| editor.multi_buffer());
     let project = test_project(cx);
@@ -96,7 +106,17 @@ fn preview_keeps_its_identity_and_exposes_source_explicitly(cx: &mut TestAppCont
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"/>"#,
             cx,
         );
-        editor.set_file_path(PathBuf::from("icon.svg"), cx);
+        editor
+            .multi_buffer()
+            .read(cx)
+            .singleton_source()
+            .expect("测试应为单文件文档")
+            .update(cx, |buffer, cx| {
+                buffer.file_updated(
+                    FileHandle::new(PathBuf::from("icon.svg"), FileDiskState::Historic),
+                    cx,
+                )
+            });
     });
     let multi_buffer = cx.read_entity(&editor, |editor, _| editor.multi_buffer());
     let project = test_project(cx);
@@ -129,4 +149,84 @@ fn preview_keeps_its_identity_and_exposes_source_explicitly(cx: &mut TestAppCont
             "预览暴露的是源码编辑器，自身不是编辑器 Item"
         );
     });
+}
+
+#[gpui::test]
+fn preview_follows_source_location_and_dirty_state_without_duplicate_events(
+    cx: &mut TestAppContext,
+) {
+    use std::{cell::RefCell, rc::Rc};
+    use zcv_multi_buffer::MultiBuffer;
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("assets")).unwrap();
+    let old = root.join("old.svg");
+    let new = root.join("assets/new.svg");
+    std::fs::write(
+        &old,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"/>"#,
+    )
+    .unwrap();
+    let project = cx.new(|cx| {
+        Project::new_with_watcher(
+            vec![root],
+            Arc::new(TestWatcher),
+            Arc::new(LanguageRegistry::new()),
+            cx,
+        )
+        .unwrap()
+    });
+    let source = project
+        .update(cx, |project, cx| project.open_buffer(&old, cx))
+        .unwrap();
+    let multi_buffer = cx.new(|cx| MultiBuffer::singleton(source, cx));
+    let editor = cx.new(|cx| Editor::for_multi_buffer(multi_buffer.clone(), cx));
+    let view = cx.new(|cx| {
+        SvgPreviewView::new(
+            PreviewDocument::Source {
+                path: old.clone(),
+                source_item: Box::new(editor.clone()),
+                multi_buffer,
+                open_path: None,
+                project: project.clone(),
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let observed = events.clone();
+    let _subscription = cx.update(|cx| {
+        cx.subscribe(&view, move |_, event: &ItemEvent, _| {
+            observed.borrow_mut().push(event.clone())
+        })
+    });
+    project
+        .update(cx, |project, cx| project.move_path(&old, &new, false, cx))
+        .unwrap();
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.item_path(cx), Some(new.clone()));
+        assert_eq!(view.resources_dir.as_deref(), new.parent());
+        assert!(matches!(view.state, SvgPreviewState::Ready(_)));
+    });
+    assert_eq!(
+        *events.borrow(),
+        vec![
+            ItemEvent::PathChanged,
+            ItemEvent::UpdateTab,
+            ItemEvent::UpdateBreadcrumbs
+        ]
+    );
+    events.borrow_mut().clear();
+    editor.update(cx, |editor, cx| {
+        editor.set_text(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="8"/>"#,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, cx| view.is_dirty(cx)));
+    assert_eq!(*events.borrow(), vec![ItemEvent::UpdateTab]);
 }

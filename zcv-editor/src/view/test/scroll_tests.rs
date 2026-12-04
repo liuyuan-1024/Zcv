@@ -13,6 +13,7 @@ use zcv_text::{Line, LogicalColumn, Position};
 
 use super::common::{
     diff_hunks, focus_editor, inject_editor_diff, scrollbar_geometry, scrolling_text, test_buffer,
+    test_file,
 };
 use super::*;
 use crate::{
@@ -64,7 +65,9 @@ fn new_file_diff_reaches_the_git_scrollbar_marker(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let source = test_buffer(cx, "你好啊\n\n我啊地方\n先试试");
     let path = std::path::PathBuf::from("new.txt");
-    source.update(cx, |source, cx| source.set_file_path(path.clone(), cx));
+    source.update(cx, |source, cx| {
+        source.file_updated(test_file(path.clone()), cx)
+    });
     let editor = cx.new(|cx| Editor::for_language_buffer(source.clone(), cx));
     let language_registry = source.read_with(cx, |source, _| source.language_registry());
     let diff = cx.new(|cx| {
@@ -142,10 +145,10 @@ fn composite_refresh_restores_scroll_from_source_anchor(cx: &mut TestAppContext)
             .collect::<String>(),
     );
     cx.update_entity(&first, |buffer, cx| {
-        buffer.set_file_path("first.rs".into(), cx)
+        buffer.file_updated(test_file("first.rs".into()), cx)
     });
     cx.update_entity(&second, |buffer, cx| {
-        buffer.set_file_path("second.rs".into(), cx)
+        buffer.file_updated(test_file("second.rs".into()), cx)
     });
     let combined = cx.new(MultiBuffer::empty);
     cx.update_entity(&combined, |buffer, cx| {
@@ -213,7 +216,7 @@ fn composite_refresh_keeps_the_viewport_anchored_to_the_file(cx: &mut TestAppCon
             .collect::<String>(),
     );
     cx.update_entity(&source, |buffer, cx| {
-        buffer.set_file_path("header.rs".into(), cx)
+        buffer.file_updated(test_file("header.rs".into()), cx)
     });
     let combined = cx.new(MultiBuffer::empty);
     cx.update_entity(&combined, |buffer, cx| {
@@ -261,10 +264,10 @@ fn folding_a_later_file_preserves_the_viewport_anchor(cx: &mut TestAppContext) {
             .collect::<String>(),
     );
     cx.update_entity(&first, |buffer, cx| {
-        buffer.set_file_path("first.rs".into(), cx)
+        buffer.file_updated(test_file("first.rs".into()), cx)
     });
     cx.update_entity(&second, |buffer, cx| {
-        buffer.set_file_path("second.rs".into(), cx)
+        buffer.file_updated(test_file("second.rs".into()), cx)
     });
 
     let second_path = cx.read_entity(&second, |buffer, _| buffer.file_path().unwrap());
@@ -895,7 +898,7 @@ fn composite_scroll_and_redraw_leave_content_snapshots_unchanged(cx: &mut TestAp
                 .collect::<String>(),
         );
         source.update(cx, |buffer, cx| {
-            buffer.set_file_path(format!("src/file_{file:02}.rs").into(), cx)
+            buffer.file_updated(test_file(format!("src/file_{file:02}.rs").into()), cx)
         });
         combined.update(cx, |buffer, cx| {
             buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(source, 0..50, cx)], cx)
@@ -951,7 +954,7 @@ fn batch_file_folding_publishes_one_semantic_change(cx: &mut TestAppContext) {
     for file in 0..10 {
         let source = test_buffer(cx, "one\ntwo\n".to_owned());
         source.update(cx, |source, cx| {
-            source.set_file_path(format!("src/{file}.rs").into(), cx)
+            source.file_updated(test_file(format!("src/{file}.rs").into()), cx)
         });
         combined.update(cx, |buffer, cx| {
             buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(source, 0..2, cx)], cx)
@@ -1006,7 +1009,7 @@ fn toggle_all_file_folding_uses_current_files_and_mixed_state(cx: &mut TestAppCo
     for file in 0..2 {
         let source = test_buffer(cx, "one\ntwo\n".to_owned());
         source.update(cx, |source, cx| {
-            source.set_file_path(format!("src/{file}.rs").into(), cx)
+            source.file_updated(test_file(format!("src/{file}.rs").into()), cx)
         });
         combined.update(cx, |buffer, cx| {
             buffer
@@ -1024,7 +1027,7 @@ fn toggle_all_file_folding_uses_current_files_and_mixed_state(cx: &mut TestAppCo
 
     let added = test_buffer(cx, "new file\n".to_owned());
     added.update(cx, |source, cx| {
-        source.set_file_path("src/added.rs".into(), cx)
+        source.file_updated(test_file("src/added.rs".into()), cx)
     });
     let added_id = cx.read_entity(&added, |source, _| source.buffer_id());
     combined.update(cx, |buffer, cx| {
@@ -1067,7 +1070,9 @@ fn folding_all_files_in_an_empty_document_does_not_change_display(cx: &mut TestA
 fn removing_then_unfolding_a_file_keeps_empty_frames_stable(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let source = test_buffer(cx, "line\n".to_owned());
-    source.update(cx, |source, cx| source.set_file_path("src/a.rs".into(), cx));
+    source.update(cx, |source, cx| {
+        source.file_updated(test_file("src/a.rs".into()), cx)
+    });
     let multi = cx.new(MultiBuffer::empty);
     multi.update(cx, |buffer, cx| {
         buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(source, 0..1, cx)], cx)

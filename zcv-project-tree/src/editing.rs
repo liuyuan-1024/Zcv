@@ -184,32 +184,22 @@ impl ProjectTreePanel {
                     }
                     return;
                 }
-                let Some(on_rename) = self.on_rename.clone() else {
-                    return self.set_edit_error(anyhow::anyhow!("未配置项目重命名服务"), cx);
-                };
-                if let Err(error) =
-                    on_rename(source.clone().into_path_buf(), destination.clone(), cx)
-                {
+                if let Err(error) = self.project.update(cx, |project, cx| {
+                    project.rename_path(source.as_path(), &destination, cx)
+                }) {
                     return self.set_edit_error(error, cx);
                 }
-                self.apply_rename(&source, &destination, cx);
             }
             EditOperation::Create { parent } => {
                 let new_entry = match new_entry_destination(&parent, &name) {
                     Ok(destination) => destination,
                     Err(error) => return self.set_edit_error(error, cx),
                 };
-                let Some(on_create) = self.on_create.clone() else {
-                    return self.set_edit_error(anyhow::anyhow!("未配置项目新建服务"), cx);
-                };
-                if let Err(error) = on_create(new_entry.path.clone(), new_entry.is_dir, cx) {
+                if let Err(error) = self.project.update(cx, |project, cx| {
+                    project.create_path(&new_entry.path, new_entry.is_dir, cx)
+                }) {
                     return self.set_edit_error(error, cx);
                 }
-                let open_created_file = if new_entry.is_dir {
-                    None
-                } else {
-                    self.on_open_file.clone()
-                };
                 let mut state = self.state.borrow_mut();
                 let mut ancestor = new_entry.path.parent();
                 while let Some(directory) = ancestor.filter(|path| path.starts_with(&parent)) {
@@ -228,9 +218,9 @@ impl ProjectTreePanel {
                     AbsolutePathBuf::new(new_entry.path.clone())
                         .expect("新建条目路径必须是绝对路径"),
                 );
-                if let Some(on_open_file) = open_created_file {
+                if !new_entry.is_dir {
                     self.clear_edit_state(cx);
-                    on_open_file(new_entry.path, true, window, cx);
+                    self.open_path(new_entry.path, true, window, cx);
                     return;
                 }
             }

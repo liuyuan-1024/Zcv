@@ -4,9 +4,9 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 
 use gpui::{AppContext as _, Entity, Task, TestAppContext};
-use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_text::{Buffer, BufferConfig, ByteOffset, Edit, TransactionMetadata};
 
 use crate::{
@@ -43,7 +43,14 @@ fn language_buffer(
         .expect("测试文本必须能创建 Buffer");
     let path = PathBuf::from(path);
     let registry = Arc::new(LanguageRegistry::new());
-    cx.new(|cx| LanguageBuffer::new(buffer, Some(path), registry, cx))
+    cx.new(|cx| {
+        LanguageBuffer::new(
+            buffer,
+            Some(FileHandle::new(path, FileDiskState::Historic)),
+            registry,
+            cx,
+        )
+    })
 }
 
 /// 建立只含 working 与 base 文本的 diff 输入。
@@ -361,8 +368,17 @@ fn pending_stage_survives_edit_log_eviction_after_unrelated_edits(cx: &mut TestA
     config.large_file.max_edit_history_entries = 1;
     let buffer = Buffer::from_text("a\nchanged\nz\n".into(), config).unwrap();
     let registry = Arc::new(LanguageRegistry::new());
-    let working =
-        cx.new(|cx| LanguageBuffer::new(buffer, Some(PathBuf::from("src/a.rs")), registry, cx));
+    let working = cx.new(|cx| {
+        LanguageBuffer::new(
+            buffer,
+            Some(FileHandle::new(
+                PathBuf::from("src/a.rs"),
+                FileDiskState::Historic,
+            )),
+            registry,
+            cx,
+        )
+    });
     let diff = cx.new(|cx| {
         BufferDiff::new(
             buffer_diff_input(working.clone(), Some("a\nold\nz\n"), "src/a.rs"),

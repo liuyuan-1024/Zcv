@@ -11,6 +11,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 
 use criterion::{Criterion, Throughput, black_box, criterion_group, criterion_main};
 use gpui::{
@@ -22,7 +23,6 @@ mod common;
 use common::cached_rust_document;
 use zcv_buffer_diff::{BufferDiff, BufferDiffInput};
 use zcv_editor::Editor;
-use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{DiffExcerptRanges, DiffFile, ExcerptRange, MultiBuffer};
 use zcv_text::{Buffer, BufferConfig, ByteOffset, Edit, Line, TransactionMetadata};
 
@@ -70,7 +70,10 @@ fn fixture(text: String) -> Fixture {
     let source = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from("src/main.rs")),
+            Some(FileHandle::new(
+                PathBuf::from("src/main.rs"),
+                FileDiskState::Historic,
+            )),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -179,7 +182,10 @@ fn multi_excerpt_edit_only(c: &mut Criterion) {
                 cx.new(|cx| {
                     LanguageBuffer::new(
                         buffer,
-                        Some(PathBuf::from(format!("src/f{index}.rs"))),
+                        Some(FileHandle::new(
+                            PathBuf::from(format!("src/f{index}.rs")),
+                            FileDiskState::Historic,
+                        )),
                         Arc::new(LanguageRegistry::new()),
                         cx,
                     )
@@ -235,7 +241,10 @@ fn multi_excerpt_model_edit_only(c: &mut Criterion) {
                 cx.new(|cx| {
                     LanguageBuffer::new(
                         buffer,
-                        Some(PathBuf::from(format!("src/f{index}.rs"))),
+                        Some(FileHandle::new(
+                            PathBuf::from(format!("src/f{index}.rs")),
+                            FileDiskState::Historic,
+                        )),
                         Arc::new(LanguageRegistry::new()),
                         cx,
                     )
@@ -293,7 +302,10 @@ fn multi_excerpt_idle_frame(c: &mut Criterion) {
                 cx.new(|cx| {
                     LanguageBuffer::new(
                         buffer,
-                        Some(PathBuf::from(format!("src/f{index}.rs"))),
+                        Some(FileHandle::new(
+                            PathBuf::from(format!("src/f{index}.rs")),
+                            FileDiskState::Historic,
+                        )),
                         Arc::new(LanguageRegistry::new()),
                         cx,
                     )
@@ -345,7 +357,10 @@ fn multi_excerpt_scroll_frame(c: &mut Criterion) {
                 cx.new(|cx| {
                     LanguageBuffer::new(
                         buffer,
-                        Some(PathBuf::from(format!("src/f{index}.rs"))),
+                        Some(FileHandle::new(
+                            PathBuf::from(format!("src/f{index}.rs")),
+                            FileDiskState::Historic,
+                        )),
                         Arc::new(LanguageRegistry::new()),
                         cx,
                     )
@@ -500,7 +515,7 @@ fn diff_scroll_frame_scenarios(
                                     .expect("基准工作区文本应能创建 Buffer");
                             LanguageBuffer::new(
                                 buffer,
-                                Some(path.clone()),
+                                Some(FileHandle::new(path.clone(), FileDiskState::Historic)),
                                 Arc::clone(&language_registry),
                                 cx,
                             )
@@ -713,7 +728,10 @@ fn multi_excerpt_edit_frame(c: &mut Criterion) {
                 cx.new(|cx| {
                     LanguageBuffer::new(
                         buffer,
-                        Some(PathBuf::from(format!("src/f{index}.rs"))),
+                        Some(FileHandle::new(
+                            PathBuf::from(format!("src/f{index}.rs")),
+                            FileDiskState::Historic,
+                        )),
                         Arc::new(LanguageRegistry::new()),
                         cx,
                     )

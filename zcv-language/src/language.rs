@@ -2,6 +2,7 @@
 //! 此文件是 `zcv-language` crate 的公共入口。
 
 mod available_languages;
+mod file;
 mod highlighting;
 mod registry;
 mod snippet;
@@ -16,6 +17,7 @@ mod tree_sitter_utils;
 #[cfg(test)]
 mod test;
 
+pub use file::{FileDiskState, FileHandle};
 pub use highlight_cache::HighlightCache;
 pub use highlighting::HighlightSpan;
 pub use language_buffer::{

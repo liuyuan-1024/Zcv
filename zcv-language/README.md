@@ -75,3 +75,7 @@ BibTeX 的上游 grammar 会把字段值内嵌套的花括号放在同一语法�
 注册表测试会加载全部内置规格，检查名称和后缀唯一性、规格可达性，并确保每门文件语言同时具有 grammar、高亮、括号、缩进和折叠查询。
 
 PowerShell 文件（`.ps1`、`.psm1`、`.psd1`）和 Windows Batch 文件（`.bat`、`.cmd`）使用各自的 Tree-sitter grammar 与配套高亮查询。PowerShell 查询的 `array`、`assignvalue`、`delimiter` 捕获由内置主题显式着色；括号、缩进、折叠和输入作用域查询分别保存在对应语言目录。PowerShell 还识别 `pwsh` 脚本首行。
+
+## 文件元数据
+
+`LanguageBuffer` 关联不可变 `FileHandle`，文件位置、已确认磁盘状态及可选的项目身份由项目边界发布。`file_path()` 和快照中的路径均从句柄派生。文件位置或项目显示投影变化发出 `FileChanged`，其他元数据变化继续使用 `MetadataChanged`；两者不产生文本编辑。Git 修订使用 `Historic` 来源，普通文件由项目读取实际磁盘状态。

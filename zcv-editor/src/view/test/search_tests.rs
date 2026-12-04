@@ -1,17 +1,17 @@
 //! 文件内搜索：SearchableItem 实现（搜索/跳转/替换/编辑后自动重搜）。
 
+use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{
     ExcerptRange, MultiBuffer, MultiBufferOffset, MultiBufferRange, MultiBufferSnapshot,
 };
 
 use gpui::{AppContext, Rgba, TestAppContext, VisualTestContext};
-use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_project::SearchQuery;
 use zcv_text::{Buffer, BufferConfig, ByteOffset, TextRange};
 use zcv_theme::color;
 use zcv_workspace::{Direction, SearchableItem};
 
-use super::common::test_buffer;
+use super::common::{test_buffer, test_file};
 use super::*;
 use crate::display_map::{
     ChunkSource, ChunkText, DisplayMap, DisplayRow, DisplaySnapshot, HighlightStyles, WrapChunks,
@@ -85,7 +85,7 @@ fn external_search_ranges_append_without_resetting_active_match(cx: &mut TestApp
         cx.new(|cx| {
             LanguageBuffer::new(
                 Buffer::from_text("abc\n".into(), BufferConfig::default()).unwrap(),
-                Some(path.into()),
+                Some(test_file(path.into())),
                 Arc::new(LanguageRegistry::new()),
                 cx,
             )
@@ -423,7 +423,7 @@ fn replace_keeps_syntax_snapshot_in_sync(cx: &mut TestAppContext) {
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(PathBuf::from("main.rs")),
+            Some(test_file(PathBuf::from("main.rs"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -628,7 +628,7 @@ zcv final
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(std::path::PathBuf::from("search_fixture.md")),
+            Some(test_file(std::path::PathBuf::from("search_fixture.md"))),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -747,9 +747,13 @@ fn query_suggestion_seeds_search_from_selection(cx: &mut TestAppContext) {
 fn query_suggestion_seeds_search_from_composite_selection(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let first = test_buffer(cx, "alpha\n");
-    first.update(cx, |buffer, cx| buffer.set_file_path("a.rs".into(), cx));
+    first.update(cx, |buffer, cx| {
+        buffer.file_updated(test_file("a.rs".into()), cx)
+    });
     let second = test_buffer(cx, "beta\n");
-    second.update(cx, |buffer, cx| buffer.set_file_path("b.rs".into(), cx));
+    second.update(cx, |buffer, cx| {
+        buffer.file_updated(test_file("b.rs".into()), cx)
+    });
     let combined = cx.new(MultiBuffer::empty_tree_ordered_read_only);
     combined.update(cx, |buffer, cx| {
         buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(first, 0..1, cx)], cx);

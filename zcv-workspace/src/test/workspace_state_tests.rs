@@ -13,7 +13,7 @@ use gpui::{
 use super::{DockPosition, LAYOUT_SAVE_THROTTLE, Workspace};
 use crate::test_support::{empty_project, empty_workspace};
 use crate::{
-    Item, Panel,
+    Item, Panel, WindowZoom, ZoomChange, ZoomTarget,
     dock::{Dock, DockData},
     layout_state,
     panel::PanelEvent,
@@ -198,7 +198,7 @@ fn empty_workspace_with_layout(
     cx: &mut Context<Workspace>,
 ) -> Workspace {
     let project = empty_project(test_languages(), cx);
-    Workspace::build(project, layout_path, window, cx)
+    Workspace::build(project, layout_path, WindowZoom::default(), window, cx)
 }
 
 struct TestPanel {
@@ -248,50 +248,110 @@ fn empty_workspace_has_a_project_without_a_worktree(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn typography_override_belongs_to_one_workspace(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+fn window_zoom_is_independent_and_new_windows_start_at_one_hundred_percent(
+    cx: &mut TestAppContext,
+) {
+    let settings = UserSettings::default();
+    let original = settings.content_font_size;
+    cx.set_global(SettingsStore::new(settings));
     let (first, cx) =
         cx.add_window_view(|window, cx| empty_workspace(test_languages(), window, cx));
+    first.update_in(cx, |workspace, window, cx| {
+        workspace.change_zoom(ZoomTarget::Content, ZoomChange::Increase, window, cx);
+    });
     let (second, cx) =
         cx.add_window_view(|window, cx| empty_workspace(test_languages(), window, cx));
-    let original = cx.read_entity(&second, |workspace, _| {
-        f32::from(workspace.typography().content_size())
+    cx.read_entity(&first, |workspace, _| {
+        assert_eq!(workspace.typography().content_size(), px(original * 1.1));
+        assert_eq!(workspace.window_zoom().percent(ZoomTarget::Content), 110);
     });
-
-    first.update(cx, |workspace, cx| {
-        workspace.increase_content_font_size(1., cx);
+    cx.read_entity(&second, |workspace, _| {
+        assert_eq!(workspace.typography().content_size(), px(original));
+        assert_eq!(workspace.window_zoom(), WindowZoom::default());
     });
-
-    let first_size = cx.read_entity(&first, |workspace, _| {
-        f32::from(workspace.typography().content_size())
-    });
-    let second_size = cx.read_entity(&second, |workspace, _| {
-        f32::from(workspace.typography().content_size())
-    });
-    assert_eq!(second_size, original);
-    assert_eq!(first_size, original + 1.);
 }
 
-/// 回归：字号快捷键写工作区覆盖后，窗口级读取入口读取覆盖值，全局基准不受影响。
-///
-/// 版本控制图、终端、Markdown 预览等渲染统一经 typography_for_window 读取，
-/// 因此本测试代表全部窗口级视图的读取路径。
 #[gpui::test]
-fn font_size_override_projects_through_window_typography(cx: &mut TestAppContext) {
+fn window_zoom_projects_through_typography_without_changing_settings(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (workspace, cx) =
         cx.add_window_view(|window, cx| empty_workspace(test_languages(), window, cx));
     let baseline = cx.update(|window, cx| crate::typography_for_window(window, cx).content_size());
     let global_before = cx.update(|_, cx| typography::content_size(cx));
-
-    workspace.update(cx, |workspace, cx| {
-        workspace.increase_content_font_size(2., cx);
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.change_zoom(ZoomTarget::Content, ZoomChange::Increase, window, cx);
+        assert_eq!(workspace.typography().ui_size(), window.rem_size());
+        assert_eq!(
+            SettingsStore::get(cx).content_font_size,
+            f32::from(baseline)
+        );
     });
+    cx.update(|window, cx| {
+        assert_eq!(
+            crate::typography_for_window(window, cx).content_size(),
+            baseline * 1.1
+        );
+        assert_eq!(typography::content_size(cx), global_before);
+    });
+}
 
-    let projected = cx.update(|window, cx| crate::typography_for_window(window, cx).content_size());
-    let global_after = cx.update(|_, cx| typography::content_size(cx));
-    assert_eq!(projected, baseline + px(2.0));
-    assert_eq!(global_after, global_before, "工作区覆盖不应写回全局基准");
+#[gpui::test]
+fn changing_base_sizes_preserves_zoom_and_reset_uses_the_current_settings(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| empty_workspace(test_languages(), window, cx));
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Increase, window, cx);
+        workspace.change_zoom(ZoomTarget::Content, ZoomChange::Decrease, window, cx);
+    });
+    cx.update(|_, cx| {
+        cx.set_global(SettingsStore::new(UserSettings {
+            ui_font_size: 20.,
+            content_font_size: 30.,
+            ..UserSettings::default()
+        }))
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let typography = crate::typography_for_window(window, cx);
+        assert_eq!(typography.ui_size(), px(22.));
+        assert_eq!(typography.content_size(), px(27.));
+        assert_eq!(window.rem_size(), typography.ui_size());
+    });
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Reset, window, cx);
+        assert_eq!(workspace.typography().ui_size(), px(20.));
+        assert_eq!(workspace.typography().content_size(), px(27.));
+        workspace.change_zoom(ZoomTarget::Content, ZoomChange::Reset, window, cx);
+        assert_eq!(workspace.typography().content_size(), px(30.));
+        assert_eq!(window.rem_size(), px(20.));
+    });
+}
+
+#[gpui::test]
+fn window_zoom_is_bounded_and_round_trips_without_size_drift(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| empty_workspace(test_languages(), window, cx));
+    workspace.update_in(cx, |workspace, window, cx| {
+        let initial = workspace.typography().ui_size();
+        for _ in 0..5 {
+            workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Increase, window, cx);
+        }
+        for _ in 0..5 {
+            workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Decrease, window, cx);
+        }
+        assert_eq!(workspace.typography().ui_size(), initial);
+        for _ in 0..30 {
+            workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Decrease, window, cx);
+        }
+        assert_eq!(workspace.window_zoom().percent(ZoomTarget::Ui), 50);
+        for _ in 0..30 {
+            workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Increase, window, cx);
+        }
+        assert_eq!(workspace.window_zoom().percent(ZoomTarget::Ui), 200);
+        assert_eq!(workspace.window_zoom().percent(ZoomTarget::Content), 100);
+    });
 }
 
 /// 回归：序列化 visible=true 的 dock 随面板注册恢复打开（重启不展开问题）。

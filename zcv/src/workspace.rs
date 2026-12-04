@@ -18,10 +18,10 @@ use gpui::{
     Window, WindowBounds, WindowHandle, WindowOptions, prelude::*, px, size,
 };
 use zcv_actions::{
-    About, AddDirectoryToProject, CheckForUpdates, DecreaseContentFontSize, DecreaseUiFontSize,
-    FocusLineColumn, FocusQuickAccess, GitFetch, GitPull, GitPush, IncreaseContentFontSize,
-    IncreaseUiFontSize, NewTerminal, OpenLocalDirectory, OpenLocalFile, ResetContentFontSize,
-    ResetUiFontSize, RestartToUpdate, SelectGitBranch, ToggleHarnessMode, ToggleRecentProjects,
+    About, AddDirectoryToProject, CheckForUpdates, DecreaseContentZoom, DecreaseUiZoom,
+    FocusLineColumn, FocusQuickAccess, GitFetch, GitPull, GitPush, IncreaseContentZoom,
+    IncreaseUiZoom, NewTerminal, OpenLocalDirectory, OpenLocalFile, ResetContentZoom, ResetUiZoom,
+    RestartToUpdate, SelectGitBranch, ToggleHarnessMode, ToggleRecentProjects,
 };
 use zcv_activity::ActivitySource;
 use zcv_fs_watch::{FsWatcher, Watcher};
@@ -34,8 +34,8 @@ use zcv_settings::{GlobalSettingsErrorReporter, SettingsStore};
 use zcv_ui::{ToastAction, ToastKind};
 use zcv_workspace::{
     ActivityIndicator, Breadcrumbs, DockPosition, OnProjectSelected, PaneEvent, PanelButtons,
-    PreviewButton, TopBar, Workspace, add_to_recent, load_window_bounds, remove_from_recent,
-    save_window_bounds,
+    PreviewButton, TopBar, WindowZoom, Workspace, ZoomChange, ZoomTarget, add_to_recent,
+    load_window_bounds, remove_from_recent, save_window_bounds,
 };
 
 use crate::{
@@ -163,12 +163,19 @@ fn switch_project_callback(languages: Arc<LanguageRegistry>) -> OnProjectSelecte
         let recent_error = add_to_recent(&recent_paths)
             .err()
             .map(|error| format!("更新最近项目列表失败：{error:#}"));
+        let window_zoom = window
+            .root::<Workspace>()
+            .flatten()
+            .expect("切换项目必须已有工作区窗口")
+            .read(app)
+            .window_zoom();
         let languages = Arc::clone(&languages);
         window.replace_root(app, move |window, cx| {
             let workspace = build_workspace(
                 &roots,
                 languages,
                 default_file_watcher_factory()(),
+                window_zoom,
                 window,
                 cx,
             );
@@ -517,7 +524,14 @@ fn open_workspace_window(
             crate::appearance::observe_window(window);
             let watcher = watcher_factory();
             let workspace = cx.new(|cx| {
-                let workspace = build_workspace(&roots, languages, watcher, window, cx);
+                let workspace = build_workspace(
+                    &roots,
+                    languages,
+                    watcher,
+                    WindowZoom::default(),
+                    window,
+                    cx,
+                );
                 if let Some(message) = startup_error {
                     workspace.show_toast(
                         ToastKind::Error,
@@ -558,6 +572,7 @@ fn build_workspace(
     roots: &[AbsolutePathBuf],
     languages: Arc<LanguageRegistry>,
     watcher: Arc<dyn Watcher>,
+    window_zoom: WindowZoom,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Workspace {
@@ -576,7 +591,7 @@ fn build_workspace(
             Project::new_with_watcher(roots, watcher, languages, cx).expect("项目根目录应可规范化")
         })
     };
-    let workspace = Workspace::new_with_project(project, window, cx);
+    let workspace = Workspace::new_with_project(project, window_zoom, window, cx);
     finish_build_workspace(workspace, languages, window, cx)
 }
 
@@ -587,8 +602,6 @@ fn finish_build_workspace(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Workspace {
-    // UI 字号是当前工作区的窗口基准；临时缩放不会影响其他窗口。
-    window.set_rem_size(workspace.typography().ui_size());
     // 装配不区分空/项目工作区：面板无条件注册，空态由各面板自行渲染。
     initialize_workspace(&mut workspace, languages, window, cx);
     // 焦点延后到首帧渲染完成后：track_focus 元素未挂载前 focus 会静默丢失，导致启动后 keymap dispatch 无焦点链，快捷键不生效，直到用户点击界面（焦点链建立）才恢复。
@@ -720,35 +733,23 @@ fn initialize_common_workspace(
         });
     });
 
-    // 内容字号缩放（当前工作区内生效，不写配置文件）。
-    workspace.register_action(|workspace, _: &IncreaseContentFontSize, window, cx| {
-        workspace.increase_content_font_size(1., cx);
-        window.refresh();
+    workspace.register_action(|workspace, _: &IncreaseContentZoom, window, cx| {
+        workspace.change_zoom(ZoomTarget::Content, ZoomChange::Increase, window, cx);
     });
-    workspace.register_action(|workspace, _: &DecreaseContentFontSize, window, cx| {
-        workspace.increase_content_font_size(-1., cx);
-        window.refresh();
+    workspace.register_action(|workspace, _: &DecreaseContentZoom, window, cx| {
+        workspace.change_zoom(ZoomTarget::Content, ZoomChange::Decrease, window, cx);
     });
-    workspace.register_action(|workspace, _: &ResetContentFontSize, window, cx| {
-        workspace.reset_content_font_size(cx);
-        window.refresh();
+    workspace.register_action(|workspace, _: &ResetContentZoom, window, cx| {
+        workspace.change_zoom(ZoomTarget::Content, ZoomChange::Reset, window, cx);
     });
-
-    // 工作区 UI 字号缩放（当前窗口内生效）：同步更新窗口 rem 基准。
-    workspace.register_action(|workspace, _: &IncreaseUiFontSize, window, cx| {
-        workspace.increase_ui_font_size(1., cx);
-        window.set_rem_size(workspace.typography().ui_size());
-        window.refresh();
+    workspace.register_action(|workspace, _: &IncreaseUiZoom, window, cx| {
+        workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Increase, window, cx);
     });
-    workspace.register_action(|workspace, _: &DecreaseUiFontSize, window, cx| {
-        workspace.increase_ui_font_size(-1., cx);
-        window.set_rem_size(workspace.typography().ui_size());
-        window.refresh();
+    workspace.register_action(|workspace, _: &DecreaseUiZoom, window, cx| {
+        workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Decrease, window, cx);
     });
-    workspace.register_action(|workspace, _: &ResetUiFontSize, window, cx| {
-        workspace.reset_ui_font_size(cx);
-        window.set_rem_size(workspace.typography().ui_size());
-        window.refresh();
+    workspace.register_action(|workspace, _: &ResetUiZoom, window, cx| {
+        workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Reset, window, cx);
     });
 
     let pane = workspace.pane();
@@ -1191,14 +1192,10 @@ fn initialize_workspace(
     }
 
     let project_tree_for_settings = project_tree.clone();
-    let settings_subscription =
-        cx.observe_global_in::<SettingsStore>(window, move |workspace, window, cx| {
-            let settings = SettingsStore::get(cx);
-            workspace.apply_typography_settings(&settings, cx);
-            window.set_rem_size(workspace.typography().ui_size());
-            project_tree_for_settings.update(cx, |tree, cx| tree.settings_changed(cx));
-            cx.notify();
-        });
+    let settings_subscription = cx.observe_global_in::<SettingsStore>(window, move |_, _, cx| {
+        project_tree_for_settings.update(cx, |tree, cx| tree.settings_changed(cx));
+        cx.notify();
+    });
 
     let error_reporter = cx.global::<GlobalSettingsErrorReporter>().0.clone();
     let error_subscription = cx.subscribe(&error_reporter, |workspace, _, event, cx| {

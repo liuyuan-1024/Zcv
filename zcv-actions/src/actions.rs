@@ -125,12 +125,12 @@ described_actions!(
         GitFetch => ("获取远程更新", "从远程仓库获取最新提交"),
         GitPull => ("拉取远程更新", "将远程更新合入当前分支"),
         GitPush => ("推送当前分支", "将本地提交推送到远程仓库"),
-        IncreaseContentFontSize => ("增大内容字号", "放大编辑器和内容区域的文字"),
-        DecreaseContentFontSize => ("减小内容字号", "缩小编辑器和内容区域的文字"),
-        ResetContentFontSize => ("重置内容字号", "恢复内容区域的默认字号"),
-        IncreaseUiFontSize => ("增大界面字号", "放大界面文字"),
-        DecreaseUiFontSize => ("减小界面字号", "缩小界面文字"),
-        ResetUiFontSize => ("重置界面字号", "恢复界面文字的默认字号"),
+        IncreaseContentZoom => ("放大内容", "增大当前窗口的内容缩放比例"),
+        DecreaseContentZoom => ("缩小内容", "减小当前窗口的内容缩放比例"),
+        ResetContentZoom => ("重置内容缩放", "恢复当前窗口的内容缩放至 100%"),
+        IncreaseUiZoom => ("放大界面", "增大当前窗口的界面缩放比例"),
+        DecreaseUiZoom => ("缩小界面", "减小当前窗口的界面缩放比例"),
+        ResetUiZoom => ("重置界面缩放", "恢复当前窗口的界面缩放至 100%"),
         RestartToUpdate
     ]
 );

@@ -435,7 +435,7 @@ fn terminal_ctrl_c_prefers_copy_when_selection_exists(cx: &mut TestAppContext) {
 
 /// 内容与 UI 缩放均为全局快捷键；终端在自身上下文覆盖内容缩放键位。
 #[test]
-fn font_size_keymaps_keep_content_ui_and_terminal_scopes_distinct() {
+fn zoom_keymaps_keep_content_ui_and_terminal_scopes_distinct() {
     for (source, content_keys, ui_keys, terminal_keys) in [
         ("default-macos.json", "cmd-=", "cmd-+", "cmd-="),
         ("default-linux.json", "ctrl-=", "ctrl-+", "ctrl-="),
@@ -445,16 +445,16 @@ fn font_size_keymaps_keep_content_ui_and_terminal_scopes_distinct() {
         let global = groups
             .iter()
             .find(|group| group.context.is_none() && group.bindings.contains_key(ui_keys))
-            .unwrap_or_else(|| panic!("{source} 缺少工作区 UI 字号绑定"));
+            .unwrap_or_else(|| panic!("{source} 缺少当前窗口界面缩放绑定"));
 
         assert_eq!(
             global.bindings.get(content_keys).map(RawAction::name),
-            Some("workspace::IncreaseContentFontSize"),
+            Some("workspace::IncreaseContentZoom"),
             "{source} 的 {content_keys} 应全局缩放工作区内容"
         );
         assert_eq!(
             global.bindings.get(ui_keys).map(RawAction::name),
-            Some("workspace::IncreaseUiFontSize"),
+            Some("workspace::IncreaseUiZoom"),
             "{source} 的 {ui_keys} 应缩放工作区 UI"
         );
 

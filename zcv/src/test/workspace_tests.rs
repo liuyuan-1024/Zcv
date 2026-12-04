@@ -9,6 +9,8 @@ use zcv_actions::{About, AddDirectoryToProject, OpenLocalFile, OpenSettings};
 use zcv_language::LanguageRegistry;
 use zcv_settings::SettingsStore;
 
+use zcv_workspace::WindowZoom;
+
 use super::{
     DockPosition, Workspace, build_workspace, file_path_from_url, handle_open_urls,
     retain_prompt_until_answer,
@@ -42,7 +44,16 @@ fn open_settings_centers_on_active_display_and_reuses_window(cx: &mut TestAppCon
                 ..Default::default()
             },
             |window, cx| {
-                cx.new(|cx| build_workspace(&[], test_languages(), quiet_watcher(), window, cx))
+                cx.new(|cx| {
+                    build_workspace(
+                        &[],
+                        test_languages(),
+                        quiet_watcher(),
+                        WindowZoom::default(),
+                        window,
+                        cx,
+                    )
+                })
             },
         )
         .expect("应创建工作区窗口")
@@ -100,7 +111,14 @@ fn opening_files_from_settings_window_uses_the_workspaces_pane(cx: &mut TestAppC
         app_menus::install(cx);
     });
     let (workspace, _) = cx.add_window_view(|window, cx| {
-        build_workspace(&[], languages.clone(), quiet_watcher(), window, cx)
+        build_workspace(
+            &[],
+            languages.clone(),
+            quiet_watcher(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
     });
     let (_, settings_visual) = cx.add_window_view(zcv_settings_window::SettingsWindow::new);
     settings_visual.update(|window, cx| {
@@ -145,7 +163,14 @@ fn unsupported_files_open_as_tabs_without_a_toast(cx: &mut TestAppContext) {
         app_menus::install(cx);
     });
     let (workspace, visual) = cx.add_window_view(|window, cx| {
-        build_workspace(&[root], languages, quiet_watcher(), window, cx)
+        build_workspace(
+            &[root],
+            languages,
+            quiet_watcher(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
     });
 
     for path in [&binary, &invalid_utf8, &binary] {
@@ -241,8 +266,16 @@ fn latex_preview_precedes_search_on_the_document_toolbar(cx: &mut TestAppContext
         zcv_preview_latex::init(cx);
         app_menus::install(cx);
     });
-    let (workspace, visual) = cx
-        .add_window_view(|window, cx| build_workspace(&[], languages, quiet_watcher(), window, cx));
+    let (workspace, visual) = cx.add_window_view(|window, cx| {
+        build_workspace(
+            &[],
+            languages,
+            quiet_watcher(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
+    });
 
     workspace.update_in(visual, |workspace, window, cx| {
         workspace.open_path(latex, true, window, cx);
@@ -295,7 +328,14 @@ fn about_action_displays_current_version(cx: &mut TestAppContext) {
         crate::app_menus::install(cx);
     });
     let (workspace, visual) = cx.add_window_view(|window, cx| {
-        build_workspace(&[], test_languages(), quiet_watcher(), window, cx)
+        build_workspace(
+            &[],
+            test_languages(),
+            quiet_watcher(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
     });
     let focus = visual.read_entity(&workspace, |workspace, _| workspace.focus_handle().clone());
     visual.update(|window, cx| window.focus(&focus, cx));
@@ -334,6 +374,7 @@ fn add_directory_action_prompts_for_directories_and_ignores_empty_selection(
                 .expect("项目根应可规范化")],
             languages,
             quiet_watcher(),
+            WindowZoom::default(),
             window,
             cx,
         )
@@ -377,6 +418,7 @@ fn add_directory_action_skips_unaddable_paths_without_changing_roots(cx: &mut Te
                 .expect("项目根应可规范化")],
             languages,
             quiet_watcher(),
+            WindowZoom::default(),
             window,
             cx,
         )
@@ -416,8 +458,16 @@ fn open_local_file_action_opens_file_outside_current_project(cx: &mut TestAppCon
         app_menus::install(cx);
         super::install_open_local_file_action(cx);
     });
-    let (workspace, visual) = cx
-        .add_window_view(|window, cx| build_workspace(&[], languages, quiet_watcher(), window, cx));
+    let (workspace, visual) = cx.add_window_view(|window, cx| {
+        build_workspace(
+            &[],
+            languages,
+            quiet_watcher(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
+    });
     let focus = visual.read_entity(&workspace, |workspace, _| workspace.focus_handle().clone());
     visual.update(|window, cx| {
         window.activate_window();
@@ -473,7 +523,14 @@ fn finder_open_event_opens_html_in_active_workspace(cx: &mut TestAppContext) {
     });
     let workspace = {
         let (workspace, visual) = cx.add_window_view(|window, cx| {
-            build_workspace(&[], languages.clone(), quiet_watcher(), window, cx)
+            build_workspace(
+                &[],
+                languages.clone(),
+                quiet_watcher(),
+                WindowZoom::default(),
+                window,
+                cx,
+            )
         });
         visual.update(|window, _| window.activate_window());
         workspace
@@ -561,7 +618,14 @@ fn empty_workspace_installs_all_panels(cx: &mut TestAppContext) {
         app_menus::install(cx);
     });
     let (workspace, cx) = cx.add_window_view(|window, cx| {
-        build_workspace(&[], test_languages(), quiet_watcher(), window, cx)
+        build_workspace(
+            &[],
+            test_languages(),
+            quiet_watcher(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
     });
 
     cx.read_entity(&workspace, |workspace, cx| {
@@ -587,13 +651,27 @@ fn switching_replaces_root_in_same_window(cx: &mut TestAppContext) {
         app_menus::install(cx);
     });
     let (old_workspace, cx) = cx.add_window_view(|window, cx| {
-        build_workspace(&[], test_languages(), quiet_watcher(), window, cx)
+        build_workspace(
+            &[],
+            test_languages(),
+            quiet_watcher(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
     });
     let old_id = old_workspace.entity_id();
 
     cx.update(|window, app| {
         window.replace_root(app, |window, cx| {
-            build_workspace(&[], test_languages(), quiet_watcher(), window, cx)
+            build_workspace(
+                &[],
+                test_languages(),
+                quiet_watcher(),
+                WindowZoom::default(),
+                window,
+                cx,
+            )
         });
     });
 
@@ -624,8 +702,16 @@ fn autosave_distinguishes_document_focus_from_window_deactivation(cx: &mut TestA
     fs::write(&second, "二\n").unwrap();
     let languages = Arc::new(LanguageRegistry::new());
     cx.update(|cx| zcv_editor::init(cx, languages.clone()));
-    let (workspace, cx) = cx
-        .add_window_view(|window, cx| build_workspace(&[], languages, quiet_watcher(), window, cx));
+    let (workspace, cx) = cx.add_window_view(|window, cx| {
+        build_workspace(
+            &[],
+            languages,
+            quiet_watcher(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
+    });
     cx.update(|window, _| window.activate_window());
     workspace.update_in(cx, |workspace, window, cx| {
         workspace.open_path(first.clone(), true, window, cx);
@@ -697,7 +783,14 @@ fn closing_file_with_autosave_conflict_waits_for_discard(cx: &mut TestAppContext
         app_menus::install(cx);
     });
     let (workspace, visual) = cx.add_window_view(|window, cx| {
-        build_workspace(&[root], languages, quiet_watcher(), window, cx)
+        build_workspace(
+            &[root],
+            languages,
+            quiet_watcher(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
     });
     workspace.update_in(visual, |workspace, window, cx| {
         workspace.open_path(path.clone(), true, window, cx);
@@ -764,7 +857,14 @@ fn change_tree_context_menu_opens_working_file_without_reentrant_panel_updates(
         app_menus::install(cx);
     });
     let (workspace, visual) = cx.add_window_view(move |window, cx| {
-        build_workspace(&[root], test_languages(), quiet_watcher(), window, cx)
+        build_workspace(
+            &[root],
+            test_languages(),
+            quiet_watcher(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
     });
     visual.simulate_resize(size(px(1200.), px(900.)));
     visual.run_until_parked();
@@ -806,7 +906,14 @@ fn confirming_a_file_result_opens_the_workspace_document(cx: &mut TestAppContext
         zcv_editor::init(cx, languages.clone());
     });
     let (workspace, visual) = cx.add_window_view(|window, cx| {
-        build_workspace(&[root], languages, quiet_watcher(), window, cx)
+        build_workspace(
+            &[root],
+            languages,
+            quiet_watcher(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
     });
     visual.dispatch_action(zcv_actions::FocusQuickAccess);
     visual.simulate_input("main.rs");
@@ -822,5 +929,86 @@ fn confirming_a_file_result_opens_the_workspace_document(cx: &mut TestAppContext
         let active = pane.active_item().expect("确认文件后应打开标签");
         assert_eq!(active.item_path(cx), Some(file));
         assert!(active.act_as::<zcv_editor::Editor>(cx).is_some());
+    });
+}
+
+#[gpui::test]
+fn zoom_actions_follow_settings_and_survive_project_root_replacement(cx: &mut TestAppContext) {
+    use zcv_actions::{DecreaseContentZoom, IncreaseUiZoom, ResetContentZoom, ResetUiZoom};
+    use zcv_settings::UserSettings;
+    use zcv_workspace::{ZoomTarget, typography_for_window};
+
+    let languages = test_languages();
+    cx.update(|cx| {
+        init_test_settings(cx);
+        zcv_editor::init(cx, languages.clone());
+    });
+    let (workspace, visual) = cx.add_window_view(|window, cx| {
+        build_workspace(
+            &[],
+            languages.clone(),
+            quiet_watcher(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
+    });
+    visual.dispatch_action(IncreaseUiZoom);
+    visual.dispatch_action(DecreaseContentZoom);
+    visual.update(|_, cx| {
+        cx.set_global(SettingsStore::new(UserSettings {
+            ui_font_size: 20.,
+            content_font_size: 30.,
+            ..UserSettings::default()
+        }))
+    });
+    visual.run_until_parked();
+    let original_id = workspace.entity_id();
+    let zoom = visual.read_entity(&workspace, |workspace, _| workspace.window_zoom());
+    assert_eq!(zoom.percent(ZoomTarget::Ui), 110);
+    assert_eq!(zoom.percent(ZoomTarget::Content), 90);
+    visual.update(|window, cx| {
+        assert_eq!(typography_for_window(window, cx).ui_size(), gpui::px(22.));
+        assert_eq!(
+            typography_for_window(window, cx).content_size(),
+            gpui::px(27.)
+        );
+        assert_eq!(window.rem_size(), gpui::px(22.));
+    });
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = zcv_path::AbsolutePathBuf::canonicalize(directory.path()).unwrap();
+    let root_path = root.as_path().to_path_buf();
+    let replacement = visual.update(|window, cx| {
+        window.replace_root(cx, |window, cx| {
+            build_workspace(&[root], languages, quiet_watcher(), zoom, window, cx)
+        })
+    });
+    drop(workspace);
+    visual.run_until_parked();
+    assert_ne!(replacement.entity_id(), original_id);
+    visual.read_entity(&replacement, |workspace, cx| {
+        assert_eq!(
+            workspace.project().read(cx).main_root(),
+            Some(root_path.as_path())
+        );
+        assert_eq!(workspace.window_zoom(), zoom);
+    });
+    visual.dispatch_action(ResetUiZoom);
+    visual.update(|window, cx| {
+        assert_eq!(window.rem_size(), gpui::px(20.));
+        assert_eq!(
+            typography_for_window(window, cx).content_size(),
+            gpui::px(27.)
+        );
+    });
+    visual.dispatch_action(ResetContentZoom);
+    visual.update(|window, cx| {
+        assert_eq!(
+            typography_for_window(window, cx).content_size(),
+            gpui::px(30.)
+        );
+        assert_eq!(SettingsStore::get(cx).ui_font_size, 20.);
+        assert_eq!(SettingsStore::get(cx).content_font_size, 30.);
     });
 }

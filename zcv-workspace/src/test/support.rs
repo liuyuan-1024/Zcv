@@ -8,7 +8,7 @@ use zcv_fs_watch::FsWatcher;
 use zcv_language::LanguageRegistry;
 use zcv_project::Project;
 
-use crate::Workspace;
+use crate::{WindowZoom, Workspace};
 
 /// 按应用装配层的组合方式创建空工作区：无 worktree 项目 + 默认文件监视。
 pub(crate) fn empty_workspace(
@@ -17,7 +17,7 @@ pub(crate) fn empty_workspace(
     cx: &mut Context<Workspace>,
 ) -> Workspace {
     let project = empty_project(languages, cx);
-    Workspace::new_with_project(project, window, cx)
+    Workspace::new_with_project(project, WindowZoom::default(), window, cx)
 }
 
 pub(crate) fn empty_project(languages: Arc<LanguageRegistry>, cx: &mut App) -> Entity<Project> {

@@ -29,7 +29,7 @@ use zcv_theme::{color, typography, typography::Typography};
 use zcv_ui::{ToastAction, ToastId, ToastKind, ToastLayer};
 
 use crate::{
-    ItemHandle, OpenPathCallback,
+    ItemHandle, OpenPathCallback, WindowZoom, ZoomChange, ZoomTarget,
     dock::{Dock, DockEvent, DockPosition, DockStructure, DraggedDock, render_body},
     item_provider::{open_file_item, serialized_item_provider_for_kind},
     layout_state::{self, PanelState, SerializedPane, SerializedPaneItem, WorkspaceLayout},
@@ -73,10 +73,10 @@ pub struct Workspace {
     layout_path: PathBuf,
     _layout_save_task: Option<Task<()>>,
     _window_bounds_save_task: Option<Task<()>>,
-    /// 当前工作区的临时排版覆盖；设置基准仍由 SettingsStore 提供。
+    /// 当前窗口的缩放权威；排版快照从设置与比例派生。
+    window_zoom: WindowZoom,
     typography: Typography,
-    content_font_size_override: Option<f32>,
-    ui_font_size_override: Option<f32>,
+    zoom_toast: Option<ToastId>,
 }
 
 impl Workspace {
@@ -90,17 +90,19 @@ impl Workspace {
     /// 项目由调用方装配，工作区只负责承载其布局与界面状态。
     pub fn new_with_project(
         project: Entity<Project>,
+        window_zoom: WindowZoom,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let roots: Vec<PathBuf> = project.read(cx).roots().map(Path::to_path_buf).collect();
         let layout_path = layout_state::path_for_workspace(&roots);
-        Self::build(project, layout_path, window, cx)
+        Self::build(project, layout_path, window_zoom, window, cx)
     }
 
     fn build(
         project: Entity<Project>,
         layout_path: PathBuf,
+        window_zoom: WindowZoom,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -112,13 +114,11 @@ impl Workspace {
             window.focus(&target, cx);
         });
 
-        let settings = SettingsStore::get(cx);
-        let typography = Typography::new(
-            cx,
-            settings.content_font_size,
-            settings.ui_font_size,
-            settings.content_line_height,
-        );
+        let typography = Self::project_typography(window_zoom, window, cx);
+        let typography_settings =
+            cx.observe_global_in::<SettingsStore>(window, |workspace, window, cx| {
+                workspace.sync_typography(window, cx);
+            });
 
         let pane = cx.new(|cx| Pane::new(project.clone(), cx));
         let workspace = cx.weak_entity();
@@ -264,16 +264,21 @@ impl Workspace {
                 .chain(dock_layout_subscriptions)
                 .chain(iter::once(focus_lost_subscription))
                 .chain(iter::once(window_bounds_subscription))
-                .chain([autosave_activation, autosave_failures, autosave_settings])
+                .chain([
+                    autosave_activation,
+                    autosave_failures,
+                    autosave_settings,
+                    typography_settings,
+                ])
                 .chain(autosave_focus)
                 .collect(),
             workspace_actions: Vec::new(),
             layout_path,
             _layout_save_task: None,
             _window_bounds_save_task: None,
+            window_zoom,
             typography,
-            content_font_size_override: None,
-            ui_font_size_override: None,
+            zoom_toast: None,
         }
     }
 
@@ -324,50 +329,53 @@ impl Workspace {
         self.typography
     }
 
-    /// 调整当前工作区的内容字号，不修改用户设置，也不影响其他工作区。
-    pub fn increase_content_font_size(&mut self, delta: f32, cx: &mut Context<Self>) {
-        let size = (f32::from(self.typography.content_size()) + delta).max(8.);
-        self.content_font_size_override = Some(size);
-        self.rebuild_typography(cx);
+    pub fn window_zoom(&self) -> WindowZoom {
+        self.window_zoom
     }
 
-    /// 将当前工作区的内容字号恢复到设置基准。
-    pub fn reset_content_font_size(&mut self, cx: &mut Context<Self>) {
-        self.content_font_size_override = None;
-        self.rebuild_typography(cx);
-    }
-
-    /// 调整当前工作区的 UI 字号，不修改用户设置，也不影响其他工作区。
-    pub fn increase_ui_font_size(&mut self, delta: f32, cx: &mut Context<Self>) {
-        let size = (f32::from(self.typography.ui_size()) + delta).max(8.);
-        self.ui_font_size_override = Some(size);
-        self.rebuild_typography(cx);
-    }
-
-    /// 将当前工作区的 UI 字号恢复到设置基准。
-    pub fn reset_ui_font_size(&mut self, cx: &mut Context<Self>) {
-        self.ui_font_size_override = None;
-        self.rebuild_typography(cx);
-    }
-
-    /// 应用设置变更：已有的工作区临时覆盖继续有效，未覆盖的维度跟随新基准。
-    pub fn apply_typography_settings(
+    pub fn change_zoom(
         &mut self,
-        settings: &zcv_settings::UserSettings,
+        target: ZoomTarget,
+        change: ZoomChange,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.typography = Typography::new(
-            cx,
-            self.content_font_size_override
-                .unwrap_or(settings.content_font_size),
-            self.ui_font_size_override.unwrap_or(settings.ui_font_size),
-            settings.content_line_height,
-        );
+        let previous = self.window_zoom;
+        self.window_zoom.change(target, change);
+        if self.window_zoom != previous {
+            self.sync_typography(window, cx);
+            if let Some(id) = self.zoom_toast.take() {
+                self.dismiss_toast(id, cx);
+            }
+            let title = match target {
+                ZoomTarget::Ui => "界面缩放",
+                ZoomTarget::Content => "内容缩放",
+            };
+            self.zoom_toast = Some(self.show_toast(
+                ToastKind::Info,
+                format!("{title}：{}%", self.window_zoom.percent(target)),
+                Vec::new(),
+                Some(Duration::from_secs(2)),
+                cx,
+            ));
+        }
     }
 
-    fn rebuild_typography(&mut self, cx: &mut Context<Self>) {
+    fn project_typography(zoom: WindowZoom, window: &mut Window, cx: &App) -> Typography {
         let settings = SettingsStore::get(cx);
-        self.apply_typography_settings(&settings, cx);
+        let typography = Typography::new(
+            cx,
+            settings.content_font_size * zoom.factor(ZoomTarget::Content),
+            settings.ui_font_size * zoom.factor(ZoomTarget::Ui),
+            settings.content_line_height,
+        );
+        window.set_rem_size(typography.ui_size());
+        typography
+    }
+
+    fn sync_typography(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.typography = Self::project_typography(self.window_zoom, window, cx);
+        window.refresh();
         cx.notify();
     }
 

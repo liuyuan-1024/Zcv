@@ -107,7 +107,7 @@ fn git_graph_find_from_content_focuses_its_search_bar(cx: &mut TestAppContext) {
 }
 
 /// 行高必须跟随内容字号通道：内容字号放大后行高应变大。
-/// 若走错通道，`cmd-=`（workspace::IncreaseContentFontSize）对版本控制图没有任何可见效果。
+/// 若走错通道，`cmd-=`（workspace::IncreaseContentZoom）对版本控制图没有任何可见效果。
 #[gpui::test]
 fn row_height_follows_content_font_size(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));

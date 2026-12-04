@@ -267,7 +267,7 @@ impl SettingsWindow {
                 render_number_row(
                     "ui-font-size",
                     "界面字号",
-                    "窗口、标签与菜单等界面文字的字号。",
+                    "所有窗口的基础界面字号，显示大小随各窗口的界面缩放调整。",
                     NumberAdjustment::stepped(
                         ui_font_size_setting,
                         format!("{ui_font_size_setting:.0} px"),
@@ -281,7 +281,7 @@ impl SettingsWindow {
                 render_number_row(
                     "content-font-size",
                     "内容字号",
-                    "编辑器与预览共用的正文字号。",
+                    "编辑器与预览共用的基础字号，显示大小随各窗口的内容缩放调整。",
                     NumberAdjustment::stepped(
                         content_font_size,
                         format!("{content_font_size:.0} px"),

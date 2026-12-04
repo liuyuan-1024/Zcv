@@ -7,7 +7,7 @@ use zcv_actions::CloseTab;
 use zcv_fs_watch::{FsEventStream, FsWatcher, Watcher};
 use zcv_language::LanguageRegistry;
 use zcv_project::Project;
-use zcv_workspace::{DockPosition, Workspace};
+use zcv_workspace::{DockPosition, WindowZoom, Workspace};
 
 use super::{TerminalPanel, project_terminal_cwd};
 use crate::{TerminalBuilder, TerminalView, test::support::display_only_terminal};
@@ -76,7 +76,7 @@ fn terminal_creation_failure_keeps_panel_empty(cx: &mut TestAppContext) {
     });
     let (workspace, cx) = cx.add_window_view({
         let project = project.clone();
-        move |window, cx| Workspace::new_with_project(project, window, cx)
+        move |window, cx| Workspace::new_with_project(project, WindowZoom::default(), window, cx)
     });
     let panel =
         cx.update(|_, cx| cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), cx)));
@@ -103,7 +103,7 @@ fn opening_hidden_terminal_panel_focuses_the_active_terminal(cx: &mut TestAppCon
     });
     let (workspace, cx) = cx.add_window_view({
         let project = project.clone();
-        move |window, cx| Workspace::new_with_project(project, window, cx)
+        move |window, cx| Workspace::new_with_project(project, WindowZoom::default(), window, cx)
     });
     let panel = cx.new(|cx| {
         let workspace_handle = workspace.downgrade();
@@ -146,7 +146,7 @@ fn closing_terminal_tabs_activates_the_remaining_tab_then_hides_the_panel(cx: &m
     });
     let (workspace, cx) = cx.add_window_view({
         let project = project.clone();
-        move |window, cx| Workspace::new_with_project(project, window, cx)
+        move |window, cx| Workspace::new_with_project(project, WindowZoom::default(), window, cx)
     });
     let panel = cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), cx));
     let pane = cx.read_entity(&panel, |panel, _| panel.pane.clone());

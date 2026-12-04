@@ -29,6 +29,7 @@ mod status_color;
 mod toolbar;
 mod top_bar;
 mod window_bounds;
+mod window_zoom;
 mod workspace_state;
 
 #[cfg(test)]
@@ -64,6 +65,7 @@ pub use status_color::git_status_color;
 pub use toolbar::{Toolbar, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
 pub use top_bar::TopBar;
 pub use window_bounds::{load_window_bounds, save_window_bounds};
+pub use window_zoom::{WindowZoom, ZoomChange, ZoomTarget};
 pub use workspace_state::Workspace;
 
 /// 读取窗口根工作区的排版快照。

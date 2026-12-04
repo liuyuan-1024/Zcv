@@ -458,15 +458,15 @@
       // 视图
       // =========================
 
-      // 工作区内容字号
-      "ctrl-=": "workspace::IncreaseContentFontSize",
-      "ctrl--": "workspace::DecreaseContentFontSize",
-      "ctrl-0": "workspace::ResetContentFontSize",
+      // 当前窗口内容缩放
+      "ctrl-=": "workspace::IncreaseContentZoom",
+      "ctrl--": "workspace::DecreaseContentZoom",
+      "ctrl-0": "workspace::ResetContentZoom",
 
-      // 工作区 UI 字号
-      "ctrl-+": "workspace::IncreaseUiFontSize",
-      "ctrl-_": "workspace::DecreaseUiFontSize",
-      "ctrl-)": "workspace::ResetUiFontSize"
+      // 当前窗口界面缩放
+      "ctrl-+": "workspace::IncreaseUiZoom",
+      "ctrl-_": "workspace::DecreaseUiZoom",
+      "ctrl-)": "workspace::ResetUiZoom"
     }
   }
 ]

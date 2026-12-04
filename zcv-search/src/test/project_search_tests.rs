@@ -16,6 +16,7 @@ use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{Buffer, BufferConfig, ByteOffset, TextRange};
 
 use super::*;
+use zcv_workspace::WindowZoom;
 
 struct PassiveWatcher {
     watcher: FsWatcher,
@@ -61,7 +62,7 @@ fn test_workspace_with_roots(
         )
         .expect("测试项目根目录应可规范化")
     });
-    Workspace::new_with_project(project, window, cx)
+    Workspace::new_with_project(project, WindowZoom::default(), window, cx)
 }
 
 #[gpui::test]

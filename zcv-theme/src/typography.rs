@@ -7,7 +7,7 @@
 //!
 //! 字形尺度的标准是 em 字号（用户设置，跨工具通用）；墨迹是测量结果，只作行高基准，不反向定义字号。
 //!
-//! 基础排版快照由设置初始化；临时缩放由工作区或具体会话持有。
+//! 基础排版快照由设置初始化；界面和内容缩放比例由窗口会话持有。
 //! 本模块只提供无状态的排版值计算，以及供尚未挂载工作区的视图使用的基础快照。
 
 use std::sync::OnceLock;
@@ -47,7 +47,7 @@ fn defaults() -> Defaults {
 /// 排版快照：字号、行高策略与对应字体栈的墨迹测量值。
 ///
 /// `Workspace` 持有实际窗口的快照；
-/// 这里的全局快照仅作为启动前或独立测试视图的基础值，不承载快捷键产生的临时覆盖。
+/// 这里的全局快照仅作为启动前或独立测试视图的基础值，不承载快捷键产生的缩放比例。
 #[derive(Clone, Copy, Debug)]
 pub struct Typography {
     ui_size: f32,
@@ -62,7 +62,7 @@ pub struct Typography {
 
 /// 基础排版快照的 App 级 global 载体。
 ///
-/// 工作区临时覆盖不写入此处：本 global 只承载设置基准，窗口/工作区的生效快照由 Workspace 持有，渲染经 typography_for_window 读取。
+/// 窗口缩放不写入此处：本 global 只承载设置基准，窗口根 Workspace 持有从基础字号与两个比例派生的生效快照，渲染经 typography_for_window 读取。
 struct TypographyGlobal(Typography);
 
 impl Global for TypographyGlobal {}
@@ -140,8 +140,8 @@ pub fn ui_line(cx: &App) -> Pixels {
 
 /// 按当前基础字体的墨迹比例计算指定 UI 字号的行高。
 ///
-/// 工作区临时调整 UI 字号时，字体栈不变，因此墨迹高度可按比例派生；
-/// 实际快照仍由 Workspace 保存，避免把临时值写回本模块的基础状态。
+/// 窗口调整界面缩放时，字体栈不变，因此墨迹高度可按比例派生；
+/// 实际快照仍由 Workspace 保存，不把生效字号反写为基础设置。
 pub fn ui_line_at(size: Pixels, cx: &App) -> Pixels {
     let base = current(cx);
     px((f32::from(size) * f32::from(base.ui_line()) / f32::from(base.ui_size())).round())

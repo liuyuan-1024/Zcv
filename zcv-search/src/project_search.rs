@@ -577,12 +577,11 @@ pub(crate) fn deploy(
     cx: &mut Context<Workspace>,
 ) {
     let pane = workspace.pane().clone();
-    if let Some(existing) = pane
+    let existing = pane
         .read(cx)
         .tabs()
-        .iter()
-        .find_map(|item| item.act_as::<ProjectSearchView>(cx))
-    {
+        .find_map(|item| item.act_as::<ProjectSearchView>(cx));
+    if let Some(existing) = existing {
         let item_id = existing.entity_id();
         pane.update(cx, |pane, cx| pane.activate_tab(item_id, window, cx));
         // 搜索栏以项目搜索视图为目标，deploy 会读取视图，不能在视图更新期间调用。

@@ -55,7 +55,6 @@ impl Workspace {
                             .pane
                             .read(cx)
                             .tabs()
-                            .iter()
                             .filter(|item| item.is_dirty(cx))
                             .map(|item| item.boxed_clone())
                             .collect::<Vec<_>>()

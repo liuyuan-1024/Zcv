@@ -65,13 +65,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(item) = self
-            .pane
-            .read(cx)
-            .tabs()
-            .iter()
-            .find(|item| item.item_id() == id)
-        else {
+        let Some(item) = self.pane.read(cx).tabs().find(|item| item.item_id() == id) else {
             return;
         };
         let focus = item.item_focus_handle(cx);
@@ -135,7 +129,6 @@ impl Workspace {
         let blurred_items = mem::take(&mut self.pending_focus_saves);
         let buffers = pane
             .tabs()
-            .iter()
             .filter(|item| blurred_items.contains(&item.item_id()))
             .flat_map(|item| item.file_buffers(cx))
             .filter(|(buffer, _)| visited.insert(buffer.entity_id()))
@@ -148,9 +141,7 @@ impl Workspace {
         self.pane
             .read(cx)
             .tabs()
-            .iter()
             .find(|item| item.item_focus_handle(cx).contains_focused(window, cx))
-            .map(Box::as_ref)
     }
 
     pub(super) fn autosave_window_activation(
@@ -191,7 +182,6 @@ impl Workspace {
                 .pane
                 .read(cx)
                 .tabs()
-                .iter()
                 .find(|item| item.can_save(cx) && item.conflicted_file_paths(cx).contains(path))
                 .map(|item| item.boxed_clone());
             if let Some(item) = item {
@@ -292,7 +282,6 @@ impl Workspace {
             .pane
             .read(cx)
             .tabs()
-            .iter()
             .any(|tab| tab.item_id() == item.item_id())
         {
             return;
@@ -317,7 +306,6 @@ impl Workspace {
             .pane
             .read(cx)
             .tabs()
-            .iter()
             .any(|tab| tab.item_id() == item.item_id())
         {
             return;

@@ -115,7 +115,7 @@ pub(super) fn assemble_workspace(
     let pane = workspace.pane();
     let toolbar = pane.read(cx).toolbar().clone();
     let breadcrumbs = cx.new(|cx| Breadcrumbs::new(workspace.project().clone(), cx));
-    let preview_button = cx.new(|_| PreviewButton::new(pane.downgrade()));
+    let preview_button = cx.new(|_| PreviewButton::default());
     toolbar.update(cx, |toolbar, cx| {
         toolbar.add_item(breadcrumbs, window, cx);
         toolbar.add_item(preview_button, window, cx);

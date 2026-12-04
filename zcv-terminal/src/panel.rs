@@ -87,10 +87,12 @@ impl TerminalPanel {
             });
         });
         let pane_subscription = cx.subscribe(&pane, |panel, pane, event, cx| match event {
-            PaneEvent::AddItem { .. } => cx.emit(PanelEvent::StateChanged),
+            PaneEvent::AddItem { .. } | PaneEvent::ItemsChanged => {
+                cx.emit(PanelEvent::StateChanged)
+            }
             PaneEvent::RemovedItem { .. } => {
                 cx.emit(PanelEvent::StateChanged);
-                if pane.read(cx).tabs().is_empty() {
+                if pane.read(cx).is_empty() {
                     cx.emit(PanelEvent::Close);
                 }
             }
@@ -199,7 +201,6 @@ impl Panel for TerminalPanel {
             .pane
             .read(cx)
             .tabs()
-            .iter()
             .filter_map(|item| {
                 let view = item.act_as::<TerminalView>(cx)?;
                 let cwd = view
@@ -228,7 +229,6 @@ impl Panel for TerminalPanel {
             .pane
             .read(cx)
             .tabs()
-            .iter()
             .map(|item| item.item_id())
             .collect();
         let was_empty = items.is_empty();

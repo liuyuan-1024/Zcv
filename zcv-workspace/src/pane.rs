@@ -5,6 +5,9 @@
 //! Pane 通过 [`ItemHandle`] trait 统操作标签页，不依赖具体视图类型。
 
 use std::{
+    collections::HashSet,
+    mem,
+    ops::Deref,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -13,10 +16,10 @@ use anyhow::Context as _;
 
 use gpui::{
     AnyElement, App, Context, Entity, EntityId, EventEmitter, Fill, FocusHandle, IntoElement,
-    Pixels, PromptLevel, Render, ScrollHandle, StyleRefinement, Task, Window, div, prelude::*, px,
+    Pixels, PromptLevel, Render, ScrollHandle, StyleRefinement, Subscription, Task, Window, div,
+    prelude::*, px,
 };
-use zcv_actions::{CloseTab, NextTab, PrevTab, TogglePreview};
-use zcv_multi_buffer::MultiBuffer;
+use zcv_actions::{CloseTab, NextTab, PrevTab};
 use zcv_project::Project;
 use zcv_theme::{FileIcons, color};
 use zcv_ui::{Button, SvgIcon, Tab, TabBar};
@@ -24,9 +27,7 @@ use zcv_ui::{Button, SvgIcon, Tab, TabBar};
 use crate::{
     DefaultPage, ItemEvent, ItemHandle, Toolbar,
     layout_state::SerializedPane,
-    preview::{
-        OpenPathCallback, PreviewDocument, PreviewProvider, SourcePreview, source_provider_for,
-    },
+    workspace_state::saving::{SaveIntent, SaveOutcome, save_item},
 };
 
 // ═══ Pane 事件 ════════════════════════════════════════════════════════
@@ -41,7 +42,10 @@ pub enum PaneEvent {
     /// 活动标签页切换。
     ActivateItem {
         item_id: EntityId,
+        previous_item_id: Option<EntityId>,
     },
+    /// 标签顺序或临时身份发生变化。
+    ItemsChanged,
     /// 标签页被关闭。
     RemovedItem {
         item_id: EntityId,
@@ -100,20 +104,31 @@ impl Render for DraggedTab {
 
 type TabBarTrailing = Rc<dyn Fn(&App) -> AnyElement>;
 
+/// 订阅只在 Item 属于当前标签集合期间生效。
+struct TabEntry {
+    item: Box<dyn ItemHandle>,
+    _subscription: Subscription,
+}
+
+impl Deref for TabEntry {
+    type Target = Box<dyn ItemHandle>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.item
+    }
+}
+
 /// 单个编辑区 Pane。
 pub struct Pane {
     project: Entity<Project>,
     focus: FocusHandle,
-    tabs: Vec<Box<dyn ItemHandle>>,
+    tabs: Vec<TabEntry>,
     active: Option<EntityId>,
-    /// 当前临时源码及其预览标签；固定打开或发生编辑时一并提升为固定标签。
-    transient_source_item_id: Option<EntityId>,
-    transient_preview_item_id: Option<EntityId>,
+    /// 同一打开操作关联的临时标签；编辑或显式固定时整体提升。
+    transient_items: HashSet<EntityId>,
     scroll_handle: ScrollHandle,
     /// 面板注入的标签栏右侧插槽构建器；每次渲染时构建元素并交给 TabBar。
     tab_bar_trailing: Option<TabBarTrailing>,
-    /// 工作区注入的文件打开能力；独立测试 Pane 可以不提供该能力。
-    open_path: Option<OpenPathCallback>,
     /// 顶部工具区；工具项由装配层注册，Pane 只负责随活动项同步。
     toolbar: Entity<Toolbar>,
 }
@@ -125,18 +140,11 @@ impl Pane {
             focus: cx.focus_handle(),
             tabs: Vec::new(),
             active: None,
-            transient_source_item_id: None,
-            transient_preview_item_id: None,
+            transient_items: HashSet::new(),
             scroll_handle: ScrollHandle::new(),
             tab_bar_trailing: None,
-            open_path: None,
             toolbar: cx.new(|_| Toolbar::new()),
         }
-    }
-
-    /// 注入工作区的文件打开能力，供预览内容中的本地链接使用。
-    pub(crate) fn set_open_path(&mut self, open_path: OpenPathCallback) {
-        self.open_path = Some(open_path);
     }
 
     /// 设置标签栏右侧功能插槽构建器，渲染时转发给 TabBar 的尾部插槽（不随标签滚动）。
@@ -171,256 +179,80 @@ impl Pane {
         self.scroll_handle.scroll_to_item(ix);
     }
 
-    fn add_boxed_item_at(
+    pub(crate) fn add_item_at(
         &mut self,
         item: Box<dyn ItemHandle>,
         destination_index: Option<usize>,
+        transient: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> FocusHandle {
         let item_id = item.item_id();
+        if transient {
+            if item.is_dirty(cx) {
+                self.transient_items.clear();
+            } else {
+                self.transient_items.insert(item_id);
+            }
+        }
         // 订阅 Item 事件：编辑提升临时标签、标题刷新。
         let pane = cx.entity().downgrade();
-        item.subscribe_to_item_events(
+        let subscription = item.subscribe_to_item_events(
             cx,
             Box::new(move |event, cx| {
                 let Some(pane) = pane.upgrade() else {
                     return;
                 };
                 pane.update(cx, |pane, cx| match event {
-                    // 临时标签一旦关联文档发生编辑，就提升为固定标签。
-                    ItemEvent::Edit => {
-                        if pane.transient_source_item_id == Some(item_id) {
-                            pane.transient_source_item_id = None;
-                            pane.transient_preview_item_id = None;
+                    ItemEvent::Edit => pane.promote_transient_tab(item_id, cx),
+                    ItemEvent::Error(message) => cx.emit(PaneEvent::ItemError { message }),
+                    ItemEvent::UpdateTab => {
+                        if pane.is_transient_item(item_id)
+                            && pane
+                                .tabs()
+                                .find(|item| item.item_id() == item_id)
+                                .is_some_and(|item| item.is_dirty(cx))
+                        {
+                            pane.promote_transient_tab(item_id, cx);
                         }
-                        // 固定标签同样需要立即重绘未保存标记。
                         cx.notify();
                     }
-                    ItemEvent::Error(message) => cx.emit(PaneEvent::ItemError { message }),
-                    ItemEvent::PathChanged
-                    | ItemEvent::UpdateTab
-                    | ItemEvent::UpdateBreadcrumbs => cx.notify(),
+                    ItemEvent::PathChanged | ItemEvent::UpdateBreadcrumbs => cx.notify(),
                 });
             }),
-        )
-        .detach();
-        let focus = item.item_focus_handle(cx);
+        );
+
         let index = destination_index
             .unwrap_or(self.tabs.len())
             .min(self.tabs.len());
-        self.tabs.insert(index, item);
-        self.handoff_visible_anchor(self.active, self.tabs[index].as_ref(), cx);
-        self.active = Some(item_id);
-        self.scroll_to_tab(index);
+        self.tabs.insert(
+            index,
+            TabEntry {
+                item,
+                _subscription: subscription,
+            },
+        );
         cx.emit(PaneEvent::AddItem { item_id });
-        cx.emit(PaneEvent::ActivateItem { item_id });
-        self.update_toolbar(window, cx);
-        cx.notify();
-        focus
+        self.activate_item_at(index, window, cx)
     }
 
-    /// 文档加载完成后按路径复用源码或预览持有的源码，避免重复创建视图。
-    pub(crate) fn source_for_file(
-        &self,
-        file: crate::LoadedFile,
-        cx: &mut App,
-    ) -> Box<dyn ItemHandle> {
-        if let Some(index) = self.source_index_for_path(file.path(), cx) {
-            return self.tabs[index].boxed_clone();
-        }
-        if let Some(index) = self.preview_index_for_path(file.path(), cx) {
-            return self.tabs[index]
-                .as_preview_item(cx)
-                .expect("预览标签必须提供源码")
-                .source_item(cx);
-        }
-        file.build(cx)
-    }
-
-    pub(crate) fn open_loaded_file(
-        &mut self,
-        file: crate::LoadedFile,
-        allow_transient: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> FocusHandle {
-        let source = self.source_for_file(file, cx);
-        self.open_item(source, allow_transient, window, cx)
-    }
-
-    /// 打开一个 Item；`allow_transient` 为 true 时创建可被下一个单击替换的临时标签。
-    /// 支持预览的格式单击默认只创建并激活预览标签；切换到源码时再创建源码标签，双击固定源码。
+    /// 加入已构造的 Item；内容选择和文件复用由调用方决定。
     pub fn open_item(
         &mut self,
         item: Box<dyn ItemHandle>,
-        allow_transient: bool,
+        transient: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> FocusHandle {
-        if let Some(path) = item.item_path(cx) {
-            if let Some(source_index) = self.source_index_for_path(&path, cx) {
-                let source_id = self.tabs[source_index].item_id();
-                if !allow_transient {
-                    self.promote_transient_tab(source_id, cx);
-                    return self.activate_item_at(source_index, window, cx);
-                }
-                if let Some(preview_index) = self.preview_index_for_path(&path, cx) {
-                    return self.activate_item_at(preview_index, window, cx);
-                }
-                let focus = self.activate_item_at(source_index, window, cx);
-                return focus;
+        let item_id = item.item_id();
+        if let Some(index) = self.index_for_item(item_id) {
+            if !transient {
+                self.promote_transient_tab(item_id, cx);
             }
-
-            if allow_transient && let Some(preview_index) = self.preview_index_for_path(&path, cx) {
-                return self.activate_item_at(preview_index, window, cx);
-            }
+            return self.activate_item_at(index, window, cx);
         }
-
-        let transient_index = self.take_replaceable_transient(window, cx);
-
-        let source_id = item.item_id();
-        let path = item.item_path(cx);
-        let multi_buffer = item.multi_buffer(cx);
-        let Some(path) = path else {
-            let source_focus = self.add_boxed_item_at(item, transient_index, window, cx);
-            if allow_transient {
-                self.transient_source_item_id = Some(source_id);
-                cx.notify();
-            }
-            return source_focus;
-        };
-        if !allow_transient {
-            return self.add_boxed_item_at(item, transient_index, window, cx);
-        }
-        let Some(multi_buffer) = multi_buffer else {
-            let source_focus = self.add_boxed_item_at(item, transient_index, window, cx);
-            self.transient_source_item_id = Some(source_id);
-            cx.notify();
-            return source_focus;
-        };
-        let Some(provider) = source_provider_for(&path, cx) else {
-            let source_focus = self.add_boxed_item_at(item, transient_index, window, cx);
-            self.transient_source_item_id = Some(source_id);
-            cx.notify();
-            return source_focus;
-        };
-        let preview = self.create_preview(item, provider.as_ref(), path, multi_buffer, cx);
-        let preview_id = preview.item_id();
-        let preview_focus = self.add_boxed_item_at(preview, transient_index, window, cx);
-        self.transient_preview_item_id = Some(preview_id);
-        cx.notify();
-        preview_focus
-    }
-
-    fn create_preview(
-        &self,
-        source_item: Box<dyn ItemHandle>,
-        provider: &dyn PreviewProvider,
-        path: PathBuf,
-        multi_buffer: Entity<MultiBuffer>,
-        cx: &mut App,
-    ) -> Box<dyn ItemHandle> {
-        provider.create(
-            PreviewDocument {
-                path,
-                source_item,
-                multi_buffer,
-                open_path: self.open_path.clone(),
-                project: self.project.clone(),
-            },
-            cx,
-        )
-    }
-
-    /// 在源码与渲染表现之间切换；
-    /// 两个展示 Item 独立保留各自的滚动与焦点状态。
-    pub(crate) fn toggle_preview(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<FocusHandle> {
-        let item_id = self.active?;
-        let index = self
-            .tabs
-            .iter()
-            .position(|item| item.item_id() == item_id)?;
-        if is_preview_item(self.tabs[index].as_ref(), cx) {
-            let focus = self.activate_source_for_preview(index, window, cx)?;
-            window.focus(&focus, cx);
-            window.refresh();
-            return Some(focus);
-        }
-
-        let source_item = self.tabs[index].boxed_clone();
-        let (provider, path, multi_buffer) =
-            match SourcePreview::for_item(source_item.as_ref(), cx)? {
-                SourcePreview::Tab {
-                    provider,
-                    path,
-                    multi_buffer,
-                } => (provider, path, multi_buffer),
-                SourcePreview::External { provider, path } => {
-                    provider.open(source_item, path, window, cx);
-                    return None;
-                }
-            };
-        if let Some(preview_index) = self.preview_index_for_path(&path, cx) {
-            let focus = self.activate_item_at(preview_index, window, cx);
-            window.focus(&focus, cx);
-            window.refresh();
-            return Some(focus);
-        }
-        let preview = self.create_preview(source_item, provider.as_ref(), path, multi_buffer, cx);
-        let preview_id = preview.item_id();
-        let preview_focus = self.add_boxed_item_at(preview, Some(index + 1), window, cx);
-        if self.transient_source_item_id == Some(item_id) {
-            self.transient_preview_item_id = Some(preview_id);
-        }
-        let focus = preview_focus;
-        window.focus(&focus, cx);
-        window.refresh();
-        Some(focus)
-    }
-
-    /// 将指定源码恢复为固定预览标签；仅供工作区布局恢复使用。
-    pub(crate) fn open_persistent_preview(
-        &mut self,
-        source_item: Box<dyn ItemHandle>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<FocusHandle> {
-        let path = source_item.item_path(cx)?;
-        let provider = source_provider_for(&path, cx)?;
-        let multi_buffer = source_item.multi_buffer(cx)?;
-        let preview = self.create_preview(source_item, provider.as_ref(), path, multi_buffer, cx);
-        Some(self.add_boxed_item_at(preview, None, window, cx))
-    }
-
-    fn activate_source_for_preview(
-        &mut self,
-        preview_index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<FocusHandle> {
-        let source = self.tabs[preview_index]
-            .as_preview_item(cx)?
-            .source_item(cx);
-        let source_id = source.item_id();
-        if let Some(source_index) = self
-            .tabs
-            .iter()
-            .position(|item| item.item_id() == source_id)
-        {
-            return Some(self.activate_item_at(source_index, window, cx));
-        }
-        let was_transient =
-            self.transient_preview_item_id == Some(self.tabs[preview_index].item_id());
-        let source_focus = self.add_boxed_item_at(source, None, window, cx);
-        if was_transient {
-            self.transient_source_item_id = Some(source_id);
-        }
-        Some(source_focus)
+        let index = self.take_replaceable_transient(window, cx);
+        self.add_item_at(item, index, transient, window, cx)
     }
 
     /// 移除可安全替换的临时标签并返回其位置；脏标签会先提升为固定标签。
@@ -429,87 +261,45 @@ impl Pane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<usize> {
-        let source_id = self.transient_source_item_id.take();
-        let preview_id = self.transient_preview_item_id.take();
-        if source_id.is_none() && preview_id.is_none() {
-            return None;
-        }
-        let source_index = source_id.and_then(|source_id| {
-            self.tabs
-                .iter()
-                .position(|item| item.item_id() == source_id)
-        });
-        let preview_index = preview_id.and_then(|preview_id| {
-            self.tabs
-                .iter()
-                .position(|item| item.item_id() == preview_id)
-        });
-        let insertion_index = match (source_index, preview_index) {
-            (Some(source_index), Some(preview_index)) => source_index.min(preview_index),
-            (Some(index), None) | (None, Some(index)) => index,
-            (None, None) => {
-                self.transient_source_item_id = source_id;
-                self.transient_preview_item_id = preview_id;
-                return None;
-            }
-        };
-        let dirty_item_id = source_id.or(preview_id).expect("临时标签至少包含一项");
         if self
             .tabs
             .iter()
-            .find(|item| item.item_id() == dirty_item_id)
-            .is_some_and(|item| item.is_dirty(cx))
+            .any(|item| self.is_transient_item(item.item_id()) && item.is_dirty(cx))
         {
-            self.transient_source_item_id = source_id;
-            self.transient_preview_item_id = preview_id;
+            self.transient_items.clear();
+            cx.emit(PaneEvent::ItemsChanged);
+            cx.notify();
             return None;
         }
-        if let Some(preview_id) = preview_id {
-            self.remove_tab(preview_id, window, cx);
+        let insertion_index = self
+            .tabs
+            .iter()
+            .position(|item| self.is_transient_item(item.item_id()));
+        let transient = mem::take(&mut self.transient_items);
+        let closing: Vec<_> = self
+            .tabs()
+            .map(ItemHandle::item_id)
+            .filter(|id| transient.contains(id))
+            .collect();
+        for item_id in closing {
+            self.remove_tab(item_id, window, cx);
         }
-        if let Some(source_id) = source_id {
-            self.remove_tab(source_id, window, cx);
-        }
-        Some(insertion_index)
+        insertion_index
     }
 
-    /// 将临时源码及其预览标签一并固定；内容视图状态保持不变。
-    fn promote_transient_tab(&mut self, item_id: EntityId, cx: &mut Context<Self>) {
+    pub(crate) fn promote_transient_tab(&mut self, item_id: EntityId, cx: &mut Context<Self>) {
         if self.is_transient_item(item_id) {
-            self.transient_source_item_id = None;
-            self.transient_preview_item_id = None;
-            cx.notify();
+            self.transient_items.clear();
+            cx.emit(PaneEvent::ItemsChanged);
         }
+        cx.notify();
     }
 
-    /// 同文档切换时，把离开 Item 的阅读锚点交接给进入 Item。
-    ///
-    /// 只在源与预览共享同一路径的切换中生效，读取一次即传递，不在 Pane 保存位置副本。
-    fn handoff_visible_anchor(
-        &self,
-        outgoing_id: Option<EntityId>,
-        incoming: &dyn ItemHandle,
-        cx: &mut App,
-    ) {
-        let Some(outgoing_id) = outgoing_id else {
-            return;
-        };
-        let Some(outgoing) = self.tabs.iter().find(|item| item.item_id() == outgoing_id) else {
-            return;
-        };
-        if outgoing.item_id() == incoming.item_id() {
-            return;
-        }
-        let path = outgoing.item_path(cx);
-        if path.is_none() || path != incoming.item_path(cx) {
-            return;
-        }
-        if let Some(anchor) = outgoing.visible_source_anchor(cx) {
-            incoming.reveal_source_anchor(anchor, cx);
-        }
+    pub(crate) fn index_for_item(&self, item_id: EntityId) -> Option<usize> {
+        self.tabs.iter().position(|item| item.item_id() == item_id)
     }
 
-    fn activate_item_at(
+    pub(crate) fn activate_item_at(
         &mut self,
         index: usize,
         window: &mut Window,
@@ -517,35 +307,30 @@ impl Pane {
     ) -> FocusHandle {
         let item_id = self.tabs[index].item_id();
         let focus = self.tabs[index].item_focus_handle(cx);
-        self.handoff_visible_anchor(self.active, self.tabs[index].as_ref(), cx);
-        self.active = Some(item_id);
+        let previous_item_id = self.active.replace(item_id);
         self.scroll_to_tab(index);
-        cx.emit(PaneEvent::ActivateItem { item_id });
         self.update_toolbar(window, cx);
+        if previous_item_id != Some(item_id) {
+            cx.emit(PaneEvent::ActivateItem {
+                item_id,
+                previous_item_id,
+            });
+        }
         cx.notify();
         focus
     }
 
-    fn source_index_for_path(&self, path: &Path, cx: &App) -> Option<usize> {
-        self.tabs.iter().position(|item| {
-            !is_preview_item(item.as_ref(), cx) && item.item_path(cx).as_deref() == Some(path)
-        })
-    }
-
-    fn preview_index_for_path(&self, path: &Path, cx: &App) -> Option<usize> {
-        self.tabs.iter().position(|item| {
-            is_preview_item(item.as_ref(), cx) && item.item_path(cx).as_deref() == Some(path)
-        })
-    }
-
-    fn is_transient_item(&self, item_id: EntityId) -> bool {
-        self.transient_source_item_id == Some(item_id)
-            || self.transient_preview_item_id == Some(item_id)
+    pub(crate) fn is_transient_item(&self, item_id: EntityId) -> bool {
+        self.transient_items.contains(&item_id)
     }
 
     /// 当前打开的所有标签（供宿主按具体 Item 类型操作）。
-    pub fn tabs(&self) -> &[Box<dyn ItemHandle>] {
-        &self.tabs
+    pub fn tabs(&self) -> impl ExactSizeIterator<Item = &dyn ItemHandle> {
+        self.tabs.iter().map(|entry| entry.item.as_ref())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tabs.is_empty()
     }
 
     /// 焦点句柄。
@@ -575,16 +360,8 @@ impl Pane {
 
     /// 激活指定 tab，并滚入视图。
     pub fn activate_tab(&mut self, item_id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(pos) = self.tabs.iter().position(|item| item.item_id() == item_id) {
-            if self.active == Some(item_id) {
-                return;
-            }
-            self.handoff_visible_anchor(self.active, self.tabs[pos].as_ref(), cx);
-            self.active = Some(item_id);
-            self.scroll_to_tab(pos);
-            cx.emit(PaneEvent::ActivateItem { item_id });
-            self.update_toolbar(window, cx);
-            cx.notify();
+        if let Some(index) = self.index_for_item(item_id) {
+            self.activate_item_at(index, window, cx);
         }
     }
 
@@ -601,10 +378,7 @@ impl Pane {
             Some(_) => 0,
             None => 0,
         };
-        self.handoff_visible_anchor(self.active, self.tabs[next].as_ref(), cx);
-        self.active = Some(self.tabs[next].item_id());
-        self.scroll_to_tab(next);
-        self.update_toolbar(window, cx);
+        self.activate_item_at(next, window, cx);
     }
 
     /// 切换到上一个 tab，并滚入视图。
@@ -620,10 +394,7 @@ impl Pane {
             Some(i) => i - 1,
             None => 0,
         };
-        self.handoff_visible_anchor(self.active, self.tabs[prev].as_ref(), cx);
-        self.active = Some(self.tabs[prev].item_id());
-        self.scroll_to_tab(prev);
-        self.update_toolbar(window, cx);
+        self.activate_item_at(prev, window, cx);
     }
 
     /// 发起用户关闭操作；交互入口统一拥有任务与失败反馈。
@@ -661,20 +432,34 @@ impl Pane {
         else {
             return Task::ready(Ok(()));
         };
-        let save = crate::workspace_state::saving::save_item(
-            item.as_ref(),
-            self.project.clone(),
-            crate::workspace_state::saving::SaveIntent::Automatic,
-            window,
-            cx,
-        );
         cx.spawn_in(window, async move |pane, cx| {
+            let save = pane
+                .update_in(cx, |pane, window, cx| {
+                    if pane.index_for_item(item_id).is_none() {
+                        return None;
+                    }
+                    if pane.source_is_retained(item.as_ref(), cx) {
+                        pane.remove_tab(item_id, window, cx);
+                        return None;
+                    }
+                    Some(save_item(
+                        item.as_ref(),
+                        pane.project.clone(),
+                        SaveIntent::Automatic,
+                        window,
+                        cx,
+                    ))
+                })
+                .context("无法在标签所属窗口准备关闭")?;
+            let Some(save) = save else {
+                return Ok(());
+            };
             match save.await? {
-                crate::workspace_state::saving::SaveOutcome::Completed => {
+                SaveOutcome::Completed => {
                     pane.update_in(cx, |pane, window, cx| pane.remove_tab(item_id, window, cx))
                         .context("无法在标签所属窗口完成关闭")?;
                 }
-                crate::workspace_state::saving::SaveOutcome::NeedsAttention => {
+                SaveOutcome::NeedsAttention => {
                     let answer = pane
                         .update_in(cx, |_, window, cx| {
                             window.prompt(
@@ -696,6 +481,26 @@ impl Pane {
         })
     }
 
+    /// 移除一个展示视图不应要求保存其他视图仍承载的源文档。
+    fn source_is_retained(&self, item: &dyn ItemHandle, cx: &App) -> bool {
+        let dirty_sources: Vec<_> = item
+            .file_buffers(cx)
+            .into_iter()
+            .filter(|(buffer, _)| buffer.read(cx).is_dirty())
+            .map(|(buffer, _)| buffer.entity_id())
+            .collect();
+        if dirty_sources.is_empty() {
+            return false;
+        }
+        let retained: HashSet<_> = self
+            .tabs()
+            .filter(|other| other.item_id() != item.item_id() && other.can_save(cx))
+            .flat_map(|other| other.file_buffers(cx))
+            .map(|(buffer, _)| buffer.entity_id())
+            .collect();
+        dirty_sources.iter().all(|id| retained.contains(id))
+    }
+
     /// 直接移除标签，释放资源并通知宿主。会话替换等程序操作可直接调用。
     pub fn remove_tab(&mut self, item_id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pos) = self.tabs.iter().position(|item| item.item_id() == item_id) else {
@@ -703,12 +508,7 @@ impl Pane {
         };
         // 后台移除也会走这里，只有当前焦点属于该 Pane 才归还焦点。
         let had_focus = self.has_focus(window, cx);
-        if self.transient_source_item_id == Some(item_id) {
-            self.transient_source_item_id = None;
-        }
-        if self.transient_preview_item_id == Some(item_id) {
-            self.transient_preview_item_id = None;
-        }
+        self.transient_items.remove(&item_id);
         if let Err(error) = self.tabs[pos].close(cx) {
             cx.emit(PaneEvent::ItemError {
                 message: format!("{error:#}"),
@@ -716,13 +516,13 @@ impl Pane {
         }
         self.tabs.remove(pos);
         if self.active == Some(item_id) {
-            self.active = self
-                .tabs
-                .get(pos)
-                .map(|item| item.item_id())
-                .or_else(|| self.tabs.last().map(|item| item.item_id()));
+            if !self.tabs.is_empty() {
+                self.activate_item_at(pos.min(self.tabs.len() - 1), window, cx);
+            } else {
+                self.active = None;
+                self.update_toolbar(window, cx);
+            }
         }
-        self.update_toolbar(window, cx);
         // 焦点归还：聚焦新激活 item；全部关闭后回落到 Pane 自身句柄（tab 栏容器 track_focus 挂载，焦点链与 Pane 快捷键保持有效）。
         if had_focus {
             let focus = self
@@ -793,18 +593,8 @@ impl Pane {
         cx: &mut Context<Self>,
     ) {
         self.move_tab(dragged.ix, target_ix);
-        // 保持或恢复激活状态
-        if let Some(item) = self
-            .tabs
-            .iter()
-            .find(|item| item.item_id() == dragged.item_id)
-        {
-            self.active = Some(item.item_id());
-        }
-        cx.emit(PaneEvent::ActivateItem {
-            item_id: self.active.unwrap_or(dragged.item_id),
-        });
-        self.update_toolbar(window, cx);
+        self.activate_tab(dragged.item_id, window, cx);
+        cx.emit(PaneEvent::ItemsChanged);
         cx.notify();
     }
 }
@@ -820,34 +610,14 @@ impl Pane {
 
     fn handle_next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
         self.next_tab(window, cx);
-        // 关闭最后一个 tab 后按快捷键会走到这里：next_tab 对空 tabs 早退，active 可能为 None。
-        let Some(item_id) = self.active else {
-            return;
-        };
         self.focus_active_item(window, cx);
-        cx.emit(PaneEvent::ActivateItem { item_id });
-        cx.notify();
         window.refresh();
     }
 
     fn handle_prev_tab(&mut self, _: &PrevTab, window: &mut Window, cx: &mut Context<Self>) {
         self.prev_tab(window, cx);
-        let Some(item_id) = self.active else {
-            return;
-        };
         self.focus_active_item(window, cx);
-        cx.emit(PaneEvent::ActivateItem { item_id });
-        cx.notify();
         window.refresh();
-    }
-
-    fn handle_toggle_preview(
-        &mut self,
-        _: &TogglePreview,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_preview(window, cx);
     }
 }
 
@@ -856,8 +626,7 @@ impl Pane {
 impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active_item_id = self.active;
-        let transient_source_item_id = self.transient_source_item_id;
-        let transient_preview_item_id = self.transient_preview_item_id;
+        let transient_items = &self.transient_items;
         let active_item = self.active_item();
         let pane_entity = cx.entity();
         let trailing = self.tab_bar_trailing.clone();
@@ -875,14 +644,12 @@ impl Render for Pane {
             .on_action(cx.listener(Self::handle_close_tab))
             .on_action(cx.listener(Self::handle_next_tab))
             .on_action(cx.listener(Self::handle_prev_tab))
-            .on_action(cx.listener(Self::handle_toggle_preview))
             .when(active_item_id.is_some(), |pane| {
                 pane.child(render_tab_bar(
                     TabBarRenderParams {
                         tabs: &self.tabs,
                         active_item_id,
-                        transient_source_item_id,
-                        transient_preview_item_id,
+                        transient_items,
                         pane_entity,
                         scroll_handle: &self.scroll_handle,
                         trailing,
@@ -902,10 +669,9 @@ impl Render for Pane {
 
 /// 标签栏：一组标签的容器 + 末尾放置目标 + 右侧功能插槽。
 struct TabBarRenderParams<'a> {
-    tabs: &'a [Box<dyn ItemHandle>],
+    tabs: &'a [TabEntry],
     active_item_id: Option<EntityId>,
-    transient_source_item_id: Option<EntityId>,
-    transient_preview_item_id: Option<EntityId>,
+    transient_items: &'a HashSet<EntityId>,
     pane_entity: Entity<Pane>,
     scroll_handle: &'a ScrollHandle,
     trailing: Option<TabBarTrailing>,
@@ -921,8 +687,7 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
                 item.as_ref(),
                 ix,
                 Some(item.item_id()) == params.active_item_id,
-                Some(item.item_id()) == params.transient_source_item_id
-                    || Some(item.item_id()) == params.transient_preview_item_id,
+                params.transient_items.contains(&item.item_id()),
                 &params.pane_entity,
                 window.rem_size(),
                 cx,

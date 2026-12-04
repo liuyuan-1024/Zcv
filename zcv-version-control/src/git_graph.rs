@@ -827,12 +827,11 @@ pub(crate) fn deploy_at(
     cx: &mut Context<Workspace>,
 ) {
     let pane = workspace.pane().clone();
-    if let Some(existing) = pane
+    let existing = pane
         .read(cx)
         .tabs()
-        .iter()
-        .find_map(|item| item.act_as::<GitGraphView>(cx))
-    {
+        .find_map(|item| item.act_as::<GitGraphView>(cx));
+    if let Some(existing) = existing {
         let item_id = existing.entity_id();
         pane.update(cx, |pane, cx| pane.activate_tab(item_id, window, cx));
         window.focus(&existing.read(cx).focus_handle(cx), cx);

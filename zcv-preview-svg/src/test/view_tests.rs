@@ -227,5 +227,8 @@ fn preview_follows_source_location_and_dirty_state_without_duplicate_events(
     });
     cx.run_until_parked();
     assert!(view.read_with(cx, |view, cx| view.is_dirty(cx)));
-    assert_eq!(*events.borrow(), vec![ItemEvent::UpdateTab]);
+    let events = events.borrow();
+    assert_eq!(events.len(), 2, "编辑和脏状态通知应各转发一次");
+    assert!(events.contains(&ItemEvent::Edit));
+    assert!(events.contains(&ItemEvent::UpdateTab));
 }

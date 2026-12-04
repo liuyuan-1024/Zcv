@@ -171,22 +171,8 @@ impl MarkdownPreviewView {
                 }
             })
         });
-        let this = cx.entity().downgrade();
-        let item_subscription = source_item.subscribe_to_item_events(
-            cx,
-            Box::new(move |event, cx| {
-                if matches!(
-                    event,
-                    ItemEvent::PathChanged | ItemEvent::UpdateTab | ItemEvent::UpdateBreadcrumbs
-                ) {
-                    this.update(cx, |_view, cx| {
-                        cx.emit(event.clone());
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }),
-        );
+        let item_subscription =
+            zcv_workspace::subscribe_to_preview_source(source_item.as_ref(), cx, |_, _, _| {});
         let scroll_handle = ScrollHandle::new();
         let language_registry = multi_buffer
             .read(cx)

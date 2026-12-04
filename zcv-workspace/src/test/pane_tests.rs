@@ -1,4 +1,9 @@
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
 
 use gpui::{
     AppContext, Context, EventEmitter, FocusHandle, Focusable, Pixels, Point, Render, SharedString,
@@ -10,7 +15,8 @@ use zcv_text::{Buffer, BufferConfig};
 
 use super::*;
 use crate::{
-    Item, PreviewItem, PreviewItemHandle, PreviewProvider, SerializedPaneItem, register,
+    Item, PreviewDocument, PreviewItem, PreviewItemHandle, PreviewProvider, SerializedPaneItem,
+    register,
     test_support::empty_project,
     toolbar::{ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView},
 };
@@ -18,6 +24,7 @@ use zcv_settings::{SettingsStore, UserSettings};
 
 fn test_pane(cx: &mut Context<Pane>) -> Pane {
     let project = empty_project(Arc::new(LanguageRegistry::new()), cx);
+    crate::preview::observe_pane(&cx.entity(), cx).detach();
     Pane::new(project, cx)
 }
 
@@ -135,7 +142,11 @@ fn open_item_in_test(
     cx.add_window_view(|window, cx| {
         pane.update(cx, |p, cx| {
             let item = cx.new(|cx| TestSourceItem::new(multi_buffer.clone(), path.clone(), cx));
-            p.open_item(Box::new(item), allow_transient, window, cx);
+            let context = crate::preview::PreviewContext {
+                project: p.project.clone(),
+                open_path: None,
+            };
+            crate::preview::open_source(p, Box::new(item), allow_transient, &context, window, cx);
         });
         TestView
     });
@@ -162,7 +173,11 @@ fn open_transient_file_in_test(
 fn toggle_preview_in_test(cx: &mut TestAppContext, pane: &Entity<Pane>) {
     cx.add_window_view(|window, cx| {
         pane.update(cx, |pane, cx| {
-            pane.toggle_preview(window, cx);
+            let context = crate::preview::PreviewContext {
+                project: pane.project.clone(),
+                open_path: None,
+            };
+            crate::preview::toggle_preview(pane, &context, window, cx);
         });
         TestView
     });
@@ -171,14 +186,8 @@ fn toggle_preview_in_test(cx: &mut TestAppContext, pane: &Entity<Pane>) {
 fn test_buffer(cx: &mut TestAppContext, text: impl Into<String>) -> Entity<MultiBuffer> {
     let buffer =
         Buffer::from_text(text.into(), BufferConfig::default()).expect("应创建测试 Buffer");
-    let language_buffer = cx.new(|cx| {
-        LanguageBuffer::new(
-            buffer,
-            None,
-            std::sync::Arc::new(zcv_language::LanguageRegistry::new()),
-            cx,
-        )
-    });
+    let language_buffer =
+        cx.new(|cx| LanguageBuffer::new(buffer, None, Arc::new(LanguageRegistry::new()), cx));
     cx.new(|cx| MultiBuffer::singleton(language_buffer, cx))
 }
 
@@ -193,6 +202,7 @@ struct TestSourceItem {
 #[derive(Clone, Copy)]
 enum TestEvent {
     Edited,
+    Failed,
 }
 
 impl TestSourceItem {
@@ -241,6 +251,7 @@ impl Item for TestSourceItem {
     fn to_item_events(event: &Self::Event, emit: &mut dyn FnMut(ItemEvent)) {
         match event {
             TestEvent::Edited => emit(ItemEvent::Edit),
+            TestEvent::Failed => emit(ItemEvent::Error("标签订阅诊断".into())),
         }
     }
 
@@ -298,9 +309,10 @@ impl Item for TestCompositeItem {
 struct FakePreviewItem {
     source_item: Box<dyn ItemHandle>,
     focus: FocusHandle,
+    _subscription: Subscription,
 }
 
-impl EventEmitter<()> for FakePreviewItem {}
+impl EventEmitter<ItemEvent> for FakePreviewItem {}
 
 impl Focusable for FakePreviewItem {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
@@ -315,7 +327,11 @@ impl Render for FakePreviewItem {
 }
 
 impl Item for FakePreviewItem {
-    type Event = ();
+    type Event = ItemEvent;
+
+    fn to_item_events(event: &Self::Event, emit: &mut dyn FnMut(ItemEvent)) {
+        emit(event.clone());
+    }
 
     fn tab_content_text(&self, cx: &App) -> SharedString {
         self.source_item.tab_content_text(cx)
@@ -379,9 +395,14 @@ impl PreviewProvider for FakePreviewProvider {
 
     fn create(&self, document: PreviewDocument, cx: &mut App) -> Box<dyn ItemHandle> {
         let PreviewDocument { source_item, .. } = document;
-        let view = cx.new(|cx| FakePreviewItem {
-            source_item,
-            focus: cx.focus_handle(),
+        let view = cx.new(|cx| {
+            let subscription =
+                crate::subscribe_to_preview_source(source_item.as_ref(), cx, |_, _, _| {});
+            FakePreviewItem {
+                source_item,
+                focus: cx.focus_handle(),
+                _subscription: subscription,
+            }
         });
         Box::new(view)
     }
@@ -467,7 +488,7 @@ fn transient_tab_is_replaced_and_permanent_open_promotes_it(cx: &mut TestAppCont
             pane.tabs[1].item_path(cx).as_deref(),
             Some(Path::new("second.txt"))
         );
-        assert_eq!(pane.transient_source_item_id, Some(pane.tabs[1].item_id()));
+        assert!(pane.is_transient_item(pane.tabs[1].item_id()));
     });
 
     // 模拟双击的第二次打开：同一路径固定打开，临时标签应被提升而非重复创建。
@@ -475,7 +496,7 @@ fn transient_tab_is_replaced_and_permanent_open_promotes_it(cx: &mut TestAppCont
     open_file_in_test(cx, &pane, PathBuf::from("second.txt"), duplicate_buffer);
     cx.read_entity(&pane, |pane, _| {
         assert_eq!(pane.tabs.len(), 2);
-        assert_eq!(pane.transient_source_item_id, None);
+        assert!(pane.transient_items.is_empty());
     });
 
     let third_buffer = test_buffer(cx, "第三个临时标签");
@@ -497,9 +518,7 @@ fn editing_transient_tab_promotes_it_before_next_transient_tab(cx: &mut TestAppC
     });
     cx.update_entity(&item, |item, cx| item.set_text("已修改", cx));
     cx.run_until_parked();
-    cx.read_entity(&pane, |pane, _| {
-        assert_eq!(pane.transient_source_item_id, None)
-    });
+    cx.read_entity(&pane, |pane, _| assert!(pane.transient_items.is_empty()));
 
     let next_buffer = test_buffer(cx, "下一项");
     open_transient_file_in_test(cx, &pane, PathBuf::from("next.txt"), next_buffer);
@@ -527,8 +546,8 @@ fn single_click_opens_preview_but_double_click_replaces_it_with_source(cx: &mut 
     cx.read_entity(&pane, |pane, cx| {
         let preview_id = pane.active.unwrap();
         assert_eq!(pane.tabs.len(), 1);
-        assert_eq!(pane.transient_source_item_id, None);
-        assert_eq!(pane.transient_preview_item_id, Some(preview_id));
+        assert!(pane.is_transient_item(preview_id));
+        assert_eq!(pane.transient_items.len(), 1);
         assert_active_is_preview(pane, cx, true);
         assert_eq!(pane.active_item().unwrap().tab_content_text(cx), "icon.svg");
     });
@@ -537,8 +556,7 @@ fn single_click_opens_preview_but_double_click_replaces_it_with_source(cx: &mut 
     let source_buffer = test_buffer(cx, "固定源码");
     open_file_in_test(cx, &pane, PathBuf::from("icon.svg"), source_buffer);
     cx.read_entity(&pane, |pane, cx| {
-        assert_eq!(pane.transient_source_item_id, None);
-        assert_eq!(pane.transient_preview_item_id, None);
+        assert!(pane.transient_items.is_empty());
         assert_eq!(pane.tabs.len(), 1);
         assert_active_is_preview(pane, cx, false);
     });
@@ -575,8 +593,8 @@ fn preview_toggle_switches_tabs_and_preserves_transient_lifecycle(cx: &mut TestA
     let preview_id = cx.read_entity(&pane, |pane, _| {
         let preview_id = pane.active.unwrap();
         assert_eq!(pane.tabs.len(), 1);
-        assert_eq!(pane.transient_source_item_id, None);
-        assert_eq!(pane.transient_preview_item_id, Some(preview_id));
+        assert!(pane.is_transient_item(preview_id));
+        assert_eq!(pane.transient_items.len(), 1);
         preview_id
     });
     let source_id = cx.read_entity(&pane, |pane, cx| {
@@ -589,8 +607,8 @@ fn preview_toggle_switches_tabs_and_preserves_transient_lifecycle(cx: &mut TestA
     toggle_preview_in_test(cx, &pane);
     cx.read_entity(&pane, |pane, cx| {
         assert_eq!(pane.tabs.len(), 2);
-        assert_eq!(pane.transient_source_item_id, Some(source_id));
-        assert_eq!(pane.transient_preview_item_id, Some(preview_id));
+        assert!(pane.is_transient_item(source_id));
+        assert!(pane.is_transient_item(preview_id));
         assert_eq!(pane.active, Some(source_id));
         assert!(is_preview_item(pane.tabs[0].as_ref(), cx));
         assert!(!is_preview_item(pane.tabs[1].as_ref(), cx));
@@ -757,7 +775,11 @@ fn restored_preview_is_fixed(cx: &mut TestAppContext) {
         pane.update(cx, |pane, cx| {
             let source =
                 cx.new(|cx| TestSourceItem::new(buffer.clone(), PathBuf::from("restored.svg"), cx));
-            pane.open_persistent_preview(Box::new(source), window, cx)
+            let context = crate::preview::PreviewContext {
+                project: pane.project.clone(),
+                open_path: None,
+            };
+            crate::preview::open_persistent_preview(pane, Box::new(source), &context, window, cx)
                 .expect("已注册的预览应能恢复");
         });
         TestView
@@ -851,7 +873,11 @@ async fn showing_source_from_an_orphaned_preview_appends_a_tab(cx: &mut TestAppC
     cx.add_window_view(|window, cx| {
         pane.update(cx, |pane, cx| {
             pane.activate_item_at(0, window, cx);
-            pane.toggle_preview(window, cx);
+            let context = crate::preview::PreviewContext {
+                project: pane.project.clone(),
+                open_path: None,
+            };
+            crate::preview::toggle_preview(pane, &context, window, cx);
         });
         TestView
     });
@@ -883,7 +909,7 @@ fn double_clicking_a_transient_tab_promotes_it(cx: &mut TestAppContext) {
         pane.promote_transient_tab(item_id, cx);
     });
     cx.read_entity(&pane, |pane, _| {
-        assert_eq!(pane.transient_source_item_id, None);
+        assert!(pane.transient_items.is_empty());
         assert_eq!(pane.tabs.len(), 1);
         assert_eq!(pane.active, Some(item_id));
     });
@@ -902,7 +928,7 @@ fn double_clicking_a_preview_tab_keeps_its_preview_content(cx: &mut TestAppConte
         pane.promote_transient_tab(item_id, cx);
     });
     cx.read_entity(&pane, |pane, cx| {
-        assert_eq!(pane.transient_source_item_id, None);
+        assert!(pane.transient_items.is_empty());
         assert_eq!(pane.active, Some(item_id));
         assert_active_is_preview(pane, cx, true);
     });
@@ -1169,4 +1195,72 @@ async fn closing_an_unmounted_pane_reports_failure_without_removing_the_item(
     let result = close.expect("关闭入口必须返回任务").await;
     assert!(result.is_err(), "缺少真实窗口归属不能伪装为关闭成功");
     cx.read_entity(&pane, |pane, _| assert_eq!(pane.tabs.len(), 1));
+}
+
+/// 源码标签未加入 Pane 时，编辑事实仍应固定唯一的临时预览并允许持久化。
+#[gpui::test]
+fn editing_source_held_by_transient_preview_pins_the_preview(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init_previews(cx);
+    let pane = cx.new(test_pane);
+    let buffer = test_buffer(cx, "<svg/>");
+    open_transient_file_in_test(cx, &pane, PathBuf::from("hidden-source.svg"), buffer);
+    let source = pane.read_with(cx, |pane, cx| {
+        pane.active_item()
+            .unwrap()
+            .as_preview_item(cx)
+            .unwrap()
+            .source_item(cx)
+            .act_as::<TestSourceItem>(cx)
+            .unwrap()
+    });
+    source.update(cx, |source, cx| source.set_text("已修改", cx));
+    cx.run_until_parked();
+    pane.read_with(cx, |pane, cx| {
+        assert_eq!(pane.tabs().len(), 1);
+        assert!(pane.transient_items.is_empty());
+        assert_eq!(
+            pane.serialized(cx).items,
+            vec![SerializedPaneItem::Preview(PathBuf::from(
+                "hidden-source.svg"
+            ))]
+        );
+    });
+}
+
+/// 标签移除即停止消费其事件；同一源码重新加入后也只能有一份标签订阅。
+#[gpui::test]
+fn removed_item_stops_reporting_errors_and_reopen_subscribes_once(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let pane = cx.new(test_pane);
+    let buffer = test_buffer(cx, "订阅生命周期");
+    let source = cx.new(|cx| TestSourceItem::new(buffer, PathBuf::from("subscription.txt"), cx));
+    let errors = Rc::new(RefCell::new(Vec::new()));
+    let reported = errors.clone();
+    let _subscription = cx.update(|cx| {
+        cx.subscribe(&pane, move |_, event, _| {
+            if let PaneEvent::ItemError { message } = event {
+                reported.borrow_mut().push(message.clone());
+            }
+        })
+    });
+    cx.add_window_view(|window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.open_item(Box::new(source.clone()), false, window, cx);
+            pane.remove_tab(source.entity_id(), window, cx);
+        });
+        TestView
+    });
+    source.update(cx, |_, cx| cx.emit(TestEvent::Failed));
+    cx.run_until_parked();
+    assert!(errors.borrow().is_empty());
+    cx.add_window_view(|window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.open_item(Box::new(source.clone()), false, window, cx)
+        });
+        TestView
+    });
+    source.update(cx, |_, cx| cx.emit(TestEvent::Failed));
+    cx.run_until_parked();
+    assert_eq!(*errors.borrow(), vec!["标签订阅诊断"]);
 }

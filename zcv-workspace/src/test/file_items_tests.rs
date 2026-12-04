@@ -287,7 +287,7 @@ fn file_open_waits_for_asynchronous_restoration(cx: &mut TestAppContext) {
     visual.run_until_parked();
     visual.read_entity(&owner, |workspace, cx| {
         assert!(
-            workspace.pane.read(cx).tabs().is_empty(),
+            workspace.pane.read(cx).is_empty(),
             "恢复完成前不能发布后来的打开请求"
         );
     });
@@ -742,7 +742,7 @@ fn obsolete_layout_resets_silently_and_normal_save_replaces_the_same_file(cx: &m
     });
     visual.run_until_parked();
     owner.update(visual, |workspace, cx| {
-        assert!(workspace.pane.read(cx).tabs().is_empty());
+        assert!(workspace.pane.read(cx).is_empty());
         assert_eq!(workspace.flush_layout(cx).unwrap(), LayoutCommit::Written);
     });
     assert!(

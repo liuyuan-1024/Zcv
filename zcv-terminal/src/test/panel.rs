@@ -86,7 +86,7 @@ fn terminal_creation_failure_keeps_panel_empty(cx: &mut TestAppContext) {
 
     cx.update(|window, cx| {
         assert!(!panel.update(cx, |panel, cx| panel.new_terminal(window, cx)));
-        assert!(panel.read(cx).pane.read(cx).tabs().is_empty());
+        assert!(panel.read(cx).pane.read(cx).is_empty());
     });
 }
 
@@ -193,7 +193,7 @@ fn closing_terminal_tabs_activates_the_remaining_tab_then_hides_the_panel(cx: &m
     cx.dispatch_action(CloseTab);
     cx.run_until_parked();
 
-    assert!(cx.read_entity(&pane, |pane, _| pane.tabs().is_empty()));
+    assert!(cx.read_entity(&pane, |pane, _| pane.is_empty()));
     assert!(cx.read_entity(&workspace, |workspace, cx| {
         !workspace.dock(DockPosition::Bottom).read(cx).is_open()
     }));

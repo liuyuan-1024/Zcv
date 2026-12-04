@@ -357,7 +357,6 @@ async fn restored_project_search_tab_opens_excerpt_files(cx: &mut TestAppContext
             .pane()
             .read(cx)
             .tabs()
-            .iter()
             .find_map(|item| item.act_as::<ProjectSearchView>(cx))
             .expect("恢复出的标签应是项目搜索视图")
     });
@@ -391,7 +390,6 @@ async fn restored_project_search_tab_opens_excerpt_files(cx: &mut TestAppContext
             .pane()
             .read(cx)
             .tabs()
-            .iter()
             .filter_map(|item| item.item_path(cx))
             .collect();
         assert!(
@@ -561,7 +559,6 @@ fn project_search_view(workspace: &Workspace, cx: &gpui::App) -> Entity<ProjectS
         .pane()
         .read(cx)
         .tabs()
-        .iter()
         .find_map(|item| item.act_as::<ProjectSearchView>(cx))
         .expect("应存在项目搜索标签")
 }

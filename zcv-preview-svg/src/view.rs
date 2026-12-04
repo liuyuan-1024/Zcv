@@ -1,7 +1,7 @@
 //! SVG 预览视图：把源码 Item 的 MultiBuffer 内容栅格化为图像展示。
 //!
 //! 标签元数据（标题、路径、脏状态等）全部转发给源码 Item；
-//! [`PreviewItem::source_item`] 让 Pane 能在预览与源码之间切换而不依赖具体视图类型。
+//! [`PreviewItem::source_item`] 让预览编排能在预览与源码之间切换而不依赖具体视图类型。
 
 use std::path::PathBuf;
 
@@ -12,9 +12,10 @@ use gpui::{
 use zcv_multi_buffer::MultiBuffer;
 use zcv_project::Project;
 use zcv_theme::color;
+use zcv_ui::{CanvasViewport, CanvasViewportOptions};
 use zcv_workspace::{
-    Item, ItemEvent, ItemHandle, PreviewDocument, PreviewItem, PreviewItemHandle, PreviewViewport,
-    PreviewViewportOptions, SerializedPaneItem,
+    Item, ItemEvent, ItemHandle, PreviewDocument, PreviewItem, PreviewItemHandle,
+    SerializedPaneItem,
 };
 
 use crate::renderer::{RasterizedSvg, SVG_PREVIEW_MIN_DISPLAY_EDGE, rasterize_svg};
@@ -33,7 +34,7 @@ pub(crate) struct SvgPreviewView {
     focus: FocusHandle,
     state: SvgPreviewState,
     requested_scale: Option<f32>,
-    viewport: PreviewViewport,
+    viewport: CanvasViewport,
     render_generation: u64,
     render_task: Option<Task<()>>,
     _document_subscription: Subscription,
@@ -53,26 +54,19 @@ impl SvgPreviewView {
             view.start_render(1., cx);
         });
         // 源码文件位置变化时刷新资源目录；后续渲染始终读取当前源快照。
-        let this = cx.entity().downgrade();
-        let item = source_item.boxed_clone();
-        let item_subscription = source_item.subscribe_to_item_events(
+        let item_subscription = zcv_workspace::subscribe_to_preview_source(
+            source_item.as_ref(),
             cx,
-            Box::new(move |event, cx| {
-                if matches!(
-                    event,
-                    ItemEvent::PathChanged | ItemEvent::UpdateTab | ItemEvent::UpdateBreadcrumbs
-                ) {
-                    let _ = this.update(cx, |view, cx| {
-                        if matches!(event, ItemEvent::PathChanged) {
-                            let path = item.item_path(cx).expect("源码 SVG 必须有文件位置");
-                            view.resources_dir = path.parent().map(PathBuf::from);
-                            view.start_render(1., cx);
-                        }
-                        cx.emit(event.clone());
-                        cx.notify();
-                    });
+            |view: &mut Self, event, cx| {
+                if matches!(event, ItemEvent::PathChanged) {
+                    let path = view
+                        .source_item
+                        .item_path(cx)
+                        .expect("源码 SVG 必须有文件位置");
+                    view.resources_dir = path.parent().map(PathBuf::from);
+                    view.start_render(1., cx);
                 }
-            }),
+            },
         );
         let mut view = Self {
             source_item,
@@ -81,7 +75,7 @@ impl SvgPreviewView {
             focus: cx.focus_handle(),
             state: SvgPreviewState::Loading,
             requested_scale: None,
-            viewport: PreviewViewport::new(),
+            viewport: CanvasViewport::new(),
             render_generation: 0,
             render_task: None,
             _document_subscription: document_subscription,
@@ -145,7 +139,7 @@ impl Focusable for SvgPreviewView {
 
 impl Render for SvgPreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content_scale = PreviewViewport::content_scale(window, cx);
+        let content_scale = zcv_workspace::typography_for_window(window, cx).content_scale(cx);
         if self.requested_scale != Some(content_scale) {
             self.start_render(content_scale, cx);
         }
@@ -168,6 +162,7 @@ impl Render for SvgPreviewView {
         let muted_text_color = color::current(cx).text_muted;
         self.viewport.render(
             content_size,
+            content_scale,
             move |display_size| match (image, error, display_size) {
                 (Some(image), _, Some(size)) => img(image)
                     .w(size.width)
@@ -188,14 +183,12 @@ impl Render for SvgPreviewView {
                     .into_any_element(),
                 _ => div().size_full().into_any_element(),
             },
-            PreviewViewportOptions::new(
+            CanvasViewportOptions::new(
                 &self.focus,
                 "ImageViewer",
                 "svg-preview-scroll-container",
                 color::current(cx).editor_background,
             ),
-            window,
-            cx,
         )
     }
 }

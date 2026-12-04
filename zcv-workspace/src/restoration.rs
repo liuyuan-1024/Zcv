@@ -10,6 +10,7 @@ use crate::{
     item_provider::{load_file, serialized_item_provider_for_kind},
     layout_state::{self, PanelState, SerializedPane, SerializedPaneItem},
     panel::PanelHandle,
+    preview,
 };
 
 impl Workspace {
@@ -130,13 +131,17 @@ impl Workspace {
             let mut sources: HashMap<PathBuf, Box<dyn ItemHandle>> = HashMap::new();
             let mut restored = vec![None; items.len()];
             for (index, descriptor) in items.iter().enumerate() {
-                let result = workspace.update_in(cx, |_, window, cx| {
+                let result = workspace.update_in(cx, |workspace, window, cx| {
+                    let context = workspace.preview_context(cx);
                     pane.update(cx, |pane, cx| {
                         let item = match descriptor {
                             SerializedPaneItem::File(path) | SerializedPaneItem::Preview(path) => {
                                 if !sources.contains_key(path) {
                                     let file = loaded_files.remove(path)?;
-                                    sources.insert(path.clone(), pane.source_for_file(file, cx));
+                                    sources.insert(
+                                        path.clone(),
+                                        preview::source_for_file(pane, file, cx),
+                                    );
                                 }
                                 sources.get(path)?.boxed_clone()
                             }
@@ -144,7 +149,11 @@ impl Workspace {
                         };
                         match descriptor {
                             SerializedPaneItem::Preview(path) => {
-                                if pane.open_persistent_preview(item, window, cx).is_none() {
+                                if preview::open_persistent_preview(
+                                    pane, item, &context, window, cx,
+                                )
+                                .is_none()
+                                {
                                     errors.push(format!(
                                         "文件没有可恢复的标签页预览：{}",
                                         path.display()

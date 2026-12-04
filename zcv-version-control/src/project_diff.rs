@@ -1874,10 +1874,11 @@ pub(crate) fn deploy_at(
     cx: &mut Context<Workspace>,
 ) {
     let pane = workspace.pane().clone();
-    if let Some(existing) = pane.read(cx).tabs().iter().find_map(|item| {
+    let existing = pane.read(cx).tabs().find_map(|item| {
         item.act_as::<DiffView>(cx)
             .filter(|view| view.read(cx).kind == kind)
-    }) {
+    });
+    if let Some(existing) = existing {
         let item_id = existing.entity_id();
         pane.update(cx, |pane, cx| pane.activate_tab(item_id, window, cx));
         existing.update(cx, |view, cx| view.move_to_path(path, cx));

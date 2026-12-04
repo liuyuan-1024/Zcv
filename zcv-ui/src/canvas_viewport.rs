@@ -8,17 +8,17 @@ use gpui::{
     relative, size,
 };
 
-/// 预览视口的宿主配置。
+/// 画布视口的宿主配置。
 ///
 /// 视口拥有滚动状态，调用方只提供焦点、语义标识和背景等展示配置。
-pub struct PreviewViewportOptions {
+pub struct CanvasViewportOptions {
     focus: FocusHandle,
     key_context: &'static str,
     scroll_id: &'static str,
     background: Rgba,
 }
 
-impl PreviewViewportOptions {
+impl CanvasViewportOptions {
     pub fn new(
         focus: &FocusHandle,
         key_context: &'static str,
@@ -34,25 +34,25 @@ impl PreviewViewportOptions {
     }
 }
 
-/// 预览视口：统一处理非文本预览的内容缩放、适应窗口、居中与滚动。
+/// 画布视口：统一处理画布内容的内容缩放、适应窗口、居中与滚动。
 ///
-/// 视口不拥有预览内容；格式 crate 只提供内容的逻辑尺寸和构造闭包。
-/// 工作区内容缩放由视口读取并应用到构造闭包收到的显示尺寸中，格式 crate 不需要直接读取排版状态。
-/// 滚动状态属于具体预览 Item，由该 Item 持有一个视口实例。
-pub struct PreviewViewport {
+/// 视口不拥有预览内容；宿主 只提供内容的逻辑尺寸和构造闭包。
+/// 内容缩放由宿主显式传入，并应用到构造闭包收到的显示尺寸中。
+/// 滚动状态属于具体视图，由该 Item 持有一个视口实例。
+pub struct CanvasViewport {
     scroll_handle: ScrollHandle,
     centered_layout_scale: Rc<Cell<Option<f32>>>,
     centered_viewport: Rc<Cell<Option<Size<Pixels>>>>,
     center_after_layout: Rc<Cell<bool>>,
 }
 
-impl Default for PreviewViewport {
+impl Default for CanvasViewport {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl PreviewViewport {
+impl CanvasViewport {
     pub fn new() -> Self {
         Self {
             scroll_handle: ScrollHandle::new(),
@@ -62,35 +62,29 @@ impl PreviewViewport {
         }
     }
 
-    /// 返回当前工作区生效的内容缩放。
-    ///
-    /// 仅供格式实现需要按缩放比例准备资源时使用；最终显示尺寸仍由 [`Self::render`] 统一计算。
-    pub fn content_scale(window: &Window, cx: &App) -> f32 {
-        crate::typography_for_window(window, cx).content_scale(cx)
-    }
-
     /// 内容尺寸或资源变化后请求重新居中。
     pub fn invalidate_centering(&mut self) {
         self.center_after_layout.set(true);
     }
 
-    /// 渲染一个统一的双向滚动预览视口。
+    /// 渲染一个统一的双向滚动画布视口。
     ///
-    /// `content_size` 是未应用工作区内容缩放前的逻辑尺寸。
-    /// 容器会先按当前视口计算适应窗口比例，再应用工作区内容缩放，并把最终显示尺寸传给 `content`。
-    /// 这样每个格式实现都必须通过这个容器展示内容，不会遗漏内容缩放、适应窗口或居中滚动。
+    /// `content_size` 是未应用内容缩放前的逻辑尺寸。
+    /// 容器会先按当前视口计算适应窗口比例，再应用显式内容缩放，并把最终显示尺寸传给 `content`。
+    /// 这样宿主都必须通过这个容器展示内容，不会遗漏内容缩放、适应窗口或居中滚动。
     pub fn render(
         &mut self,
         content_size: Option<Size<Pixels>>,
+        content_scale: f32,
         content: impl FnOnce(Option<Size<Pixels>>) -> AnyElement + 'static,
-        options: PreviewViewportOptions,
-        window: &mut Window,
-        cx: &mut App,
+        options: CanvasViewportOptions,
     ) -> AnyElement {
-        let content_scale = content_size
-            .map(|_| Self::content_scale(window, cx))
-            .unwrap_or(1.);
-        PreviewViewportElement {
+        let content_scale = if content_size.is_some() {
+            content_scale
+        } else {
+            1.
+        };
+        CanvasViewportElement {
             content_size,
             content: Some(Box::new(content)),
             content_scale,
@@ -104,20 +98,20 @@ impl PreviewViewport {
     }
 }
 
-type PreviewContent = Box<dyn FnOnce(Option<Size<Pixels>>) -> AnyElement>;
+type CanvasContent = Box<dyn FnOnce(Option<Size<Pixels>>) -> AnyElement>;
 
-struct PreviewViewportElement {
+struct CanvasViewportElement {
     content_size: Option<Size<Pixels>>,
-    content: Option<PreviewContent>,
+    content: Option<CanvasContent>,
     content_scale: f32,
-    options: PreviewViewportOptions,
+    options: CanvasViewportOptions,
     scroll_handle: ScrollHandle,
     centered_layout_scale: Rc<Cell<Option<f32>>>,
     centered_viewport: Rc<Cell<Option<Size<Pixels>>>>,
     center_after_layout: Rc<Cell<bool>>,
 }
 
-impl IntoElement for PreviewViewportElement {
+impl IntoElement for CanvasViewportElement {
     type Element = Self;
 
     fn into_element(self) -> Self::Element {
@@ -125,7 +119,7 @@ impl IntoElement for PreviewViewportElement {
     }
 }
 
-impl Element for PreviewViewportElement {
+impl Element for CanvasViewportElement {
     type RequestLayoutState = ();
     type PrepaintState = Option<AnyElement>;
 
@@ -266,5 +260,5 @@ fn centered_scroll_offset(viewport: Pixels, layout_scale: f32) -> Pixels {
 }
 
 #[cfg(test)]
-#[path = "test/preview_viewport_tests.rs"]
+#[path = "test/canvas_viewport_tests.rs"]
 mod tests;

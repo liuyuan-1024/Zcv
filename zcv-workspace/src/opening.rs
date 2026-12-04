@@ -1,7 +1,7 @@
 //! 工作区文件打开、导航和 Item 发布；真实加载由 Provider 完成，标签身份由 Pane 持有。
 
 use super::{ItemNavigation, OpenOptions, OpenRequest, Restoration, Workspace};
-use crate::{ItemHandle, item_provider::load_file};
+use crate::{ItemHandle, item_provider::load_file, preview};
 use gpui::{Context, Window};
 use std::{ops::Range, path::PathBuf, time::Duration};
 use zcv_ui::ToastKind;
@@ -172,11 +172,20 @@ impl Workspace {
                     }
                 };
                 workspace
-                    .update_in(cx, |_workspace, window, cx| {
+                    .update_in(cx, |workspace, window, cx| {
+                        let context = workspace.preview_context(cx);
                         let navigation = navigation.take();
                         let focus = pane.update(cx, |pane, cx| {
-                            let focus = pane.open_loaded_file(item, options.transient, window, cx);
-                            // `open_item` 可能复用已经打开的同路径标签。
+                            let source = preview::source_for_file(pane, item, cx);
+                            let focus = preview::open_source(
+                                pane,
+                                source,
+                                options.transient,
+                                &context,
+                                window,
+                                cx,
+                            );
+                            // 打开编排可能复用已经打开的同路径标签。
                             // 导航必须作用于 Pane 最终激活的 Item，而不是可能被丢弃的新建候选 Item。
                             if let Some(navigation) = navigation
                                 && let Some(active_item) = pane.active_item()

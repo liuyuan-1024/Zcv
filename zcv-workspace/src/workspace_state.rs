@@ -8,7 +8,6 @@ use std::{
     io, iter, mem,
     ops::Range,
     path::{Path, PathBuf},
-    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -32,7 +31,7 @@ use zcv_theme::{color, typography, typography::Typography};
 use zcv_ui::{ToastAction, ToastId, ToastKind, ToastLayer};
 
 use crate::{
-    ItemHandle, OpenPathCallback, WindowZoom, ZoomChange, ZoomTarget,
+    ItemHandle, WindowZoom, ZoomChange, ZoomTarget,
     dock::{Dock, DockEvent, DockPosition, DockStructure, DraggedDock, render_body},
     layout_state::{self, PanelState, WorkspaceLayout},
     pane::{Pane, PaneEvent},
@@ -176,23 +175,7 @@ impl Workspace {
             });
 
         let pane = cx.new(|cx| Pane::new(project.clone(), cx));
-        let workspace = cx.weak_entity();
-        let open_path: OpenPathCallback = Rc::new(move |path, window, cx| {
-            workspace
-                .update(cx, |workspace, cx| {
-                    workspace.open_path(
-                        path,
-                        OpenOptions {
-                            focus: true,
-                            transient: false,
-                        },
-                        window,
-                        cx,
-                    )
-                })
-                .ok();
-        });
-        pane.update(cx, |pane, _| pane.set_open_path(open_path));
+        let preview_subscription = crate::preview::observe_pane(&pane, cx);
         let roots = project
             .read(cx)
             .roots()
@@ -236,6 +219,7 @@ impl Workspace {
                     PaneEvent::AddItem { .. }
                         | PaneEvent::ActivateItem { .. }
                         | PaneEvent::RemovedItem { .. }
+                        | PaneEvent::ItemsChanged
                 ) {
                     this.schedule_layout_save(window, cx);
                 }
@@ -375,7 +359,8 @@ impl Workspace {
             right_dock,
             bottom_dock,
             top_bar: None,
-            _subscriptions: iter::once(layout_subscription)
+            _subscriptions: [layout_subscription, preview_subscription]
+                .into_iter()
                 .chain(dock_layout_subscriptions)
                 .chain(iter::once(focus_lost_subscription))
                 .chain(iter::once(window_bounds_subscription))
@@ -413,6 +398,9 @@ impl Workspace {
         });
         workspace.register_action(|workspace, _: &ResetUiZoom, window, cx| {
             workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Reset, window, cx);
+        });
+        workspace.register_action(|workspace, _: &zcv_actions::TogglePreview, window, cx| {
+            workspace.toggle_preview(window, cx);
         });
         assemble(&mut workspace, window, cx);
         workspace.restoration = Restoration::Running(

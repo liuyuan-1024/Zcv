@@ -3,21 +3,21 @@ use gpui::{
     Context, Render, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase, px,
 };
 
-struct PreviewViewportTestView {
+struct CanvasViewportTestView {
     focus: FocusHandle,
-    viewport: PreviewViewport,
+    viewport: CanvasViewport,
 }
 
-impl Render for PreviewViewportTestView {
+impl Render for CanvasViewportTestView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = &self.viewport;
-        PreviewViewportElement {
+        CanvasViewportElement {
             content_size: Some(size(px(100.), px(100.))),
             content: Some(Box::new(|_| div().size_full().into_any_element())),
             content_scale: 2.,
-            options: PreviewViewportOptions::new(
+            options: CanvasViewportOptions::new(
                 &self.focus,
-                "PreviewViewportTest",
+                "CanvasViewportTest",
                 "preview-viewport-test-scroll",
                 Rgba::default(),
             ),
@@ -38,9 +38,9 @@ fn centered_scroll_offset_tracks_scaled_content_before_layout() {
 
 #[gpui::test]
 fn viewport_centers_only_after_scroll_layout_is_available(cx: &mut TestAppContext) {
-    let (view, cx) = cx.add_window_view(|_, cx| PreviewViewportTestView {
+    let (view, cx) = cx.add_window_view(|_, cx| CanvasViewportTestView {
         focus: cx.focus_handle(),
-        viewport: PreviewViewport::new(),
+        viewport: CanvasViewport::new(),
     });
 
     cx.refresh().expect("预览视口应完成首次绘制");
@@ -53,9 +53,9 @@ fn viewport_centers_only_after_scroll_layout_is_available(cx: &mut TestAppContex
 /// 单轴输入不能串轴，触控板的二维输入必须完整保留。
 #[gpui::test]
 fn viewport_scroll_preserves_input_axes(cx: &mut TestAppContext) {
-    let (view, cx) = cx.add_window_view(|_, cx| PreviewViewportTestView {
+    let (view, cx) = cx.add_window_view(|_, cx| CanvasViewportTestView {
         focus: cx.focus_handle(),
-        viewport: PreviewViewport::new(),
+        viewport: CanvasViewport::new(),
     });
     cx.refresh().unwrap();
     for delta in [

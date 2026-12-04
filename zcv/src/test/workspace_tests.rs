@@ -918,7 +918,7 @@ fn closing_file_with_autosave_conflict_waits_for_discard(cx: &mut TestAppContext
     visual.simulate_prompt_answer("放弃编辑");
     visual.run_until_parked();
     assert!(visual.read_entity(&workspace, |workspace, cx| {
-        workspace.pane().read(cx).tabs().is_empty()
+        workspace.pane().read(cx).is_empty()
     }));
     assert_eq!(fs::read_to_string(&path).unwrap(), "外部修改\n");
 }

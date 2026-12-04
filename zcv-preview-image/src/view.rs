@@ -11,12 +11,13 @@ use gpui::{
 };
 use zcv_project::{ImageDocument, ImageDocumentEvent};
 use zcv_theme::color;
-use zcv_workspace::{Item, ItemEvent, PreviewViewport, PreviewViewportOptions};
+use zcv_ui::{CanvasViewport, CanvasViewportOptions};
+use zcv_workspace::{Item, ItemEvent};
 
 pub(crate) struct ImagePreviewView {
     focus: FocusHandle,
     image: Entity<ImageDocument>,
-    viewport: PreviewViewport,
+    viewport: CanvasViewport,
     _subscription: Subscription,
 }
 
@@ -40,7 +41,7 @@ impl ImagePreviewView {
         Self {
             focus: cx.focus_handle(),
             image,
-            viewport: PreviewViewport::new(),
+            viewport: CanvasViewport::new(),
             _subscription: subscription,
         }
     }
@@ -70,8 +71,10 @@ impl Render for ImagePreviewView {
             }
         };
 
+        let content_scale = zcv_workspace::typography_for_window(window, cx).content_scale(cx);
         self.viewport.render(
             content_size,
+            content_scale,
             move |display_size| match (image, error, display_size) {
                 (Some(image), _, Some(Size { width, height })) => img(image)
                     .w(width)
@@ -92,14 +95,12 @@ impl Render for ImagePreviewView {
                     .into_any_element(),
                 _ => div().size_full().into_any_element(),
             },
-            PreviewViewportOptions::new(
+            CanvasViewportOptions::new(
                 &self.focus,
                 "ImagePreview",
                 "image-preview-scroll-container",
                 color::current(cx).editor_background,
             ),
-            window,
-            cx,
         )
     }
 }

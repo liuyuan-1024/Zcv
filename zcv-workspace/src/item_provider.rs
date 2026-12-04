@@ -16,7 +16,7 @@ use crate::{Workspace, item::ItemHandle, provider_registry::ProviderRegistry};
 
 type ItemBuilder = Box<dyn FnOnce(&mut App) -> Box<dyn ItemHandle>>;
 
-/// 已加载的文件与按需构造器；文档模型由闭包持有，只有 Pane 确认需要新标签时才创建视图。
+/// 已加载的文件与按需构造器；文档模型由闭包持有，只有打开编排确认需要新标签时才创建视图。
 pub struct LoadedFile {
     path: PathBuf,
     build: ItemBuilder,
@@ -42,7 +42,7 @@ impl LoadedFile {
     }
 }
 
-/// 文件加载协议；视图构造与标签复用由 Pane 决定。
+/// 文件加载协议；视图构造与源码复用由工作区打开编排决定。
 pub trait ItemProvider: Send + Sync + 'static {
     fn supports(&self, path: &Path, cx: &App) -> bool;
 

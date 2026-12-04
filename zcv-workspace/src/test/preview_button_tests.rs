@@ -73,9 +73,8 @@ fn preview_controls_follow_preview_items(cx: &mut TestAppContext) {
             cx,
         )
     });
-    let pane = cx.new(|cx| Pane::new(project.clone(), cx));
     let breadcrumbs = cx.new(|cx| Breadcrumbs::new(project, cx));
-    let button = cx.new(|_| PreviewButton::new(pane.downgrade()));
+    let button = cx.new(|_| PreviewButton::default());
     cx.add_window_view(|window, cx| {
         let preview = cx.new(|cx| ProbeItem {
             focus: cx.focus_handle(),

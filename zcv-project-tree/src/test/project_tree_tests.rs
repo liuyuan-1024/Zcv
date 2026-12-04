@@ -457,7 +457,7 @@ fn space_edits_the_name_instead_of_activating_the_row_while_renaming(cx: &mut Te
         assert_eq!(tree.entry_name_editor.read(cx).text(cx), " .txt");
     });
     cx.read_entity(&workspace, |workspace, cx| {
-        assert!(workspace.pane().read(cx).tabs().is_empty())
+        assert!(workspace.pane().read(cx).is_empty())
     });
 }
 

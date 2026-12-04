@@ -1,18 +1,18 @@
 //! 活动标签的预览操作入口及事件订阅。
 
-use gpui::{App, Context, EventEmitter, Render, Subscription, WeakEntity, Window, div, prelude::*};
+use gpui::{App, Context, EventEmitter, Render, Subscription, Window, div, prelude::*};
 use zcv_actions::TogglePreview;
 use zcv_theme::color;
 use zcv_ui::Button;
 
 use crate::{
-    ItemEvent, ItemHandle, Pane, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView,
+    ItemEvent, ItemHandle, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView,
     preview::SourcePreview,
 };
 
 /// 在源码和对应预览之间切换，跟随活动 Item 选择按钮语义。
+#[derive(Default)]
 pub struct PreviewButton {
-    pane: WeakEntity<Pane>,
     active_item: Option<Box<dyn ItemHandle>>,
     action: Option<PreviewAction>,
     _subscription: Option<Subscription>,
@@ -25,15 +25,6 @@ enum PreviewAction {
 }
 
 impl PreviewButton {
-    pub fn new(pane: WeakEntity<Pane>) -> Self {
-        Self {
-            pane,
-            active_item: None,
-            action: None,
-            _subscription: None,
-        }
-    }
-
     fn action_for(item: &dyn ItemHandle, cx: &App) -> Option<PreviewAction> {
         if item.as_preview_item(cx).is_some() {
             return Some(PreviewAction::ReturnToSource);
@@ -97,7 +88,6 @@ impl ToolbarItemView for PreviewButton {
 
 impl Render for PreviewButton {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pane = self.pane.clone();
         let button = match self.action {
             Some(PreviewAction::Open(label)) => Button::icon("toolbar-preview", "icons/eye.svg")
                 .color(color::current(cx).text_muted)
@@ -111,7 +101,7 @@ impl Render for PreviewButton {
         div()
             .debug_selector(|| "document-preview".into())
             .child(button.on_click(move |_, window, cx| {
-                let _ = pane.update(cx, |pane, cx| pane.toggle_preview(window, cx));
+                window.dispatch_action(Box::new(TogglePreview), cx);
             }))
     }
 }

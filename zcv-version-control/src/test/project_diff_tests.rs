@@ -2862,7 +2862,7 @@ fn closing_notice_saves_dirty_documents_that_left_the_projection(cx: &mut TestAp
     visual.update(|window, cx| window.focus(&view.read(cx).focus_handle(cx), cx));
     visual.dispatch_action(zcv_actions::CloseTab);
     visual.run_until_parked();
-    pane.read_with(visual, |pane, _| assert!(pane.tabs().is_empty()));
+    pane.read_with(visual, |pane, _| assert!(pane.is_empty()));
     assert_eq!(fs::read_to_string(&path).unwrap(), "unsaved\nchanged\n");
     assert!(!source.read_with(visual, |source, _| source.is_dirty()));
 }

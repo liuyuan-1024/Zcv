@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use zcv_actions::NewTerminal;
 use zcv_project::Project;
 use zcv_ui::{Button, ToastKind};
-use zcv_workspace::{Pane, PaneEvent, Panel, PanelEvent, Workspace};
+use zcv_workspace::{DockPosition, Pane, PaneEvent, Panel, PanelEvent, Workspace};
 
 /// 终端会话快照：重建 PTY 所需的最小信息。
 #[derive(Debug, Serialize, Deserialize)]
@@ -26,7 +26,7 @@ struct SerializedTerminal {
 
 use crate::{TerminalBuilder, TerminalView};
 
-pub struct TerminalPanel {
+struct TerminalPanel {
     project: Entity<Project>,
     workspace: WeakEntity<Workspace>,
     pane: Entity<Pane>,
@@ -36,8 +36,27 @@ pub struct TerminalPanel {
 
 impl EventEmitter<PanelEvent> for TerminalPanel {}
 
+/// 安装终端面板及新建命令，共用面板自己的创建与错误处理流程。
+pub fn install(
+    workspace: &mut Workspace,
+    position: DockPosition,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let project = workspace.project().clone();
+    let owner = cx.weak_entity();
+    let panel = cx.new(|cx| TerminalPanel::new(project, owner, cx));
+    let command_panel = panel.clone();
+    workspace.register_action(move |workspace, _: &NewTerminal, window, cx| {
+        if command_panel.update(cx, |panel, cx| panel.new_terminal(window, cx)) {
+            workspace.open_panel("terminal", window, cx);
+        }
+    });
+    workspace.register_panel(panel, position, window, cx);
+}
+
 impl TerminalPanel {
-    pub fn new(
+    fn new(
         project: Entity<Project>,
         workspace: WeakEntity<Workspace>,
         cx: &mut Context<Self>,
@@ -89,7 +108,7 @@ impl TerminalPanel {
 
     /// 创建终端：工作目录取所属 Project 的当前根，shell 取用户设置。
     /// 面板激活懒创建与外部新建终端命令共用。
-    pub fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let cwd = project_terminal_cwd(self.project.read(cx));
         match self.new_terminal_with_cwd(cwd, window, cx) {
             Ok(()) => true,

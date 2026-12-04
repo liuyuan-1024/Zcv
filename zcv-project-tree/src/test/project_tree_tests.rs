@@ -3796,3 +3796,42 @@ fn context_menu_copy_paths_to_system_clipboard(cx: &mut TestAppContext) {
         assert!(tree.clipboard.is_none(), "复制路径不应建立面板剪贴板会话");
     });
 }
+
+#[gpui::test]
+fn installed_tree_follows_workspace_pane_activation(cx: &mut TestAppContext) {
+    use zcv_workspace::WindowZoom;
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    cx.update(|cx| zcv_editor::init(cx, test_languages()));
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("follow.rs");
+    fs::write(&file, "fn main() {}\n").unwrap();
+    let file = std::fs::canonicalize(file).unwrap();
+    let project = test_project(directory.path().to_path_buf(), cx);
+    let (workspace, visual) = cx.add_window_view(|window, cx| {
+        let mut workspace = Workspace::new_with_project(project, WindowZoom::default(), window, cx);
+        install(&mut workspace, DockPosition::Left, window, cx);
+        workspace
+    });
+    let tree = visual.read_entity(&workspace, |workspace, cx| {
+        workspace.dock(DockPosition::Left).read(cx).panels()[0]
+            .to_any()
+            .downcast::<ProjectTreePanel>()
+            .ok()
+            .expect("应安装项目树面板")
+    });
+    workspace.update_in(visual, |workspace, window, cx| {
+        workspace.open_path(file.clone(), true, window, cx)
+    });
+    visual.run_until_parked();
+    visual.read_entity(&tree, |tree, _| {
+        assert_eq!(tree.active_path.as_deref(), Some(file.as_path()))
+    });
+    workspace.update_in(visual, |workspace, window, cx| {
+        workspace.pane().update(cx, |pane, cx| {
+            let id = pane.active_item().unwrap().item_id();
+            pane.remove_tab(id, window, cx);
+        });
+    });
+    visual.run_until_parked();
+    visual.read_entity(&tree, |tree, _| assert!(tree.active_path.is_none()));
+}

@@ -1,6 +1,7 @@
 //! zcv-terminal：嵌入式终端面板。
 //!
 //! 模拟器核心使用第三方维护的 alacritty_terminal fork（MIT/Apache-2.0），本 crate 提供薄封装（`alacritty` 模块）、终端状态机（`Terminal`）与视图/面板（`view` / `panel` 模块）。
+//! 应用通过 `install` 安装面板及新建命令，创建结果与错误反馈由终端能力拥有。
 //! 事件流分层：alacritty IO 线程 → 事件通道 → 主线程批处理队列 → 每帧渲染快照。
 
 mod alacritty;
@@ -34,7 +35,7 @@ use gpui::{
     App, BackgroundExecutor, Bounds, ClipboardItem, Context, EventEmitter, MouseButton, Pixels,
     Size, Task, TouchPhase, Window,
 };
-pub use panel::TerminalPanel;
+pub use panel::install;
 pub(crate) use view::TerminalView;
 use zcv_settings::{SettingsStore, TerminalCursorShape, UserSettings};
 

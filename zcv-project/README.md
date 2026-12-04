@@ -50,6 +50,10 @@
 
 新增且未跟踪文件的“放弃更改”通过工作区既有回收站能力执行，确认中明确说明删除对象与未保存内容；已删除文件的放弃更改从 index 恢复文件。暂存操作失败由 `GitStoreEvent::PathOperationFailed` 交给工作区统一提示。
 
+## 分支操作结果
+
+`GitStore::checkout_branch`、`create_branch` 和 `delete_branch` 均返回包含 `GitOperationOutcome` 的任务，失败交给发起方处理；分支操作通过同一队列执行并在成功后刷新仓库快照。删除当前分支由 GitStore 在调度边界拒绝。GitStore 不依赖工作区或 UI，操作提示由版本控制能力的工作区接入入口负责。
+
 ## 边界
 
 - 项目根在窗口装配入口校验并规范化为 `AbsolutePathBuf`，`Project` 直接使用该路径；其他构造入口的路径规范化失败以错误返回。文件监听注册失败由项目记录并交给工作区提示。

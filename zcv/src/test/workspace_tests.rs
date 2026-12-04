@@ -15,7 +15,7 @@ use super::{
     DockPosition, Workspace, build_workspace, file_path_from_url, handle_open_urls,
     retain_prompt_until_answer,
 };
-use crate::test_support::{init_test_settings, quiet_watcher, quiet_watcher_factory};
+use crate::test_support::{init_test_settings, quiet_watcher_factory};
 
 #[gpui::test]
 fn prompt_remains_answerable_until_dismissed(cx: &mut TestAppContext) {
@@ -48,7 +48,7 @@ fn open_settings_centers_on_active_display_and_reuses_window(cx: &mut TestAppCon
                     build_workspace(
                         &[],
                         test_languages(),
-                        quiet_watcher(),
+                        quiet_watcher_factory(),
                         WindowZoom::default(),
                         window,
                         cx,
@@ -114,7 +114,7 @@ fn opening_files_from_settings_window_uses_the_workspaces_pane(cx: &mut TestAppC
         build_workspace(
             &[],
             languages.clone(),
-            quiet_watcher(),
+            quiet_watcher_factory(),
             WindowZoom::default(),
             window,
             cx,
@@ -166,7 +166,7 @@ fn unsupported_files_open_as_tabs_without_a_toast(cx: &mut TestAppContext) {
         build_workspace(
             &[root],
             languages,
-            quiet_watcher(),
+            quiet_watcher_factory(),
             WindowZoom::default(),
             window,
             cx,
@@ -270,7 +270,7 @@ fn latex_preview_precedes_search_on_the_document_toolbar(cx: &mut TestAppContext
         build_workspace(
             &[],
             languages,
-            quiet_watcher(),
+            quiet_watcher_factory(),
             WindowZoom::default(),
             window,
             cx,
@@ -331,7 +331,7 @@ fn about_action_displays_current_version(cx: &mut TestAppContext) {
         build_workspace(
             &[],
             test_languages(),
-            quiet_watcher(),
+            quiet_watcher_factory(),
             WindowZoom::default(),
             window,
             cx,
@@ -373,7 +373,7 @@ fn add_directory_action_prompts_for_directories_and_ignores_empty_selection(
             &[zcv_path::AbsolutePathBuf::canonicalize(project_dir.path())
                 .expect("项目根应可规范化")],
             languages,
-            quiet_watcher(),
+            quiet_watcher_factory(),
             WindowZoom::default(),
             window,
             cx,
@@ -417,7 +417,7 @@ fn add_directory_action_skips_unaddable_paths_without_changing_roots(cx: &mut Te
             &[zcv_path::AbsolutePathBuf::canonicalize(project_dir.path())
                 .expect("项目根应可规范化")],
             languages,
-            quiet_watcher(),
+            quiet_watcher_factory(),
             WindowZoom::default(),
             window,
             cx,
@@ -462,7 +462,7 @@ fn open_local_file_action_opens_file_outside_current_project(cx: &mut TestAppCon
         build_workspace(
             &[],
             languages,
-            quiet_watcher(),
+            quiet_watcher_factory(),
             WindowZoom::default(),
             window,
             cx,
@@ -526,7 +526,7 @@ fn finder_open_event_opens_html_in_active_workspace(cx: &mut TestAppContext) {
             build_workspace(
                 &[],
                 languages.clone(),
-                quiet_watcher(),
+                quiet_watcher_factory(),
                 WindowZoom::default(),
                 window,
                 cx,
@@ -621,7 +621,7 @@ fn empty_workspace_installs_all_panels(cx: &mut TestAppContext) {
         build_workspace(
             &[],
             test_languages(),
-            quiet_watcher(),
+            quiet_watcher_factory(),
             WindowZoom::default(),
             window,
             cx,
@@ -642,44 +642,74 @@ fn empty_workspace_installs_all_panels(cx: &mut TestAppContext) {
     });
 }
 
-/// 切换项目在同一窗口内替换工作区根：窗口本体不变，根实体换新。
+/// 真实项目切换回调必须先处理未保存内容，取消时保留根实体与监听器。
 #[gpui::test]
-fn switching_replaces_root_in_same_window(cx: &mut TestAppContext) {
+fn switching_projects_can_be_cancelled_before_creating_a_new_watcher(cx: &mut TestAppContext) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use zcv_settings::{AutosaveSetting, UserSettings};
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("unsaved.txt");
+    fs::write(&file, "磁盘内容").unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let quiet = quiet_watcher_factory();
+    let factory: super::FileWatcherFactory = Arc::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        quiet()
+    });
+    let languages = test_languages();
     cx.update(|cx| {
         init_test_settings(cx);
-        zcv_editor::init(cx, test_languages());
+        cx.set_global(SettingsStore::new(UserSettings {
+            autosave: AutosaveSetting::Off,
+            ..Default::default()
+        }));
+        zcv_editor::init(cx, languages.clone());
         app_menus::install(cx);
     });
-    let (old_workspace, cx) = cx.add_window_view(|window, cx| {
+    let (workspace, visual) = cx.add_window_view(|window, cx| {
         build_workspace(
             &[],
-            test_languages(),
-            quiet_watcher(),
+            languages.clone(),
+            factory.clone(),
             WindowZoom::default(),
             window,
             cx,
         )
     });
-    let old_id = old_workspace.entity_id();
-
-    cx.update(|window, app| {
-        window.replace_root(app, |window, cx| {
-            build_workspace(
-                &[],
-                test_languages(),
-                quiet_watcher(),
-                WindowZoom::default(),
-                window,
-                cx,
-            )
-        });
+    workspace.update_in(visual, |workspace, window, cx| {
+        workspace.open_path(file.clone(), true, window, cx)
     });
-
-    // 新根已就位，且不是旧工作区实体。
-    cx.update(|window, _| {
-        let new_root = window.root::<Workspace>().flatten().expect("新根应已就位");
-        assert_ne!(new_root.entity_id(), old_id);
+    visual.run_until_parked();
+    let editor = visual.read_entity(&workspace, |workspace, cx| {
+        workspace
+            .pane()
+            .read(cx)
+            .active_item()
+            .unwrap()
+            .act_as::<zcv_editor::Editor>(cx)
+            .unwrap()
     });
+    editor.update(visual, |editor, cx| editor.set_text("未保存编辑", cx));
+    let switch = super::switch_project_callback(languages, factory);
+    visual.update(|window, cx| switch(vec![directory.path().to_path_buf()], window, cx));
+    visual.run_until_parked();
+    assert_eq!(visual.pending_prompt().unwrap().0, "存在未保存的文件");
+    visual.simulate_prompt_answer("取消");
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        assert_eq!(
+            window.root::<Workspace>().flatten().unwrap().entity_id(),
+            workspace.entity_id()
+        );
+        assert!(editor.read(cx).is_dirty(cx));
+    });
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "取消切换不能重新创建监听器"
+    );
+    assert_eq!(fs::read_to_string(file).unwrap(), "磁盘内容");
 }
 
 #[gpui::test]
@@ -706,7 +736,7 @@ fn autosave_distinguishes_document_focus_from_window_deactivation(cx: &mut TestA
         build_workspace(
             &[],
             languages,
-            quiet_watcher(),
+            quiet_watcher_factory(),
             WindowZoom::default(),
             window,
             cx,
@@ -786,7 +816,7 @@ fn closing_file_with_autosave_conflict_waits_for_discard(cx: &mut TestAppContext
         build_workspace(
             &[root],
             languages,
-            quiet_watcher(),
+            quiet_watcher_factory(),
             WindowZoom::default(),
             window,
             cx,
@@ -860,7 +890,7 @@ fn change_tree_context_menu_opens_working_file_without_reentrant_panel_updates(
         build_workspace(
             &[root],
             test_languages(),
-            quiet_watcher(),
+            quiet_watcher_factory(),
             WindowZoom::default(),
             window,
             cx,
@@ -909,7 +939,7 @@ fn confirming_a_file_result_opens_the_workspace_document(cx: &mut TestAppContext
         build_workspace(
             &[root],
             languages,
-            quiet_watcher(),
+            quiet_watcher_factory(),
             WindowZoom::default(),
             window,
             cx,
@@ -947,7 +977,7 @@ fn zoom_actions_follow_settings_and_survive_project_root_replacement(cx: &mut Te
         build_workspace(
             &[],
             languages.clone(),
-            quiet_watcher(),
+            quiet_watcher_factory(),
             WindowZoom::default(),
             window,
             cx,
@@ -981,7 +1011,14 @@ fn zoom_actions_follow_settings_and_survive_project_root_replacement(cx: &mut Te
     let root_path = root.as_path().to_path_buf();
     let replacement = visual.update(|window, cx| {
         window.replace_root(cx, |window, cx| {
-            build_workspace(&[root], languages, quiet_watcher(), zoom, window, cx)
+            build_workspace(
+                &[root],
+                languages,
+                quiet_watcher_factory(),
+                zoom,
+                window,
+                cx,
+            )
         })
     });
     drop(workspace);

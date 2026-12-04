@@ -821,7 +821,11 @@ impl GitGraphView {
 /// 打开或复用版本控制图 Item（参考 `project_diff::deploy_at`）。
 ///
 /// 提交图只读取活动仓库；同一窗口只保留一个图 Item，切换活动仓库后已有 Item 跟随刷新。
-pub fn deploy_at(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+pub(crate) fn deploy_at(
+    workspace: &mut Workspace,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
     let pane = workspace.pane().clone();
     if let Some(existing) = pane
         .read(cx)

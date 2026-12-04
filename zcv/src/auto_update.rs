@@ -22,7 +22,7 @@ use gpui_util::new_std_command;
 use semver::Version;
 use sha2::{Digest as _, Sha256};
 use smol::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use zcv_actions::RestartToUpdate;
+use zcv_actions::{CheckForUpdates, RestartToUpdate};
 use zcv_settings::config_dir;
 use zcv_ui::{Button, ToastKind};
 use zcv_update::{
@@ -32,6 +32,37 @@ use zcv_update::{
     verify_downloaded_asset, write_acknowledgement,
 };
 use zcv_workspace::Workspace;
+
+/// 更新命令由更新能力拥有，退出准备由工作区生命周期统一执行。
+pub(crate) fn install_workspace(workspace: &mut Workspace) {
+    workspace.register_action(|_, _: &CheckForUpdates, _, cx| {
+        let workspace = cx.weak_entity();
+        UpdateManager::get(cx)
+            .expect("自动更新管理器必须先于工作区初始化")
+            .update(cx, |manager, cx| manager.request_check(workspace, cx));
+    });
+    workspace.register_action(|_, _: &RestartToUpdate, _, cx| {
+        let prepare = Workspace::prepare_to_quit(cx);
+        cx.spawn(async move |_, cx| {
+            if !prepare.await {
+                return;
+            }
+            cx.update(|cx| {
+                let result = UpdateManager::get(cx)
+                    .context("自动更新管理器未初始化")
+                    .and_then(|manager| manager.update(cx, |manager, _| manager.launch_helper()));
+                match result {
+                    Ok(()) => cx.quit(),
+                    Err(error) => crate::settings_window::report_open_error(
+                        format!("无法开始更新：{error:#}"),
+                        cx,
+                    ),
+                }
+            });
+        })
+        .detach();
+    });
+}
 
 const MANIFEST_URL: &str =
     "https://github.com/liuyuan-1024/Zcv/releases/latest/download/latest.json";

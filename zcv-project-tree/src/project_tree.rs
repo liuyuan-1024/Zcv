@@ -28,7 +28,7 @@ use zcv_ui::{
     ConfirmOverlay, ContextMenu, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer,
     RowClickAction, Scrollbar, ToastKind, TreeState, overlay,
 };
-use zcv_workspace::{Panel, PanelEvent, Workspace, typography_for_window};
+use zcv_workspace::{DockPosition, PaneEvent, Panel, PanelEvent, Workspace, typography_for_window};
 
 mod actions;
 mod context_menu;
@@ -78,7 +78,7 @@ enum RevealTarget {
     NewEntry,
 }
 
-pub struct ProjectTreePanel {
+struct ProjectTreePanel {
     pub focus: FocusHandle,
     /// 当前项目根目录路径；无 worktree 的空工作区为 None（面板显示空态）。
     roots: Vec<AbsolutePathBuf>,
@@ -129,8 +129,34 @@ pub struct ProjectTreePanel {
     drag_scroll_step: Pixels,
 }
 
+/// 安装项目树与活动文件跟随订阅，订阅随面板销毁结束。
+pub fn install(
+    workspace: &mut Workspace,
+    position: DockPosition,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let pane = workspace.pane().clone();
+    let project = workspace.project().clone();
+    let owner = cx.weak_entity();
+    let tree = cx.new(|cx| ProjectTreePanel::new(project, owner, cx));
+    tree.update(cx, |tree, cx| {
+        cx.subscribe(&pane, |tree, pane, event, cx| {
+            if matches!(
+                event,
+                PaneEvent::ActivateItem { .. } | PaneEvent::RemovedItem { .. }
+            ) {
+                tree.reveal_active_path(pane.read(cx).active_path(cx), cx);
+            }
+        })
+        .detach();
+        tree.reveal_active_path(pane.read(cx).active_path(cx), cx);
+    });
+    workspace.register_panel(tree, position, window, cx);
+}
+
 impl ProjectTreePanel {
-    pub fn new(
+    fn new(
         project: Entity<Project>,
         workspace: WeakEntity<Workspace>,
         cx: &mut Context<Self>,
@@ -432,7 +458,7 @@ impl ProjectTreePanel {
     /// 将活动文件标记，并在它不在视口内时滚动到可见区域。
     ///
     /// 展开祖先与选中同步完成；行重建异步进行，目标行进入行模型后完成滚动（快速连续 reveal 以最后一次为准，行已可见时立即滚动不等重建）。
-    pub fn reveal_active_path(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+    fn reveal_active_path(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
         let path = path.and_then(|path| absolute_for_comparison(&path));
         // 活动文件必须位于某个工作区根下，展开祖先时以所属根为边界。
         let root = path

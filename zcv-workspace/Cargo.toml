@@ -8,6 +8,7 @@ description = "工作区：Item、Pane、Dock、StatusBar、Toolbar 与 Workspac
 path = "src/workspace.rs"
 
 [dependencies]
+futures.workspace = true
 log.workspace = true
 zcv-activity.workspace = true
 anyhow.workspace = true
@@ -29,7 +30,6 @@ zcv-title-bar.workspace = true
 zcv-ui.workspace = true
 
 [dev-dependencies]
-futures.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 zcv-editor.workspace = true

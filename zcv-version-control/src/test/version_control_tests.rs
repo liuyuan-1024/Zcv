@@ -12,9 +12,60 @@ use zcv_settings::{SettingsStore, UserSettings};
 use zcv_ui::tree_row_height;
 
 use crate::{
-    GitBranchAction,
+    branch_picker::GitBranchAction,
     test::{test_project, test_project_roots},
 };
+
+fn observe_diff_requests(
+    cx: &mut Context<VersionControlPanel>,
+    window: &mut Window,
+    callback: impl Fn(ProjectDiffKind, PathBuf, bool, &mut Window, &mut App) + 'static,
+) {
+    cx.subscribe_in(
+        &cx.entity(),
+        window,
+        move |_, _, event: &VersionControlEvent, window, cx| {
+            if let VersionControlEvent::OpenDiff(kind, path, focus) = event {
+                callback(*kind, path.clone(), *focus, window, cx);
+            }
+        },
+    )
+    .detach();
+}
+
+fn observe_graph_requests(
+    cx: &mut Context<VersionControlPanel>,
+    window: &mut Window,
+    callback: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    cx.subscribe_in(
+        &cx.entity(),
+        window,
+        move |_, _, event: &VersionControlEvent, window, cx| {
+            if matches!(event, VersionControlEvent::OpenGraph) {
+                callback(window, cx);
+            }
+        },
+    )
+    .detach();
+}
+
+fn observe_branch_requests(
+    cx: &mut Context<VersionControlPanel>,
+    window: &mut Window,
+    callback: impl Fn(GitBranchAction, &mut Window, &mut App) + 'static,
+) {
+    cx.subscribe_in(
+        &cx.entity(),
+        window,
+        move |_, _, event: &VersionControlEvent, window, cx| {
+            if let VersionControlEvent::Branch(action) = event {
+                callback(action.clone(), window, cx);
+            }
+        },
+    )
+    .detach();
+}
 
 /// 构造快照：路径 → 状态；diff 统计取固定样例值（staged/unstaged 可区分）。
 fn snapshot(entries: &[(&str, FileStatus)]) -> RepositorySnapshot {
@@ -565,10 +616,10 @@ fn repository_picker_switches_tree_stats_commit_and_graph_to_selected_repository
     let git_store = cx.read_entity(&project, |project, _| project.git_store());
     let project_for_panel = project.clone();
     let (panel, cx) = cx.add_window_view(move |window, cx| {
-        let mut panel = VersionControlPanel::new(project_for_panel, window, cx);
-        panel.set_on_open_graph(Rc::new(move |_, _| {
+        let panel = VersionControlPanel::new(project_for_panel, window, cx);
+        observe_graph_requests(cx, window, move |_, _| {
             opened_graph_for_panel.set(opened_graph_for_panel.get() + 1);
-        }));
+        });
         panel
     });
     cx.simulate_resize(size(px(420.), px(740.)));
@@ -849,15 +900,15 @@ fn panel_branch_picker_switches_active_repository_branch(cx: &mut TestAppContext
     let store_for_panel = git_store.clone();
     let project_for_panel = project.clone();
     let (_panel, cx) = cx.add_window_view(move |window, cx| {
-        let mut panel = VersionControlPanel::new(project_for_panel, window, cx);
-        panel.set_on_branch_selected(Rc::new(move |action, _, cx| {
+        let panel = VersionControlPanel::new(project_for_panel, window, cx);
+        observe_branch_requests(cx, window, move |action, _, cx| {
             if let GitBranchAction::Checkout(name) = action {
                 *selected_for_panel.borrow_mut() = Some(name.clone());
                 store_for_panel.update(cx, |store, cx| {
-                    let _task = store.checkout_branch_with_result(name, cx);
+                    let _task = store.checkout_branch(name, cx);
                 });
             }
-        }));
+        });
         panel
     });
     cx.run_until_parked();
@@ -958,12 +1009,12 @@ fn first_click_on_unfocused_panel_focuses_and_opens(cx: &mut TestAppContext) {
 
     let project = test_project(project_root.clone(), cx);
     let (panel, cx) = cx.add_window_view(move |window, cx| {
-        let mut panel = VersionControlPanel::new(project, window, cx);
-        panel.set_on_open_file(Rc::new(move |_, path, focus_opened_item, _, _| {
+        let panel = VersionControlPanel::new(project, window, cx);
+        observe_diff_requests(cx, window, move |_, path, focus_opened_item, _, _| {
             callback_count.set(callback_count.get() + 1);
             callback_focus.set(focus_opened_item);
             *callback_path.borrow_mut() = Some(path);
-        }));
+        });
         panel
     });
     cx.run_until_parked(); // 扫描完成，行模型就绪。
@@ -1028,11 +1079,11 @@ fn keyboard_navigation_opens_file_as_active(cx: &mut TestAppContext) {
             KeyBinding::new("down", SelectNext, Some("GitPanel && ChangesList")),
             KeyBinding::new("enter", Activate, Some("GitPanel && ChangesList")),
         ]);
-        let mut panel = VersionControlPanel::new(project, window, cx);
-        panel.set_on_open_file(Rc::new(move |_, _, focus_opened_item, _, _| {
+        let panel = VersionControlPanel::new(project, window, cx);
+        observe_diff_requests(cx, window, move |_, _, focus_opened_item, _, _| {
             callback_count.set(callback_count.get() + 1);
             callback_focus.set(focus_opened_item);
-        }));
+        });
         panel
     });
     cx.update(|window, cx| {
@@ -1062,10 +1113,10 @@ fn staged_section_opens_the_staged_project_diff(cx: &mut TestAppContext) {
     let project_root = root.clone();
     let project = test_project(project_root, cx);
     let (panel, cx) = cx.add_window_view(move |window, cx| {
-        let mut panel = VersionControlPanel::new(project, window, cx);
-        panel.set_on_open_file(Rc::new(move |kind, _, _, _, _| {
+        let panel = VersionControlPanel::new(project, window, cx);
+        observe_diff_requests(cx, window, move |kind, _, _, _, _| {
             callback_kind.set(Some(kind));
-        }));
+        });
         panel
     });
     cx.run_until_parked();
@@ -1764,10 +1815,10 @@ fn checkbox_click_stages_file_without_opening_it(cx: &mut TestAppContext) {
     let callback_count = Rc::clone(&open_count);
     let project = test_project(project_root.clone(), cx);
     let (panel, cx) = cx.add_window_view(move |window, cx| {
-        let mut panel = VersionControlPanel::new(project, window, cx);
-        panel.set_on_open_file(Rc::new(move |_, _, _, _, _| {
+        let panel = VersionControlPanel::new(project, window, cx);
+        observe_diff_requests(cx, window, move |_, _, _, _, _| {
             callback_count.set(callback_count.get() + 1);
-        }));
+        });
         panel
     });
     cx.run_until_parked();
@@ -2106,10 +2157,10 @@ fn context_menu_right_click_selects_file_without_opening_diff(cx: &mut TestAppCo
     let opened = Rc::new(Cell::new(0));
     let callback = opened.clone();
     let (panel, cx) = cx.add_window_view(move |window, cx| {
-        let mut panel = VersionControlPanel::new(project, window, cx);
-        panel.set_on_open_file(Rc::new(move |_, _, _, _, _| {
+        let panel = VersionControlPanel::new(project, window, cx);
+        observe_diff_requests(cx, window, move |_, _, _, _, _| {
             callback.set(callback.get() + 1)
-        }));
+        });
         panel
     });
     cx.simulate_resize(size(px(420.), px(740.)));

@@ -21,14 +21,15 @@ use zcv_ui::{Button, ListItem, PopoverHost, PopoverLayer, SvgIcon};
 // ═══ 回调 ════════════════════════════════════════════════════════
 
 /// 分支操作请求：切换分支 / 以当前 HEAD 为基创建分支。
-pub enum GitBranchAction {
+#[derive(Clone)]
+pub(crate) enum GitBranchAction {
     Checkout(String),
     Create(String),
     Delete(String),
 }
 
 /// 分支操作回调 —— 参数为操作请求。
-pub type OnBranchSelected = Rc<dyn Fn(GitBranchAction, &mut Window, &mut App)>;
+type OnBranchSelected = Rc<dyn Fn(GitBranchAction, &mut Window, &mut App)>;
 
 // ═══ 数据源 ═══════════════════════════════════════════════════════
 

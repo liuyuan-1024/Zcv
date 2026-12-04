@@ -198,7 +198,14 @@ fn empty_workspace_with_layout(
     cx: &mut Context<Workspace>,
 ) -> Workspace {
     let project = empty_project(test_languages(), cx);
-    Workspace::build(project, layout_path, WindowZoom::default(), window, cx)
+    Workspace::build(
+        project,
+        layout_path.clone(),
+        layout_path.with_file_name("bounds.json"),
+        WindowZoom::default(),
+        window,
+        cx,
+    )
 }
 
 struct TestPanel {

@@ -67,9 +67,9 @@ pub use status_bar::StatusItemView;
 pub use status_color::git_status_color;
 pub use toolbar::{Toolbar, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
 pub use top_bar::TopBar;
-pub use window_bounds::{load_window_bounds, save_window_bounds};
+pub use window_bounds::load_window_bounds;
 pub use window_zoom::{WindowZoom, ZoomChange, ZoomTarget};
-pub use workspace_state::Workspace;
+pub use workspace_state::{Workspace, lifecycle::CloseIntent};
 
 /// 读取窗口根工作区的排版快照。
 ///

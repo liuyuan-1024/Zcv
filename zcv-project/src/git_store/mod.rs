@@ -119,11 +119,12 @@ pub enum GitOperationOutcome {
 
 fn operation_result_sender(job: &GitJob) -> Option<async_channel::Sender<GitOperationOutcome>> {
     match job {
-        GitJob::DiscardFiles { on_done, .. }
-        | GitJob::GitOperation { on_done, .. }
-        | GitJob::CheckoutBranch { on_done, .. }
+        GitJob::DiscardFiles { on_done, .. } | GitJob::GitOperation { on_done, .. } => {
+            on_done.clone()
+        }
+        GitJob::CheckoutBranch { on_done, .. }
         | GitJob::CreateBranch { on_done, .. }
-        | GitJob::DeleteBranch { on_done, .. } => on_done.clone(),
+        | GitJob::DeleteBranch { on_done, .. } => Some(on_done.clone()),
         _ => None,
     }
 }
@@ -1160,59 +1161,51 @@ impl GitStore {
         }
     }
 
-    pub fn checkout_branch_with_result(
+    pub fn checkout_branch(
         &mut self,
         name: String,
         cx: &mut Context<Self>,
     ) -> Task<anyhow::Result<GitOperationOutcome>> {
+        self.run_branch_job(|on_done| GitJob::CheckoutBranch { name, on_done }, cx)
+    }
+
+    /// 创建并切换分支；调用方消费完成结果并负责反馈。
+    pub fn create_branch(
+        &mut self,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<GitOperationOutcome>> {
+        self.run_branch_job(|on_done| GitJob::CreateBranch { name, on_done }, cx)
+    }
+
+    pub fn delete_branch(
+        &mut self,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<GitOperationOutcome>> {
+        if self.current_branch().is_some_and(|current| current == name) {
+            return Task::ready(Err(anyhow::anyhow!("不允许删除当前分支")));
+        }
+        self.run_branch_job(|on_done| GitJob::DeleteBranch { name, on_done }, cx)
+    }
+
+    fn run_branch_job(
+        &mut self,
+        job: impl FnOnce(async_channel::Sender<GitOperationOutcome>) -> GitJob,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<GitOperationOutcome>> {
         if self.repositories.is_empty() {
             self.schedule_scan(cx);
-            return Task::ready(Err(anyhow::anyhow!("git 仓库尚未就绪")));
+            return Task::ready(Err(anyhow::anyhow!("Git 仓库尚未就绪")));
         }
-        let (result_tx, result_rx) = async_channel::unbounded();
-        self.schedule_job(
-            GitJob::CheckoutBranch {
-                name,
-                on_done: Some(result_tx),
-            },
-            cx,
-        );
-        cx.spawn(|_this: WeakEntity<Self>, _cx: &mut AsyncApp| async move {
-            result_rx
+        let (sender, receiver) = async_channel::unbounded();
+        self.schedule_job(job(sender), cx);
+        cx.spawn(async move |_, _| {
+            receiver
                 .recv()
                 .await
-                .map_err(|_| anyhow::anyhow!("分支切换结果通道已关闭"))
+                .map_err(|_| anyhow::anyhow!("分支操作结果通道已关闭"))
         })
-    }
-
-    /// 以当前 HEAD 为基创建并切换分支（选择器"创建分支"行触发），完成后自动重扫。
-    pub fn create_branch(&mut self, name: String, cx: &mut Context<Self>) {
-        if self.repositories.is_empty() {
-            self.schedule_scan(cx);
-            return;
-        }
-        self.schedule_job(
-            GitJob::CreateBranch {
-                name,
-                on_done: None,
-            },
-            cx,
-        );
-    }
-
-    /// 删除指定本地分支，完成后自动重扫。
-    pub fn delete_branch(&mut self, name: String, cx: &mut Context<Self>) {
-        if self.repositories.is_empty() {
-            self.schedule_scan(cx);
-            return;
-        }
-        self.schedule_job(
-            GitJob::DeleteBranch {
-                name,
-                on_done: None,
-            },
-            cx,
-        );
     }
 
     /// 枚举所有仓库（工作目录 → 状态加载结果），顺序 = 发现顺序（祖先前置）。

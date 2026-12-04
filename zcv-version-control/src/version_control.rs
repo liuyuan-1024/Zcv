@@ -45,21 +45,25 @@ use zcv_ui::{
     RowClickAction, Scrollbar, SvgIcon, TooltipSpec, TreeDisclosure, TreeNodeRow, TreeRow,
     TreeRowFrame, TreeState, auto_fold_dirs, row_click_action, selection_border, tree_row_label,
 };
-use zcv_workspace::{Panel, PanelEvent, Workspace, git_status_color};
+use zcv_workspace::{Panel, PanelEvent, git_status_color};
 
 use crate::{
-    OnBranchSelected, branch_picker::BranchPicker, project_diff::ProjectDiffKind,
+    branch_picker::{BranchPicker, GitBranchAction},
+    project_diff::ProjectDiffKind,
     repository_picker::RepositoryPicker,
 };
 
-/// 打开 Git 项目差异并定位文件的回调（弱 Workspace 引用由装配层捕获）。
-pub type OnOpenGitDiff = Rc<dyn Fn(ProjectDiffKind, PathBuf, bool, &mut Window, &mut App)>;
-
-/// 打开版本控制图 Item 的回调（弱 Workspace 引用由装配层捕获；图跟随活动仓库）。
-pub type OnOpenGitGraph = Rc<dyn Fn(&mut Window, &mut App)>;
-
-/// 对活动仓库执行远程操作的回调（弱 Workspace 引用由装配层捕获）。
-pub type OnGitOperation = Rc<dyn Fn(GitOperationKind, &mut Window, &mut App)>;
+/// 面板只发布明确的领域请求，工作区接入入口负责执行跨实体操作。
+#[derive(Clone)]
+pub(crate) enum VersionControlEvent {
+    OpenDiff(ProjectDiffKind, PathBuf, bool),
+    OpenGraph,
+    Remote(GitOperationKind),
+    Branch(GitBranchAction),
+    OpenFile(PathBuf),
+    TrashFiles(Vec<AbsolutePathBuf>),
+    Error(String),
+}
 
 // 版本控制快捷键由统一快捷键注册表加载，按 GitPanel 子上下文限定焦点范围。
 
@@ -377,14 +381,8 @@ pub struct VersionControlPanel {
     commit_states: HashMap<AbsolutePathBuf, CommitState>,
     repository_picker: Entity<RepositoryPicker>,
     branch_picker: Entity<BranchPicker>,
-    /// 分支操作回调由 Workspace 装配层注入；面板分支按钮与快捷键共用同一入口。
-    on_branch: Rc<RefCell<Option<OnBranchSelected>>>,
-    on_open_file: Option<OnOpenGitDiff>,
-    workspace: Option<WeakEntity<Workspace>>,
     context_menu: Option<context_menu::DeployedMenu>,
     menu_host: PopoverHost,
-    on_open_graph: Option<OnOpenGitGraph>,
-    on_git_operation: Option<OnGitOperation>,
 }
 
 struct CommitState {
@@ -394,8 +392,14 @@ struct CommitState {
     pending_message: Option<String>,
 }
 
+impl EventEmitter<VersionControlEvent> for VersionControlPanel {}
+
 impl VersionControlPanel {
-    pub fn new(project: Entity<Project>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        project: Entity<Project>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         let git_store = project.read(cx).git_store();
         let picker_layer = PopoverLayer::default();
@@ -413,16 +417,17 @@ impl VersionControlPanel {
                 cx,
             )
         });
-        let on_branch = Rc::new(RefCell::new(None));
-        let branch_callback = Rc::clone(&on_branch);
+        let panel = cx.weak_entity();
         let branch_picker = cx.new(|cx| {
-            let proxy: OnBranchSelected = Rc::new(move |action, window, cx| {
-                let callback: Option<OnBranchSelected> = branch_callback.borrow().clone();
-                if let Some(callback) = callback {
-                    callback(action, window, cx);
-                }
-            });
-            BranchPicker::new(git_store.clone(), proxy, picker_layer, window, cx)
+            BranchPicker::new(
+                git_store.clone(),
+                Rc::new(move |action, _, cx| {
+                    let _ = panel.update(cx, |_, cx| cx.emit(VersionControlEvent::Branch(action)));
+                }),
+                picker_layer,
+                window,
+                cx,
+            )
         });
         cx.subscribe_in(&git_store, window, |panel, _, event, window, cx| {
             match event {
@@ -485,36 +490,15 @@ impl VersionControlPanel {
             commit_states: HashMap::new(),
             repository_picker,
             branch_picker,
-            on_branch,
-            on_open_file: None,
-            workspace: None,
             context_menu: None,
             menu_host: PopoverHost::new(focus.clone(), PopoverLayer::default()),
-            on_open_graph: None,
-            on_git_operation: None,
         };
         panel.rebuild_rows(cx);
         panel
     }
 
-    pub fn set_on_open_file(&mut self, callback: OnOpenGitDiff) {
-        self.on_open_file = Some(callback);
-    }
-
-    pub fn set_on_open_graph(&mut self, callback: OnOpenGitGraph) {
-        self.on_open_graph = Some(callback);
-    }
-
-    pub fn set_on_git_operation(&mut self, callback: OnGitOperation) {
-        self.on_git_operation = Some(callback);
-    }
-
-    pub fn set_on_branch_selected(&mut self, callback: OnBranchSelected) {
-        *self.on_branch.borrow_mut() = Some(callback);
-    }
-
     /// 打开面板内嵌的分支选择器（快捷键入口）。
-    pub fn toggle_branch_picker(&mut self, window: &mut Window, cx: &mut App) {
+    pub(crate) fn toggle_branch_picker(&mut self, window: &mut Window, cx: &mut App) {
         self.branch_picker
             .update(cx, |picker, cx| picker.toggle(window, cx));
     }
@@ -527,23 +511,17 @@ impl VersionControlPanel {
         });
     }
 
-    /// 打开当前活动仓库的版本控制图（回调由装配层注入；未注入时静默忽略）。
-    fn open_git_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(callback) = self.on_open_graph.clone() {
-            callback(window, cx);
-        }
+    fn open_git_graph(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(VersionControlEvent::OpenGraph);
     }
 
-    /// 对当前活动仓库执行远程操作（回调由装配层注入；未注入时静默忽略）。
     fn run_git_operation(
         &mut self,
         operation: GitOperationKind,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(callback) = self.on_git_operation.clone() {
-            callback(operation, window, cx);
-        }
+        cx.emit(VersionControlEvent::Remote(operation));
     }
 
     /// 快捷键上下文：面板标识 + 按焦点区分的子状态标签。
@@ -696,15 +674,12 @@ impl VersionControlPanel {
             let key = (entry.section, entry.path.clone());
             self.state.borrow_mut().toggle_expand(&key);
             self.rebuild_rows(cx);
-        } else if let Some(callback) = self.on_open_file.clone() {
-            let kind = ProjectDiffKind::from(entry.section);
-            callback(
-                kind,
+        } else {
+            cx.emit(VersionControlEvent::OpenDiff(
+                ProjectDiffKind::from(entry.section),
                 entry.path.into_path_buf(),
                 focus_opened_item,
-                window,
-                cx,
-            );
+            ));
         }
         window.refresh();
     }

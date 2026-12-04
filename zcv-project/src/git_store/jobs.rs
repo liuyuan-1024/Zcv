@@ -141,15 +141,15 @@ pub(super) enum GitJob {
     },
     CheckoutBranch {
         name: String,
-        on_done: Option<async_channel::Sender<GitOperationOutcome>>,
+        on_done: async_channel::Sender<GitOperationOutcome>,
     },
     CreateBranch {
         name: String,
-        on_done: Option<async_channel::Sender<GitOperationOutcome>>,
+        on_done: async_channel::Sender<GitOperationOutcome>,
     },
     DeleteBranch {
         name: String,
-        on_done: Option<async_channel::Sender<GitOperationOutcome>>,
+        on_done: async_channel::Sender<GitOperationOutcome>,
     },
 }
 

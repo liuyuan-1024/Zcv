@@ -303,7 +303,7 @@ impl ProjectDiffHunkDelegate {
 
 /// 版本管理面板分组对应的比较范围。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProjectDiffKind {
+pub(crate) enum ProjectDiffKind {
     Staged,
     Unstaged,
     Conflict,
@@ -1865,7 +1865,7 @@ fn subscribe_to_open_excerpts(
 }
 
 /// 打开或复用未提交变更 Item，并定位到版本管理面板选择的文件。
-pub fn deploy_at(
+pub(crate) fn deploy_at(
     workspace: &mut Workspace,
     kind: ProjectDiffKind,
     path: PathBuf,

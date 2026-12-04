@@ -1,8 +1,7 @@
 //! 变更树菜单：固定仓库、分组与文件清单；菜单状态由面板拥有。
 use super::*;
 use gpui::{ClipboardItem, DismissEvent, Focusable as _, Pixels, Point, PromptLevel};
-use std::time::Duration;
-use zcv_ui::{ContextMenu, ContextMenuEntry, ToastKind};
+use zcv_ui::{ContextMenu, ContextMenuEntry};
 
 pub(super) struct DeployedMenu {
     pub(super) menu: Entity<ContextMenu>,
@@ -120,10 +119,6 @@ impl MenuTarget {
     }
 }
 impl VersionControlPanel {
-    pub fn set_workspace(&mut self, workspace: WeakEntity<Workspace>) {
-        self.workspace = Some(workspace);
-    }
-
     fn menu_target(&self, row: &GitRow, cx: &App) -> Option<MenuTarget> {
         let (section, path, is_dir) = match row {
             GitRow::Header { section, .. } => (*section, None, true),
@@ -261,18 +256,8 @@ impl VersionControlPanel {
             cx.notify();
         }
     }
-    fn context_error(&self, message: String, cx: &mut App) {
-        if let Some(workspace) = self.workspace.as_ref().and_then(WeakEntity::upgrade) {
-            workspace.update(cx, |workspace, cx| {
-                workspace.show_toast(
-                    ToastKind::Error,
-                    message,
-                    vec![],
-                    Some(Duration::from_secs(8)),
-                    cx,
-                );
-            });
-        }
+    fn context_error(&self, message: String, cx: &mut Context<Self>) {
+        cx.emit(VersionControlEvent::Error(message));
     }
     fn run_context_command(
         &mut self,
@@ -289,14 +274,8 @@ impl VersionControlPanel {
         }
         match command {
             MenuCommand::OpenFile => {
-                if let Some(path) = target.path
-                    && let Some(workspace) = self.workspace.as_ref().and_then(WeakEntity::upgrade)
-                {
-                    window.defer(cx, move |window, cx| {
-                        workspace.update(cx, |workspace, cx| {
-                            workspace.open_path(path.into_path_buf(), true, window, cx)
-                        });
-                    });
+                if let Some(path) = target.path {
+                    cx.emit(VersionControlEvent::OpenFile(path.into_path_buf()));
                 }
             }
             MenuCommand::Stage | MenuCommand::Unstage => {
@@ -390,7 +369,6 @@ impl VersionControlPanel {
             cx,
         );
         let project = self.project.clone();
-        let workspace = self.workspace.clone();
         cx.spawn_in(window, async move |this, cx| {
             if answer.await.ok() != Some(1) {
                 return;
@@ -424,13 +402,7 @@ impl VersionControlPanel {
                     });
                     return;
                 }
-                if let Some(workspace) = workspace.and_then(|workspace| workspace.upgrade()) {
-                    for path in paths {
-                        let _ = workspace.update_in(cx, |workspace, window, cx| {
-                            workspace.trash_path(path.as_path(), window, cx)
-                        });
-                    }
-                }
+                let _ = this.update(cx, |_, cx| cx.emit(VersionControlEvent::TrashFiles(paths)));
             } else {
                 let task =
                     project.update(cx, |project, cx| project.discard_unstaged_files(paths, cx));

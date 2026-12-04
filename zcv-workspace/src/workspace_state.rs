@@ -1,7 +1,7 @@
 //! Workspace —— 工作区实体：Pane/Dock/StatusBar 的装配与命令分发。
 //!
 //! Workspace 管理工作区的根状态、布局和工作区级命令；
-//! 面板、顶栏、状态项与项目相关订阅由应用装配层注入。
+//! 应用装配层注入面板和顶栏，工作区与各能力域分别持有自己的订阅。
 
 use std::{
     collections::{HashMap, HashSet},
@@ -13,17 +13,22 @@ use std::{
     time::Duration,
 };
 
+use futures::{FutureExt as _, future::Shared};
+
 use gpui::{
     Action, AnyView, App, AsyncApp, Context, Div, DragMoveEvent, Entity, EntityId, FocusHandle,
     Focusable, Render, SharedString, Stateful, Subscription, Task, WeakEntity, Window, div,
     prelude::*,
 };
 use zcv_actions::{
-    FocusOrHidePanel, MinimizeWindow, QuitWindow, Save, ToggleBottomDock, ToggleLeftDock,
-    ToggleMaximizeWindow,
+    DecreaseContentZoom, DecreaseUiZoom, FocusOrHidePanel, IncreaseContentZoom, IncreaseUiZoom,
+    MinimizeWindow, QuitWindow, ResetContentZoom, ResetUiZoom, Save, ToggleBottomDock,
+    ToggleLeftDock, ToggleMaximizeWindow,
 };
 use zcv_path::AbsolutePathBuf;
-use zcv_project::{FileSaveConflictPolicy, Project, ProjectEvent};
+use zcv_project::{
+    FileSaveConflictPolicy, FileWatcherError, FileWatcherOperation, Project, ProjectEvent,
+};
 use zcv_settings::{AutosaveSetting, SettingsStore};
 use zcv_theme::{color, typography, typography::Typography};
 use zcv_ui::{ToastAction, ToastId, ToastKind, ToastLayer};
@@ -39,10 +44,22 @@ use crate::{
     window_bounds,
 };
 
+#[path = "lifecycle.rs"]
+pub(super) mod lifecycle;
+
 const LAYOUT_SAVE_THROTTLE: Duration = Duration::from_millis(200);
 const WINDOW_BOUNDS_SAVE_THROTTLE: Duration = Duration::from_millis(100);
 
 type WorkspaceAction = Box<dyn Fn(Stateful<Div>, &mut Context<Workspace>) -> Stateful<Div>>;
+
+enum OpenRequest {
+    Paths {
+        paths: Vec<PathBuf>,
+        focus: bool,
+        navigation: Option<ItemNavigation>,
+    },
+    Item(Box<dyn ItemHandle>),
+}
 
 enum ItemNavigation {
     ByteRange(Range<usize>),
@@ -50,6 +67,11 @@ enum ItemNavigation {
 }
 
 pub struct Workspace {
+    restoration: Shared<Task<()>>,
+    restoring: bool,
+    pending_opens: Vec<OpenRequest>,
+    preparing_to_close: bool,
+    close_task: Option<Task<()>>,
     focus: FocusHandle,
     pane: Entity<Pane>,
     status_bar: Entity<StatusBar>,
@@ -70,6 +92,7 @@ pub struct Workspace {
     /// 组件创建时注册自己的命令 handler。
     workspace_actions: Vec<WorkspaceAction>,
     layout_path: PathBuf,
+    window_bounds_path: PathBuf,
     _layout_save_task: Option<Task<()>>,
     _window_bounds_save_task: Option<Task<()>>,
     /// 当前窗口的缩放权威；排版快照从设置与比例派生。
@@ -95,12 +118,20 @@ impl Workspace {
     ) -> Self {
         let roots: Vec<PathBuf> = project.read(cx).roots().map(Path::to_path_buf).collect();
         let layout_path = layout_state::path_for_workspace(&roots);
-        Self::build(project, layout_path, window_zoom, window, cx)
+        Self::build(
+            project,
+            layout_path,
+            window_bounds::window_bounds_path(),
+            window_zoom,
+            window,
+            cx,
+        )
     }
 
     fn build(
         project: Entity<Project>,
         layout_path: PathBuf,
+        window_bounds_path: PathBuf,
         window_zoom: WindowZoom,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -130,12 +161,21 @@ impl Workspace {
         });
         pane.update(cx, |pane, _| pane.set_open_path(open_path));
         let restored_layout = layout_state::load(&layout_path).unwrap_or_default();
-        let restored_pane = restored_layout.pane.clone();
-        let restored_panels = restored_layout.panels.clone();
+        let restored_pane = restored_layout.pane;
+        let restored_panels = restored_layout.panels;
         // 标签变化时节流保存布局（订阅带 window：调度保存需要 window）。
         let pane_for_layout = pane.clone();
         let layout_subscription =
             cx.subscribe_in(&pane_for_layout, window, |this, _, event, window, cx| {
+                if let PaneEvent::ItemError { message } = event {
+                    this.show_toast(
+                        ToastKind::Error,
+                        message.clone(),
+                        vec![],
+                        Some(Duration::from_secs(5)),
+                        cx,
+                    );
+                }
                 match *event {
                     PaneEvent::AddItem { item_id } => {
                         this.observe_autosave_item(item_id, window, cx)
@@ -157,17 +197,6 @@ impl Workspace {
                     this.schedule_layout_save(window, cx);
                 }
             });
-        // 恢复标签与面板状态延后到首帧后：此时面板装配与 Item Provider 已就绪。
-        let restored_for_defer = (restored_pane.clone(), restored_panels.clone());
-        window.defer(cx, move |window, cx| {
-            let Some(Some(workspace)) = window.root::<Workspace>() else {
-                return;
-            };
-            workspace.update(cx, |workspace, cx| {
-                workspace.restore_pane(&restored_for_defer.0, window, cx);
-                workspace.restore_panels(&restored_for_defer.1, window, cx);
-            });
-        });
         // 三个空 Dock；面板由宿主经 register_panel 注册。
         let left_dock = cx.new(|cx| {
             Dock::new(
@@ -224,6 +253,7 @@ impl Workspace {
         let autosave_activation =
             cx.observe_window_activation(window, Self::autosave_window_activation);
         cx.subscribe_in(&project, window, |this, _, event, window, cx| {
+            this.report_project_error(event, cx);
             if let ProjectEvent::PathsDeleted { paths } = event {
                 for path in paths {
                     this.pane
@@ -254,7 +284,36 @@ impl Workspace {
         let status_bar = cx.new(|cx| StatusBar::new(pane.clone(), cx));
         let toast_layer = cx.new(|_| ToastLayer::default());
 
-        Self {
+        let restoration = cx
+            .spawn_in(window, async move |workspace, cx| {
+                let Ok(task) = workspace.update_in(cx, |workspace, window, cx| {
+                    workspace.restore_panels(&restored_panels, window, cx);
+                    workspace.restore_pane(&restored_pane, window, cx)
+                }) else {
+                    return;
+                };
+                task.await;
+                let _ = workspace.update_in(cx, |workspace, window, cx| {
+                    workspace.restoring = false;
+                    for request in mem::take(&mut workspace.pending_opens) {
+                        workspace.execute_open_request(request, window, cx);
+                    }
+                    let weak = cx.weak_entity();
+                    window.defer(cx, move |window, cx| {
+                        let _ = weak.update(cx, |workspace, cx| {
+                            workspace.schedule_layout_save(window, cx)
+                        });
+                    });
+                });
+            })
+            .shared();
+
+        let mut workspace = Self {
+            restoration,
+            restoring: true,
+            pending_opens: Vec::new(),
+            preparing_to_close: false,
+            close_task: None,
             focus,
             pane,
             status_bar,
@@ -282,11 +341,71 @@ impl Workspace {
                 .collect(),
             workspace_actions: Vec::new(),
             layout_path,
+            window_bounds_path,
             _layout_save_task: None,
             _window_bounds_save_task: None,
             window_zoom,
             typography,
             zoom_toast: None,
+        };
+        workspace.register_action(|workspace, _: &IncreaseContentZoom, window, cx| {
+            workspace.change_zoom(ZoomTarget::Content, ZoomChange::Increase, window, cx);
+        });
+        workspace.register_action(|workspace, _: &DecreaseContentZoom, window, cx| {
+            workspace.change_zoom(ZoomTarget::Content, ZoomChange::Decrease, window, cx);
+        });
+        workspace.register_action(|workspace, _: &ResetContentZoom, window, cx| {
+            workspace.change_zoom(ZoomTarget::Content, ZoomChange::Reset, window, cx);
+        });
+        workspace.register_action(|workspace, _: &IncreaseUiZoom, window, cx| {
+            workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Increase, window, cx);
+        });
+        workspace.register_action(|workspace, _: &DecreaseUiZoom, window, cx| {
+            workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Decrease, window, cx);
+        });
+        workspace.register_action(|workspace, _: &ResetUiZoom, window, cx| {
+            workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Reset, window, cx);
+        });
+        for error in workspace
+            .project
+            .update(cx, |project, _| project.take_pending_file_watcher_errors())
+        {
+            workspace.report_file_watcher_error(&error, cx);
+        }
+        workspace
+    }
+
+    fn report_file_watcher_error(&self, error: &FileWatcherError, cx: &mut Context<Self>) {
+        let operation = match error.operation {
+            FileWatcherOperation::Add => "监听项目路径",
+            FileWatcherOperation::Remove => "停止监听项目路径",
+        };
+        self.show_toast(
+            ToastKind::Error,
+            format!(
+                "{operation}失败（{}）：{}",
+                error.path.display(),
+                error.error
+            ),
+            vec![],
+            Some(Duration::from_secs(8)),
+            cx,
+        );
+    }
+
+    fn report_project_error(&self, event: &ProjectEvent, cx: &mut Context<Self>) {
+        match event {
+            ProjectEvent::FileWatcherError(error) => self.report_file_watcher_error(error, cx),
+            ProjectEvent::DirectoryScanFailed { path, error } => {
+                self.show_toast(
+                    ToastKind::Error,
+                    format!("读取项目目录失败（{}）：{error}", path.display()),
+                    vec![],
+                    Some(Duration::from_secs(8)),
+                    cx,
+                );
+            }
+            _ => {}
         }
     }
 
@@ -402,7 +521,7 @@ impl Workspace {
 
     /// 节流调度一次布局保存（宿主装配层响应面板事件时调用）。
     fn schedule_layout_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self._layout_save_task.is_some() {
+        if self.restoring || self._layout_save_task.is_some() {
             return;
         }
         self._layout_save_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -440,24 +559,25 @@ impl Workspace {
                     .roots()
                     .map(Path::to_path_buf)
                     .collect();
-                window_bounds::save_window_bounds(&roots, window, cx);
+                if let Err(error) =
+                    window_bounds::save_window_bounds(&this.window_bounds_path, &roots, window, cx)
+                {
+                    log::warn!(
+                        "保存窗口边界失败；错误类别={:?}",
+                        error.chain().find_map(|cause| cause
+                            .downcast_ref::<io::Error>()
+                            .map(|error| error.kind()))
+                    );
+                }
             })
             .ok();
         }));
     }
 
-    /// 立即落盘布局状态；供宿主在替换工作区根之前冲刷节流中的保存（节流任务随旧根销毁而丢失）。
-    pub fn flush_layout(&mut self, cx: &App) {
+    /// 同步提交当前布局；关闭准备流程统一处理提交失败。
+    fn flush_layout(&mut self, cx: &App) -> anyhow::Result<()> {
         self._layout_save_task.take();
-        let layout = self.capture_layout(cx);
-        if let Err(error) = layout_state::save(&self.layout_path, &layout) {
-            log::warn!(
-                "保存工作区布局失败；错误类别={:?}",
-                error
-                    .chain()
-                    .find_map(|cause| cause.downcast_ref::<io::Error>().map(|error| error.kind()))
-            );
-        }
+        layout_state::save(&self.layout_path, &self.capture_layout(cx))
     }
 
     /// 捕获完整布局快照：dock 状态 + 中心 Pane 标签 + 各面板自持状态。
@@ -544,7 +664,7 @@ impl Workspace {
         state: &SerializedPane,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Task<()> {
         let project = self.project.clone();
         let pane = self.pane.clone();
         let items = state.items.clone();
@@ -644,7 +764,6 @@ impl Workspace {
                     .ok();
             }
         })
-        .detach();
     }
 
     /// 按持久化标识向各面板分发自持状态（找不到对应面板时跳过）。
@@ -727,15 +846,65 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let focus = self
-            .pane
-            .update(cx, |pane, cx| pane.open_item(item, false, window, cx));
-        window.focus(&focus, cx);
+        self.submit_open_request(OpenRequest::Item(item), window, cx);
+    }
+
+    fn submit_open_request(
+        &mut self,
+        request: OpenRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.restoring {
+            self.pending_opens.push(request);
+        } else {
+            self.execute_open_request(request, window, cx);
+        }
+    }
+
+    fn execute_open_request(
+        &mut self,
+        request: OpenRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match request {
+            OpenRequest::Paths {
+                paths,
+                focus,
+                navigation,
+            } => self.execute_open_paths(paths, focus, navigation, window, cx),
+            OpenRequest::Item(item) => {
+                let focus = self
+                    .pane
+                    .update(cx, |pane, cx| pane.open_item(item, false, window, cx));
+                window.focus(&focus, cx);
+            }
+        }
     }
 
     /// 已完成点击判定后的实际文件打开流程：经 ItemProvider 注册表创建 Item。
     /// 单文件与顺序打开的多个文件共用同一条 Provider、Pane 和错误处理管线。
     fn open_paths_now(
+        &mut self,
+        paths: Vec<PathBuf>,
+        focus: bool,
+        navigation: Option<ItemNavigation>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.submit_open_request(
+            OpenRequest::Paths {
+                paths,
+                focus,
+                navigation,
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn execute_open_paths(
         &mut self,
         paths: Vec<PathBuf>,
         focus_opened_item: bool,
@@ -982,33 +1151,8 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.flush_autosave_on_close(cx) {
-            return;
-        }
-        let roots: Vec<PathBuf> = self
-            .project
-            .read(cx)
-            .roots()
-            .map(Path::to_path_buf)
-            .collect();
-        window_bounds::save_window_bounds(&roots, window, cx);
-        self.flush_layout(cx);
-        for handle in cx.windows() {
-            if handle.window_id() != window.window_handle().window_id()
-                && let Some(handle) = handle.downcast::<Self>()
-                && handle
-                    .update(cx, |workspace, _, cx| workspace.flush_autosave_on_close(cx))
-                    .is_ok_and(|saved| !saved)
-            {
-                return;
-            }
-        }
-        cx.quit();
-    }
-
     fn handle_quit(&mut self, _: &QuitWindow, window: &mut Window, cx: &mut Context<Self>) {
-        self.quit(window, cx);
+        self.request_quit(window, cx);
     }
 
     pub(crate) fn toggle_maximize(&mut self, window: &mut Window, _cx: &mut Context<Self>) {
@@ -1167,12 +1311,6 @@ impl Workspace {
             );
             self.autosave_error_toasts.insert(*buffer_id, id);
         }
-    }
-
-    /// 启用自动保存后，窗口关闭须等脏文件成功写盘。
-    pub fn flush_autosave_on_close(&mut self, cx: &mut Context<Self>) -> bool {
-        self.project
-            .update(cx, |project, cx| project.autosave_open_buffers(cx))
     }
 
     fn handle_save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {

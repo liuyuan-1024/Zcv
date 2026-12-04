@@ -2175,7 +2175,7 @@ fn checkout_branch_switches_and_refreshes(cx: &mut TestAppContext) {
 
     // 选择器确认切换到 master：job 完成后自动重扫，Head 事件驱动 UI 刷新。
     cx.update_entity(&git_store, |store, cx| {
-        let _task = store.checkout_branch_with_result("master".into(), cx);
+        let _task = store.checkout_branch("master".into(), cx);
     });
     cx.run_until_parked();
     cx.run_until_parked(); // 等 checkout 完成后触发的重新扫描落地。
@@ -2204,7 +2204,7 @@ fn create_branch_creates_and_refreshes(cx: &mut TestAppContext) {
 
     // 选择器"创建分支"行确认：以当前 HEAD 为基创建并切换。
     cx.update_entity(&git_store, |store, cx| {
-        store.create_branch("new-branch".into(), cx);
+        let _task = store.create_branch("new-branch".into(), cx);
     });
     cx.run_until_parked();
     cx.run_until_parked();
@@ -2256,8 +2256,8 @@ fn branch_ops_skip_when_no_repository(cx: &mut TestAppContext) {
         cx.new(|cx| GitStore::new(vec![temp_dir.path().to_path_buf()], test_registry(), cx))
     });
     cx.update_entity(&git_store, |store, cx| {
-        let _task = store.checkout_branch_with_result("master".into(), cx);
-        store.create_branch("feature".into(), cx);
+        let _task = store.checkout_branch("master".into(), cx);
+        let _task = store.create_branch("feature".into(), cx);
     });
     cx.run_until_parked();
 }
@@ -2287,4 +2287,30 @@ fn failed_stage_reports_one_path_operation_error(cx: &mut TestAppContext) {
     assert_eq!(errors.borrow().len(), 1);
     assert!(errors.borrow()[0].starts_with("暂存更改失败："));
     fs::remove_file(root.join(".git/index.lock")).unwrap();
+}
+
+#[gpui::test]
+async fn branch_mutation_returns_creation_and_deletion_failures(cx: &mut TestAppContext) {
+    let (root, _temp) = test_git_repo();
+    let store = cx.new(|cx| GitStore::new(vec![root], test_registry(), cx));
+    cx.update_entity(&store, |store, cx| store.schedule_scan(cx));
+    cx.run_until_parked();
+    let current = cx.read_entity(&store, |store, _| {
+        store.current_branch().unwrap().to_owned()
+    });
+    let create = cx.update_entity(&store, |store, cx| store.create_branch(current.clone(), cx));
+    assert!(
+        matches!(create.await.unwrap(), GitOperationOutcome::Failed(error) if !error.is_empty())
+    );
+    let delete = cx.update_entity(&store, |store, cx| {
+        store.delete_branch("missing-test-branch".into(), cx)
+    });
+    assert!(
+        matches!(delete.await.unwrap(), GitOperationOutcome::Failed(error) if !error.is_empty())
+    );
+    let current_delete = cx.update_entity(&store, |store, cx| store.delete_branch(current, cx));
+    assert!(
+        current_delete.await.is_err(),
+        "删除当前分支必须明确返回失败"
+    );
 }

@@ -1,55 +1,35 @@
 //! 装配层 —— 创建 Workspace，注入顶栏/面板/状态项，接线项目与设置订阅。
 //!
 //! 工作区（Pane/Dock/命令分发）在 zcv-workspace；
-//! 本模块只做 binary 侧的具体装配：面板（项目树/版本控制）、状态栏按钮、git/settings 订阅与 diff hunks 推送。
+//! 本模块负责应用窗口、项目切换和界面装配；功能命令与订阅由各能力的安装入口持有。
 
-use std::{
-    cell::RefCell,
-    path::{Path, PathBuf},
-    rc::Rc,
-    sync::Arc,
-    time::Duration,
-};
+use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
-use anyhow::Context as _;
+use anyhow::{Context as _, Result, anyhow, ensure};
 use futures::channel::oneshot;
 use gpui::{
-    App, AsyncApp, Context, Entity, PathPromptOptions, PromptLevel, TitlebarOptions, WeakEntity,
-    Window, WindowBounds, WindowHandle, WindowOptions, prelude::*, px, size,
+    App, Context, PathPromptOptions, PromptLevel, TitlebarOptions, WeakEntity, Window,
+    WindowBounds, WindowHandle, WindowOptions, prelude::*, px, size,
 };
 use zcv_actions::{
-    About, AddDirectoryToProject, CheckForUpdates, DecreaseContentZoom, DecreaseUiZoom,
-    FocusLineColumn, FocusQuickAccess, GitFetch, GitPull, GitPush, IncreaseContentZoom,
-    IncreaseUiZoom, NewTerminal, OpenLocalDirectory, OpenLocalFile, ResetContentZoom, ResetUiZoom,
-    RestartToUpdate, SelectGitBranch, ToggleHarnessMode, ToggleRecentProjects,
+    About, AddDirectoryToProject, FocusLineColumn, FocusQuickAccess, OpenLocalDirectory,
+    OpenLocalFile, ToggleHarnessMode, ToggleRecentProjects,
 };
 use zcv_activity::ActivitySource;
 use zcv_fs_watch::{FsWatcher, Watcher};
 use zcv_language::LanguageRegistry;
-use zcv_project::{
-    FileWatcherError, FileWatcherOperation, GitOperationKind, GitOperationOutcome, GitStore,
-    GitStoreEvent, Project, ProjectEvent,
-};
-use zcv_settings::GlobalSettingsErrorReporter;
-use zcv_ui::{ToastAction, ToastKind};
-use zcv_workspace::{
-    ActivityIndicator, Breadcrumbs, DockPosition, OnProjectSelected, PaneEvent, PanelButtons,
-    PreviewButton, TopBar, WindowZoom, Workspace, ZoomChange, ZoomTarget, add_to_recent,
-    load_window_bounds, remove_from_recent, save_window_bounds,
-};
-
-use crate::{
-    auto_update::{UpdateButton, UpdateManager},
-    harness::HarnessButton,
-};
 use zcv_outline::OutlinePanel;
 use zcv_path::AbsolutePathBuf;
-use zcv_project_tree::ProjectTreePanel;
-use zcv_terminal::TerminalPanel;
-use zcv_version_control::{
-    GitBranchAction, OnBranchSelected, OnGitOperation, OnOpenGitDiff, OnOpenGitGraph,
-    VersionControlPanel, deploy_git_graph, deploy_project_diff, install as install_version_control,
+use zcv_project::{GitStore, Project, ProjectEvent};
+use zcv_settings::GlobalSettingsErrorReporter;
+use zcv_ui::ToastKind;
+use zcv_workspace::{
+    ActivityIndicator, Breadcrumbs, CloseIntent, DockPosition, OnProjectSelected, PanelButtons,
+    PreviewButton, TopBar, WindowZoom, Workspace, add_to_recent, load_window_bounds,
+    remove_from_recent,
 };
+
+use crate::{auto_update::UpdateButton, harness::HarnessButton};
 
 /// 新建工作区所需的文件监听后端工厂。
 ///
@@ -62,42 +42,18 @@ pub(crate) fn default_file_watcher_factory() -> FileWatcherFactory {
     Arc::new(|| Arc::new(FsWatcher::new()) as Arc<dyn Watcher>)
 }
 
-/// 构造版本管理面板的项目差异回调。
-fn on_open_git_diff_callback(weak: &WeakEntity<Workspace>) -> OnOpenGitDiff {
-    let weak = weak.clone();
-    Rc::new(
-        move |kind, path: PathBuf, focus_opened_item: bool, window: &mut Window, cx: &mut App| {
-            if let Some(workspace) = weak.upgrade() {
-                workspace.update(cx, |workspace, cx| {
-                    deploy_project_diff(workspace, kind, path, focus_opened_item, window, cx);
-                });
-            }
-        },
-    )
-}
-
-/// 构造版本管理面板打开版本控制图的回调。
-fn on_open_git_graph_callback(weak: &WeakEntity<Workspace>) -> OnOpenGitGraph {
-    let weak = weak.clone();
-    Rc::new(move |window: &mut Window, cx: &mut App| {
-        if let Some(workspace) = weak.upgrade() {
-            workspace.update(cx, |workspace, cx| {
-                deploy_git_graph(workspace, window, cx);
-            });
-        }
-    })
-}
-
 /// 「切换项目」回调：在同一窗口内替换工作区根集合，窗口本体（尺寸/位置）保持不变。
 ///
 /// 替换后的工作区必须继续使用应用级语言注册表，因此回调捕获同一份 Arc。
-fn switch_project_callback(languages: Arc<LanguageRegistry>) -> OnProjectSelected {
+fn switch_project_callback(
+    languages: Arc<LanguageRegistry>,
+    watcher_factory: FileWatcherFactory,
+) -> OnProjectSelected {
     Rc::new(move |paths, window, app| {
-        // 逐根规范化；任一根无效则整体拒绝，窗口保持原样。
         let roots = match paths
             .into_iter()
             .map(canonical_project_root)
-            .collect::<anyhow::Result<Vec<_>>>()
+            .collect::<Result<Vec<_>>>()
         {
             Ok(roots) => roots,
             Err(error) => {
@@ -109,79 +65,68 @@ fn switch_project_callback(languages: Arc<LanguageRegistry>) -> OnProjectSelecte
                             vec![],
                             Some(Duration::from_secs(5)),
                             cx,
-                        );
+                        )
                     });
                 }
-                return; // 窗口保持原样。
+                return;
             }
         };
-        // 先保存当前窗口边界（全局默认 + 旧工作区记录）；随后窗口不重建，尺寸自然保持。
-        let current_roots: Vec<PathBuf> = window
+        let workspace = window
             .root::<Workspace>()
             .flatten()
-            .map(|workspace| {
-                workspace
-                    .read(app)
-                    .project()
-                    .read(app)
-                    .roots()
-                    .map(Path::to_path_buf)
-                    .collect()
-            })
-            .unwrap_or_default();
-        save_window_bounds(&current_roots, window, app);
-        // 旧工作区根即将被替换销毁，节流中的布局保存会随实体释放而丢失，先冲刷落盘。
-        if let Some(Some(workspace)) = window.root::<Workspace>()
-            && !workspace.update(app, |workspace, cx| {
-                if !workspace.flush_autosave_on_close(cx) {
-                    return false;
-                }
-                workspace.flush_layout(cx);
-                true
-            })
-        {
-            return;
-        }
-        let recent_paths: Vec<PathBuf> = roots
-            .iter()
-            .map(|root| root.as_path().to_path_buf())
-            .collect();
-        let recent_error = add_to_recent(&recent_paths)
-            .err()
-            .map(|error| format!("更新最近项目列表失败：{error:#}"));
-        let window_zoom = window
-            .root::<Workspace>()
-            .flatten()
-            .expect("切换项目必须已有工作区窗口")
-            .read(app)
-            .window_zoom();
-        let languages = Arc::clone(&languages);
-        window.replace_root(app, move |window, cx| {
-            let workspace = build_workspace(
-                &roots,
-                languages,
-                default_file_watcher_factory()(),
-                window_zoom,
-                window,
-                cx,
-            );
-            if let Some(message) = recent_error {
-                workspace.show_toast(
-                    ToastKind::Error,
-                    message,
-                    vec![],
-                    Some(Duration::from_secs(5)),
-                    cx,
-                );
-            }
-            workspace
+            .expect("项目切换必须有工作区");
+        let owner = workspace.entity_id();
+        let prepare = workspace.update(app, |workspace, cx| {
+            workspace.prepare_to_close(CloseIntent::ReplaceWorkspace, window, cx)
         });
+        let window = window.window_handle();
+        let languages = languages.clone();
+        let watcher_factory = watcher_factory.clone();
+        app.spawn(async move |cx| {
+            if !prepare.await {
+                return;
+            }
+            let _ = window.update(cx, |_, window, cx| {
+                let Some(previous) = window
+                    .root::<Workspace>()
+                    .flatten()
+                    .filter(|workspace| workspace.entity_id() == owner)
+                else {
+                    return;
+                };
+                let zoom = previous.read(cx).window_zoom();
+                let recent_paths = roots
+                    .iter()
+                    .map(|root| root.as_path().to_path_buf())
+                    .collect::<Vec<_>>();
+                let recent_error = add_to_recent(&recent_paths).err();
+                window.replace_root(cx, move |window, cx| {
+                    let workspace =
+                        build_workspace(&roots, languages, watcher_factory, zoom, window, cx);
+                    if let Some(error) = recent_error {
+                        workspace.show_toast(
+                            ToastKind::Error,
+                            format!("更新最近项目列表失败：{error:#}"),
+                            vec![],
+                            Some(Duration::from_secs(5)),
+                            cx,
+                        );
+                    }
+                    workspace
+                });
+            });
+        })
+        .detach();
     })
 }
 
 /// 全局打开本地目录命令：由应用处理目录选择，再交给当前窗口的项目切换流程。
-pub(crate) fn install_open_local_directory_action(languages: Arc<LanguageRegistry>, cx: &mut App) {
-    let switch_project = switch_project_callback(languages);
+pub(crate) fn install_open_local_directory_action(
+    languages: Arc<LanguageRegistry>,
+    watcher_factory: FileWatcherFactory,
+    cx: &mut App,
+) {
+    let switch_project = switch_project_callback(languages, watcher_factory);
     cx.on_action(move |_: &OpenLocalDirectory, cx| {
         let Some(window) = cx.active_window() else {
             return;
@@ -334,11 +279,11 @@ pub(crate) fn install_open_local_file_action(cx: &mut App) {
     });
 }
 
-fn file_path_from_url(url: &str) -> anyhow::Result<PathBuf> {
+fn file_path_from_url(url: &str) -> Result<PathBuf> {
     let url = url::Url::parse(url).with_context(|| format!("无效的文件地址：{url}"))?;
-    anyhow::ensure!(url.scheme() == "file", "不是本地文件地址：{url}");
+    ensure!(url.scheme() == "file", "不是本地文件地址：{url}");
     url.to_file_path()
-        .map_err(|_| anyhow::anyhow!("无法转换本地文件地址：{url}"))
+        .map_err(|_| anyhow!("无法转换本地文件地址：{url}"))
 }
 
 /// 将系统的打开文档事件交给当前工作区，沿用应用内打开文件的 Item 管线。
@@ -380,7 +325,7 @@ pub(crate) fn open_paths_in_workspace(
     languages: Arc<LanguageRegistry>,
     watcher_factory: FileWatcherFactory,
     cx: &mut App,
-) -> anyhow::Result<()> {
+) -> Result<()> {
     if paths.is_empty() && errors.is_empty() {
         return Ok(());
     }
@@ -389,27 +334,20 @@ pub(crate) fn open_paths_in_workspace(
         Some(window) => window,
         None => open_workspace_window(Vec::new(), languages, None, watcher_factory, cx)?,
     };
-    window.update(cx, |_, window, cx| {
-        let workspace = cx.entity();
-        // 工作区在首帧后恢复持久化标签；
-        // 打开请求必须排在其后，否则新打开的文件会被刚恢复的旧标签重新覆盖。
-        window.defer(cx, move |window, cx| {
-            workspace.update(cx, |workspace, cx| {
-                if !paths.is_empty() {
-                    workspace.open_paths(paths, window, cx);
-                }
-                for error in errors {
-                    workspace.show_toast(
-                        ToastKind::Error,
-                        error,
-                        vec![],
-                        Some(Duration::from_secs(5)),
-                        cx,
-                    );
-                }
-            });
-            window.activate_window();
-        });
+    window.update(cx, |workspace, window, cx| {
+        if !paths.is_empty() {
+            workspace.open_paths(paths, window, cx);
+        }
+        for error in errors {
+            workspace.show_toast(
+                ToastKind::Error,
+                error,
+                vec![],
+                Some(Duration::from_secs(5)),
+                cx,
+            );
+        }
+        window.activate_window();
     })?;
     cx.activate(true);
     Ok(())
@@ -424,13 +362,13 @@ pub(crate) fn active_workspace_window(cx: &App) -> Option<WindowHandle<Workspace
 }
 
 /// 规范化项目路径：相对路径（如 `zcv .`）归一为绝对路径，无效路径返回错误。
-fn canonical_project_root(root: PathBuf) -> anyhow::Result<AbsolutePathBuf> {
+fn canonical_project_root(root: PathBuf) -> Result<AbsolutePathBuf> {
     let root = AbsolutePathBuf::canonicalize(&root)
         .with_context(|| format!("无法规范化项目路径：{}", root.display()))?;
     if root.is_dir() && root.file_name().is_some() {
         Ok(root)
     } else {
-        Err(anyhow::anyhow!("项目路径不是有效目录：{}", root.display()))
+        Err(anyhow!("项目路径不是有效目录：{}", root.display()))
     }
 }
 
@@ -440,12 +378,12 @@ pub(crate) fn open_project_window(
     languages: Arc<LanguageRegistry>,
     watcher_factory: FileWatcherFactory,
     cx: &mut App,
-) -> anyhow::Result<()> {
+) -> Result<()> {
     // 逐根规范化；任一根无效则启动失败，不打开半成品工作区。
     let roots = roots
         .into_iter()
         .map(canonical_project_root)
-        .collect::<anyhow::Result<Vec<_>>>()?;
+        .collect::<Result<Vec<_>>>()?;
     let recent_paths: Vec<PathBuf> = roots
         .iter()
         .map(|root| root.as_path().to_path_buf())
@@ -461,7 +399,7 @@ pub(crate) fn open_empty_workspace(
     languages: Arc<LanguageRegistry>,
     watcher_factory: FileWatcherFactory,
     cx: &mut App,
-) -> anyhow::Result<()> {
+) -> Result<()> {
     open_workspace_window(Vec::new(), languages, None, watcher_factory, cx).map(|_| ())
 }
 
@@ -470,7 +408,7 @@ pub(crate) fn open_empty_workspace_with_error(
     languages: Arc<LanguageRegistry>,
     watcher_factory: FileWatcherFactory,
     cx: &mut App,
-) -> anyhow::Result<()> {
+) -> Result<()> {
     open_workspace_window(Vec::new(), languages, Some(message), watcher_factory, cx).map(|_| ())
 }
 
@@ -481,7 +419,7 @@ fn open_workspace_window(
     startup_error: Option<String>,
     watcher_factory: FileWatcherFactory,
     cx: &mut App,
-) -> anyhow::Result<WindowHandle<Workspace>> {
+) -> Result<WindowHandle<Workspace>> {
     // 窗口边界恢复：工作区记录 → 全局默认 → 初始居中。
     let identity_paths: Vec<PathBuf> = roots
         .iter()
@@ -508,12 +446,11 @@ fn open_workspace_window(
         },
         |window, cx| {
             crate::appearance::observe_window(window);
-            let watcher = watcher_factory();
             let workspace = cx.new(|cx| {
                 let workspace = build_workspace(
                     &roots,
                     languages,
-                    watcher,
+                    watcher_factory,
                     WindowZoom::default(),
                     window,
                     cx,
@@ -530,23 +467,12 @@ fn open_workspace_window(
                 workspace
             });
             window.on_window_should_close(cx, |window, cx| {
-                let Some(Some(workspace)) = window.root::<Workspace>() else {
-                    return true;
-                };
-                workspace.update(cx, |workspace, cx| {
-                    if !workspace.flush_autosave_on_close(cx) {
-                        return false;
-                    }
-                    let roots: Vec<PathBuf> = workspace
-                        .project()
-                        .read(cx)
-                        .roots()
-                        .map(Path::to_path_buf)
-                        .collect();
-                    save_window_bounds(&roots, window, cx);
-                    workspace.flush_layout(cx);
+                if let Some(workspace) = window.root::<Workspace>().flatten() {
+                    workspace.update(cx, |workspace, cx| workspace.close_window(window, cx));
+                    false
+                } else {
                     true
-                })
+                }
             });
             workspace
         },
@@ -557,11 +483,12 @@ fn open_workspace_window(
 fn build_workspace(
     roots: &[AbsolutePathBuf],
     languages: Arc<LanguageRegistry>,
-    watcher: Arc<dyn Watcher>,
+    watcher_factory: FileWatcherFactory,
     window_zoom: WindowZoom,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Workspace {
+    let watcher = watcher_factory();
     let project = if roots.is_empty() {
         let watcher = Arc::clone(&watcher);
         let languages = Arc::clone(&languages);
@@ -577,19 +504,9 @@ fn build_workspace(
             Project::new_with_watcher(roots, watcher, languages, cx).expect("项目根目录应可规范化")
         })
     };
-    let workspace = Workspace::new_with_project(project, window_zoom, window, cx);
-    finish_build_workspace(workspace, languages, window, cx)
-}
-
-/// 将工作区状态装配为应用界面。
-fn finish_build_workspace(
-    mut workspace: Workspace,
-    languages: Arc<LanguageRegistry>,
-    window: &mut Window,
-    cx: &mut Context<Workspace>,
-) -> Workspace {
+    let mut workspace = Workspace::new_with_project(project, window_zoom, window, cx);
     // 装配不区分空/项目工作区：面板无条件注册，空态由各面板自行渲染。
-    initialize_workspace(&mut workspace, languages, window, cx);
+    assemble_workspace(&mut workspace, languages, watcher_factory, window, cx);
     // 焦点延后到首帧渲染完成后：track_focus 元素未挂载前 focus 会静默丢失，导致启动后 keymap dispatch 无焦点链，快捷键不生效，直到用户点击界面（焦点链建立）才恢复。
     let focus = workspace.focus_handle().clone();
     window.defer(cx, move |window, cx| {
@@ -609,7 +526,7 @@ pub(crate) fn retain_prompt_until_answer(prompt: oneshot::Receiver<usize>, cx: &
 /// 所有工作区共享的面板、状态栏和编辑器内容装配。
 ///
 /// 这些 UI 不以 worktree 是否存在为条件；各状态项在没有活动编辑器时自行显示空态。
-fn initialize_common_workspace(
+fn install_workspace_ui(
     workspace: &mut Workspace,
     window: &mut Window,
     cx: &mut Context<Workspace>,
@@ -624,12 +541,7 @@ fn initialize_common_workspace(
         );
         retain_prompt_until_answer(prompt, cx);
     });
-    workspace.register_action(|_, _: &CheckForUpdates, _window, cx| {
-        let workspace = cx.weak_entity();
-        UpdateManager::get(cx)
-            .expect("自动更新管理器必须先于工作区初始化")
-            .update(cx, |manager, cx| manager.request_check(workspace, cx));
-    });
+    crate::auto_update::install_workspace(workspace);
 
     let outline = cx.new(|cx| {
         OutlinePanel::new(
@@ -638,65 +550,8 @@ fn initialize_common_workspace(
             cx,
         )
     });
-    let terminal_project = workspace.project().clone();
-    let workspace_handle = cx.weak_entity();
-    let terminal = cx.new(|cx| TerminalPanel::new(terminal_project, workspace_handle, cx));
-
-    let terminal_for_new = terminal.clone();
-    workspace.register_panel(outline.clone(), DockPosition::Left, window, cx);
-    workspace.register_panel(terminal, DockPosition::Bottom, window, cx);
-
-    // 新建终端：先创建再打开面板，避免面板激活时的懒创建重复生成终端。
-    workspace.register_action(move |workspace, _: &NewTerminal, window, cx| {
-        let created = terminal_for_new.update(cx, |panel, cx| panel.new_terminal(window, cx));
-        if !created {
-            return;
-        }
-        workspace.open_panel("terminal", window, cx);
-    });
-
-    workspace.register_action(|workspace, _: &RestartToUpdate, window, cx| {
-        let has_unsaved_items = workspace
-            .pane()
-            .read(cx)
-            .tabs()
-            .iter()
-            .any(|item| item.is_dirty(cx));
-        if has_unsaved_items {
-            let prompt = window.prompt(
-                PromptLevel::Warning,
-                "存在未保存的文件",
-                Some("请先保存或关闭未保存的文件，再重启完成更新。"),
-                &["知道了"],
-                cx,
-            );
-            retain_prompt_until_answer(prompt, cx);
-            return;
-        }
-
-        let result = UpdateManager::get(cx)
-            .context("自动更新管理器未初始化")
-            .and_then(|manager| manager.update(cx, |manager, _| manager.launch_helper()));
-        if let Err(error) = result {
-            workspace.show_toast(
-                ToastKind::Error,
-                format!("无法开始更新：{error:#}"),
-                vec![],
-                Some(Duration::from_secs(8)),
-                cx,
-            );
-            return;
-        }
-        let roots: Vec<PathBuf> = workspace
-            .project()
-            .read(cx)
-            .roots()
-            .map(Path::to_path_buf)
-            .collect();
-        save_window_bounds(&roots, window, cx);
-        workspace.flush_layout(cx);
-        cx.quit();
-    });
+    workspace.register_panel(outline, DockPosition::Left, window, cx);
+    zcv_terminal::install(workspace, DockPosition::Bottom, window, cx);
 
     let status_bar = workspace.status_bar().clone();
     let left_dock = workspace.dock(DockPosition::Left).clone();
@@ -719,25 +574,6 @@ fn initialize_common_workspace(
         });
     });
 
-    workspace.register_action(|workspace, _: &IncreaseContentZoom, window, cx| {
-        workspace.change_zoom(ZoomTarget::Content, ZoomChange::Increase, window, cx);
-    });
-    workspace.register_action(|workspace, _: &DecreaseContentZoom, window, cx| {
-        workspace.change_zoom(ZoomTarget::Content, ZoomChange::Decrease, window, cx);
-    });
-    workspace.register_action(|workspace, _: &ResetContentZoom, window, cx| {
-        workspace.change_zoom(ZoomTarget::Content, ZoomChange::Reset, window, cx);
-    });
-    workspace.register_action(|workspace, _: &IncreaseUiZoom, window, cx| {
-        workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Increase, window, cx);
-    });
-    workspace.register_action(|workspace, _: &DecreaseUiZoom, window, cx| {
-        workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Decrease, window, cx);
-    });
-    workspace.register_action(|workspace, _: &ResetUiZoom, window, cx| {
-        workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Reset, window, cx);
-    });
-
     let pane = workspace.pane();
     let toolbar = pane.read(cx).toolbar().clone();
     let breadcrumbs = cx.new(|cx| Breadcrumbs::new(workspace.project().clone(), cx));
@@ -748,72 +584,6 @@ fn initialize_common_workspace(
     });
     // 预览类工具项排在文件搜索按钮之前。
     zcv_search::install(workspace, window, cx);
-    install_version_control(workspace, window, cx);
-}
-
-/// 装配 Workspace：顶栏注入、面板/状态项注册、订阅接线。
-///
-/// 必须在 `Workspace::update` 闭包内调用（workspace 为 &mut），内部不得再对同一实体嵌套 update。
-/// 所有工作区（含无 worktree 的空工作区）走同一条装配路径。
-/// 后台执行 git 操作（fetch/pull/push）：等待结果后直接弹提示（成功/失败+错误详情）。
-///
-/// 命令编排与结果文案属于产品层，框架 workspace 不解释 git 领域语义，因此这里在装配层统一注册。
-fn run_git_operation(
-    workspace: &mut Workspace,
-    operation: GitOperationKind,
-    cx: &mut Context<Workspace>,
-) {
-    let Some(git_store) = workspace.project().read(cx).try_git_store() else {
-        return;
-    };
-    let task = git_store.update(cx, |store, cx| store.run_operation(operation, cx));
-    let name = operation.display_name();
-    cx.spawn(move |this: WeakEntity<Workspace>, asynccx: &mut AsyncApp| {
-        let mut cx = asynccx.clone();
-        async move {
-            let result = task.await;
-            let failed = |error: String| {
-                // 失败提示带重试按钮：点击重新执行同一操作（弱引用，不持有 Workspace）。
-                let weak = this.clone();
-                (
-                    ToastKind::Error,
-                    format!("{name}失败：{error}"),
-                    vec![ToastAction::new("重试", move |_window, cx| {
-                        if let Some(workspace) = weak.upgrade() {
-                            // App 上下文的 Entity::update 直接返回闭包结果（实体经 upgrade 已确认存在），无 Result 包装。
-                            workspace.update(cx, |workspace, cx| {
-                                run_git_operation(workspace, operation, cx);
-                            });
-                        }
-                    })],
-                )
-            };
-            let (kind, message, actions) = match result {
-                Ok(GitOperationOutcome::Completed) => {
-                    (ToastKind::Success, format!("{name}完成"), vec![])
-                }
-                Ok(GitOperationOutcome::Cancelled) => {
-                    (ToastKind::Info, format!("{name}已取消"), vec![])
-                }
-                Ok(GitOperationOutcome::CompletedBeforeCancellation) => {
-                    (ToastKind::Success, format!("{name}已在取消前完成"), vec![])
-                }
-                Ok(GitOperationOutcome::CancellationUnconfirmed(detail)) => (
-                    ToastKind::Error,
-                    format!("{name}已停止，但暂时无法确认远端状态：{detail}"),
-                    vec![],
-                ),
-                Ok(GitOperationOutcome::Failed(error)) => failed(error),
-                Err(error) => failed(format!("{error:#}")),
-            };
-            if let Some(this) = this.upgrade() {
-                this.update(&mut cx, |workspace, cx| {
-                    workspace.show_toast(kind, message, actions, Some(Duration::from_secs(5)), cx);
-                });
-            }
-        }
-    })
-    .detach();
 }
 
 /// 根集合变化后，把最近项目条目从旧根集合换成新根集合。
@@ -856,113 +626,19 @@ fn swap_recent_project_entry(
     }
 }
 
-fn show_file_watcher_error(
-    workspace: &mut Workspace,
-    error: &FileWatcherError,
-    cx: &mut Context<Workspace>,
-) {
-    let operation = match error.operation {
-        FileWatcherOperation::Add => "监听项目路径",
-        FileWatcherOperation::Remove => "停止监听项目路径",
-    };
-    workspace.show_toast(
-        ToastKind::Error,
-        format!(
-            "{operation}失败（{}）：{}",
-            error.path.display(),
-            error.error
-        ),
-        vec![],
-        Some(Duration::from_secs(8)),
-        cx,
-    );
-}
-
-fn initialize_workspace(
+fn assemble_workspace(
     workspace: &mut Workspace,
     languages: Arc<LanguageRegistry>,
+    watcher_factory: FileWatcherFactory,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
     // ═══ 顶栏注入 ═══════════════════════════════════════════════════
 
     let weak_self: WeakEntity<Workspace> = cx.weak_entity();
-    let weak_branch = weak_self.clone();
-    let on_branch: OnBranchSelected = Rc::new(move |action, _window, app| {
-        if let Some(ws) = weak_branch.upgrade() {
-            ws.update(app, |workspace, cx| {
-                let store = workspace.project().read(cx).git_store();
-                match action {
-                    GitBranchAction::Checkout(name) => {
-                        let task = store
-                            .update(cx, |store, cx| store.checkout_branch_with_result(name, cx));
-                        let weak = ws.downgrade();
-                        cx.spawn(
-                            move |_this: WeakEntity<Workspace>, asynccx: &mut AsyncApp| {
-                                let mut cx = asynccx.clone();
-                                async move {
-                                    let result = task.await;
-                                    if let Err(error) = result.and_then(|outcome| match outcome {
-                                        GitOperationOutcome::Failed(error) => {
-                                            Err(anyhow::anyhow!(error))
-                                        }
-                                        _ => Ok(()),
-                                    }) && let Some(this) = weak.upgrade()
-                                    {
-                                        this.update(&mut cx, |workspace, cx| {
-                                            workspace.show_toast(
-                                                ToastKind::Error,
-                                                format!("切换分支失败：{error:#}"),
-                                                vec![],
-                                                Some(Duration::from_secs(5)),
-                                                cx,
-                                            );
-                                        });
-                                    }
-                                }
-                            },
-                        )
-                        .detach();
-                    }
-                    GitBranchAction::Create(name) => {
-                        store.update(cx, |store, cx| store.create_branch(name, cx));
-                    }
-                    GitBranchAction::Delete(name) => {
-                        let is_current = store
-                            .read(cx)
-                            .current_branch()
-                            .is_some_and(|current| current == name);
-                        if is_current {
-                            workspace.show_toast(
-                                ToastKind::Error,
-                                "不允许删除当前分支",
-                                vec![],
-                                Some(Duration::from_secs(5)),
-                                cx,
-                            );
-                        } else {
-                            store.update(cx, |store, cx| store.delete_branch(name, cx));
-                        }
-                    }
-                }
-            });
-        }
-    });
-    let panel_on_branch = on_branch.clone();
-    let on_git_operation: OnGitOperation = {
-        let workspace = weak_self.clone();
-        Rc::new(move |operation, _window, cx| {
-            workspace
-                .update(cx, |workspace, cx| {
-                    run_git_operation(workspace, operation, cx);
-                })
-                .ok();
-        })
-    };
-
     let top_bar = cx.new(|cx| {
         TopBar::new(
-            switch_project_callback(languages),
+            switch_project_callback(languages, watcher_factory),
             weak_self.clone(),
             workspace.project().clone(),
             window,
@@ -1001,26 +677,10 @@ fn initialize_workspace(
 
     let project = workspace.project().clone();
 
-    let project_tree: Entity<ProjectTreePanel> =
-        cx.new(|cx| ProjectTreePanel::new(project.clone(), weak_self.clone(), cx));
-
-    let version_control: Entity<VersionControlPanel> = cx.new(|cx| {
-        let mut panel = VersionControlPanel::new(project.clone(), window, cx);
-        panel.set_on_open_file(on_open_git_diff_callback(&weak_self));
-        panel.set_workspace(weak_self.clone());
-        panel.set_on_open_graph(on_open_git_graph_callback(&weak_self));
-        panel.set_on_git_operation(on_git_operation);
-        panel.set_on_branch_selected(panel_on_branch);
-        panel
-    });
-
-    let branch_panel = version_control.clone();
-    workspace.register_action(move |_workspace, _: &SelectGitBranch, window, cx| {
-        branch_panel.update(cx, |panel, cx| panel.toggle_branch_picker(window, cx));
-    });
-    workspace.register_panel(project_tree.clone(), DockPosition::Left, window, cx);
+    zcv_project_tree::install(workspace, DockPosition::Left, window, cx);
+    install_workspace_ui(workspace, window, cx);
+    let version_control = zcv_version_control::install(workspace, window, cx);
     workspace.register_panel(version_control, DockPosition::Left, window, cx);
-    initialize_common_workspace(workspace, window, cx);
 
     // ═══ 状态栏注册 ═══════════════════════════════════════════════
 
@@ -1038,104 +698,28 @@ fn initialize_workspace(
 
     // ═══ 订阅接线 ═════════════════════════════════════════════════
 
-    let pane = workspace.pane().clone();
-
-    let git_subscription = cx.subscribe(&git_store, move |workspace, _store, event, cx| {
-        let read_error = match event {
-            GitStoreEvent::CommitFailed(workdir, error) => Some(format!(
-                "提交仓库 {} 失败：{error}",
-                workdir.as_path().display()
-            )),
-            GitStoreEvent::UncommitFailed(workdir, error) => Some(format!(
-                "撤销仓库 {} 的提交失败：{error}",
-                workdir.as_path().display()
-            )),
-            GitStoreEvent::PathOperationFailed(error) => Some(error.clone()),
-            GitStoreEvent::RevisionLoadFailed(error) => Some(error.clone()),
-            GitStoreEvent::StatusScanFailed(error) => Some(error.clone()),
-            _ => None,
-        };
-        if let Some(error) = read_error {
-            workspace.show_toast(
-                ToastKind::Error,
-                error,
-                vec![],
-                Some(Duration::from_secs(5)),
-                cx,
-            );
-        }
-    });
-
-    let project_tree_for_pane = project_tree.clone();
-    let pane_subscription = cx.subscribe(&pane, move |workspace, pane, event, cx| {
-        if let PaneEvent::ItemError { message } = event {
-            workspace.show_toast(
-                ToastKind::Error,
-                message.clone(),
-                vec![],
-                Some(Duration::from_secs(5)),
-                cx,
-            );
-            return;
-        }
+    // 最近项目记录按根集合迁移；项目树自行订阅项目事件。
+    let mut recent_roots = project
+        .read(cx)
+        .roots()
+        .map(|root| root.to_path_buf())
+        .collect::<Vec<_>>();
+    let project_subscription = cx.subscribe(&project, move |workspace, project, event, cx| {
         if matches!(
             event,
-            PaneEvent::ActivateItem { .. } | PaneEvent::RemovedItem { .. }
+            ProjectEvent::WorktreeAdded { .. }
+                | ProjectEvent::WorktreeRemoved { .. }
+                | ProjectEvent::WorktreeRootChanged { .. }
         ) {
-            let active_path = pane.read(cx).active_path(cx);
-            // 活动仓库只由仓库选择器决定；切换焦点编辑器不改变它。
-            project_tree_for_pane.update(cx, |tree, cx| {
-                tree.reveal_active_path(active_path, cx);
-            });
+            let new_roots = project
+                .read(cx)
+                .roots()
+                .map(|root| root.to_path_buf())
+                .collect::<Vec<_>>();
+            let old_roots = std::mem::replace(&mut recent_roots, new_roots.clone());
+            swap_recent_project_entry(workspace, &old_roots, &new_roots, cx);
         }
     });
-
-    // 项目事件订阅：根集合变化同步项目树与最近项目；条目快照由面板自行订阅。
-    let recent_roots = Rc::new(RefCell::new(
-        project
-            .read(cx)
-            .roots()
-            .map(|root| root.to_path_buf())
-            .collect::<Vec<_>>(),
-    ));
-    let project_subscription =
-        cx.subscribe(&project, move |workspace, project, event, cx| match event {
-            ProjectEvent::WorktreeAdded { .. }
-            | ProjectEvent::WorktreeRemoved { .. }
-            | ProjectEvent::WorktreeRootChanged { .. } => {
-                let new_roots: Vec<PathBuf> = project
-                    .read(cx)
-                    .roots()
-                    .map(|root| root.to_path_buf())
-                    .collect();
-                let old_roots = recent_roots.replace(new_roots.clone());
-                swap_recent_project_entry(workspace, &old_roots, &new_roots, cx);
-            }
-            ProjectEvent::PathChanged { .. }
-            | ProjectEvent::PathsDeleted { .. }
-            | ProjectEvent::EntriesChanged
-            | ProjectEvent::WorktreeScanCompleted
-            | ProjectEvent::FileSystemChanged
-            | ProjectEvent::AutosaveFailed { .. } => {}
-            ProjectEvent::FileWatcherError(error) => {
-                show_file_watcher_error(workspace, error, cx);
-            }
-            ProjectEvent::DirectoryScanFailed { path, error } => {
-                workspace.show_toast(
-                    ToastKind::Error,
-                    format!("读取项目目录失败（{}）：{error}", path.display()),
-                    vec![],
-                    Some(Duration::from_secs(8)),
-                    cx,
-                );
-            }
-        });
-
-    let pending_file_watcher_errors =
-        project.update(cx, |project, _| project.take_pending_file_watcher_errors());
-    for error in &pending_file_watcher_errors {
-        show_file_watcher_error(workspace, error, cx);
-    }
 
     let error_reporter = cx.global::<GlobalSettingsErrorReporter>().0.clone();
     let error_subscription = cx.subscribe(&error_reporter, |workspace, _, event, cx| {
@@ -1157,28 +741,9 @@ fn initialize_workspace(
         );
     }
 
-    // git 操作（fetch/pull/push）：编排与文案在装配层。
-    workspace.register_action(move |workspace, _: &GitFetch, _window, cx| {
-        run_git_operation(workspace, GitOperationKind::Fetch, cx);
-    });
-    workspace.register_action(move |workspace, _: &GitPull, _window, cx| {
-        run_git_operation(workspace, GitOperationKind::Pull, cx);
-    });
-    workspace.register_action(move |workspace, _: &GitPush, _window, cx| {
-        run_git_operation(workspace, GitOperationKind::Push, cx);
-    });
-
-    for subscription in [
-        git_subscription,
-        pane_subscription,
-        project_subscription,
-        error_subscription,
-    ] {
-        workspace.add_subscription(subscription);
-    }
+    workspace.add_subscription(project_subscription);
+    workspace.add_subscription(error_subscription);
 }
-
-// ── 内部类型 ────────────────────────────────────────────────────────
 
 #[cfg(test)]
 #[path = "test/workspace_tests.rs"]

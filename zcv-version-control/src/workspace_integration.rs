@@ -1,0 +1,180 @@
+//! 版本控制能力向工作区接入：命令、面板请求、工具栏与操作结果反馈。
+
+use std::time::Duration;
+
+use gpui::{Context, Entity, Task, Window, prelude::*};
+use zcv_actions::{GitFetch, GitPull, GitPush, SelectGitBranch};
+use zcv_project::{GitOperationKind, GitOperationOutcome, GitStoreEvent};
+use zcv_ui::{ToastAction, ToastKind};
+use zcv_workspace::Workspace;
+
+use crate::{
+    branch_picker::GitBranchAction,
+    git_graph::{self, GitGraphToolbar},
+    project_diff::{self, ProjectDiffToolbar},
+    version_control::{VersionControlEvent, VersionControlPanel},
+};
+
+/// 安装完整的版本控制工作区能力；应用只决定面板的布局位置。
+pub fn install(
+    workspace: &mut Workspace,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> Entity<VersionControlPanel> {
+    let project = workspace.project().clone();
+    let panel = cx.new(|cx| VersionControlPanel::new(project.clone(), window, cx));
+    let requests = cx.subscribe_in(
+        &panel,
+        window,
+        |workspace, _, event, window, cx| match event {
+            VersionControlEvent::OpenDiff(kind, path, focus) => {
+                project_diff::deploy_at(workspace, *kind, path.clone(), *focus, window, cx)
+            }
+            VersionControlEvent::OpenGraph => git_graph::deploy_at(workspace, window, cx),
+            VersionControlEvent::Remote(operation) => run_git_operation(workspace, *operation, cx),
+            VersionControlEvent::Branch(action) => {
+                run_branch_operation(workspace, action.clone(), cx)
+            }
+            VersionControlEvent::OpenFile(path) => {
+                workspace.open_path(path.clone(), true, window, cx)
+            }
+            VersionControlEvent::TrashFiles(paths) => {
+                for path in paths {
+                    workspace.trash_path(path.as_path(), window, cx);
+                }
+            }
+            VersionControlEvent::Error(message) => {
+                workspace.show_toast(
+                    ToastKind::Error,
+                    message.clone(),
+                    vec![],
+                    Some(Duration::from_secs(8)),
+                    cx,
+                );
+            }
+        },
+    );
+    workspace.add_subscription(requests);
+    let store = project.read(cx).git_store();
+    let errors = cx.subscribe(&store, |workspace, _, event, cx| {
+        let message = match event {
+            GitStoreEvent::CommitFailed(path, error) => {
+                format!("提交仓库 {} 失败：{error}", path.display())
+            }
+            GitStoreEvent::UncommitFailed(path, error) => {
+                format!("撤销仓库 {} 的提交失败：{error}", path.display())
+            }
+            GitStoreEvent::PathOperationFailed(error) => format!("Git 文件操作失败：{error}"),
+            GitStoreEvent::RevisionLoadFailed(error) => format!("读取 Git 修订失败：{error}"),
+            GitStoreEvent::StatusScanFailed(error) => format!("扫描 Git 状态失败：{error}"),
+            _ => return,
+        };
+        workspace.show_toast(
+            ToastKind::Error,
+            message,
+            vec![],
+            Some(Duration::from_secs(5)),
+            cx,
+        );
+    });
+    workspace.add_subscription(errors);
+    let branch_panel = panel.clone();
+    workspace.register_action(move |_, _: &SelectGitBranch, window, cx| {
+        branch_panel.update(cx, |panel, cx| panel.toggle_branch_picker(window, cx));
+    });
+    workspace.register_action(|workspace, _: &GitFetch, _, cx| {
+        run_git_operation(workspace, GitOperationKind::Fetch, cx)
+    });
+    workspace.register_action(|workspace, _: &GitPull, _, cx| {
+        run_git_operation(workspace, GitOperationKind::Pull, cx)
+    });
+    workspace.register_action(|workspace, _: &GitPush, _, cx| {
+        run_git_operation(workspace, GitOperationKind::Push, cx)
+    });
+    let pane = workspace.pane().clone();
+    let diff = cx.new(ProjectDiffToolbar::new);
+    let graph = cx.new(GitGraphToolbar::new);
+    pane.update(cx, |pane, cx| {
+        pane.toolbar().update(cx, |toolbar, cx| {
+            toolbar.add_item(diff, window, cx);
+            toolbar.add_item(graph, window, cx);
+        })
+    });
+    panel
+}
+
+fn run_git_operation(
+    workspace: &mut Workspace,
+    operation: GitOperationKind,
+    cx: &mut Context<Workspace>,
+) {
+    let store = workspace.project().read(cx).git_store();
+    let task = store.update(cx, |store, cx| store.run_operation(operation, cx));
+    complete_operation(operation.display_name(), task, Some(operation), cx);
+}
+
+fn run_branch_operation(
+    workspace: &mut Workspace,
+    action: GitBranchAction,
+    cx: &mut Context<Workspace>,
+) {
+    let store = workspace.project().read(cx).git_store();
+    let (name, task) = store.update(cx, |store, cx| match action {
+        GitBranchAction::Checkout(name) => ("切换分支", store.checkout_branch(name, cx)),
+        GitBranchAction::Create(name) => ("创建分支", store.create_branch(name, cx)),
+        GitBranchAction::Delete(name) => ("删除分支", store.delete_branch(name, cx)),
+    });
+    complete_operation(name, task, None, cx);
+}
+
+fn complete_operation(
+    name: &'static str,
+    task: Task<anyhow::Result<GitOperationOutcome>>,
+    retry: Option<GitOperationKind>,
+    cx: &mut Context<Workspace>,
+) {
+    cx.spawn(async move |workspace, cx| {
+        let result = task.await;
+        let failed = |error: String| {
+            log::error!("event=Git操作失败 operation={name}");
+            let weak = workspace.clone();
+            let actions = retry
+                .map(|operation| {
+                    ToastAction::new("重试", move |_, cx| {
+                        let _ = weak.update(cx, |workspace, cx| {
+                            run_git_operation(workspace, operation, cx)
+                        });
+                    })
+                })
+                .into_iter()
+                .collect();
+            (ToastKind::Error, format!("{name}失败：{error}"), actions)
+        };
+        let (kind, message, actions) = match result {
+            Ok(GitOperationOutcome::Completed) => {
+                (ToastKind::Success, format!("{name}完成"), vec![])
+            }
+            Ok(GitOperationOutcome::Cancelled) => {
+                (ToastKind::Info, format!("{name}已取消"), vec![])
+            }
+            Ok(GitOperationOutcome::CompletedBeforeCancellation) => {
+                (ToastKind::Success, format!("{name}已在取消前完成"), vec![])
+            }
+            Ok(GitOperationOutcome::CancellationUnconfirmed(detail)) => (
+                ToastKind::Error,
+                format!("{name}已停止，但暂时无法确认操作结果：{detail}"),
+                vec![],
+            ),
+            Ok(GitOperationOutcome::Failed(error)) => failed(error),
+            Err(error) => failed(format!("{error:#}")),
+        };
+        let _ = workspace.update(cx, |workspace, cx| {
+            workspace.show_toast(kind, message, actions, Some(Duration::from_secs(5)), cx)
+        });
+    })
+    .detach();
+}
+
+#[cfg(test)]
+#[path = "test/workspace_integration_tests.rs"]
+mod tests;

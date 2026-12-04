@@ -174,7 +174,11 @@ fn main() {
         zcv_version_control::init(cx);
         zcv_keymap::init(cx).expect("内置快捷键应能注册");
         workspace::install_open_local_file_action(cx);
-        workspace::install_open_local_directory_action(Arc::clone(&languages), cx);
+        workspace::install_open_local_directory_action(
+            Arc::clone(&languages),
+            Arc::clone(&watcher_factory),
+            cx,
+        );
         workspace::install_add_directory_to_project_action(cx);
         app_menus::install(cx);
         settings_window::install(cx, Arc::clone(&languages), Arc::clone(&watcher_factory));

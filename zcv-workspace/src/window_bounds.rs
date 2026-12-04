@@ -151,7 +151,7 @@ impl Default for WindowBoundsFile {
     }
 }
 
-fn window_bounds_path() -> PathBuf {
+pub(crate) fn window_bounds_path() -> PathBuf {
     config_dir().join("window_bounds.json")
 }
 
@@ -206,20 +206,17 @@ fn load_from(path: &Path, roots: &[PathBuf]) -> Option<(WindowBounds, Option<Str
 
 /// 保存当前窗口边界：同时刷新全局默认与当前工作区记录。
 /// 根集合由持有当前窗口 Project 的调用方显式传入，失败仅记录日志、不阻塞主流程。
-pub fn save_window_bounds(roots: &[PathBuf], window: &mut Window, cx: &mut App) {
+pub(crate) fn save_window_bounds(
+    path: &Path,
+    roots: &[PathBuf],
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<()> {
     let display_uuid = window
         .display(cx)
         .and_then(|display| display.uuid().ok())
         .map(|uuid| uuid.to_string());
-    let bounds = window.inner_window_bounds();
-    if let Err(error) = save_to(&window_bounds_path(), roots, bounds, display_uuid) {
-        log::warn!(
-            "保存窗口边界失败；错误类别={:?}",
-            error.chain().find_map(|cause| cause
-                .downcast_ref::<std::io::Error>()
-                .map(|error| error.kind()))
-        );
-    }
+    save_to(path, roots, window.inner_window_bounds(), display_uuid)
 }
 
 /// 解析窗口打开参数：项目记录 → 全局默认。

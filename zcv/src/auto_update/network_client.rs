@@ -324,5 +324,5 @@ fn parse_status_line(line: &str) -> Result<(Version, StatusCode, &str)> {
 }
 
 #[cfg(test)]
-#[path = "../test/network_client_tests.rs"]
+#[path = "tests/network_client_tests.rs"]
 mod tests;

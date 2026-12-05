@@ -95,5 +95,5 @@ pub(crate) fn first_theme() -> &'static ThemeData {
 }
 
 #[cfg(test)]
-#[path = "test/theme_tests.rs"]
+#[path = "tests/theme_tests.rs"]
 mod tests;

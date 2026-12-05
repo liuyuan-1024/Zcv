@@ -11,7 +11,6 @@
 //! 放弃更改须确认；未暂存的已跟踪文件恢复到 index，未跟踪文件单独移到回收站。
 //! 各仓库未提交的提交草稿按工作目录保存在面板内，切换仓库保留，仓库消失时释放。
 
-#[path = "context_menu.rs"]
 mod context_menu;
 
 use std::{
@@ -1705,5 +1704,5 @@ struct GitPanelRenderContext {
 }
 
 #[cfg(test)]
-#[path = "test/version_control_tests.rs"]
+#[path = "version_control/tests/mod.rs"]
 mod tests;

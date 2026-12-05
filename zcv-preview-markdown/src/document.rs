@@ -835,5 +835,5 @@ pub(crate) fn code_lines(text: &str) -> impl Iterator<Item = &str> {
 }
 
 #[cfg(test)]
-#[path = "test/document_tests.rs"]
+#[path = "tests/document_tests.rs"]
 mod tests;

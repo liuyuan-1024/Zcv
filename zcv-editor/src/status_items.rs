@@ -130,5 +130,5 @@ pub fn install_status_items(workspace: &mut Workspace, cx: &mut Context<Workspac
 }
 
 #[cfg(test)]
-#[path = "test/status_items_tests.rs"]
+#[path = "tests/status_items_tests.rs"]
 mod tests;

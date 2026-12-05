@@ -123,5 +123,5 @@ impl Render for TooltipView {
 }
 
 #[cfg(test)]
-#[path = "test/tooltip_tests.rs"]
+#[path = "tests/tooltip_tests.rs"]
 mod tests;

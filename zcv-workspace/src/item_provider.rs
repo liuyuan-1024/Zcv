@@ -117,5 +117,5 @@ pub(crate) fn serialized_item_provider_for_kind(
 }
 
 #[cfg(test)]
-#[path = "test/item_provider_tests.rs"]
+#[path = "tests/item_provider_tests.rs"]
 mod tests;

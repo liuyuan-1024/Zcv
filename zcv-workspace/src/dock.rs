@@ -507,5 +507,5 @@ pub(crate) fn render_body(
 }
 
 #[cfg(test)]
-#[path = "test/dock_tests.rs"]
+#[path = "tests/dock_tests.rs"]
 mod tests;

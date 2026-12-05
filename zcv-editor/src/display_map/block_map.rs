@@ -1227,5 +1227,5 @@ impl BlockPointCursor<'_> {
 }
 
 #[cfg(test)]
-#[path = "test/block_map_tests.rs"]
+#[path = "tests/block_map_tests.rs"]
 mod tests;

@@ -251,9 +251,9 @@ fn main() {
 }
 
 #[cfg(test)]
-#[path = "test/support.rs"]
+#[path = "tests/support.rs"]
 mod test_support;
 
 #[cfg(test)]
-#[path = "test/main_tests.rs"]
+#[path = "tests/main_tests.rs"]
 mod tests;

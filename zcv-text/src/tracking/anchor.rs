@@ -103,5 +103,5 @@ impl Default for Anchor {
 }
 
 #[cfg(test)]
-#[path = "test/anchor_tests.rs"]
+#[path = "tests/anchor_tests.rs"]
 mod tests;

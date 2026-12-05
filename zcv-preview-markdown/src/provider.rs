@@ -23,5 +23,5 @@ impl PreviewProvider for MarkdownPreviewProvider {
 }
 
 #[cfg(test)]
-#[path = "test/provider_tests.rs"]
+#[path = "tests/provider_tests.rs"]
 mod tests;

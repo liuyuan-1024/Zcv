@@ -229,5 +229,5 @@ fn mouse_modifier_code(modifiers: &Modifiers) -> u32 {
 }
 
 #[cfg(test)]
-#[path = "../test/mouse_tests.rs"]
+#[path = "tests/mouse_tests.rs"]
 mod tests;

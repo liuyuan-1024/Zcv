@@ -1116,5 +1116,5 @@ fn merge_event_kinds(
 // ═══════════════════════════════════════════════════════════════════
 
 #[cfg(test)]
-#[path = "test/fs_watcher_tests.rs"]
+#[path = "fs_watcher/tests/fs_watcher_tests.rs"]
 mod tests;

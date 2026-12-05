@@ -266,5 +266,5 @@ fn parse_hex(s: &str) -> Option<Rgba> {
 }
 
 #[cfg(test)]
-#[path = "test/theme_data_tests.rs"]
+#[path = "tests/theme_data_tests.rs"]
 mod tests;

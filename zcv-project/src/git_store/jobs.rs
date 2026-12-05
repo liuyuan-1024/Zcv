@@ -402,7 +402,7 @@ impl GitStore {
 }
 
 #[cfg(test)]
-#[path = "test/jobs_tests.rs"]
+#[path = "tests/jobs_tests.rs"]
 mod tests;
 
 struct GitActivitySource(Entity<GitStore>);

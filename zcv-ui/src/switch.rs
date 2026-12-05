@@ -68,5 +68,5 @@ impl RenderOnce for Switch {
 }
 
 #[cfg(test)]
-#[path = "test/switch_tests.rs"]
+#[path = "tests/switch_tests.rs"]
 mod tests;

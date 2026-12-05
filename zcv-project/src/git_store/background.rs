@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    fs::File,
     path::{Path, PathBuf},
     sync::Arc,
     thread,
@@ -14,7 +15,7 @@ use zcv_git::{
 use zcv_path::{AbsolutePathBuf, RelativePathBuf};
 
 use super::{GitJob, GitOperationKind, GitOperationOutcome, RepositorySnapshot, StatusEntry};
-use crate::worktree::discover_repositories_for_roots;
+use crate::{text_file::decode_to_string, worktree::discover_repositories_for_roots};
 
 /// 后台 job 的执行结果。
 pub(super) enum JobResult {
@@ -453,9 +454,9 @@ fn clean_conflict_paths(
             if *status != FileStatus::Unmerged {
                 return None;
             }
-            let bytes = std::fs::read(repository.working_directory().join(path.as_path())).ok()?;
-            let text = std::str::from_utf8(&bytes).ok()?;
-            parse_conflict_regions(text)
+            let file = File::open(repository.working_directory().join(path.as_path())).ok()?;
+            let text = decode_to_string(file).ok()?;
+            parse_conflict_regions(&text)
                 .is_empty()
                 .then(|| path.clone())
         })
@@ -569,5 +570,5 @@ fn add_diff_stats(a: DiffStat, b: DiffStat) -> DiffStat {
 }
 
 #[cfg(test)]
-#[path = "test/background_tests.rs"]
+#[path = "tests/background_tests.rs"]
 mod tests;

@@ -267,22 +267,6 @@ impl DiffDecorationSnapshot {
         )
     }
 
-    /// 由已解析的组合绝对坐标输入构建装饰快照（生产与渲染单元测试共用入口）。
-    #[cfg(test)]
-    pub(crate) fn from_resolved(
-        snapshot: &DisplaySnapshot,
-        resolved: Vec<ResolvedDiffHunk>,
-        editor_hunks: &[EditorHunk],
-    ) -> Self {
-        let hunk_count = resolved.len();
-        Self::from_indexed_resolved(
-            snapshot,
-            resolved.into_iter().enumerate().collect(),
-            editor_hunks,
-            hunk_count,
-        )
-    }
-
     fn from_indexed_resolved(
         snapshot: &DisplaySnapshot,
         resolved: Vec<(usize, ResolvedDiffHunk)>,
@@ -497,14 +481,6 @@ fn visible_triples<T: Clone, U: Clone>(
 /// 纯删除 hunk（空范围）：折叠时行内不做标记（gutter 红色三角提示），展开后标记物化的旧侧行；
 /// 修改 hunk 展开后，滚动条按旧侧删除与新侧新增分别标记。
 /// 映射失败（越界等）跳过该 hunk。
-#[cfg(test)]
-pub(crate) fn hunk_rendering(
-    snapshot: &DisplaySnapshot,
-    resolved: impl Iterator<Item = ResolvedDiffHunk>,
-) -> HunkRendering {
-    hunk_rendering_indexed(snapshot, resolved.enumerate())
-}
-
 fn hunk_rendering_indexed(
     snapshot: &DisplaySnapshot,
     resolved: impl Iterator<Item = (usize, ResolvedDiffHunk)>,
@@ -755,5 +731,5 @@ fn projected_row_range(range: DisplayRange) -> Range<usize> {
 }
 
 #[cfg(test)]
-#[path = "test/decorations_tests.rs"]
-mod tests;
+#[path = "tests/decorations_tests.rs"]
+pub(super) mod tests;

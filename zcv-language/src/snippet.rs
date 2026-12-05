@@ -72,5 +72,5 @@ pub fn highlight_snippet_with_cancellation(
 }
 
 #[cfg(test)]
-#[path = "test/snippet_tests.rs"]
+#[path = "tests/snippet_tests.rs"]
 mod tests;

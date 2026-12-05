@@ -256,5 +256,5 @@ pub(super) fn marker_column_x_range_at(
 }
 
 #[cfg(test)]
-#[path = "test/scrollbar_tests.rs"]
+#[path = "tests/scrollbar_tests.rs"]
 mod tests;

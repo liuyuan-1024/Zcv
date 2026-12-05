@@ -108,5 +108,5 @@ fn step_button(
 }
 
 #[cfg(test)]
-#[path = "test/stepper_tests.rs"]
+#[path = "tests/stepper_tests.rs"]
 mod tests;

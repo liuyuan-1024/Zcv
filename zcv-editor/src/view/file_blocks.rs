@@ -93,5 +93,5 @@ impl Editor {
 }
 
 #[cfg(test)]
-#[path = "test/file_blocks_tests.rs"]
+#[path = "tests/file_blocks_tests.rs"]
 mod tests;

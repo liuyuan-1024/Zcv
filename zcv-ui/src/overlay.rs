@@ -232,5 +232,5 @@ impl Element for TriggerOverlay {
 }
 
 #[cfg(test)]
-#[path = "test/overlay_tests.rs"]
+#[path = "tests/overlay_tests.rs"]
 mod tests;

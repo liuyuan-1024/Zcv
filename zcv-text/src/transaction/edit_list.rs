@@ -91,5 +91,5 @@ fn share_repeated_replacements(edits: &mut [Edit]) {
 }
 
 #[cfg(test)]
-#[path = "test/edit_list_tests.rs"]
+#[path = "tests/edit_list_tests.rs"]
 mod tests;

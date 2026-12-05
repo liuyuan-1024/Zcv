@@ -292,5 +292,5 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "test/log_tests.rs"]
+#[path = "tests/log_tests.rs"]
 mod tests;

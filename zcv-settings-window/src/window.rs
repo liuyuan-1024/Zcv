@@ -935,5 +935,5 @@ fn update_indent_guides(
 }
 
 #[cfg(test)]
-#[path = "test/window_tests.rs"]
+#[path = "tests/window_tests.rs"]
 mod tests;

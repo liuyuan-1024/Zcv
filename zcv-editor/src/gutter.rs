@@ -85,5 +85,5 @@ fn decimal_digit_count(value: usize) -> usize {
 }
 
 #[cfg(test)]
-#[path = "test/gutter_tests.rs"]
+#[path = "tests/gutter_tests.rs"]
 mod tests;

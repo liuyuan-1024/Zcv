@@ -55,5 +55,5 @@ pub(crate) fn set_theme(theme: &ThemeData, cx: &mut App) {
 }
 
 #[cfg(test)]
-#[path = "test/syntax_tests.rs"]
+#[path = "tests/syntax_tests.rs"]
 mod tests;

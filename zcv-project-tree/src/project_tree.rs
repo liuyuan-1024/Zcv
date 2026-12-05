@@ -48,10 +48,6 @@ use item::ProjectTreeRow;
 use render::{ProjectTreeRenderContext, render_blank_area, render_empty_state, render_list};
 use transfer::{ConflictSession, TreeClipboard};
 
-#[cfg(test)]
-#[path = "test/project_tree_tests.rs"]
-mod project_tree_tests;
-
 // ── Entity ──────────────────────────────────────────────────────────
 
 const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(16);
@@ -874,5 +870,5 @@ fn absolute_for_comparison(path: &Path) -> Option<AbsolutePathBuf> {
 }
 
 #[cfg(test)]
-#[path = "test/drag_scroll_tests.rs"]
-mod drag_scroll_tests;
+#[path = "tests/project_tree/mod.rs"]
+mod tests;

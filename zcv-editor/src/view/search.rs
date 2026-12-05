@@ -519,5 +519,5 @@ impl Editor {
 }
 
 #[cfg(test)]
-#[path = "test/search_test.rs"]
-mod test;
+#[path = "tests/search_support.rs"]
+mod test_support;

@@ -332,5 +332,5 @@ impl Render for BranchPicker {
 }
 
 #[cfg(test)]
-#[path = "test/branch_picker_tests.rs"]
+#[path = "tests/branch_picker_tests.rs"]
 mod tests;

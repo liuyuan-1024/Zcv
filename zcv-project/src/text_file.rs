@@ -277,7 +277,7 @@ enum TailKind {
 }
 
 #[cfg(test)]
-#[path = "test/text_file_tests.rs"]
+#[path = "tests/text_file_tests.rs"]
 mod tests;
 
 fn classify_utf8(bytes: &[u8]) -> ValidPrefix {

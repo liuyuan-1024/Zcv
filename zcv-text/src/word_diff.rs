@@ -136,5 +136,5 @@ fn char_kind(c: char) -> CharKind {
 }
 
 #[cfg(test)]
-#[path = "test/word_diff_tests.rs"]
+#[path = "tests/word_diff_tests.rs"]
 mod tests;

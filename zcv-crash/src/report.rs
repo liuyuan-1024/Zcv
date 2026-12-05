@@ -51,5 +51,5 @@ pub(super) fn exception_summary(path: &Path) -> Result<String> {
     bail!("转储缺少异常流")
 }
 #[cfg(test)]
-#[path = "test/report_tests.rs"]
+#[path = "tests/report_tests.rs"]
 mod tests;

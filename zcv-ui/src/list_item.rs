@@ -145,5 +145,5 @@ impl RenderOnce for ListItem {
 }
 
 #[cfg(test)]
-#[path = "test/list_item_tests.rs"]
+#[path = "tests/list_item_tests.rs"]
 mod tests;

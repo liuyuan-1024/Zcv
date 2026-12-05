@@ -100,5 +100,5 @@ pub(crate) fn save(path: &Path, layout: &WorkspaceLayout) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "test/layout_state_tests.rs"]
+#[path = "tests/layout_state_tests.rs"]
 mod tests;

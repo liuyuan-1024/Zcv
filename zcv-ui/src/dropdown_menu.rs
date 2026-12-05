@@ -148,5 +148,5 @@ impl RenderOnce for DropdownMenu {
 }
 
 #[cfg(test)]
-#[path = "test/dropdown_menu_tests.rs"]
+#[path = "tests/dropdown_menu_tests.rs"]
 mod tests;

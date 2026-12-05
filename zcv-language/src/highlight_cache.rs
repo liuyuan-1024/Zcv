@@ -82,5 +82,5 @@ impl fmt::Debug for HighlightCache {
 }
 
 #[cfg(test)]
-#[path = "test/highlight_cache_tests.rs"]
+#[path = "tests/highlight_cache_tests.rs"]
 mod tests;

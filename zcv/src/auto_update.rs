@@ -696,5 +696,5 @@ impl Render for UpdateButton {
 }
 
 #[cfg(test)]
-#[path = "test/auto_update_tests.rs"]
+#[path = "auto_update/tests/auto_update_tests.rs"]
 mod tests;

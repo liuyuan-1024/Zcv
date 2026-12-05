@@ -35,5 +35,5 @@ fn publish_preview(directory: &Path, pdf_name: &Path, mut pdf: impl io::Read) ->
 }
 
 #[cfg(test)]
-#[path = "test/build_tests.rs"]
+#[path = "tests/build_tests.rs"]
 mod tests;

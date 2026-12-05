@@ -1,0 +1,269 @@
+use std::fs;
+
+use gpui::TestAppContext;
+
+use zcv_actions::DeployFind;
+use zcv_settings::{SettingsStore, UserSettings};
+
+use super::{super::*, support::*};
+use crate::test_support::test_project;
+
+fn assert_project_diff_find_seeds_query_from_editor_selection(
+    kind: ProjectDiffKind,
+    cx: &mut TestAppContext,
+) {
+    let (directory, root) = repository_with_files(&[("a.rs", b""), ("b.rs", b"")]);
+    for (name, text) in [("a.rs", "alpha\n"), ("b.rs", "beta\n")] {
+        fs::write(root.join(name), text).unwrap();
+    }
+    if kind == ProjectDiffKind::Staged {
+        run_in(&root, &["git", "add", "."]);
+    }
+    let project = test_project(root, cx);
+    let (host, cx) = cx.add_window_view(move |_, cx| DiffSearchHost {
+        view: cx.new(|cx| DiffView::new(kind, project, cx)),
+        toolbar: cx.new(ProjectDiffToolbar::new),
+    });
+    let (view, toolbar) = host.read_with(cx, |host, _| (host.view.clone(), host.toolbar.clone()));
+    let _directory = directory;
+    cx.refresh().unwrap();
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        view.editor.update(cx, |editor, cx| {
+            assert!(<Editor as Item>::navigate_to_byte_range(editor, 7..11, cx));
+        });
+    });
+    cx.update(|window, cx| {
+        toolbar.update(cx, |toolbar, cx| {
+            toolbar.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
+        });
+        window.focus(&view.read(cx).editor.read(cx).focus_handle(), cx);
+    });
+    cx.refresh().unwrap();
+    cx.dispatch_action(DeployFind);
+    let query = view.read_with(cx, |view, cx| view.search_bar.read(cx).query_text(cx));
+    assert_eq!(query, "beta");
+
+    view.update(cx, |view, cx| {
+        view.editor.update(cx, |editor, cx| {
+            assert!(<Editor as Item>::navigate_to_byte_range(editor, 0..5, cx));
+        });
+    });
+    cx.dispatch_action(DeployFind);
+    let query = view.read_with(cx, |view, cx| view.search_bar.read(cx).query_text(cx));
+    assert_eq!(query, "alpha");
+
+    view.update(cx, |view, cx| {
+        view.editor.update(cx, |editor, cx| {
+            assert!(<Editor as Item>::navigate_to_byte_range(editor, 0..0, cx));
+        });
+    });
+    cx.dispatch_action(DeployFind);
+    let query = view.read_with(cx, |view, cx| view.search_bar.read(cx).query_text(cx));
+    assert_eq!(query, "alpha");
+}
+
+/// 活动 Item 是本差异视图时工具栏显示在右侧；其他 Item 时隐藏。
+#[gpui::test]
+fn project_diff_toolbar_follows_active_item(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().expect("应创建临时项目目录");
+    let project = test_project(directory.path().to_path_buf(), cx);
+    let toolbar = cx.new(ProjectDiffToolbar::new);
+    let (view, cx) =
+        cx.add_window_view(move |_, cx| DiffView::new(ProjectDiffKind::Staged, project, cx));
+    cx.update(|window, cx| {
+        let location = toolbar.update(cx, |toolbar, cx| {
+            toolbar.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
+        });
+        assert_eq!(location, ToolbarItemLocation::PrimaryRight);
+        let target = view
+            .read(cx)
+            .as_searchable(&view, cx)
+            .expect("空集合保留搜索入口");
+        assert!(!target.supports_search(cx), "无文本来源时搜索能力不可用");
+
+        let handle: &dyn ItemHandle = &view;
+        assert!(
+            handle.act_as::<Editor>(cx).is_none(),
+            "空视图不暴露隐藏编辑器"
+        );
+
+        let hidden = toolbar.update(cx, |toolbar, cx| {
+            toolbar.set_active_pane_item(None, window, cx)
+        });
+        assert_eq!(hidden, ToolbarItemLocation::Hidden);
+    });
+}
+
+#[gpui::test]
+fn unstaged_project_diff_find_seeds_query_from_editor_selection(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    assert_project_diff_find_seeds_query_from_editor_selection(ProjectDiffKind::Unstaged, cx);
+}
+
+#[gpui::test]
+fn staged_project_diff_find_seeds_query_from_editor_selection(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    assert_project_diff_find_seeds_query_from_editor_selection(ProjectDiffKind::Staged, cx);
+}
+
+#[gpui::test]
+fn diff_view_scroll_keeps_host_quiet_and_folding_notifies(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    use gpui::{ScrollDelta, ScrollEvent, point, px};
+    use std::{cell::Cell, rc::Rc};
+
+    let base = "old\n".repeat(100);
+    let (_directory, root) =
+        repository_with_files(&[("0.rs", base.as_bytes()), ("1.rs", base.as_bytes())]);
+    for name in ["0.rs", "1.rs"] {
+        fs::write(root.join(name), "line\n".repeat(100)).unwrap();
+    }
+    run_in(&root, &["git", "add", "."]);
+    let project = test_project(root, cx);
+    let (view, visual) =
+        cx.add_window_view(move |_, cx| DiffView::new(ProjectDiffKind::Staged, project, cx));
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    let notifications = Rc::new(Cell::new(0));
+    let observed = notifications.clone();
+    let _subscription =
+        visual.update(|_, cx| cx.observe(&view, move |_, _| observed.set(observed.get() + 1)));
+    for delta in [-120., -1_000., 120., 1_000.] {
+        visual.simulate_event(ScrollEvent {
+            position: point(px(300.), px(300.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+            ..Default::default()
+        });
+        visual.refresh().unwrap();
+        visual.run_until_parked();
+    }
+    assert_eq!(notifications.get(), 0, "滚动重绘不得通知宿主重建工具栏");
+    let editor = visual.read_entity(&view, |view, _| view.editor.clone());
+    editor.update(&mut *visual, |editor, cx| {
+        editor.set_all_buffers_folded(true, cx)
+    });
+    visual.run_until_parked();
+    assert!(notifications.get() > 0, "文件折叠语义变化必须刷新宿主");
+    assert!(!visual.read_entity(&view, |view, cx| {
+        view.editor.read(cx).has_expanded_buffers(cx)
+    }));
+}
+
+#[gpui::test]
+fn notice_toolbar_keeps_collection_search_session_and_focus(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (_directory, root) = notice_repository();
+    let path = root.join("text.txt");
+    fs::write(&path, "changed\n").unwrap();
+    fs::write(root.join("binary.dat"), b"binary\0").unwrap();
+    let project = test_project(root.clone(), cx);
+    let (host, visual) = cx.add_window_view(move |_, cx| DiffSearchHost {
+        view: cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx)),
+        toolbar: cx.new(ProjectDiffToolbar::new),
+    });
+    visual.run_until_parked();
+    let (view, toolbar) =
+        host.read_with(visual, |host, _| (host.view.clone(), host.toolbar.clone()));
+    view.update(&mut *visual, |view, cx| view.move_to_path(path.clone(), cx));
+    visual.update(|window, cx| {
+        toolbar.update(cx, |toolbar, cx| {
+            toolbar.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx);
+        });
+        let bar = view.read(cx).search_bar.clone();
+        bar.update(cx, |bar, cx| bar.deploy(Some("changed".into()), window, cx));
+        window.focus(&view.read(cx).editor.read(cx).focus_handle(), cx);
+    });
+    view.update(&mut *visual, |view, cx| {
+        view.move_to_path(root.join("binary.dat"), cx)
+    });
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    assert!(toolbar.read_with(visual, |toolbar, _| toolbar.binding.active_bar().is_some()));
+    let tools = visual
+        .debug_bounds("project-diff-file-tools")
+        .expect("应显示集合工具栏");
+    let search = visual
+        .debug_bounds("collection-search-region")
+        .expect("应显示搜索区域");
+    assert!(
+        search.size.width > tools.size.width / 2.,
+        "搜索区域应占用工具栏剩余空间，不能收缩到按钮宽度"
+    );
+    visual.update(|window, cx| {
+        assert!(
+            view.read(cx)
+                .editor
+                .read(cx)
+                .focus_handle()
+                .is_focused(window)
+        )
+    });
+    assert!(visual.debug_bounds("unsupported-file-content").is_some());
+    assert!(
+        visual.debug_bounds("project-diff-file-tools").is_some(),
+        "选中非文本文件时文件工具栏仍须显示"
+    );
+    visual.update(|window, cx| {
+        let delegate = ProjectDiffHunkDelegate {
+            view: view.downgrade(),
+        };
+        let editor = view.read(cx).editor.clone();
+        assert!(
+            delegate
+                .render_file_header_controls(
+                    &root.join("binary.dat"),
+                    false,
+                    0,
+                    &editor,
+                    window,
+                    cx,
+                )
+                .is_some(),
+            "非文本文件头必须具有文件级暂存控件"
+        );
+    });
+    let notice_header = visual
+        .debug_bounds("file-header")
+        .expect("说明页必须使用共享文件头");
+    visual.update(|window, cx| {
+        let target = view
+            .read(cx)
+            .as_searchable(&view, cx)
+            .expect("集合搜索保持绑定");
+        assert_eq!(
+            target.search_count(cx).0,
+            1,
+            "选中非文本文件不清空其他文本匹配"
+        );
+        let bar = view.read(cx).search_bar.clone();
+        bar.update(cx, |bar, cx| bar.find_next(window, cx));
+    });
+    view.read_with(visual, |view, cx| {
+        assert_eq!(view.active_path(cx), Some(path.clone()))
+    });
+    view.update(&mut *visual, |view, cx| view.move_to_path(path, cx));
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    assert!(toolbar.read_with(visual, |toolbar, _| toolbar.binding.active_bar().is_some()));
+    let text_header = visual
+        .debug_bounds("file-header")
+        .expect("文本差异必须使用共享文件头");
+    assert_eq!(
+        notice_header.size.height, text_header.size.height,
+        "两种内容使用相同文件头布局契约"
+    );
+    view.read_with(visual, |view, cx| {
+        assert_eq!(view.search_bar.read(cx).query_text(cx), "changed")
+    });
+    visual.update(|window, cx| {
+        assert!(
+            view.read(cx)
+                .editor
+                .read(cx)
+                .focus_handle()
+                .is_focused(window)
+        )
+    });
+}

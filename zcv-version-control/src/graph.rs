@@ -166,5 +166,5 @@ impl GraphLayoutState {
 }
 
 #[cfg(test)]
-#[path = "test/graph_tests.rs"]
+#[path = "tests/graph_tests.rs"]
 mod tests;

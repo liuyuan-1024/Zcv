@@ -260,5 +260,5 @@ fn centered_scroll_offset(viewport: Pixels, layout_scale: f32) -> Pixels {
 }
 
 #[cfg(test)]
-#[path = "test/canvas_viewport_tests.rs"]
+#[path = "tests/canvas_viewport_tests.rs"]
 mod tests;

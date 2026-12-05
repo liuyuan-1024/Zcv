@@ -1162,5 +1162,5 @@ fn line_start_or_end(text: &Snapshot, line: usize) -> ByteOffset {
 }
 
 #[cfg(test)]
-#[path = "test/buffer_diff_tests.rs"]
+#[path = "tests/buffer_diff_tests.rs"]
 mod tests;

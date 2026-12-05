@@ -1117,5 +1117,5 @@ fn resolve_branch(configured: Option<&str>, fallback: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "repository/test/repository_tests.rs"]
+#[path = "repository/tests/repository_tests.rs"]
 mod repository_tests;

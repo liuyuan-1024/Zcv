@@ -226,5 +226,5 @@ pub(crate) fn paste_target_dir(
 }
 
 #[cfg(test)]
-#[path = "test/transfer_tests.rs"]
+#[path = "tests/transfer_tests.rs"]
 mod tests;

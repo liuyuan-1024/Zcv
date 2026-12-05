@@ -1,0 +1,10 @@
+mod clipboard;
+mod context_menu;
+mod drag_drop;
+mod drag_scroll;
+mod editing;
+mod git_status;
+mod navigation;
+mod rendering;
+mod support;
+mod workspace;

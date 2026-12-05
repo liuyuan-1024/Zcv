@@ -40,16 +40,12 @@ use crate::{
     window_bounds,
 };
 
-#[path = "opening.rs"]
 mod opening;
 
-#[path = "saving.rs"]
 pub(super) mod saving;
 
-#[path = "restoration.rs"]
 mod restoration;
 
-#[path = "lifecycle.rs"]
 pub(super) mod lifecycle;
 
 const LAYOUT_SAVE_THROTTLE: Duration = Duration::from_millis(200);
@@ -1021,13 +1017,9 @@ fn render_frame(
 }
 
 #[cfg(test)]
-#[path = "test/workspace_state_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "test/file_items_tests.rs"]
-mod file_items_tests;
-
-#[cfg(test)]
-#[path = "test/support.rs"]
+#[path = "workspace_state/tests/support.rs"]
 pub(crate) mod test_support;
+
+#[cfg(test)]
+#[path = "workspace_state/tests/mod.rs"]
+mod tests;

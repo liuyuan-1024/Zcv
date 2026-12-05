@@ -17,4 +17,4 @@ pub use nodes::SyntaxNode;
 pub use outline::OutlineItem;
 
 #[cfg(test)]
-mod test;
+mod tests;

@@ -3671,5 +3671,5 @@ fn resolve_anchor_in_mappings<S: SourceTexts + ?Sized>(
 }
 
 #[cfg(test)]
-#[path = "test/multi_buffer_tests.rs"]
+#[path = "tests/multi_buffer/mod.rs"]
 mod tests;

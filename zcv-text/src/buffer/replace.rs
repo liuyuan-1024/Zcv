@@ -37,5 +37,5 @@ impl Buffer {
 }
 
 #[cfg(test)]
-#[path = "test/replace_tests.rs"]
+#[path = "tests/replace_tests.rs"]
 mod tests;

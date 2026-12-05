@@ -333,5 +333,5 @@ pub fn stable_identity(path: &Path) -> String {
 }
 
 #[cfg(test)]
-#[path = "test/path_tests.rs"]
+#[path = "tests/path_tests.rs"]
 mod tests;

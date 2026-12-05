@@ -487,5 +487,5 @@ pub fn translate_path(path: &Path, from: &Path, to: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
-#[path = "test/worktree_tests.rs"]
+#[path = "tests/worktree_tests.rs"]
 mod tests;

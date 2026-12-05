@@ -47,5 +47,5 @@ pub(crate) fn ensure_open_with_registration() {
 }
 
 #[cfg(test)]
-#[path = "test/open_with_tests.rs"]
+#[path = "open_with/tests/open_with_tests.rs"]
 mod tests;

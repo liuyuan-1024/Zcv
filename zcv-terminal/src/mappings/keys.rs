@@ -162,5 +162,5 @@ fn printable_key(key: &str) -> Option<&str> {
 }
 
 #[cfg(test)]
-#[path = "../test/keys_tests.rs"]
+#[path = "tests/keys_tests.rs"]
 mod tests;

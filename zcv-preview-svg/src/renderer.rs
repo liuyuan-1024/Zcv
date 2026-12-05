@@ -65,5 +65,5 @@ fn system_font_database() -> Arc<resvg::usvg::fontdb::Database> {
 }
 
 #[cfg(test)]
-#[path = "test/renderer_tests.rs"]
+#[path = "tests/renderer_tests.rs"]
 mod tests;

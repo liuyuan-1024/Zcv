@@ -1,8 +1,8 @@
 use zcv_text::*;
 
-#[path = "common/buffer.rs"]
+#[path = "support/buffer.rs"]
 mod buffer;
-#[path = "common/byte_range.rs"]
+#[path = "support/byte_range.rs"]
 mod byte_range;
 
 use buffer::buffer;

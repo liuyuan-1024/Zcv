@@ -308,5 +308,5 @@ fn emit_until(
 }
 
 #[cfg(test)]
-#[path = "test/highlighting_tests.rs"]
+#[path = "tests/highlighting_tests.rs"]
 mod tests;

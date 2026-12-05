@@ -89,5 +89,5 @@ impl LineRange {
 }
 
 #[cfg(test)]
-#[path = "test/ranges_tests.rs"]
+#[path = "tests/ranges_tests.rs"]
 mod tests;

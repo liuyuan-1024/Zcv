@@ -142,5 +142,5 @@ fn lowercase(character: char) -> char {
 }
 
 #[cfg(test)]
-#[path = "../test/matcher_tests.rs"]
-mod test;
+#[path = "tests/matcher_tests.rs"]
+mod tests;

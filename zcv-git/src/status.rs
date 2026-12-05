@@ -389,5 +389,5 @@ fn parse_count(bytes: &[u8]) -> Result<u64> {
 }
 
 #[cfg(test)]
-#[path = "test/status_tests.rs"]
+#[path = "tests/status_tests.rs"]
 mod tests;

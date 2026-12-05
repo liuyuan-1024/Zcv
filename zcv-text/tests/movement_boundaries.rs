@@ -1,6 +1,6 @@
-#[path = "common/buffer.rs"]
+#[path = "support/buffer.rs"]
 mod buffer;
-#[path = "common/char_offset.rs"]
+#[path = "support/char_offset.rs"]
 mod char_offset;
 
 use buffer::buffer;

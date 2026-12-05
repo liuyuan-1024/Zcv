@@ -68,5 +68,5 @@ fn height(window: &Window, cx: &App) -> Pixels {
 }
 
 #[cfg(test)]
-#[path = "test/title_bar_tests.rs"]
+#[path = "tests/title_bar_tests.rs"]
 mod tests;

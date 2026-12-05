@@ -451,5 +451,5 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
 }
 
 #[cfg(test)]
-#[path = "test/scrollbar_tests.rs"]
+#[path = "tests/scrollbar_tests.rs"]
 mod tests;

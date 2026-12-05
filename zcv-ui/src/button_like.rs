@@ -220,5 +220,5 @@ pub(crate) fn keyboard_focus(element: Stateful<Div>, ring: Rgba) -> Stateful<Div
 }
 
 #[cfg(test)]
-#[path = "test/button_like_tests.rs"]
+#[path = "tests/button_like_tests.rs"]
 mod tests;

@@ -405,5 +405,5 @@ impl SelectionHistory {
 }
 
 #[cfg(test)]
-#[path = "test/state_tests.rs"]
+#[path = "tests/state_tests.rs"]
 mod tests;

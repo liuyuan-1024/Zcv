@@ -223,5 +223,5 @@ fn contains_offset<T: Copy + Ord>(selection: Selection<T>, offset: T) -> bool {
 }
 
 #[cfg(test)]
-#[path = "test/selection_set_tests.rs"]
+#[path = "tests/selection_set_tests.rs"]
 mod tests;

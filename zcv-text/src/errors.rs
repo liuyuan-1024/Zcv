@@ -191,5 +191,5 @@ macro_rules! invariant {
 pub(crate) use invariant;
 
 #[cfg(test)]
-#[path = "test/errors_tests.rs"]
+#[path = "tests/errors_tests.rs"]
 mod tests;

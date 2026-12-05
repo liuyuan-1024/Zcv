@@ -456,5 +456,5 @@ impl Default for LanguageRegistry {
 }
 
 #[cfg(test)]
-#[path = "test/registry_tests.rs"]
+#[path = "tests/registry_tests.rs"]
 mod tests;

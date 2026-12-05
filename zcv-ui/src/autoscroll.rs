@@ -106,5 +106,5 @@ pub(crate) fn drag_autoscroll_delta(
 }
 
 #[cfg(test)]
-#[path = "test/autoscroll_tests.rs"]
+#[path = "tests/autoscroll_tests.rs"]
 mod tests;

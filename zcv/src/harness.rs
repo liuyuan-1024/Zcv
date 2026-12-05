@@ -59,5 +59,5 @@ impl Render for HarnessButton {
 }
 
 #[cfg(test)]
-#[path = "test/harness_tests.rs"]
+#[path = "tests/harness_tests.rs"]
 mod tests;

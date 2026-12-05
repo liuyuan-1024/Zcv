@@ -1,0 +1,9 @@
+mod autosave;
+mod discard;
+mod disk_conflicts;
+mod document_lifecycle;
+mod file_operations;
+mod roots;
+mod saving;
+mod support;
+mod watching;

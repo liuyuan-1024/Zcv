@@ -127,5 +127,5 @@ fn is_settings_event(event: &PathEvent, settings_path: &Path, config_dir: &Path)
 }
 
 #[cfg(test)]
-#[path = "test/reload_tests.rs"]
+#[path = "tests/reload_tests.rs"]
 mod tests;

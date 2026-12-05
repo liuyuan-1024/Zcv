@@ -9,7 +9,8 @@ mod version_control;
 mod workspace_integration;
 
 #[cfg(test)]
-mod test;
+#[path = "tests/support.rs"]
+mod test_support;
 
 use gpui::App;
 use zcv_workspace::register_serialized_item_provider;

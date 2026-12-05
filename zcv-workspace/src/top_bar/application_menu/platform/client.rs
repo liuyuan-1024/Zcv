@@ -190,7 +190,7 @@ impl ApplicationMenuView {
 }
 
 #[cfg(test)]
-#[path = "../../../test/application_menu_tests.rs"]
+#[path = "tests/application_menu_tests.rs"]
 mod tests;
 
 impl Render for ApplicationMenuView {

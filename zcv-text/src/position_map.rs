@@ -515,5 +515,5 @@ fn ranges_overlap(
 }
 
 #[cfg(test)]
-#[path = "test/position_map_tests.rs"]
+#[path = "tests/position_map_tests.rs"]
 mod tests;

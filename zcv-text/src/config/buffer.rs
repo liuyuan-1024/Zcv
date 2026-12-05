@@ -12,5 +12,5 @@ pub struct BufferConfig {
 }
 
 #[cfg(test)]
-#[path = "test/buffer_tests.rs"]
+#[path = "tests/buffer_tests.rs"]
 mod tests;

@@ -87,5 +87,5 @@ impl TransactionId {
 }
 
 #[cfg(test)]
-#[path = "test/versions_tests.rs"]
+#[path = "tests/versions_tests.rs"]
 mod tests;

@@ -192,14 +192,6 @@ impl From<&TextRun> for RunStyle {
 /// shape 缓存容量上限；超出即清空，避免终端输出流无限增长。
 const SHAPED_RUN_CACHE_LIMIT: usize = 4096;
 
-#[cfg(test)]
-#[path = "test/shaped_run_key_tests.rs"]
-mod shaped_run_key_tests;
-
-#[cfg(test)]
-#[path = "test/grid_layout_tests.rs"]
-mod grid_layout_tests;
-
 impl TerminalElement {
     pub(super) fn new(view: Entity<TerminalView>) -> Self {
         let mut element = TerminalElement {
@@ -1130,13 +1122,5 @@ fn last_column(cells: &[IndexedCell]) -> usize {
 }
 
 #[cfg(test)]
-#[path = "test/cursor_tests.rs"]
-mod cursor_tests;
-
-#[cfg(test)]
-#[path = "test/ime_layout_tests.rs"]
-mod ime_layout_tests;
-
-#[cfg(test)]
-#[path = "test/styled_line_tests.rs"]
-mod styled_line_tests;
+#[path = "tests/element/mod.rs"]
+mod tests;

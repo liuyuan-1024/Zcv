@@ -200,5 +200,5 @@ impl fmt::Display for CompilerError {
 impl std::error::Error for CompilerError {}
 
 #[cfg(test)]
-#[path = "test/toolchain_tests.rs"]
+#[path = "toolchain/tests/toolchain_tests.rs"]
 mod tests;

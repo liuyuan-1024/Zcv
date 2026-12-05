@@ -282,5 +282,5 @@ pub(crate) fn resolve_internal_drop(
 }
 
 #[cfg(test)]
-#[path = "test/drag_tests.rs"]
+#[path = "tests/drag_tests.rs"]
 mod tests;

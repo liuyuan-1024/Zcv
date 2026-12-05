@@ -1035,5 +1035,5 @@ pub(crate) fn edit_ranges(changes: &TextChangeBatch) -> Vec<Range<usize>> {
 }
 
 #[cfg(test)]
-#[path = "test/syntax_map_tests.rs"]
+#[path = "tests/syntax_map_tests.rs"]
 mod tests;

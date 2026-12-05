@@ -35,9 +35,7 @@ use crate::{
     search::SearchQuery,
 };
 
-#[path = "autosave.rs"]
 mod autosave;
-#[path = "discard.rs"]
 mod discard;
 mod platform;
 
@@ -2102,5 +2100,5 @@ fn copy_entry_recursive(source: &Path, destination: &Path) -> anyhow::Result<()>
 }
 
 #[cfg(test)]
-#[path = "test/project_store_tests.rs"]
+#[path = "project_store/tests/mod.rs"]
 mod tests;

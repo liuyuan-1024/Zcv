@@ -160,5 +160,5 @@ fn replace_recent_project_at(
 }
 
 #[cfg(test)]
-#[path = "../test/recent_projects_storage_tests.rs"]
+#[path = "tests/storage_tests.rs"]
 mod tests;

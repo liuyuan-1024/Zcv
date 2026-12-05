@@ -386,9 +386,5 @@ pub fn take_update_result(updates_dir: &Path) -> Result<Option<UpdateResult>> {
 }
 
 #[cfg(test)]
-#[path = "test/update_tests.rs"]
+#[path = "tests/update/mod.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "test/update_helper_tests.rs"]
-mod helper_tests;

@@ -30,4 +30,7 @@
 
 ## 验证
 
-按变更行为选择 `workspace_integration`、`version_control::tests` 或对应视图的测试过滤条件，不运行无关测试。
+```bash
+cargo check -p zcv-version-control --tests
+cargo test -p zcv-version-control --lib project_diff::tests::assembly
+```

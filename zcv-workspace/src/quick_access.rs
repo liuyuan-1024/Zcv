@@ -641,5 +641,5 @@ impl Render for QuickAccess {
 }
 
 #[cfg(test)]
-#[path = "test/quick_access_tests.rs"]
+#[path = "tests/quick_access_tests.rs"]
 mod tests;

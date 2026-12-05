@@ -175,5 +175,5 @@ impl RenderOnce for ConfirmOverlay {
 }
 
 #[cfg(test)]
-#[path = "test/confirm_tests.rs"]
+#[path = "tests/confirm_tests.rs"]
 mod tests;

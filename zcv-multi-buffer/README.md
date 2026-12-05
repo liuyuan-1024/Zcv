@@ -64,7 +64,7 @@ diff 显示拓扑由 `diff_projection` 持有：`DiffFile`、`DiffDisplaySnapsho
 ## 验证
 
 ```bash
-cargo test -p zcv-multi-buffer --lib -- diff_incremental diff_hunk removing_excerpt_preserves
+cargo test -p zcv-multi-buffer --lib tests::incremental
 ```
 
 文件位置由源文档的不可变文件句柄提供。`FileChanged` 使组合层按当前源位置更新路径拓扑与显示投影，保留源实体和锚点；一般元数据或语法变化不重建路径拓扑。组合层不提供向源文档回写文件路径的入口。

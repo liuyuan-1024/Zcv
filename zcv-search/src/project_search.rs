@@ -633,5 +633,5 @@ impl Render for ProjectSearchButton {
 }
 
 #[cfg(test)]
-#[path = "test/project_search_tests.rs"]
+#[path = "tests/project_search_tests.rs"]
 mod tests;

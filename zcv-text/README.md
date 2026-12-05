@@ -53,5 +53,3 @@ T-9 的基线派生入口是 `Buffer::snapshot_with_edits` 与 `Buffer::fast_for
 ```bash
 cargo test -p zcv-text <相关测试过滤条件>
 ```
-
-测试位于 `tests` 目录或模块内的测试模块中。

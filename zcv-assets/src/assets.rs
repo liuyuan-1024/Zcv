@@ -63,5 +63,5 @@ pub fn text(path: &str) -> AnyhowResult<Cow<'static, str>> {
 }
 
 #[cfg(test)]
-#[path = "test/assets_tests.rs"]
+#[path = "tests/assets_tests.rs"]
 mod tests;

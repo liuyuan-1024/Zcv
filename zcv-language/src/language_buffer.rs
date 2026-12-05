@@ -681,5 +681,5 @@ fn first_line(snapshot: &Snapshot) -> String {
 }
 
 #[cfg(test)]
-#[path = "test/language_buffer_tests.rs"]
+#[path = "tests/language_buffer_tests.rs"]
 mod tests;

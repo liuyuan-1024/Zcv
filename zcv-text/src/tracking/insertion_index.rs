@@ -516,5 +516,5 @@ impl InsertionIndex {
 }
 
 #[cfg(test)]
-#[path = "test/insertion_index_tests.rs"]
+#[path = "tests/insertion_index_tests.rs"]
 mod tests;

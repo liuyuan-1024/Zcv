@@ -123,5 +123,5 @@ fn default_icon_theme() -> &'static IconTheme {
 }
 
 #[cfg(test)]
-#[path = "test/icon_theme_tests.rs"]
+#[path = "tests/icon_theme_tests.rs"]
 mod tests;

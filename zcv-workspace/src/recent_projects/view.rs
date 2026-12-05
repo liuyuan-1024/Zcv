@@ -549,5 +549,5 @@ impl Render for RecentProjects {
 }
 
 #[cfg(test)]
-#[path = "../test/recent_projects_picker_tests.rs"]
+#[path = "tests/picker_tests.rs"]
 mod tests;

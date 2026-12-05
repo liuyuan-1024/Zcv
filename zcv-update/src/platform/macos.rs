@@ -276,5 +276,5 @@ fn atomic_swap(first: &Path, second: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "test/macos_tests.rs"]
+#[path = "tests/macos_tests.rs"]
 mod tests;

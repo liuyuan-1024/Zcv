@@ -176,5 +176,5 @@ fn detect_conflicts(groups: &[RawBindingGroup]) {
 }
 
 #[cfg(test)]
-#[path = "test/loader_tests.rs"]
+#[path = "loader/tests/loader_tests.rs"]
 mod tests;

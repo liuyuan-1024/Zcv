@@ -297,5 +297,5 @@ fn clamp_window_bounds(window_bounds: WindowBounds, display: Bounds<Pixels>) -> 
 }
 
 #[cfg(test)]
-#[path = "test/window_bounds_tests.rs"]
+#[path = "tests/window_bounds_tests.rs"]
 mod tests;

@@ -188,5 +188,5 @@ impl ImageStore {
 }
 
 #[cfg(test)]
-#[path = "test/image_store_tests.rs"]
+#[path = "tests/image_store_tests.rs"]
 mod tests;

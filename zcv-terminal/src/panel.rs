@@ -162,7 +162,7 @@ fn project_terminal_cwd(project: &Project) -> Option<PathBuf> {
 }
 
 #[cfg(all(test, unix))]
-#[path = "test/panel.rs"]
+#[path = "tests/panel.rs"]
 mod tests;
 
 impl Panel for TerminalPanel {

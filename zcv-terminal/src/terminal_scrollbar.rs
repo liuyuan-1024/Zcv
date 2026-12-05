@@ -106,5 +106,5 @@ impl ScrollableHandle for TerminalScrollHandle {
 }
 
 #[cfg(test)]
-#[path = "test/terminal_scrollbar_tests.rs"]
+#[path = "tests/terminal_scrollbar_tests.rs"]
 mod tests;

@@ -88,5 +88,5 @@ fn push_edit(
 }
 
 #[cfg(test)]
-#[path = "test/diff_tests.rs"]
+#[path = "tests/diff_tests.rs"]
 mod tests;

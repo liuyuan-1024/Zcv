@@ -188,5 +188,5 @@ pub(crate) fn startup_error(message: &str) {
 }
 
 #[cfg(test)]
-#[path = "test/reliability_tests.rs"]
+#[path = "reliability/tests/reliability_tests.rs"]
 mod tests;

@@ -922,5 +922,5 @@ fn next_regex_search_start(haystack: &str, start: usize, end: usize) -> usize {
 }
 
 #[cfg(test)]
-#[path = "../test/buffer_search_tests.rs"]
+#[path = "tests/buffer_search_tests.rs"]
 mod tests;

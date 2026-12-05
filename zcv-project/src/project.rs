@@ -11,7 +11,7 @@ mod text_file;
 pub use text_file::{BufferLoadError, BufferSaveError, UnsupportedTextReason};
 
 #[cfg(test)]
-#[path = "test/test_support.rs"]
+#[path = "tests/support.rs"]
 mod test_support;
 
 mod worktree;

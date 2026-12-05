@@ -42,5 +42,5 @@ pub fn git_status_color(status: FileStatus, cx: &App) -> Option<gpui::Rgba> {
 }
 
 #[cfg(test)]
-#[path = "test/status_color_tests.rs"]
+#[path = "tests/status_color_tests.rs"]
 mod tests;

@@ -113,5 +113,5 @@ impl CoordinateIndex {
 }
 
 #[cfg(test)]
-#[path = "test/coordinate_index_tests.rs"]
+#[path = "tests/coordinate_index_tests.rs"]
 mod tests;

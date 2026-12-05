@@ -147,5 +147,5 @@ impl BufferStore {
 }
 
 #[cfg(test)]
-#[path = "test/buffer_store_tests.rs"]
+#[path = "tests/buffer_store_tests.rs"]
 mod tests;

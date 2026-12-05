@@ -15,7 +15,8 @@ mod syntax_map;
 mod tree_sitter_utils;
 
 #[cfg(test)]
-mod test;
+#[path = "tests/support.rs"]
+mod test_support;
 
 pub use file::{FileDiskState, FileHandle};
 pub use highlight_cache::HighlightCache;

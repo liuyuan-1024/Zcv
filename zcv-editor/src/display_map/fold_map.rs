@@ -646,11 +646,6 @@ impl FoldSnapshot {
         FoldRows { cursor, row: start }
     }
 
-    #[cfg(test)]
-    fn logical_line_count(&self) -> usize {
-        self.transforms.summary().input.lines + 1
-    }
-
     /// 折叠输出文本的最后一个点。
     /// 该点是 Tab 层配置变化时整层失效范围的边界。
     pub(crate) fn max_point(&self) -> FoldPoint {
@@ -2198,5 +2193,5 @@ fn is_ordered_logical(start: LogicalPoint, end: LogicalPoint) -> bool {
 }
 
 #[cfg(test)]
-#[path = "test/fold_map_tests.rs"]
+#[path = "tests/fold_map_tests.rs"]
 mod tests;

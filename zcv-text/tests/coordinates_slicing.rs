@@ -1,14 +1,14 @@
 use zcv_text::*;
 
-#[path = "common/buffer.rs"]
+#[path = "support/buffer.rs"]
 mod buffer;
-#[path = "common/byte_range.rs"]
+#[path = "support/byte_range.rs"]
 mod byte_range;
-#[path = "common/char_offset.rs"]
+#[path = "support/char_offset.rs"]
 mod char_offset;
-#[path = "common/full_text.rs"]
+#[path = "support/full_text.rs"]
 mod full_text;
-#[path = "common/line.rs"]
+#[path = "support/line.rs"]
 mod line;
 
 use buffer::buffer;

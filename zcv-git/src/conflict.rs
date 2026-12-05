@@ -125,5 +125,5 @@ struct ConflictBuilder {
 }
 
 #[cfg(test)]
-#[path = "test/conflict_tests.rs"]
+#[path = "tests/conflict_tests.rs"]
 mod tests;

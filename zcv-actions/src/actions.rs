@@ -326,5 +326,5 @@ pub fn commands() -> impl Iterator<Item = &'static CommandMetadata> {
 }
 
 #[cfg(test)]
-#[path = "test/actions_tests.rs"]
+#[path = "tests/actions_tests.rs"]
 mod tests;

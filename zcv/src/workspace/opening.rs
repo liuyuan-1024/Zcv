@@ -270,5 +270,5 @@ fn open_files_at(
 }
 
 #[cfg(test)]
-#[path = "../test/opening_tests.rs"]
+#[path = "tests/opening_tests.rs"]
 mod tests;

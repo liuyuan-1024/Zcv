@@ -234,5 +234,5 @@ pub fn set_base_typography(
 }
 
 #[cfg(test)]
-#[path = "test/typography_tests.rs"]
+#[path = "tests/typography_tests.rs"]
 mod tests;

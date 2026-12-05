@@ -1074,9 +1074,5 @@ impl<'a, 'b> BlockChunks<'a, 'b> {
 }
 
 #[cfg(test)]
-#[path = "test/chunk_tests.rs"]
+#[path = "tests/chunk/mod.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "test/backgrounds_layer_tests.rs"]
-mod backgrounds_layer_tests;

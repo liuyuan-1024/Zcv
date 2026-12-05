@@ -188,7 +188,7 @@ impl Item for Editor {
 }
 
 #[cfg(test)]
-#[path = "test/workspace_item_tests.rs"]
+#[path = "tests/workspace_item_tests.rs"]
 mod tests;
 
 /// 文件集合工具，由宿主工具栏组合，不属于搜索会话。

@@ -106,5 +106,5 @@ pub(crate) fn init(cx: &mut App) {
 }
 
 #[cfg(test)]
-#[path = "test/item_provider_tests.rs"]
+#[path = "tests/item_provider_tests.rs"]
 mod tests;

@@ -31,7 +31,6 @@ use zcv_workspace::{
     DefaultPage, Item, ItemEvent, ItemHandle, SearchableItemHandle, SerializedItemProvider,
     SerializedPaneItem, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView, Workspace,
 };
-#[path = "project_diff/document.rs"]
 mod document;
 use document::{DiffDocument, FileContent};
 
@@ -782,7 +781,7 @@ impl EventEmitter<DiffViewEvent> for DiffView {}
 
 impl Focusable for DiffView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        if self.document.file_list.files.is_empty() {
+        if self.document.file_list().files.is_empty() {
             self.empty_focus.clone()
         } else {
             self.editor.read(cx).focus_handle()
@@ -792,14 +791,14 @@ impl Focusable for DiffView {
 
 impl Render for DiffView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = if self.document.file_list.files.is_empty() {
+        let content = if self.document.file_list().files.is_empty() {
             DefaultPage::message("当前分组没有变更文件").into_any_element()
         } else {
             self.editor.clone().into_any_element()
         };
         div()
             .debug_selector({
-                let empty = self.document.file_list.files.is_empty();
+                let empty = self.document.file_list().files.is_empty();
                 move || {
                     if empty {
                         "empty-project-diff-view".into()
@@ -1090,5 +1089,5 @@ pub(crate) fn deploy_at(
     }
 }
 #[cfg(test)]
-#[path = "test/project_diff_tests.rs"]
+#[path = "project_diff/tests/mod.rs"]
 mod tests;

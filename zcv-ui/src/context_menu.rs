@@ -397,5 +397,5 @@ impl Render for ContextMenu {
 }
 
 #[cfg(test)]
-#[path = "test/context_menu_tests.rs"]
+#[path = "tests/context_menu_tests.rs"]
 mod tests;

@@ -428,5 +428,5 @@ fn install_panic_hook(file: File) {
 }
 
 #[cfg(test)]
-#[path = "test/runtime_tests.rs"]
+#[path = "tests/runtime_tests.rs"]
 mod tests;

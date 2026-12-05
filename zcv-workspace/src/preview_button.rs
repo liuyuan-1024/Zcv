@@ -107,5 +107,5 @@ impl Render for PreviewButton {
 }
 
 #[cfg(test)]
-#[path = "test/preview_button_tests.rs"]
+#[path = "tests/preview_button_tests.rs"]
 mod tests;

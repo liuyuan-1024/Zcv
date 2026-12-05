@@ -9,7 +9,7 @@ mod search_bar;
 mod search_bar_binding;
 
 #[cfg(test)]
-mod test;
+mod tests;
 
 pub use search_bar::{SearchBar, SearchBarConfig, SearchBarPresentation};
 pub use search_bar_binding::SearchBarBinding;

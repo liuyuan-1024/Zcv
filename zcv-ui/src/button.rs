@@ -231,5 +231,5 @@ impl RenderOnce for Button {
 }
 
 #[cfg(test)]
-#[path = "test/button_tests.rs"]
+#[path = "tests/button_tests.rs"]
 mod tests;

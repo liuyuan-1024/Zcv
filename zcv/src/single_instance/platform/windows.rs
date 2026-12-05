@@ -247,5 +247,5 @@ fn write_all(pipe: HANDLE, buffer: &[u8]) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "../../test/single_instance_tests.rs"]
+#[path = "tests/single_instance_tests.rs"]
 mod tests;

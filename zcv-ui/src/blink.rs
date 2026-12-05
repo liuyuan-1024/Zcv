@@ -144,5 +144,5 @@ impl BlinkManager {
 }
 
 #[cfg(test)]
-#[path = "test/blink_tests.rs"]
+#[path = "tests/blink_tests.rs"]
 mod tests;

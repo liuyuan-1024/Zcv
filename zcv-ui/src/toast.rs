@@ -649,5 +649,5 @@ impl Render for ToastLayer {
 }
 
 #[cfg(test)]
-#[path = "test/toast_tests.rs"]
-mod test;
+#[path = "tests/toast_tests.rs"]
+mod tests;

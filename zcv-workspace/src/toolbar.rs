@@ -224,5 +224,5 @@ impl<T: ToolbarItemView> ToolbarItemViewHandle for Entity<T> {
 }
 
 #[cfg(test)]
-#[path = "test/toolbar_tests.rs"]
+#[path = "tests/toolbar_tests.rs"]
 mod tests;

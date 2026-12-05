@@ -1,0 +1,585 @@
+use std::{cell::Cell, fs, path::Path};
+
+use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+
+use zcv_git::StatusCode;
+use zcv_ui::tree_row_height;
+
+use super::{super::*, support::*};
+use crate::test_support::test_project;
+
+fn build_rows(_root: &Path, repos: &[(&Path, &RepositorySnapshot)]) -> Vec<GitRow> {
+    let trees = build_section_trees(
+        repos.first().map(|(path, _)| *path),
+        repos.iter().map(|&(path, snapshot)| (path, Some(snapshot))),
+    );
+    flatten_rows(&trees, &HashSet::new(), &HashSet::new())
+}
+
+#[test]
+fn headers_always_appear_and_partially_staged_entries_duplicate_across_sections() {
+    let root = absolute(PathBuf::from("/project")).into_path_buf();
+    let partial = FileStatus::Tracked {
+        index_status: StatusCode::Modified,
+        worktree_status: StatusCode::Modified,
+    };
+    let snapshot = snapshot(&[("src/a.rs", partial)]);
+    let rows = build_rows(&root, &[(root.as_path(), &snapshot)]);
+
+    let headers: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match row {
+            GitRow::Header { section, .. } => Some(section.label()),
+            GitRow::Empty(_) | GitRow::Entry(_) => None,
+        })
+        .collect();
+    assert_eq!(headers, vec!["冲突", "已暂存", "未暂存"]);
+
+    // 条目位于 src/ 下，折叠时两组各出现一个 src 目录行。
+    let entries = entry_keys(&rows);
+    assert_eq!(
+        entries,
+        vec![
+            (GitSection::Staged, "src".into()),
+            (GitSection::Unstaged, "src".into())
+        ]
+    );
+    // 两组各带对应视角的 diff 统计（目录聚合 = 子项求和）。
+    let staged = rows.iter().find_map(|row| match row {
+        GitRow::Entry(e) if e.section == GitSection::Staged => Some(e),
+        _ => None,
+    });
+    let unstaged = rows.iter().find_map(|row| match row {
+        GitRow::Entry(e) if e.section == GitSection::Unstaged => Some(e),
+        _ => None,
+    });
+    assert_eq!(
+        staged.unwrap().diff_stat,
+        DiffStat {
+            added: 1,
+            deleted: 0
+        }
+    );
+    assert_eq!(
+        unstaged.unwrap().diff_stat,
+        DiffStat {
+            added: 0,
+            deleted: 1
+        }
+    );
+}
+
+#[test]
+fn expanded_empty_sections_show_unselectable_prompt_rows() {
+    let trees = GitSections::default();
+    let rows = flatten_rows(&trees, &HashSet::new(), &HashSet::new());
+
+    assert_eq!(GitSection::Staged.empty_message(), "没有已暂存的更改");
+    assert_eq!(GitSection::Unstaged.empty_message(), "没有未暂存的更改");
+    assert_eq!(rows.len(), 6);
+    assert!(matches!(
+        rows[0],
+        GitRow::Header {
+            section: GitSection::Conflict,
+            file_count: 0
+        }
+    ));
+    assert!(matches!(rows[1], GitRow::Empty(GitSection::Conflict)));
+    assert!(matches!(
+        rows[2],
+        GitRow::Header {
+            section: GitSection::Staged,
+            file_count: 0
+        }
+    ));
+    assert!(matches!(rows[3], GitRow::Empty(GitSection::Staged)));
+    assert!(matches!(
+        rows[4],
+        GitRow::Header {
+            section: GitSection::Unstaged,
+            file_count: 0
+        }
+    ));
+    assert!(matches!(rows[5], GitRow::Empty(GitSection::Unstaged)));
+    assert!(rows.iter().all(|row| row_entry_key(row).is_none()));
+
+    let collapsed = HashSet::from([GitSection::Staged]);
+    let rows = flatten_rows(&trees, &HashSet::new(), &collapsed);
+    assert_eq!(rows.len(), 5);
+    assert!(matches!(
+        rows[0],
+        GitRow::Header {
+            section: GitSection::Conflict,
+            file_count: 0
+        }
+    ));
+    assert!(matches!(rows[1], GitRow::Empty(GitSection::Conflict)));
+    assert!(matches!(
+        rows[2],
+        GitRow::Header {
+            section: GitSection::Staged,
+            file_count: 0
+        }
+    ));
+    assert!(matches!(
+        rows[3],
+        GitRow::Header {
+            section: GitSection::Unstaged,
+            file_count: 0
+        }
+    ));
+    assert!(matches!(rows[4], GitRow::Empty(GitSection::Unstaged)));
+}
+
+#[test]
+fn section_header_counts_files_inside_collapsed_directories_and_sections() {
+    let root = absolute(PathBuf::from("/project"));
+    let snapshot = snapshot(&[
+        (
+            "src/a.rs",
+            FileStatus::Tracked {
+                index_status: StatusCode::Modified,
+                worktree_status: StatusCode::Modified,
+            },
+        ),
+        ("src/nested/b.rs", FileStatus::Untracked),
+    ]);
+    let trees = build_section_trees(
+        Some(root.as_path()),
+        [(root.as_path(), Some(&snapshot))].into_iter(),
+    );
+    let rows = flatten_rows(
+        &trees,
+        &HashSet::new(),
+        &HashSet::from([GitSection::Unstaged]),
+    );
+
+    assert!(rows.iter().any(|row| matches!(
+        row,
+        GitRow::Header {
+            section: GitSection::Staged,
+            file_count: 1
+        }
+    )));
+    assert!(rows.iter().any(|row| matches!(
+        row,
+        GitRow::Header {
+            section: GitSection::Unstaged,
+            file_count: 2
+        }
+    )));
+}
+
+#[test]
+fn statuses_are_filtered_into_their_sections() {
+    let root = absolute(PathBuf::from("/project")).into_path_buf();
+    let snapshot = snapshot(&[
+        ("conflict.txt", FileStatus::Unmerged),
+        ("new.txt", FileStatus::Untracked),
+        ("ignored.log", FileStatus::Ignored),
+    ]);
+    let rows = build_rows(&root, &[(root.as_path(), &snapshot)]);
+
+    // Ignored 过滤；冲突进入独立分组并排在普通变更之前，untracked 归未暂存组。
+    let entries = entry_keys(&rows);
+    assert_eq!(
+        entries,
+        vec![
+            (GitSection::Conflict, "conflict.txt".into()),
+            (GitSection::Unstaged, "new.txt".into())
+        ]
+    );
+}
+
+#[test]
+fn directories_aggregate_status_and_diff_and_respect_expansion() {
+    let root = absolute(PathBuf::from("/project")).into_path_buf();
+    let modified = FileStatus::Tracked {
+        index_status: StatusCode::Unmodified,
+        worktree_status: StatusCode::Modified,
+    };
+    let snapshot = snapshot(&[
+        ("src/a.rs", FileStatus::Untracked),
+        ("src/sub/b.rs", modified),
+    ]);
+    let trees = build_section_trees(
+        Some(root.as_path()),
+        [(root.as_path(), Some(&snapshot))].into_iter(),
+    );
+
+    // 折叠：只显示顶层目录 src。
+    let rows = flatten_rows(&trees, &HashSet::new(), &HashSet::new());
+    assert_eq!(
+        entry_keys(&rows),
+        vec![(GitSection::Unstaged, "src".into())]
+    );
+    let src = rows.iter().find_map(|row| match row {
+        GitRow::Entry(e) if e.name == "src" => Some(e),
+        _ => None,
+    });
+    let src = src.expect("应有 src 目录行");
+    assert!(src.is_dir);
+    assert!(!src.expanded);
+    // 聚合：modified 的 priority 高于 untracked；
+    // diff 取该分组视角的 unstaged 统计求和（每条 0 增 1 删，共 2 条）。
+    assert_eq!(src.status, Some(modified));
+    assert_eq!(
+        src.diff_stat,
+        DiffStat {
+            added: 0,
+            deleted: 2
+        }
+    );
+
+    // 展开 src：sub（目录优先）与 a.rs 都出现，sub 未展开时其子项不可见。
+    let mut expanded = HashSet::new();
+    expanded.insert((GitSection::Unstaged, absolute(root.join("src"))));
+    let rows = flatten_rows(&trees, &expanded, &HashSet::new());
+    assert_eq!(
+        entry_keys(&rows),
+        vec![
+            (GitSection::Unstaged, "src".into()),
+            (GitSection::Unstaged, "sub".into()),
+            (GitSection::Unstaged, "a.rs".into())
+        ]
+    );
+
+    // 再展开 sub：叶子出现，目录优先排序（sub 子树在 a.rs 之前）。
+    expanded.insert((GitSection::Unstaged, absolute(root.join("src").join("sub"))));
+    let rows = flatten_rows(&trees, &expanded, &HashSet::new());
+    assert_eq!(
+        entry_keys(&rows),
+        vec![
+            (GitSection::Unstaged, "src".into()),
+            (GitSection::Unstaged, "sub".into()),
+            (GitSection::Unstaged, "b.rs".into()),
+            (GitSection::Unstaged, "a.rs".into())
+        ]
+    );
+}
+
+#[test]
+fn change_tree_uses_same_directory_and_name_order_as_file_tree() {
+    let root = absolute(PathBuf::from("/project")).into_path_buf();
+    let snapshot = snapshot(&[
+        ("Zeta/child.rs", FileStatus::Untracked),
+        ("file10.rs", FileStatus::Untracked),
+        ("File2.rs", FileStatus::Untracked),
+        ("file2.rs", FileStatus::Untracked),
+        ("中.rs", FileStatus::Untracked),
+        ("波10.rs", FileStatus::Untracked),
+        ("啊.rs", FileStatus::Untracked),
+        ("波2.rs", FileStatus::Untracked),
+    ]);
+    let trees = build_section_trees(
+        Some(root.as_path()),
+        [(root.as_path(), Some(&snapshot))].into_iter(),
+    );
+    let rows = flatten_rows(&trees, &HashSet::new(), &HashSet::new());
+    assert_eq!(
+        entry_keys(&rows),
+        vec![
+            (GitSection::Unstaged, "Zeta".into()),
+            (GitSection::Unstaged, "啊.rs".into()),
+            (GitSection::Unstaged, "波2.rs".into()),
+            (GitSection::Unstaged, "波10.rs".into()),
+            (GitSection::Unstaged, "中.rs".into()),
+            (GitSection::Unstaged, "File2.rs".into()),
+            (GitSection::Unstaged, "file2.rs".into()),
+            (GitSection::Unstaged, "file10.rs".into()),
+        ]
+    );
+}
+
+#[test]
+fn consecutive_single_change_directories_are_display_compressed() {
+    let root = absolute(PathBuf::from("/project")).into_path_buf();
+    let snapshot = snapshot(&[("src/components/editor/mod.rs", FileStatus::Untracked)]);
+    let trees = build_section_trees(
+        Some(root.as_path()),
+        [(root.as_path(), Some(&snapshot))].into_iter(),
+    );
+    let expanded = HashSet::from([
+        (GitSection::Unstaged, absolute(root.join("src"))),
+        (GitSection::Unstaged, absolute(root.join("src/components"))),
+        (
+            GitSection::Unstaged,
+            absolute(root.join("src/components/editor")),
+        ),
+    ]);
+
+    let rows = flatten_rows(&trees, &expanded, &HashSet::new());
+    let entries: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match row {
+            GitRow::Entry(entry) => Some((entry.name.as_str(), entry.path.as_path(), entry.depth)),
+            GitRow::Header { .. } | GitRow::Empty(_) => None,
+        })
+        .collect();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].0, "src/components/editor");
+    assert_eq!(entries[0].1, root.join("src/components/editor"));
+    assert_eq!(entries[1].0, "mod.rs");
+    assert_eq!(entries[1].2, 1);
+}
+
+#[gpui::test]
+fn staged_section_opens_the_staged_project_diff(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    let (root, _temp) = test_repo();
+    run_in(&root, &["git", "add", "tracked.txt"]);
+    let opened_kind = Rc::new(Cell::new(None));
+    let callback_kind = Rc::clone(&opened_kind);
+    let project_root = root.clone();
+    let project = test_project(project_root, cx);
+    let (panel, cx) = cx.add_window_view(move |window, cx| {
+        let panel = VersionControlPanel::new(project, window, cx);
+        observe_diff_requests(cx, window, move |kind, _, _, _, _| {
+            callback_kind.set(Some(kind));
+        });
+        panel
+    });
+    cx.run_until_parked();
+
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.state.borrow_mut().select_down();
+            panel.activate_selected(true, window, cx);
+        });
+    });
+
+    assert_eq!(opened_kind.get(), Some(ProjectDiffKind::Staged));
+}
+
+#[gpui::test]
+fn directories_expand_by_default(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    // 目录下有变更文件：首次构建后目录默认展开，子文件可见。
+    let (root, _temp) = test_repo();
+    fs::create_dir_all(root.join("src")).expect("应创建目录");
+    fs::write(root.join("src/a.txt"), "改动\n").expect("应写入文件");
+
+    let project_root = root.clone();
+    let project = test_project(project_root.clone(), cx);
+    let (panel, cx) =
+        cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
+    cx.run_until_parked(); // 扫描 + 重建 + 首次全展开
+
+    let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
+    assert_eq!(
+        entries,
+        vec![
+            (GitSection::Unstaged, "src".into()),
+            (GitSection::Unstaged, "a.txt".into()),
+            (GitSection::Unstaged, "tracked.txt".into())
+        ],
+        "首次构建后目录应默认展开"
+    );
+}
+
+#[gpui::test]
+fn new_directories_expand_by_default_while_manually_collapsed_stay(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    let (root, _temp) = test_repo();
+    fs::create_dir_all(root.join("src")).expect("应创建目录");
+    fs::write(root.join("src/a.txt"), "改动\n").expect("应写入文件");
+
+    let project_root = root.clone();
+    let project = test_project(project_root.clone(), cx);
+    let (panel, cx) =
+        cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
+    cx.run_until_parked(); // 扫描 + 重建
+
+    // 首次：src 默认展开，子文件可见。
+    let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
+    assert!(entries.contains(&(GitSection::Unstaged, "a.txt".into())));
+
+    // 用户折叠 src（模拟点击目录行折叠）；树键用 canonicalize 后的根（macOS /var → /private/var）。
+    let canonical_root = AbsolutePathBuf::canonicalize(&root)
+        .expect("仓库根应可规范化")
+        .into_path_buf();
+    cx.update_entity(&panel, |panel, cx| {
+        let key = (GitSection::Unstaged, absolute(canonical_root.join("src")));
+        panel.state.borrow_mut().collapse(&key);
+        panel.rebuild_rows(cx);
+    });
+    let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
+    assert!(
+        !entries.contains(&(GitSection::Unstaged, "a.txt".into())),
+        "用户折叠的目录应保持折叠"
+    );
+
+    // 新目录 src2 出现：增量刷新 GitStore（fs watch 是真实线程，测试里走公开刷新入口）→ Statuses 事件 → 面板重建。
+    fs::create_dir_all(root.join("src2")).expect("应创建目录");
+    fs::write(root.join("src2/b.txt"), "改动\n").expect("应写入文件");
+    let git_store = cx.read_entity(&panel, |panel, cx| {
+        panel.project.read(cx).git_store().clone()
+    });
+    cx.update_entity(&git_store, |store, cx| {
+        store.refresh_statuses_for_paths(&[canonical_root.join("src2")], cx);
+    });
+    cx.run_until_parked(); // 增量扫描落地
+    cx.run_until_parked(); // Statuses 事件触发的面板重建落地
+    let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
+    assert!(entries.contains(&(GitSection::Unstaged, "src2".into())));
+    assert!(
+        entries.contains(&(GitSection::Unstaged, "b.txt".into())),
+        "新出现的目录应默认展开"
+    );
+    assert!(
+        !entries.contains(&(GitSection::Unstaged, "a.txt".into())),
+        "用户折叠的 src 在重建后仍保持折叠"
+    );
+}
+
+#[gpui::test]
+fn staging_a_collapsed_directory_opens_new_section_by_default(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    let (root, _temp) = test_repo();
+    fs::create_dir_all(root.join("src")).expect("应创建目录");
+    fs::write(root.join("src/a.txt"), "改动\n").expect("应写入文件");
+    let project = test_project(root.clone(), cx);
+    let (panel, cx) =
+        cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
+    cx.run_until_parked();
+
+    let root = AbsolutePathBuf::canonicalize(&root)
+        .expect("仓库根应可规范化")
+        .into_path_buf();
+    let directory = absolute(root.join("src"));
+    cx.update_entity(&panel, |panel, cx| {
+        let key = (GitSection::Unstaged, directory.clone());
+        panel.state.borrow_mut().collapse(&key);
+        panel.rebuild_rows(cx);
+        panel.toggle_staged_for(GitSection::Unstaged, &directory, cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
+    assert!(entries.contains(&(GitSection::Staged, "src".into())));
+    assert!(
+        entries.contains(&(GitSection::Staged, "a.txt".into())),
+        "目标分区中新出现的目录应默认展开"
+    );
+
+    cx.update_entity(&panel, |panel, cx| {
+        panel.toggle_staged_for(GitSection::Staged, &directory, cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+    let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
+    assert!(entries.contains(&(GitSection::Unstaged, "src".into())));
+    assert!(
+        entries.contains(&(GitSection::Unstaged, "a.txt".into())),
+        "源分区目录消失后再次出现应默认展开"
+    );
+}
+
+#[gpui::test]
+fn same_directory_in_staged_and_unstaged_expands_independently(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    let (root, _temp) = test_repo();
+    fs::create_dir_all(root.join("src")).expect("应创建目录");
+    fs::write(root.join("src/a.txt"), "已暂存内容\n").expect("应写入文件");
+    run_in(&root, &["git", "add", "src/a.txt"]);
+    fs::write(root.join("src/a.txt"), "已暂存内容\n未暂存内容\n").expect("应修改文件");
+
+    let project = test_project(root.clone(), cx);
+    let (panel, cx) =
+        cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
+    cx.run_until_parked();
+
+    let root = AbsolutePathBuf::canonicalize(&root)
+        .expect("仓库根应可规范化")
+        .into_path_buf();
+    let staged = (GitSection::Staged, absolute(root.join("src")));
+    let unstaged = (GitSection::Unstaged, staged.1.clone());
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.state.borrow_mut().select(unstaged.clone());
+            panel.activate_selected(true, window, cx);
+        });
+    });
+    let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
+    assert!(entries.contains(&(GitSection::Staged, "a.txt".into())));
+    assert!(!entries.contains(&(GitSection::Unstaged, "a.txt".into())));
+
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.state.borrow_mut().select(staged.clone());
+            panel.activate_selected(true, window, cx);
+        });
+    });
+    let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
+    assert!(!entries.contains(&(GitSection::Staged, "a.txt".into())));
+    assert!(!entries.contains(&(GitSection::Unstaged, "a.txt".into())));
+
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.state.borrow_mut().select(unstaged.clone());
+            panel.activate_selected(true, window, cx);
+        });
+    });
+    let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
+    assert!(!entries.contains(&(GitSection::Staged, "a.txt".into())));
+    assert!(entries.contains(&(GitSection::Unstaged, "a.txt".into())));
+}
+
+#[gpui::test]
+fn section_header_collapse_hides_entries_and_expand_restores(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    let (root, _temp) = test_repo();
+    fs::write(root.join("tracked.txt"), "改动\n").expect("应写入文件");
+
+    let project_root = root.clone();
+    let project = test_project(project_root.clone(), cx);
+    let (panel, cx) =
+        cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
+    cx.run_until_parked(); // 扫描 + 重建
+
+    // 初始：未暂存组条目可见。
+    let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
+    assert!(entries.contains(&(GitSection::Unstaged, "tracked.txt".into())));
+
+    let header_index = cx.read_entity(&panel, |panel, _| {
+        panel
+            .state
+            .borrow()
+            .rows()
+            .iter()
+            .position(|row| {
+                matches!(
+                    row,
+                    GitRow::Header {
+                        section: GitSection::Unstaged,
+                        ..
+                    }
+                )
+            })
+            .expect("未暂存分区标题应存在")
+    });
+    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
+    let click_disclosure = |cx: &mut VisualTestContext| {
+        cx.simulate_click(
+            point(
+                px(14.),
+                px(f32::from(row_height) * (header_index as f32 + 2.5)),
+            ),
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+    };
+    let _ = cx.refresh();
+    cx.update(|_, _| {});
+    cx.run_until_parked();
+
+    // 点击行首折叠控件只能切换一次；若事件冒泡到整行，会立即切回展开。
+    click_disclosure(cx);
+    let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
+    assert!(entries.is_empty(), "折叠后该分区条目应隐藏（仅剩标题行）");
+
+    click_disclosure(cx);
+    let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
+    assert!(entries.contains(&(GitSection::Unstaged, "tracked.txt".into())));
+}

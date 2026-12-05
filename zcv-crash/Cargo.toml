@@ -25,7 +25,6 @@ workspace = true
 
 [[test]]
 name = "collector"
-path = "test/collector.rs"
 harness = false
 
 [target.'cfg(target_os = "macos")'.dependencies]

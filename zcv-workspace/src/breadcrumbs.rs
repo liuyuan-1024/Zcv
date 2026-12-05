@@ -212,5 +212,5 @@ fn breadcrumb_segments(
 }
 
 #[cfg(test)]
-#[path = "test/breadcrumbs_tests.rs"]
+#[path = "tests/breadcrumbs_tests.rs"]
 mod tests;

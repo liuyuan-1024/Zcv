@@ -410,5 +410,5 @@ impl<K: Eq + std::hash::Hash + Clone, Row: TreeRow> TreeState<K, Row> {
 }
 
 #[cfg(test)]
-#[path = "test/tree_state_tests.rs"]
+#[path = "tests/tree_state_tests.rs"]
 mod tests;

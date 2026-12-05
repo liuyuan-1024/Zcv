@@ -990,5 +990,5 @@ impl SelectionRun {
 }
 
 #[cfg(test)]
-#[path = "test/selection_tests.rs"]
+#[path = "tests/selection_tests.rs"]
 mod tests;

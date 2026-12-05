@@ -182,5 +182,5 @@ fn complete_operation(
 }
 
 #[cfg(test)]
-#[path = "test/workspace_integration_tests.rs"]
+#[path = "tests/workspace_integration_tests.rs"]
 mod tests;

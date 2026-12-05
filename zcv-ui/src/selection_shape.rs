@@ -247,5 +247,5 @@ pub fn paint_selection_segment(
 }
 
 #[cfg(test)]
-#[path = "test/selection_shape_tests.rs"]
+#[path = "tests/selection_shape_tests.rs"]
 mod tests;

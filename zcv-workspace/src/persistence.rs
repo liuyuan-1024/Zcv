@@ -45,5 +45,5 @@ pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "test/persistence_tests.rs"]
+#[path = "persistence/tests/persistence_tests.rs"]
 mod tests;

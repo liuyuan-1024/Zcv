@@ -14,7 +14,7 @@ mod terminal_scrollbar;
 mod view;
 
 #[cfg(test)]
-mod test;
+mod tests;
 
 use std::{
     borrow::Cow,
@@ -1193,11 +1193,3 @@ impl Drop for Terminal {
         self.close_during_drop();
     }
 }
-
-#[cfg(test)]
-#[path = "test/terminal_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "test/terminal_view_tests.rs"]
-mod terminal_view_tests;

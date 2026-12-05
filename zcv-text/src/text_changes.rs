@@ -499,5 +499,5 @@ fn text_range(range: Range<usize>) -> TextRange {
 }
 
 #[cfg(test)]
-#[path = "test/text_changes_tests.rs"]
+#[path = "tests/text_changes_tests.rs"]
 mod tests;

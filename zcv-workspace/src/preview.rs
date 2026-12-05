@@ -383,5 +383,5 @@ pub fn subscribe_to_preview_source<T: Item<Event = ItemEvent>>(
 }
 
 #[cfg(test)]
-#[path = "test/preview_tests.rs"]
+#[path = "tests/preview_tests.rs"]
 mod tests;

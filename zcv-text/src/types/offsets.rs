@@ -112,5 +112,5 @@ impl Display for Utf16Offset {
 }
 
 #[cfg(test)]
-#[path = "test/offsets_tests.rs"]
+#[path = "tests/offsets_tests.rs"]
 mod tests;

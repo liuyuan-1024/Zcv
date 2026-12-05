@@ -138,5 +138,5 @@ impl Selection<MultiBufferAnchor> {
 }
 
 #[cfg(test)]
-#[path = "test/core_tests.rs"]
+#[path = "tests/core_tests.rs"]
 mod tests;

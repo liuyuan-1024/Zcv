@@ -321,5 +321,5 @@ fn same_bounds(left: Bounds<Pixels>, right: Bounds<Pixels>) -> bool {
 }
 
 #[cfg(test)]
-#[path = "test/cursor_animation_tests.rs"]
+#[path = "tests/cursor_animation_tests.rs"]
 mod tests;

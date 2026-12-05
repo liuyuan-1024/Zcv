@@ -373,5 +373,5 @@ impl TextRead for Snapshot {
 }
 
 #[cfg(test)]
-#[path = "test/snapshot_tests.rs"]
+#[path = "tests/snapshot_tests.rs"]
 mod tests;

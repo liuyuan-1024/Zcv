@@ -2006,5 +2006,5 @@ fn isomorphic_tree(tab_snapshot: &TabSnapshot) -> SumTree<Transform> {
 }
 
 #[cfg(test)]
-#[path = "test/wrap_map_tests.rs"]
+#[path = "tests/wrap_map_tests.rs"]
 mod tests;

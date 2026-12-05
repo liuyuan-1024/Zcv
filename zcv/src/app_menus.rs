@@ -57,5 +57,5 @@ pub(crate) fn install(cx: &App) {
 }
 
 #[cfg(test)]
-#[path = "test/app_menus_tests.rs"]
+#[path = "tests/app_menus_tests.rs"]
 mod tests;

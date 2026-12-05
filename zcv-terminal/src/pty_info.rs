@@ -81,5 +81,5 @@ impl PtyProcessInfo {
 }
 
 #[cfg(test)]
-#[path = "test/pty_info_tests.rs"]
+#[path = "pty_info/tests/pty_info_tests.rs"]
 mod tests;

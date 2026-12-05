@@ -342,5 +342,5 @@ pub fn picker_divider(cx: &App) -> impl IntoElement {
 }
 
 #[cfg(test)]
-#[path = "test/picker_view_tests.rs"]
+#[path = "tests/picker_view_tests.rs"]
 mod tests;

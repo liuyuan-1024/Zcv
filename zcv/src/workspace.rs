@@ -287,5 +287,5 @@ fn build_workspace(
 }
 
 #[cfg(test)]
-#[path = "test/workspace_tests.rs"]
+#[path = "workspace/tests/workspace_tests.rs"]
 mod tests;

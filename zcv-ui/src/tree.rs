@@ -344,5 +344,5 @@ impl TreeMetrics {
 }
 
 #[cfg(test)]
-#[path = "test/tree_tests.rs"]
+#[path = "tests/tree_tests.rs"]
 mod tests;

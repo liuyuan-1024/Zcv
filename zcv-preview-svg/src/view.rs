@@ -285,5 +285,5 @@ impl PreviewItem for SvgPreviewView {
 }
 
 #[cfg(test)]
-#[path = "test/view_tests.rs"]
+#[path = "tests/view_tests.rs"]
 mod tests;

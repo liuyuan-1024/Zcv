@@ -40,5 +40,5 @@ pub(crate) static INITIAL_USER_SETTINGS: LazyLock<Cow<'static, str>> = LazyLock:
 });
 
 #[cfg(test)]
-#[path = "test/settings_tests.rs"]
+#[path = "tests/settings_tests.rs"]
 mod tests;

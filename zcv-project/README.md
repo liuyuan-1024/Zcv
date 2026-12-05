@@ -73,5 +73,7 @@ Project 在磁盘移动前校验两类索引，成功后使用同一迁移结果
 ## 验证
 
 ```bash
-cargo test -p zcv-project
+cargo check -p zcv-project --tests
+cargo test -p zcv-project --lib project_store::tests::document_lifecycle
+cargo test -p zcv-project --lib git_store::tests::revisions
 ```

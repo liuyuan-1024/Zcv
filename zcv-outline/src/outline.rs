@@ -349,5 +349,5 @@ impl Render for OutlinePanel {
 }
 
 #[cfg(test)]
-#[path = "test/outline_tests.rs"]
+#[path = "tests/outline_tests.rs"]
 mod tests;

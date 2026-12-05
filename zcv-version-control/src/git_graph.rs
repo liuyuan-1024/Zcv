@@ -1444,5 +1444,5 @@ fn relative_time(timestamp: i64) -> String {
 }
 
 #[cfg(test)]
-#[path = "test/git_graph_tests.rs"]
+#[path = "tests/git_graph_tests.rs"]
 mod tests;

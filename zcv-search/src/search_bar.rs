@@ -652,5 +652,5 @@ impl SearchBar {
 }
 
 #[cfg(test)]
-#[path = "test/search_bar_tests.rs"]
+#[path = "tests/search_bar_tests.rs"]
 mod tests;

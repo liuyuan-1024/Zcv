@@ -39,24 +39,24 @@ pub(super) struct DiffFileSubscription {
     _subscription: Subscription,
 }
 
-pub(super) struct ConflictFileSubscription {
-    pub(super) source: Entity<LanguageBuffer>,
+struct ConflictFileSubscription {
+    source: Entity<LanguageBuffer>,
     set: Entity<ConflictSet>,
     _subscription: Subscription,
 }
 
-pub(super) struct FileAssembly {
+struct FileAssembly {
     status: FileStatus,
-    pub(super) content: FileContent,
+    content: FileContent,
     diff: Option<DiffFileSubscription>,
-    pub(super) conflict: Option<ConflictFileSubscription>,
+    conflict: Option<ConflictFileSubscription>,
     load_task: Option<Task<()>>,
     request: Arc<()>,
     reload: bool,
     revision_support: Vec<bool>,
 }
 impl FileAssembly {
-    pub(super) fn new(status: FileStatus) -> Self {
+    fn new(status: FileStatus) -> Self {
         Self {
             status,
             content: FileContent::Loading,
@@ -74,8 +74,8 @@ pub(super) struct DiffDocument {
     project: Entity<Project>,
     editor: Entity<Editor>,
     multi_buffer: Entity<MultiBuffer>,
-    pub(super) file_list: DiffFileList,
-    pub(super) records: HashMap<PathBuf, FileAssembly>,
+    file_list: DiffFileList,
+    records: HashMap<PathBuf, FileAssembly>,
     retained_documents: HashMap<BufferId, (Entity<LanguageBuffer>, Subscription)>,
 }
 impl DiffDocument {
@@ -93,6 +93,9 @@ impl DiffDocument {
             records: HashMap::new(),
             retained_documents: HashMap::new(),
         }
+    }
+    pub(super) fn file_list(&self) -> &DiffFileList {
+        &self.file_list
     }
     pub(super) fn content(&self, path: &Path) -> Option<&FileContent> {
         self.records.get(path).map(|record| &record.content)
@@ -345,11 +348,7 @@ impl DiffDocument {
             excerpt_ranges,
         }
     }
-    pub(super) fn subscribe_to_diff_ranges(
-        &mut self,
-        diff: &Entity<BufferDiff>,
-        cx: &mut Context<DiffView>,
-    ) {
+    fn subscribe_to_diff_ranges(&mut self, diff: &Entity<BufferDiff>, cx: &mut Context<DiffView>) {
         if self
             .records
             .get(diff.read(cx).path())
@@ -397,7 +396,7 @@ impl DiffDocument {
             && (self.file_list.kind != ProjectDiffKind::Staged
                 || store.revision_document_loaded(GitRevision::Index, &file.path))
     }
-    pub(super) fn load_pending_files(&mut self, cx: &mut Context<DiffView>) {
+    fn load_pending_files(&mut self, cx: &mut Context<DiffView>) {
         let active = self
             .records
             .values()

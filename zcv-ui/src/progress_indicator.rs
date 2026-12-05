@@ -122,5 +122,5 @@ fn arc_path(
 }
 
 #[cfg(test)]
-#[path = "test/progress_indicator_tests.rs"]
+#[path = "tests/progress_indicator_tests.rs"]
 mod tests;

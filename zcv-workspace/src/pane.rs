@@ -974,5 +974,5 @@ fn render_content(
 }
 
 #[cfg(test)]
-#[path = "test/pane_tests.rs"]
+#[path = "tests/pane_tests.rs"]
 mod tests;

@@ -1,0 +1,12 @@
+mod anchors;
+mod diff_expansion;
+mod diff_materialization;
+mod diff_refresh;
+mod diff_status;
+mod editing;
+mod excerpts;
+mod incremental;
+mod summaries;
+mod support;
+mod syntax;
+mod word_diffs;

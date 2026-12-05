@@ -44,8 +44,6 @@ pub(crate) use chunk::{
 };
 #[cfg(test)]
 pub(crate) use chunk::{ChunkSource, ChunkText, WrapChunks};
-#[cfg(test)]
-pub(crate) use decorations::hunk_rendering;
 pub(crate) use decorations::{
     DiffDecorationSnapshot, DisplayDecorations, EditorHunk, EditorHunkMarkerKind,
     HunkControlTarget, SearchDecorationInput, SearchDecorationSnapshot, is_hollow_hunk,
@@ -633,13 +631,6 @@ impl DisplaySnapshot {
 
     pub(super) fn fold_anchor_lines_in_range(&self, line_range: Range<Line>) -> Vec<Line> {
         self.fold_snapshot().fold_anchor_lines_in_range(line_range)
-    }
-
-    /// 测试辅助：整份文档范围内的折叠入口行；生产路径只用按行/范围的点查询。
-    #[cfg(test)]
-    pub(super) fn fold_anchor_lines(&self) -> Vec<Line> {
-        self.fold_snapshot()
-            .fold_anchor_lines_in_range(Line::ZERO..Line::new(self.buffer_snapshot().line_count()))
     }
 
     /// 覆盖该字节偏移的最外层折叠的隐藏范围（水平移动跨折叠吸附用）。
@@ -1445,9 +1436,9 @@ impl DisplayMap {
 }
 
 #[cfg(test)]
-#[path = "display_map/test/support.rs"]
+#[path = "display_map/tests/support.rs"]
 pub(crate) mod test_support;
 
 #[cfg(test)]
-#[path = "test/display_map_tests.rs"]
+#[path = "display_map/tests/display_map_tests.rs"]
 mod tests;

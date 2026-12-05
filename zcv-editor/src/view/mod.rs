@@ -54,14 +54,26 @@ use super::{
     },
 };
 
+mod editing;
+mod file_blocks;
+mod file_display;
 mod git_diff;
 mod indent_guides;
+mod input;
 mod jsx_tag_auto_close;
 mod presentation;
 mod search;
 mod syntax;
 
+use input::AutocloseRegion;
+
+/// 输入法组合会话与展示快照（element 渲染 marked ranges 用）。
+pub(super) use input::EditorComposition;
+
+pub(super) use presentation::EditorPresentation;
+
 pub use syntax::{OutlineSource, OutlineVersion};
+
 pub use zcv_multi_buffer::OutlineEntry;
 
 pub(crate) use search::EditorSearch;
@@ -1312,11 +1324,6 @@ impl Editor {
             }
         }
         lines.into_iter().collect()
-    }
-
-    #[cfg(test)]
-    pub(super) fn scroll_anchor(&self) -> DisplayPoint {
-        self.scroll_manager.anchor()
     }
 
     pub(super) fn scroll_offset(&self) -> Point<Pixels> {
@@ -3136,73 +3143,10 @@ impl Render for Editor {
     }
 }
 
-#[cfg(test)]
-#[path = "test/selection_edit_tests.rs"]
-mod selection_edit_tests;
-
-#[cfg(test)]
-#[path = "test/auto_pair_tests.rs"]
-mod auto_pair_tests;
-
-#[cfg(test)]
-#[path = "test/jsx_tag_tests.rs"]
-mod jsx_tag_tests;
-
-#[cfg(test)]
-#[path = "test/language_input_tests.rs"]
-mod language_input_tests;
-
-#[cfg(test)]
-#[path = "test/search_tests.rs"]
-mod search_tests;
-
-mod editing;
-mod file_blocks;
-mod file_display;
-mod input;
-
-use input::AutocloseRegion;
-/// 输入法组合会话与展示快照（element 渲染 marked ranges 用）。
-pub(super) use input::EditorComposition;
-pub(super) use presentation::EditorPresentation;
-
-#[cfg(test)]
-#[path = "test/common.rs"]
-mod common;
-
-#[cfg(test)]
-#[path = "test/actions_tests.rs"]
-mod actions_tests;
-
-#[cfg(test)]
-#[path = "test/ime_tests.rs"]
-mod ime_tests;
-
-#[cfg(test)]
-#[path = "test/display_tests.rs"]
-mod display_tests;
-
-#[cfg(test)]
-#[path = "test/scroll_tests.rs"]
-mod scroll_tests;
-
-#[cfg(test)]
-#[path = "test/mouse_selection_tests.rs"]
-mod mouse_selection_tests;
-
-#[cfg(test)]
-#[path = "test/word_scope_tests.rs"]
-mod word_scope_tests;
-
-#[cfg(test)]
-#[path = "test/cursor_activation_tests.rs"]
-mod cursor_activation_tests;
-
-#[cfg(test)]
-#[path = "test/conflict_hunk_tests.rs"]
-mod conflict_hunk_tests;
-
 /// 编辑事务元数据（供编辑命令与输入共用）。
 pub(super) fn edit_metadata(description: &'static str) -> TransactionMetadata {
     TransactionMetadata::new(TransactionSource::Programmatic).with_description(description)
 }
+
+#[cfg(test)]
+mod tests;

@@ -99,5 +99,5 @@ pub fn diff_file_list<'a>(
 }
 
 #[cfg(test)]
-#[path = "test/diff_file_list_tests.rs"]
+#[path = "tests/diff_file_list_tests.rs"]
 mod tests;

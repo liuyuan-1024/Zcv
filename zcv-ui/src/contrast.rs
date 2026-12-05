@@ -162,5 +162,5 @@ pub fn ensure_minimum_contrast(foreground: Hsla, background: Hsla, minimum: f32)
 }
 
 #[cfg(test)]
-#[path = "test/contrast_tests.rs"]
+#[path = "tests/contrast_tests.rs"]
 mod tests;

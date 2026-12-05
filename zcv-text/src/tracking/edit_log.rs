@@ -261,5 +261,5 @@ impl EditLog {
 }
 
 #[cfg(test)]
-#[path = "test/edit_log_tests.rs"]
+#[path = "tests/edit_log_tests.rs"]
 mod tests;

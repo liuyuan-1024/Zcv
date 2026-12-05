@@ -37,6 +37,7 @@ fn test_project_roots(
     languages: Arc<LanguageRegistry>,
     cx: &mut App,
 ) -> Entity<Project> {
+    crate::test_support::init_test_storage(cx);
     cx.new(|cx| {
         Project::new_with_watcher(roots, Arc::new(QuietWatcher), languages, cx)
             .expect("测试项目根目录应可规范化")

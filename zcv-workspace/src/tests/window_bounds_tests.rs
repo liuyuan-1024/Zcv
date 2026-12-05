@@ -107,7 +107,7 @@ fn saving_writes_default_and_project_record_with_shared_identity() {
     );
     assert_eq!(
         file.projects.keys().next().map(String::as_str),
-        layout_state::path_in(&layout_state::directory(), &roots)
+        layout_state::path_in(&directory.path().to_path_buf(), &roots)
             .file_stem()
             .and_then(|name| name.to_str())
     );

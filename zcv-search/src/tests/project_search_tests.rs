@@ -2,9 +2,10 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
-use gpui::{Context, Entity, TestAppContext, VisualTestContext, Window};
+use gpui::{App, Context, Entity, TestAppContext, VisualTestContext, Window};
 
 use zcv_actions::DeployProjectSearch;
 use zcv_editor::init;
@@ -15,7 +16,7 @@ use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{Buffer, BufferConfig, ByteOffset, TextRange};
-use zcv_workspace::WindowZoom;
+use zcv_workspace::{WindowZoom, WorkspaceStorage};
 
 use super::*;
 
@@ -40,7 +41,7 @@ impl Watcher for PassiveWatcher {
         Ok(())
     }
 
-    fn watch(&self, latency: std::time::Duration) -> FsEventStream {
+    fn watch(&self, latency: Duration) -> FsEventStream {
         self.watcher.watch(latency)
     }
 }
@@ -63,6 +64,7 @@ fn test_workspace_with_roots(
         )
         .expect("测试项目根目录应可规范化")
     });
+    init_test_storage(cx);
     Workspace::new_with_project(project, WindowZoom::default(), window, cx, |_, _, _| {})
 }
 
@@ -561,7 +563,7 @@ async fn cmd_f_in_project_search_results_reuses_project_query(cx: &mut TestAppCo
     );
 }
 
-fn project_search_view(workspace: &Workspace, cx: &gpui::App) -> Entity<ProjectSearchView> {
+fn project_search_view(workspace: &Workspace, cx: &App) -> Entity<ProjectSearchView> {
     workspace
         .pane()
         .read(cx)
@@ -584,5 +586,22 @@ fn assert_query_input_focused(
     });
     cx.update(|window, _| {
         assert!(input_focus.is_focused(window), "{context}应聚焦查询输入框");
+    });
+}
+
+struct TestStorage {
+    _directory: tempfile::TempDir,
+}
+
+impl gpui::Global for TestStorage {}
+
+fn init_test_storage(cx: &mut App) {
+    if cx.has_global::<TestStorage>() {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("应创建独立的工作区存储目录");
+    cx.set_global(WorkspaceStorage::new(directory.path().to_path_buf()));
+    cx.set_global(TestStorage {
+        _directory: directory,
     });
 }

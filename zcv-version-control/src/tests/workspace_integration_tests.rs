@@ -3,7 +3,7 @@ use std::{path::Path, sync::Arc};
 use gpui::TestAppContext;
 use zcv_language::LanguageRegistry;
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_workspace::{DockPosition, WindowZoom};
+use zcv_workspace::{DockPosition, WindowZoom, WorkspaceStorage};
 
 use super::*;
 
@@ -44,6 +44,9 @@ fn branch_requests_display_creation_checkout_and_deletion_errors(cx: &mut TestAp
         zcv_editor::init(cx, Arc::new(LanguageRegistry::new()));
     });
     let project = crate::test_support::test_project(dir.path().to_path_buf(), cx);
+    let storage = tempfile::tempdir().expect("应创建独立的工作区存储目录");
+    cx.set_global(WorkspaceStorage::new(storage.path().to_path_buf()));
+    cx.on_quit(move || drop(storage));
     let mut panel = None;
     let (_workspace, visual) = cx.add_window_view(|window, cx| {
         Workspace::new_with_project(

@@ -8,7 +8,7 @@ use zcv_fs_watch::{FsEventStream, FsWatcher, Watcher};
 use zcv_language::LanguageRegistry;
 use zcv_project::Project;
 
-use crate::{WindowZoom, Workspace};
+use crate::{WindowZoom, Workspace, WorkspaceStorage};
 
 /// 不产生任何文件系统事件的静默监听夹具，供不需要真实文件监听的工作区测试共用。
 pub(crate) struct QuietWatcher;
@@ -38,6 +38,7 @@ pub(crate) fn empty_workspace(
     let layout_directory = directory.path().to_path_buf();
     let bounds_path = directory.path().join("bounds.json");
     cx.on_release(move |_, _| drop(directory)).detach();
+    init_test_storage(cx);
     Workspace::build(
         project,
         layout_directory,
@@ -51,4 +52,21 @@ pub(crate) fn empty_workspace(
 
 pub(crate) fn empty_project(languages: Arc<LanguageRegistry>, cx: &mut App) -> Entity<Project> {
     cx.new(|cx| Project::empty_with_watcher(languages, Arc::new(FsWatcher::new()), cx))
+}
+
+struct TestStorage {
+    _directory: tempfile::TempDir,
+}
+
+impl gpui::Global for TestStorage {}
+
+pub(crate) fn init_test_storage(cx: &mut App) {
+    if cx.has_global::<TestStorage>() {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("应创建独立的工作区存储目录");
+    cx.set_global(WorkspaceStorage::new(directory.path().to_path_buf()));
+    cx.set_global(TestStorage {
+        _directory: directory,
+    });
 }

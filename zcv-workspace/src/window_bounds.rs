@@ -11,9 +11,8 @@ use std::{
 use anyhow::Result;
 use gpui::{App, Bounds, DisplayId, Pixels, Window, WindowBounds, point, px, size};
 use serde::{Deserialize, Serialize};
-use zcv_settings::config_dir;
 
-use crate::persistence;
+use crate::{WorkspaceStorage, persistence};
 
 const WINDOW_BOUNDS_VERSION: u32 = 2;
 
@@ -151,8 +150,8 @@ impl Default for WindowBoundsFile {
     }
 }
 
-pub(crate) fn window_bounds_path() -> PathBuf {
-    config_dir().join("window_bounds.json")
+pub(crate) fn window_bounds_path(cx: &App) -> PathBuf {
+    WorkspaceStorage::directory(cx).join("window_bounds.json")
 }
 
 /// 读取窗口边界文件；缺失或损坏按空文件处理（与最近项目列表的降级约定一致）。
@@ -225,7 +224,7 @@ pub fn load_window_bounds(
     roots: &[PathBuf],
     cx: &App,
 ) -> Option<(WindowBounds, Option<DisplayId>)> {
-    let (bounds, display_uuid) = load_from(&window_bounds_path(), roots)?;
+    let (bounds, display_uuid) = load_from(&window_bounds_path(cx), roots)?;
     let display = display_uuid
         .as_deref()
         .and_then(|saved| {

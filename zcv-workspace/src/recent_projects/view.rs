@@ -200,7 +200,7 @@ impl RecentProjectsDelegate {
             return Ok(false);
         }
         let paths = self.projects[project_ix].paths.clone();
-        recent_projects::remove_from_recent(&paths)?;
+        recent_projects::remove_from_recent(&paths, cx)?;
         self.remove_project_in_memory(project_ix);
         Ok(true)
     }
@@ -213,7 +213,7 @@ impl RecentProjectsDelegate {
 
     /// 打开时重载最近项目、清空过滤并选中当前窗口的项目。
     fn reload_projects(&mut self, cx: &App) {
-        self.projects = recent_projects::load_recent_projects();
+        self.projects = recent_projects::load_recent_projects(cx);
         Self::include_current_project(&mut self.projects, &self.project, cx);
         self.query.clear();
         self.do_filter();
@@ -396,7 +396,7 @@ impl RecentProjects {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let projects = recent_projects::load_recent_projects();
+        let projects = recent_projects::load_recent_projects(cx);
         let on_error: ErrorReporter = {
             let workspace = workspace.clone();
             Rc::new(move |message, cx| {

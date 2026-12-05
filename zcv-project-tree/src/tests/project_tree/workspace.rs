@@ -19,6 +19,7 @@ fn installed_tree_follows_workspace_pane_activation(cx: &mut TestAppContext) {
         .into_path_buf();
     let project = test_project(directory.path().to_path_buf(), cx);
     let (workspace, visual) = cx.add_window_view(|window, cx| {
+        init_test_storage(cx);
         Workspace::new_with_project(
             project,
             WindowZoom::default(),

@@ -11,10 +11,12 @@ use gpui::{
 };
 
 use super::super::{DockPosition, LAYOUT_SAVE_THROTTLE, Workspace};
-use crate::test_support::{empty_project, empty_workspace};
 use crate::{
-    Item, Panel, WindowZoom, ZoomChange, ZoomTarget, dock::DockData, layout_state,
+    Item, Panel, WindowZoom, ZoomChange, ZoomTarget,
+    dock::DockData,
+    layout_state,
     panel::PanelEvent,
+    test_support::{empty_project, empty_workspace},
 };
 use zcv_actions::{FocusOrHidePanel, Save};
 use zcv_language::LanguageRegistry;
@@ -197,6 +199,7 @@ fn empty_workspace_with_layout(
     cx: &mut Context<Workspace>,
 ) -> Workspace {
     let project = empty_project(test_languages(), cx);
+    crate::test_support::init_test_storage(cx);
     Workspace::build(
         project,
         layout_path.parent().unwrap().to_path_buf(),
@@ -387,6 +390,7 @@ fn workspace_restores_visible_dock(cx: &mut TestAppContext) {
     let restored = Rc::new(Cell::new(0));
     let (workspace, visual) = cx.add_window_view(|window, cx| {
         let project = empty_project(test_languages(), cx);
+        crate::test_support::init_test_storage(cx);
         Workspace::build(
             project,
             directory.path().to_path_buf(),
@@ -752,6 +756,7 @@ fn failed_panel_restoration_preserves_layout_snapshot(cx: &mut TestAppContext) {
     let value = Rc::new(Cell::new(0));
     let (owner, visual) = cx.add_window_view(|window, cx| {
         let project = empty_project(test_languages(), cx);
+        crate::test_support::init_test_storage(cx);
         Workspace::build(
             project,
             directory.path().to_path_buf(),

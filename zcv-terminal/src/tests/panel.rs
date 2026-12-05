@@ -8,11 +8,11 @@ use zcv_fs_watch::{FsEventStream, FsWatcher, Watcher};
 use zcv_language::LanguageRegistry;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
-use zcv_workspace::{DockPosition, WindowZoom, Workspace};
+use zcv_settings::{SettingsStore, UserSettings};
+use zcv_workspace::{DockPosition, WindowZoom, Workspace, WorkspaceStorage};
 
 use super::{TerminalPanel, project_terminal_cwd};
 use crate::{TerminalBuilder, TerminalView, tests::support::display_only_terminal};
-use zcv_settings::{SettingsStore, UserSettings};
 
 /// 测试项目不注册真实文件系统监听，避免 OS 监听线程向 GPUI 测试调度器投递事件。
 struct PassiveWatcher(FsWatcher);
@@ -74,6 +74,7 @@ fn terminal_creation_failure_keeps_panel_empty(cx: &mut TestAppContext) {
         )
         .expect("测试项目根目录应可规范化")
     });
+    init_test_storage(cx);
     let (workspace, cx) = cx.add_window_view({
         let project = project.clone();
         move |window, cx| {
@@ -103,6 +104,7 @@ fn opening_hidden_terminal_panel_focuses_the_active_terminal(cx: &mut TestAppCon
         )
         .expect("测试项目根目录应可规范化")
     });
+    init_test_storage(cx);
     let (workspace, cx) = cx.add_window_view({
         let project = project.clone();
         move |window, cx| {
@@ -148,6 +150,7 @@ fn closing_terminal_tabs_activates_the_remaining_tab_then_hides_the_panel(cx: &m
             cx,
         )
     });
+    init_test_storage(cx);
     let (workspace, cx) = cx.add_window_view({
         let project = project.clone();
         move |window, cx| {
@@ -197,4 +200,10 @@ fn closing_terminal_tabs_activates_the_remaining_tab_then_hides_the_panel(cx: &m
     assert!(cx.read_entity(&workspace, |workspace, cx| {
         !workspace.dock(DockPosition::Bottom).read(cx).is_open()
     }));
+}
+
+fn init_test_storage(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("应创建独立的工作区存储目录");
+    cx.set_global(WorkspaceStorage::new(directory.path().to_path_buf()));
+    cx.on_quit(move || drop(directory));
 }

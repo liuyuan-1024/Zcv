@@ -49,6 +49,7 @@ pub use layout_state::SerializedPaneItem;
 pub use pane::{Pane, PaneEvent};
 pub use panel::{Panel, PanelEvent, PanelHandle};
 pub use panel_buttons::PanelButtons;
+pub use persistence::WorkspaceStorage;
 pub use preview::{
     ExternalPreviewProvider, OpenPathCallback, PreviewDocument, PreviewItem, PreviewItemHandle,
     PreviewProvider, register, register_external_preview, subscribe_to_preview_source,

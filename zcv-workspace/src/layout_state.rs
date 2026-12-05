@@ -8,10 +8,10 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, ensure};
+use gpui::App;
 use serde::{Deserialize, Serialize};
-use zcv_settings::config_dir;
 
-use crate::{dock::DockStructure, persistence};
+use crate::{WorkspaceStorage, dock::DockStructure, persistence};
 
 pub(crate) const LAYOUT_VERSION: u32 = 6;
 
@@ -57,8 +57,8 @@ pub(crate) struct WorkspaceLayout {
     pub(crate) panels: Vec<PanelState>,
 }
 
-pub(crate) fn directory() -> PathBuf {
-    config_dir().join("workspaces")
+pub(crate) fn directory(cx: &App) -> PathBuf {
+    WorkspaceStorage::directory(cx).join("workspaces")
 }
 
 pub(crate) fn path_in(directory: &Path, roots: &[PathBuf]) -> PathBuf {

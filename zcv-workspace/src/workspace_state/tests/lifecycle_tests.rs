@@ -58,6 +58,7 @@ fn workspace(dir: &Path, window: &mut Window, cx: &mut Context<Workspace>) -> Wo
             cx,
         )
     });
+    crate::test_support::init_test_storage(cx);
     Workspace::build(
         project,
         dir.to_path_buf(),

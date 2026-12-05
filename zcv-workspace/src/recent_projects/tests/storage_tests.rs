@@ -135,3 +135,57 @@ fn malformed_recent_file_is_not_overwritten_by_replacement() {
     assert!(replace_recent_project_at(&path, &[], &[directory.path().to_path_buf()]).is_err());
     assert_eq!(fs::read_to_string(path).unwrap(), "无效的持久化数据");
 }
+
+#[gpui::test]
+fn recent_projects_are_isolated_between_apps(cx: &mut gpui::TestAppContext) {
+    let other = cx.new_app();
+    let first_directory = tempfile::tempdir().unwrap();
+    let second_directory = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let roots = vec![
+        AbsolutePathBuf::canonicalize(root.path())
+            .unwrap()
+            .into_path_buf(),
+    ];
+    cx.update(|cx| {
+        cx.set_global(crate::WorkspaceStorage::new(
+            first_directory.path().to_path_buf(),
+        ));
+        assert!(super::load_recent_projects(cx).is_empty());
+        super::add_to_recent(&roots, cx).unwrap();
+        assert_eq!(super::most_recent_valid_project(cx), Some(roots.clone()));
+        assert_eq!(
+            super::recent_path(cx),
+            first_directory.path().join("recent_projects.json")
+        );
+        assert_eq!(
+            crate::layout_state::directory(cx),
+            first_directory.path().join("workspaces")
+        );
+        assert_eq!(
+            crate::window_bounds::window_bounds_path(cx),
+            first_directory.path().join("window_bounds.json")
+        );
+    });
+    let saved = fs::read(first_directory.path().join("recent_projects.json")).unwrap();
+    other.update(|cx| {
+        cx.set_global(crate::WorkspaceStorage::new(
+            second_directory.path().to_path_buf(),
+        ));
+        assert!(
+            super::load_recent_projects(cx).is_empty(),
+            "新 App 不得读取另一 App 的最近项目"
+        );
+        super::add_to_recent(&roots, cx).unwrap();
+        let paths = super::load_recent_projects(cx).remove(0).paths;
+        super::remove_from_recent(&paths, cx).unwrap();
+        assert!(super::load_recent_projects(cx).is_empty());
+    });
+    assert_eq!(
+        fs::read(first_directory.path().join("recent_projects.json")).unwrap(),
+        saved,
+        "另一 App 的增删操作不得改变原记录"
+    );
+    cx.update(|cx| assert_eq!(super::most_recent_valid_project(cx), Some(roots)));
+    other.quit();
+}

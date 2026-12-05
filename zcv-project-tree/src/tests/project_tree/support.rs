@@ -3,6 +3,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
+    time::Duration,
 };
 
 use gpui::{
@@ -14,6 +15,7 @@ use zcv_fs_watch::{FsEventStream, FsWatcher, Watcher};
 use zcv_language::LanguageRegistry;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
+use zcv_workspace::{WindowZoom, WorkspaceStorage};
 
 use super::super::*;
 
@@ -39,7 +41,7 @@ impl Watcher for TestWatcher {
         Ok(())
     }
 
-    fn watch(&self, latency: std::time::Duration) -> FsEventStream {
+    fn watch(&self, latency: Duration) -> FsEventStream {
         self.watcher.watch(latency)
     }
 }
@@ -69,9 +71,10 @@ pub(super) fn test_tree(
     let owner = cx
         .open_window(gpui::WindowOptions::default(), move |window, cx| {
             cx.new(|cx| {
+                init_test_storage(cx);
                 Workspace::new_with_project(
                     owner_project,
-                    zcv_workspace::WindowZoom::default(),
+                    WindowZoom::default(),
                     window,
                     cx,
                     |_, _, _| {},
@@ -125,9 +128,10 @@ pub(super) fn workspace_tree(
         let languages = project.read(cx).language_registry();
         zcv_editor::init(cx, languages);
         let workspace = cx.new(|cx| {
+            init_test_storage(cx);
             Workspace::new_with_project(
                 project.clone(),
-                zcv_workspace::WindowZoom::default(),
+                WindowZoom::default(),
                 window,
                 cx,
                 |_, _, _| {},
@@ -263,4 +267,21 @@ pub(super) fn drag_project(
     fs::create_dir(&target).expect("应创建目标目录");
     let project = test_project(root.clone(), cx);
     (directory, project, root, file_a, file_b, file_c, target)
+}
+
+struct TestStorage {
+    _directory: tempfile::TempDir,
+}
+
+impl gpui::Global for TestStorage {}
+
+pub(super) fn init_test_storage(cx: &mut App) {
+    if cx.has_global::<TestStorage>() {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("应创建独立的工作区存储目录");
+    cx.set_global(WorkspaceStorage::new(directory.path().to_path_buf()));
+    cx.set_global(TestStorage {
+        _directory: directory,
+    });
 }

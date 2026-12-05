@@ -138,8 +138,8 @@ impl Workspace {
     ) -> Self {
         Self::build(
             project,
-            layout_state::directory(),
-            window_bounds::window_bounds_path(),
+            layout_state::directory(cx),
+            window_bounds::window_bounds_path(cx),
             window_zoom,
             window,
             cx,
@@ -290,7 +290,11 @@ impl Workspace {
                     .map(Path::to_path_buf)
                     .collect::<Vec<_>>();
                 if roots != recorded_roots {
-                    match crate::recent_projects::replace_recent_project(&recorded_roots, &roots) {
+                    match crate::recent_projects::replace_recent_project(
+                        &recorded_roots,
+                        &roots,
+                        cx,
+                    ) {
                         Ok(()) => recorded_roots = roots,
                         Err(error) => {
                             this.show_toast(

@@ -1,6 +1,6 @@
 //! 最近项目列表持久化。
 //!
-//! 数据存储在统一配置目录（`~/.zcv`）的 `recent_projects.json`，最多保留 20 条。
+//! 数据存储在当前 App 的 `WorkspaceStorage` 目录下的 `recent_projects.json`，最多保留 20 条。
 
 use std::{
     fs, io,
@@ -8,10 +8,11 @@ use std::{
 };
 
 use anyhow::Context as _;
-
+use gpui::App;
 use serde::{Deserialize, Serialize};
 use zcv_path::AbsolutePathBuf;
-use zcv_settings::config_dir;
+
+use crate::WorkspaceStorage;
 
 // ═══ 数据 ════════════════════════════════════════════════════════
 
@@ -49,15 +50,15 @@ struct RecentProjectsFile {
 
 // ═══ 路径 ════════════════════════════════════════════════════════
 
-fn recent_path() -> PathBuf {
-    config_dir().join("recent_projects.json")
+fn recent_path(cx: &App) -> PathBuf {
+    WorkspaceStorage::directory(cx).join("recent_projects.json")
 }
 
 // ═══ 读写 ════════════════════════════════════════════════════════
 
 /// 从磁盘加载最近项目列表。
-pub(crate) fn load_recent_projects() -> Vec<ProjectEntry> {
-    read_recent_projects(&recent_path()).unwrap_or_default()
+pub(crate) fn load_recent_projects(cx: &App) -> Vec<ProjectEntry> {
+    read_recent_projects(&recent_path(cx)).unwrap_or_default()
 }
 
 fn read_recent_projects(path: &Path) -> anyhow::Result<Vec<ProjectEntry>> {
@@ -82,8 +83,10 @@ fn write_recent_projects(path: &Path, projects: Vec<ProjectEntry>) -> anyhow::Re
 /// 每个根必须是带名称的绝对目录。这样不会把从 `.app` 启动时的 `/` 或旧版本曾写入的相对路径 `.` 当成项目重新打开。
 ///
 /// 失效记录只在此处读取时跳过，不清理写回。
-pub fn most_recent_valid_project() -> Option<Vec<PathBuf>> {
-    load_recent_projects().iter().find_map(valid_project_paths)
+pub fn most_recent_valid_project(cx: &App) -> Option<Vec<PathBuf>> {
+    load_recent_projects(cx)
+        .iter()
+        .find_map(valid_project_paths)
 }
 
 /// 条目中仍有效的根集合；全部失效时条目视为失效。
@@ -106,8 +109,8 @@ fn canonical_project_path(path: &Path) -> Option<PathBuf> {
 }
 
 /// 从最近项目列表移除一条工作区记录（幂等，不存在时无副作用）。
-pub fn remove_from_recent(paths: &[String]) -> anyhow::Result<()> {
-    let path = recent_path();
+pub fn remove_from_recent(paths: &[String], cx: &App) -> anyhow::Result<()> {
+    let path = recent_path(cx);
     let mut projects = read_recent_projects(&path)?;
     let before = projects.len();
     projects.retain(|p| p.paths != paths);
@@ -119,16 +122,17 @@ pub fn remove_from_recent(paths: &[String]) -> anyhow::Result<()> {
 }
 
 /// 把工作区记录移到列表首位。
-pub fn add_to_recent(paths: &[PathBuf]) -> anyhow::Result<()> {
-    replace_recent_project(&[], paths)
+pub fn add_to_recent(paths: &[PathBuf], cx: &App) -> anyhow::Result<()> {
+    replace_recent_project(&[], paths, cx)
 }
 
 /// 在一次提交中替换工作区根集合记录；空的新集合只移除旧记录。
 pub(crate) fn replace_recent_project(
     old_roots: &[PathBuf],
     new_roots: &[PathBuf],
+    cx: &App,
 ) -> anyhow::Result<()> {
-    replace_recent_project_at(&recent_path(), old_roots, new_roots)
+    replace_recent_project_at(&recent_path(cx), old_roots, new_roots)
 }
 
 fn replace_recent_project_at(

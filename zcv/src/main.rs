@@ -22,7 +22,7 @@ use workspace::{
 };
 use zcv_assets::Assets;
 use zcv_language::LanguageRegistry;
-use zcv_workspace::most_recent_valid_project;
+use zcv_workspace::{WorkspaceStorage, most_recent_valid_project};
 
 #[derive(Debug, PartialEq, Eq)]
 enum InitialOpen {
@@ -99,7 +99,6 @@ fn main() {
     };
     #[cfg(target_os = "windows")]
     let request = initial_open(args.iter().cloned(), None);
-    let initial = initial_open(args.into_iter(), most_recent_valid_project());
     #[cfg(target_os = "windows")]
     let instance = if single_instance::enforce_single_instance(
         cfg!(debug_assertions),
@@ -151,7 +150,7 @@ fn main() {
         let watcher_factory = Arc::clone(&watcher_factory);
         move |cx| {
             open_initial(
-                initial_open(std::iter::empty(), most_recent_valid_project()),
+                initial_open(std::iter::empty(), most_recent_valid_project(cx)),
                 Arc::clone(&languages),
                 Arc::clone(&watcher_factory),
                 cx,
@@ -161,6 +160,10 @@ fn main() {
     });
     let launch_diagnostics = diagnostics.clone();
     application.run(move |cx: &mut App| {
+        cx.set_global(WorkspaceStorage::new(
+            zcv_settings::config_dir().to_path_buf(),
+        ));
+        let initial = initial_open(args.into_iter(), most_recent_valid_project(cx));
         Assets.load_fonts(cx).expect("内置字体应能注册");
 
         zcv_settings::init(cx);

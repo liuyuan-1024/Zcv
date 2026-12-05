@@ -42,8 +42,28 @@ pub(crate) fn quiet_watcher_factory() -> FileWatcherFactory {
 
 /// 安装内存设置，并按应用启动顺序初始化全局外观。
 pub(crate) fn init_test_settings(cx: &mut App) {
+    init_test_storage(cx);
     let reporter = cx.new(|_| SettingsErrorReporter::default());
     cx.set_global(GlobalSettingsErrorReporter(reporter));
     cx.set_global(SettingsStore::new(UserSettings::default()));
     crate::appearance::init(cx);
+}
+
+struct TestStorage {
+    _directory: tempfile::TempDir,
+}
+
+impl gpui::Global for TestStorage {}
+
+fn init_test_storage(cx: &mut App) {
+    if cx.has_global::<TestStorage>() {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("应创建独立的工作区存储目录");
+    cx.set_global(zcv_workspace::WorkspaceStorage::new(
+        directory.path().to_path_buf(),
+    ));
+    cx.set_global(TestStorage {
+        _directory: directory,
+    });
 }

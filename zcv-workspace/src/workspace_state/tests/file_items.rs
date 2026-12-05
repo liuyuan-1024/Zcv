@@ -1,6 +1,14 @@
 //! 文件打开、标签持久化及恢复的跨模块行为测试。
 
-use std::{fs, path::Path, slice, sync::Arc};
+use std::{
+    fs,
+    path::Path,
+    slice,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 use crate::{
     Item, ItemProvider, LoadedFile, OpenOptions, register_item_provider, test_support::QuietWatcher,
@@ -94,6 +102,7 @@ fn fixed_file_items_survive_layout_round_trip(cx: &mut TestAppContext) {
         register_item_provider(FileProvider, cx);
     });
     let (workspace, visual) = cx.add_window_view(|window, cx| {
+        crate::test_support::init_test_storage(cx);
         Workspace::build(
             project(cx),
             layout_path.parent().unwrap().to_path_buf(),
@@ -136,6 +145,7 @@ fn fixed_file_items_survive_layout_round_trip(cx: &mut TestAppContext) {
     assert_eq!(saved.pane.active_item, Some(1));
 
     let (restored, visual) = cx.add_window_view(|window, cx| {
+        crate::test_support::init_test_storage(cx);
         Workspace::build(
             project(cx),
             layout_path.parent().unwrap().to_path_buf(),
@@ -166,6 +176,7 @@ fn transient_file_item_is_not_persisted(cx: &mut TestAppContext) {
         register_item_provider(FileProvider, cx);
     });
     let (workspace, visual) = cx.add_window_view(|window, cx| {
+        crate::test_support::init_test_storage(cx);
         Workspace::build(
             project(cx),
             directory
@@ -204,7 +215,7 @@ fn transient_file_item_is_not_persisted(cx: &mut TestAppContext) {
 }
 
 /// 恢复工厂在外部输入完成前保持挂起，用于验证真实异步依赖。
-struct DelayedProvider(std::sync::Mutex<Option<futures::channel::oneshot::Receiver<()>>>);
+struct DelayedProvider(Mutex<Option<futures::channel::oneshot::Receiver<()>>>);
 
 impl ItemProvider for DelayedProvider {
     fn supports(&self, path: &Path, _: &App) -> bool {
@@ -253,9 +264,10 @@ fn file_open_waits_for_asynchronous_restoration(cx: &mut TestAppContext) {
     cx.update(|cx| {
         cx.set_global(SettingsStore::new(UserSettings::default()));
         register_item_provider(FileProvider, cx);
-        register_item_provider(DelayedProvider(std::sync::Mutex::new(Some(input))), cx);
+        register_item_provider(DelayedProvider(Mutex::new(Some(input))), cx);
     });
     let (owner, visual) = cx.add_window_view(|window, cx| {
+        crate::test_support::init_test_storage(cx);
         Workspace::build(
             project(cx),
             layout_path.parent().unwrap().to_path_buf(),
@@ -315,6 +327,7 @@ fn changed_project_roots_save_and_restore_layout_under_current_identity(cx: &mut
         register_item_provider(FileProvider, cx);
     });
     let (workspace, visual) = cx.add_window_view(|window, cx| {
+        crate::test_support::init_test_storage(cx);
         Workspace::build(
             project(cx),
             layouts.clone(),
@@ -349,6 +362,11 @@ fn changed_project_roots_save_and_restore_layout_under_current_identity(cx: &mut
     visual.run_until_parked();
     workspace.update(visual, |workspace, cx| workspace.flush_layout(cx).unwrap());
     let roots = [a.clone(), b.clone()];
+    visual.read(|cx| {
+        let recent_path = crate::WorkspaceStorage::directory(cx).join("recent_projects.json");
+        assert!(recent_path.is_file(), "根变化应写入当前 App 的最近项目存储");
+        assert_eq!(crate::most_recent_valid_project(cx), Some(roots.to_vec()));
+    });
     let saved = layout_state::load(&layout_state::path_in(&layouts, &roots))
         .unwrap()
         .unwrap();
@@ -368,6 +386,7 @@ fn changed_project_roots_save_and_restore_layout_under_current_identity(cx: &mut
             )
             .unwrap()
         });
+        crate::test_support::init_test_storage(cx);
         Workspace::build(
             project,
             layouts.clone(),
@@ -417,7 +436,7 @@ fn changed_project_roots_save_and_restore_layout_under_current_identity(cx: &mut
     );
 }
 
-struct CountingProvider(Arc<std::sync::atomic::AtomicUsize>);
+struct CountingProvider(Arc<AtomicUsize>);
 impl ItemProvider for CountingProvider {
     fn supports(&self, _: &Path, _: &App) -> bool {
         true
@@ -430,7 +449,7 @@ impl ItemProvider for CountingProvider {
     ) -> Task<anyhow::Result<LoadedFile>> {
         let builds = self.0.clone();
         Task::ready(Ok(LoadedFile::new(path.clone(), move |cx| {
-            builds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            builds.fetch_add(1, Ordering::SeqCst);
             Box::new(cx.new(|cx| FileItem {
                 path,
                 focus: cx.focus_handle(),
@@ -444,12 +463,13 @@ fn concurrent_file_opens_reuse_one_item_without_rebuilding_views(cx: &mut TestAp
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("same.txt");
     fs::write(&file, "正文").unwrap();
-    let builds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let builds = Arc::new(AtomicUsize::new(0));
     cx.update(|cx| {
         cx.set_global(SettingsStore::new(UserSettings::default()));
         register_item_provider(CountingProvider(builds.clone()), cx);
     });
     let (owner, visual) = cx.add_window_view(|window, cx| {
+        crate::test_support::init_test_storage(cx);
         Workspace::build(
             project(cx),
             directory.path().to_path_buf(),
@@ -474,7 +494,7 @@ fn concurrent_file_opens_reuse_one_item_without_rebuilding_views(cx: &mut TestAp
         }
     });
     visual.run_until_parked();
-    assert_eq!(builds.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(builds.load(Ordering::SeqCst), 1);
     visual.read_entity(&owner, |workspace, cx| {
         assert_eq!(workspace.pane.read(cx).tabs().len(), 1)
     });
@@ -490,7 +510,7 @@ fn concurrent_file_opens_reuse_one_item_without_rebuilding_views(cx: &mut TestAp
         )
     });
     visual.run_until_parked();
-    assert_eq!(builds.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(builds.load(Ordering::SeqCst), 1);
 }
 
 #[gpui::test]
@@ -503,6 +523,7 @@ fn focus_and_transient_tab_options_are_independent(cx: &mut TestAppContext) {
         register_item_provider(FileProvider, cx);
     });
     let (owner, visual) = cx.add_window_view(|window, cx| {
+        crate::test_support::init_test_storage(cx);
         Workspace::build(
             project(cx),
             directory.path().to_path_buf(),
@@ -603,6 +624,7 @@ fn partial_restoration_preserves_original_layout_until_user_resets_it(cx: &mut T
         register_item_provider(FailingProvider, cx);
     });
     let (owner, visual) = cx.add_window_view(|window, cx| {
+        crate::test_support::init_test_storage(cx);
         Workspace::build(
             project(cx),
             directory.path().to_path_buf(),
@@ -654,6 +676,7 @@ fn malformed_layout_is_preserved_when_workspace_closes(cx: &mut TestAppContext) 
     fs::write(&path, "损坏的布局内容").unwrap();
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (owner, visual) = cx.add_window_view(|window, cx| {
+        crate::test_support::init_test_storage(cx);
         Workspace::build(
             project(cx),
             directory.path().to_path_buf(),
@@ -694,6 +717,7 @@ fn missing_custom_item_provider_does_not_erase_serialized_item(cx: &mut TestAppC
     let original = fs::read(&path).unwrap();
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (owner, visual) = cx.add_window_view(|window, cx| {
+        crate::test_support::init_test_storage(cx);
         Workspace::build(
             project(cx),
             directory.path().to_path_buf(),
@@ -724,6 +748,7 @@ fn obsolete_layout_resets_silently_and_normal_save_replaces_the_same_file(cx: &m
     fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (owner, visual) = cx.add_window_view(|window, cx| {
+        crate::test_support::init_test_storage(cx);
         Workspace::build(
             project(cx),
             layouts.clone(),

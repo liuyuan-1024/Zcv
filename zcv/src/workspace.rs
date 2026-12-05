@@ -97,7 +97,7 @@ fn switch_project_callback(
                     .iter()
                     .map(|root| root.as_path().to_path_buf())
                     .collect::<Vec<_>>();
-                let recent_error = add_to_recent(&recent_paths).err();
+                let recent_error = add_to_recent(&recent_paths, cx).err();
                 window.replace_root(cx, move |window, cx| {
                     let workspace =
                         build_workspace(&roots, languages, watcher_factory, zoom, window, cx);
@@ -153,7 +153,7 @@ pub(crate) fn open_project_window(
         .iter()
         .map(|root| root.as_path().to_path_buf())
         .collect();
-    let startup_error = add_to_recent(&recent_paths)
+    let startup_error = add_to_recent(&recent_paths, cx)
         .err()
         .map(|error| format!("更新最近项目列表失败：{error:#}"));
     open_workspace_window(roots, languages, startup_error, watcher_factory, cx).map(|_| ())

@@ -807,8 +807,12 @@ impl Project {
             }
             Ok(())
         })();
-        if result.is_err() {
-            log::error!("event=保存文档失败 count={count}");
+        if let Err(error) = &result {
+            log::error!(
+                "event=保存文档失败 count={count} {} elapsed_us={}",
+                error.diagnostic(),
+                started.elapsed().as_micros()
+            );
         }
         log::debug!(
             "event=保存文档完成 count={count} success={} elapsed_us={}",

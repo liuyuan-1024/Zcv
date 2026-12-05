@@ -1,5 +1,4 @@
 use super::*;
-use std::io::Write as _;
 #[test]
 fn incomplete_dump_fails_explicitly() {
     let mut file = tempfile::NamedTempFile::new().unwrap();
@@ -24,4 +23,20 @@ fn exception_stream_exposes_thread_and_raw_address() {
     assert!(summary.contains("故障线程：42"));
     assert!(summary.contains("0xc0000005"));
     assert!(summary.contains("0x1234（尚未符号化）"));
+}
+
+#[test]
+fn report_publishes_missing_diagnostic_capabilities_explicitly() {
+    let temp = tempfile::tempdir().unwrap();
+    let session = zcv_log::PreparedSession::new(temp.path(), &Session::new("1", "c", "b")).unwrap();
+    let directory = session.directory();
+    fs::create_dir(directory.join("incident")).unwrap();
+    publish_report(directory, Err("模拟转储失败".into())).unwrap();
+    let summary = fs::read_to_string(directory.join("incident/摘要.txt")).unwrap();
+    assert!(summary.contains("panic 元数据缺失"));
+    assert!(summary.contains("无法核对事故预算"));
+    assert!(summary.contains("模拟转储失败"));
+    assert!(!summary.contains("类型：Rust panic"));
+    assert!(!directory.join("logging-policy.json").exists());
+    assert!(!directory.join("incident/panic.txt").exists());
 }

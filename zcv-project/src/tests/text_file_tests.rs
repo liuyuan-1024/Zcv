@@ -48,6 +48,23 @@ fn binary_content_is_rejected_even_when_utf8_is_valid() {
 }
 
 #[test]
+fn file_diagnostics_keep_failure_categories_without_private_payloads() {
+    let error = BufferLoadError::Io(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        "敏感文档路径与凭据",
+    ));
+    let diagnostic = error.diagnostic().to_string();
+    assert!(diagnostic.contains("PermissionDenied"));
+    assert!(!diagnostic.contains("敏感"));
+    let error = BufferSaveError::Conflict("敏感文档路径".into());
+    let diagnostic = error.diagnostic().to_string();
+    assert!(diagnostic.contains("磁盘内容冲突"));
+    assert!(!diagnostic.contains("敏感"));
+    let error = BufferLoadError::Io(std::io::Error::from_raw_os_error(5));
+    assert!(error.diagnostic().to_string().contains("os_code=Some(5)"));
+}
+
+#[test]
 fn write_rejects_stale_version() {
     let mut buffer = Buffer::from_text("a\nb".to_string(), BufferConfig::default()).unwrap();
     let stale = buffer.version();

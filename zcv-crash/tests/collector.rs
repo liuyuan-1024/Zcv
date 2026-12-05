@@ -7,6 +7,16 @@ use std::{
 use zcv_log::{Policy, PreparedSession, Runtime, Session};
 fn main() {
     let args: Vec<_> = env::args_os().collect();
+    if args
+        .get(1)
+        .is_some_and(|arg| arg == "--zcv-crash-collector")
+        && fs::read_to_string(std::path::Path::new(&args[2]).join("probe-case"))
+            .is_ok_and(|case| case == "stalled-startup")
+    {
+        loop {
+            std::thread::park();
+        }
+    }
     if let Some(result) = zcv_crash::run_collector_mode(&args) {
         result.unwrap();
         return;
@@ -18,6 +28,7 @@ fn main() {
             PreparedSession::new(root, &Session::new("测试", "测试提交", "测试构建")).unwrap();
         let without_diagnostics = args[3] == "native-without-diagnostics";
         let directory = prepared.directory().to_path_buf();
+        fs::write(directory.join("probe-case"), args[3].to_str().unwrap()).unwrap();
         let _log = if without_diagnostics {
             None
         } else {
@@ -26,9 +37,18 @@ fn main() {
             log.install().unwrap();
             Some(log)
         };
+        if args[3] == "panic-without-collector" {
+            panic!("敏感测试文档");
+        }
+        let started = Instant::now();
         let crash = match zcv_crash::Runtime::start(&directory) {
             Ok(crash) => crash,
             Err(error) => {
+                if args[3] == "stalled-startup" {
+                    assert!(format!("{error:#}").contains("超时"));
+                    assert!(started.elapsed() < Duration::from_secs(12));
+                    return;
+                }
                 eprintln!("采集器测试初始化失败：{error:#}");
                 match fs::read_to_string(directory.join("collector.log")) {
                     Ok(details) => eprintln!("采集器诊断：{details}"),
@@ -61,20 +81,45 @@ fn main() {
                         let index = args.len();
                         std::hint::black_box(values[index]);
                     }
+                    "panic-while-formatting" => {
+                        struct PanicMessage;
+                        impl std::fmt::Display for PanicMessage {
+                            fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                                panic!("敏感测试文档");
+                            }
+                        }
+                        log::info!("{}", PanicMessage);
+                    }
                     _ => panic!("无效测试场景"),
                 }
             }
         }
         panic!("崩溃探针不应返回");
     }
-    for case in [
+    let cases = [
+        "panic-without-collector",
+        "stalled-startup",
         "normal",
         "unwrap",
         "assert",
         "index",
         "native",
         "native-without-diagnostics",
-    ] {
+        "panic-while-formatting",
+    ];
+    let selected: Vec<_> = args
+        .iter()
+        .skip(1)
+        .map(|arg| arg.to_str().unwrap())
+        .collect();
+    assert!(
+        selected.iter().all(|case| cases.contains(case)),
+        "无效采集测试场景"
+    );
+    for case in cases
+        .into_iter()
+        .filter(|case| selected.is_empty() || selected.contains(case))
+    {
         // 成功后显式删除；任何断言失败都保留现场。
         let temp = tempfile::tempdir().unwrap().keep();
         eprintln!("采集探针：{case}；材料目录：{}", temp.display());
@@ -96,7 +141,7 @@ fn main() {
             }
             std::thread::sleep(Duration::from_millis(25));
         };
-        if case == "normal" {
+        if case == "normal" || case == "stalled-startup" {
             assert!(
                 status.success(),
                 "正常关闭探针失败；材料目录：{}",
@@ -111,6 +156,15 @@ fn main() {
             .map(|entry| entry.unwrap().path())
             .find(|path| path.is_dir())
             .unwrap();
+        if case == "panic-without-collector" {
+            let panic = fs::read_to_string(directory.join("incident/panic.txt")).unwrap();
+            assert!(panic.contains("Rust panic"));
+            assert!(panic.contains("collector.rs"));
+            assert!(!panic.contains("敏感测试"));
+            assert!(!directory.join("incident/dump.dmp").exists());
+            fs::remove_dir_all(&temp).unwrap();
+            continue;
+        }
         let summary = directory.join("incident/摘要.txt");
         let started = Instant::now();
         while !summary.exists() {

@@ -99,6 +99,15 @@ impl Error for BufferLoadError {
 }
 
 impl BufferLoadError {
+    pub(crate) fn diagnostic(&self) -> FileErrorDiagnostic {
+        match self {
+            Self::Io(error) => FileErrorDiagnostic::io(error),
+            Self::Binary => FileErrorDiagnostic::category("二进制文件"),
+            Self::InvalidUtf8 { .. } => FileErrorDiagnostic::category("非法 UTF-8"),
+            Self::Text(_) => FileErrorDiagnostic::category("文本模型校验失败"),
+        }
+    }
+
     pub fn unsupported_reason(&self) -> Option<UnsupportedTextReason> {
         match self {
             Self::Binary => Some(UnsupportedTextReason::Binary),
@@ -151,6 +160,51 @@ impl Error for BufferSaveError {
             Self::Text(error) => Some(error),
             Self::Conflict(_) => None,
         }
+    }
+}
+
+impl BufferSaveError {
+    pub(crate) fn diagnostic(&self) -> FileErrorDiagnostic {
+        match self {
+            Self::Io(error) => FileErrorDiagnostic::io(error),
+            Self::Text(_) => FileErrorDiagnostic::category("文本模型校验失败"),
+            Self::Conflict(_) => FileErrorDiagnostic::category("磁盘内容冲突"),
+        }
+    }
+}
+
+/// 只格式化文件边界已分类的事实，不读取错误消息、路径或动态载荷。
+pub(crate) struct FileErrorDiagnostic {
+    category: &'static str,
+    io_kind: Option<io::ErrorKind>,
+    os_code: Option<i32>,
+}
+
+impl FileErrorDiagnostic {
+    fn category(category: &'static str) -> Self {
+        Self {
+            category,
+            io_kind: None,
+            os_code: None,
+        }
+    }
+
+    fn io(error: &io::Error) -> Self {
+        Self {
+            category: "文件 IO",
+            io_kind: Some(error.kind()),
+            os_code: error.raw_os_error(),
+        }
+    }
+}
+
+impl Display for FileErrorDiagnostic {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "category={} io_kind={:?} os_code={:?}",
+            self.category, self.io_kind, self.os_code
+        )
     }
 }
 

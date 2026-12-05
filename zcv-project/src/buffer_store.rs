@@ -38,6 +38,13 @@ pub(crate) fn load_buffer(path: &Path) -> Result<Buffer, BufferLoadError> {
         let text = decode_to_string(file)?;
         Buffer::from_text(text, BufferConfig::default()).map_err(BufferLoadError::Text)
     })();
+    if let Err(error) = &result {
+        log::debug!(
+            "event=读取文档失败 {} elapsed_us={}",
+            error.diagnostic(),
+            started.elapsed().as_micros()
+        );
+    }
     log::debug!(
         "event=读取文档完成 success={} elapsed_us={}",
         result.is_ok(),

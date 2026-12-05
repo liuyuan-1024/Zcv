@@ -6,7 +6,7 @@ use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{ByteOffset, Edit, TransactionMetadata};
 
 use super::super::{
-    fs_ops::{copy_entry_overwrite, copy_entry_recursive, sibling_tmp_path},
+    fs_ops::{copy_entry_overwrite, sibling_tmp_path},
     *,
 };
 use crate::test_support::test_project;
@@ -603,6 +603,8 @@ fn overwrite_copy_replaces_existing_file_and_directory() {
 #[cfg(unix)]
 #[test]
 fn copying_directory_with_ancestor_symlink_does_not_hang() {
+    use super::super::fs_ops::copy_entry_recursive;
+
     // 链接指向自身祖先目录（链接环）：按链接本身复制，不跟随目标、不挂死。
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
     let source_dir = directory.path().join("dir");

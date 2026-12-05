@@ -1,5 +1,7 @@
 use super::*;
+use crate::{Session, cleanup};
 use log::Level;
+use std::collections::BTreeMap;
 #[cfg(target_os = "linux")]
 use std::fs::OpenOptions;
 fn policy() -> Policy {
@@ -122,6 +124,73 @@ fn concurrent_events_have_a_single_order() {
 }
 
 #[test]
+fn message_formatting_can_record_another_event() {
+    struct NestedEvent<'a>(&'a Backend);
+    impl fmt::Display for NestedEvent<'_> {
+        fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+            assert!(self.0.writer.try_lock().is_ok(), "格式化不能持有日志写入锁");
+            self.0
+                .write(
+                    &Record::builder()
+                        .args(format_args!("内部事件"))
+                        .target("test")
+                        .build(),
+                )
+                .unwrap();
+            output.write_str("外部事件")
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = Runtime::start(
+        PreparedSession::new(temp.path(), &Session::new("1", "c", "b")).unwrap(),
+        policy(),
+    )
+    .unwrap();
+    runtime
+        .backend
+        .write(
+            &Record::builder()
+                .args(format_args!("{}", NestedEvent(&runtime.backend)))
+                .target("test")
+                .build(),
+        )
+        .unwrap();
+    let text = fs::read_to_string(runtime.directory().join("app-000000.log")).unwrap();
+    assert_eq!(text.lines().count(), 2);
+    assert!(text.lines().next().unwrap().contains("内部事件"));
+    assert!(text.lines().nth(1).unwrap().contains("外部事件"));
+}
+
+#[test]
+fn failed_rotation_does_not_skip_or_duplicate_segments() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut p = policy();
+    p.file_bytes = 512;
+    let runtime = Runtime::start(
+        PreparedSession::new(temp.path(), &Session::new("1", "c", "b")).unwrap(),
+        p,
+    )
+    .unwrap();
+    let write = |index| {
+        runtime.backend.write(
+            &Record::builder()
+                .args(format_args!("{index} {}", "字".repeat(200)))
+                .target("test")
+                .build(),
+        )
+    };
+    write(0).unwrap();
+    let blocked = runtime.directory().join("app-000001.log");
+    fs::create_dir(&blocked).unwrap();
+    assert!(write(1).is_err());
+    fs::remove_dir(&blocked).unwrap();
+    write(2).unwrap();
+    assert!(blocked.is_file());
+    assert!(!runtime.directory().join("app-000002.log").exists());
+    assert!(fs::read_to_string(blocked).unwrap().contains("2 "));
+}
+
+#[test]
 fn repeated_events_are_counted_and_flushed() {
     let temp = tempfile::tempdir().unwrap();
     let runtime = Runtime::start(
@@ -145,6 +214,58 @@ fn repeated_events_are_counted_and_flushed() {
     let text = fs::read_to_string(runtime.directory().join("app-000000.log")).unwrap();
     assert_eq!(text.lines().count(), 2);
     assert!(text.contains("count=7"));
+}
+
+#[test]
+fn identical_events_from_different_threads_are_preserved() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = Runtime::start(
+        PreparedSession::new(temp.path(), &Session::new("1", "c", "b")).unwrap(),
+        policy(),
+    )
+    .unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            let backend = &runtime.backend;
+            scope.spawn(move || {
+                backend
+                    .write(
+                        &Record::builder()
+                            .args(format_args!("相同异常"))
+                            .target("test")
+                            .build(),
+                    )
+                    .unwrap()
+            });
+        }
+    });
+    runtime.flush().unwrap();
+    let text = fs::read_to_string(runtime.directory().join("app-000000.log")).unwrap();
+    assert_eq!(text.lines().count(), 2);
+    assert!(text.lines().all(|line| line.contains("相同异常")));
+    assert!(!text.contains("重复合并"));
+}
+
+#[test]
+fn truncated_events_do_not_resume_at_later_format_arguments() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = Runtime::start(
+        PreparedSession::new(temp.path(), &Session::new("1", "c", "b")).unwrap(),
+        policy(),
+    )
+    .unwrap();
+    runtime
+        .backend
+        .write(
+            &Record::builder()
+                .args(format_args!("{} 后续片段", "文".repeat(200)))
+                .target("test")
+                .build(),
+        )
+        .unwrap();
+    let text = fs::read_to_string(runtime.directory().join("app-000000.log")).unwrap();
+    assert!(text.contains("[已截断]"));
+    assert!(!text.contains("后续片段"));
 }
 #[test]
 fn rotation_failure_is_exposed_without_recursive_logging() {
@@ -275,7 +396,11 @@ fn collector_process_holds_session_until_exit() {
     let prepared = PreparedSession::new(temp.path(), &Session::new("1", "c", "b")).unwrap();
     let directory = prepared.directory().to_path_buf();
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "tests::session_protector_child", "--nocapture"])
+        .args([
+            "--exact",
+            "runtime::tests::session_protector_child",
+            "--nocapture",
+        ])
         .env("ZCV_TEST_SESSION_DIRECTORY", &directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

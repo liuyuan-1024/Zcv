@@ -639,7 +639,9 @@ fn copying_directory_with_ancestor_symlink_does_not_hang() {
 fn rename_updates_source_document_without_a_workspace(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .unwrap()
+        .into_path_buf();
     let old = root.join("old.rs");
     let new = root.join("new.py");
     fs::write(&old, "hello\n").unwrap();
@@ -663,7 +665,9 @@ fn rename_updates_source_document_without_a_workspace(cx: &mut TestAppContext) {
 async fn pending_file_load_follows_a_project_rename(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .unwrap()
+        .into_path_buf();
     let old = root.join("old.txt");
     let new = root.join("new.txt");
     fs::write(&old, "hello\n").unwrap();
@@ -687,7 +691,9 @@ async fn pending_file_load_follows_a_project_rename(cx: &mut TestAppContext) {
 fn moving_over_a_living_target_rejects_before_touching_disk(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .unwrap()
+        .into_path_buf();
     let from = root.join("source.txt");
     let to = root.join("target.txt");
     fs::write(&from, "source").unwrap();
@@ -713,7 +719,9 @@ fn moving_over_a_living_target_rejects_before_touching_disk(cx: &mut TestAppCont
 fn mixed_directory_rename_preserves_documents_and_replaces_both_indexes(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .unwrap()
+        .into_path_buf();
     let old = root.join("old");
     let new = root.join("new");
     fs::create_dir(&old).unwrap();
@@ -780,7 +788,9 @@ fn mixed_directory_rename_preserves_documents_and_replaces_both_indexes(cx: &mut
 fn moving_over_a_living_image_rejects_before_touching_disk(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .unwrap()
+        .into_path_buf();
     let from = root.join("source.svg");
     let to = root.join("target.svg");
     let original = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#;

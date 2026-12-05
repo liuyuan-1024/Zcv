@@ -698,7 +698,9 @@ async fn project_owns_scan_settings_without_a_tree_panel(cx: &mut TestAppContext
         ..UserSettings::default()
     }));
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .unwrap()
+        .into_path_buf();
     fs::write(root.join("hidden.txt"), "hidden").unwrap();
     fs::write(root.join("visible.txt"), "visible").unwrap();
     let project = test_project(root.clone(), cx);

@@ -14,7 +14,9 @@ fn installed_tree_follows_workspace_pane_activation(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("follow.rs");
     fs::write(&file, "fn main() {}\n").unwrap();
-    let file = std::fs::canonicalize(file).unwrap();
+    let file = AbsolutePathBuf::canonicalize(&file)
+        .unwrap()
+        .into_path_buf();
     let project = test_project(directory.path().to_path_buf(), cx);
     let (workspace, visual) = cx.add_window_view(|window, cx| {
         Workspace::new_with_project(

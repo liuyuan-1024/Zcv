@@ -6,6 +6,7 @@ use zcv_fs_watch::{FsEventStream, Watcher};
 use zcv_git::{FileStatus, GitRevision};
 use zcv_language::LanguageRegistry;
 use zcv_multi_buffer::ResolvedDiffHunk;
+use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
 
 use super::*;
@@ -65,7 +66,9 @@ impl Watcher for TestWatcher {
 
 fn project_with_repo(cx: &mut TestAppContext) -> (tempfile::TempDir, PathBuf, Entity<Project>) {
     let directory = tempfile::tempdir().expect("应创建临时仓库");
-    let root = directory.path().canonicalize().expect("应规范化仓库路径");
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .expect("应规范化仓库路径")
+        .into_path_buf();
     run_git(&root, &["init", "-q", "-b", "master"]);
     run_git(&root, &["config", "user.email", "test@example.com"]);
     run_git(&root, &["config", "user.name", "Test User"]);
@@ -215,8 +218,10 @@ async fn unsupported_file_follows_project_rename_without_item_path_writes(cx: &m
     let old = root.join("old.bin");
     let new = root.join("new.bin");
     fs::write(&old, [0, 0xff, 0]).unwrap();
-    let task = cx.update(|cx| FileDisplayProvider.load(old.clone(), project.clone(), cx));
+    let requested = fs::canonicalize(&old).unwrap();
+    let task = cx.update(|cx| FileDisplayProvider.load(requested, project.clone(), cx));
     let file = task.await.unwrap();
+    assert_eq!(file.path(), old);
     let item = cx.update(|cx| file.build(cx));
     project
         .update(cx, |project, cx| project.rename_path(&old, &new, cx))
@@ -225,6 +230,44 @@ async fn unsupported_file_follows_project_rename_without_item_path_writes(cx: &m
     cx.read(|cx| {
         assert_eq!(item.item_path(cx), Some(new));
         assert_eq!(item.tab_content_text(cx), "new.bin");
+    });
+}
+
+#[gpui::test]
+async fn unsupported_file_alias_follows_parent_rename_and_move(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (_directory, root, project) = project_with_repo(cx);
+    let parent = root.join("original");
+    let renamed = root.join("renamed");
+    let destination = root.join("destination");
+    fs::create_dir(&parent).unwrap();
+    fs::create_dir(parent.join("alias")).unwrap();
+    fs::create_dir(&destination).unwrap();
+    let old = parent.join("data.bin");
+    fs::write(&old, [0, 0xff, 0]).unwrap();
+    let requested = parent.join("alias").join("..").join("data.bin");
+    let task = cx.update(|cx| FileDisplayProvider.load(requested, project.clone(), cx));
+    let file = task.await.unwrap();
+    assert_eq!(file.path(), old);
+    let item = cx.update(|cx| file.build(cx));
+    project
+        .update(cx, |project, cx| project.rename_path(&parent, &renamed, cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert_eq!(item.item_path(cx), Some(renamed.join("data.bin")));
+        assert_eq!(item.tab_content_text(cx), "data.bin");
+    });
+    let moved = destination.join("moved");
+    project
+        .update(cx, |project, cx| {
+            project.move_path(&renamed, &moved, false, cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert_eq!(item.item_path(cx), Some(moved.join("data.bin")));
+        assert_eq!(item.tab_content_text(cx), "data.bin");
     });
 }
 

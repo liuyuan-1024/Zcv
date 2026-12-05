@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, AppContext, Entity, Task};
 use zcv_multi_buffer::MultiBuffer;
+use zcv_path::normalize_for_comparison;
 use zcv_project::{Project, ProjectEvent, translate_path};
 use zcv_workspace::{DefaultPage, ItemHandle, ItemProvider, LoadedFile};
 
@@ -25,6 +26,10 @@ impl ItemProvider for FileDisplayProvider {
         project: Entity<Project>,
         cx: &mut App,
     ) -> Task<anyhow::Result<LoadedFile>> {
+        let path = match normalize_for_comparison(&path) {
+            Ok(path) => path.into_path_buf(),
+            Err(error) => return Task::ready(Err(error.into())),
+        };
         let language_buffer = match project.update(cx, |project, cx| project.open_buffer(&path, cx))
         {
             Ok(language_buffer) => language_buffer,

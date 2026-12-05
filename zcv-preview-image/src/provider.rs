@@ -23,6 +23,7 @@ impl ItemProvider for ImageProvider {
             Ok(image) => image,
             Err(error) => return Task::ready(Err(error)),
         };
+        let path = image.read(cx).path().to_path_buf();
         Task::ready(Ok(LoadedFile::new(path, move |cx| {
             Box::new(cx.new(|cx| ImagePreviewView::new(image, cx)))
         })))

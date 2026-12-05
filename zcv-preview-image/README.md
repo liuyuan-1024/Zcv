@@ -11,6 +11,8 @@
 
 ## 所有权
 
+文件身份统一从 `ImageDocument` 的规范路径读取，Provider 返回的 `LoadedFile` 与视图的 Item 路径使用同一来源。原生路径和别名可以作为请求输入，但不作为独立的文件身份保存。
+
 - Provider 识别格式并从 Project 加载图片文档，返回持有 `ImageDocument` 的延迟构造器；工作区预览编排决定复用还是创建视图，Provider 不持有长期状态。
 - 图片文档由 `Project` 的图片存储按路径拥有并复用；预览视图接收已加载的 `ImageDocument` 并订阅重载事件，不在构造时重新打开文档，也不自行读盘或缓存字节。
 - 预览视图持有自己的 `CanvasViewport`（滚动、居中、缩放）。

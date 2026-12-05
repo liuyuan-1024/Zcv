@@ -104,6 +104,7 @@ pub enum ProjectEvent {
         from: PathBuf,
         to: PathBuf,
     },
+    /// 重命名或移动后的规范路径；消费方保存的文件身份必须使用同一规范。
     PathChanged {
         from: PathBuf,
         to: PathBuf,

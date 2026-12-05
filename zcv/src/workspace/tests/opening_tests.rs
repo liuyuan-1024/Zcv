@@ -13,7 +13,9 @@ use crate::{
 
 fn assert_project_created_once(action: OpenAction, cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(directory.path()).unwrap();
+    let root = zcv_path::AbsolutePathBuf::canonicalize(directory.path())
+        .unwrap()
+        .into_path_buf();
     let languages = Arc::new(LanguageRegistry::new());
     let creates = Arc::new(AtomicUsize::new(0));
     let count = creates.clone();

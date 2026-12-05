@@ -4,6 +4,7 @@ use gpui::{Entity, TestAppContext, px, size};
 use zcv_editor::Editor;
 use zcv_fs_watch::{FsEventStream, Watcher};
 use zcv_language::{FileDiskState, FileHandle, LanguageRegistry};
+use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
 
 use super::*;
@@ -163,7 +164,9 @@ fn preview_follows_source_location_and_dirty_state_without_duplicate_events(
     use zcv_multi_buffer::MultiBuffer;
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .unwrap()
+        .into_path_buf();
     std::fs::create_dir(root.join("assets")).unwrap();
     let old = root.join("old.svg");
     let new = root.join("assets/new.svg");

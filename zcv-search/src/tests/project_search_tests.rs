@@ -278,7 +278,9 @@ async fn nested_root_file_is_searched_exactly_once_by_inner_root(cx: &mut TestAp
 async fn project_search_installs_background_loaded_results(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let root = directory.path().canonicalize().expect("项目根应可规范化");
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .expect("项目根应可规范化")
+        .into_path_buf();
     fs::write(root.join("result.txt"), "needle\n").expect("应创建命中文件");
     cx.update(|cx| init(cx, Arc::new(LanguageRegistry::new())));
 
@@ -460,7 +462,9 @@ fn project_search_view_and_search_bar_release_together(cx: &mut TestAppContext) 
 async fn deploying_project_search_focuses_query_input(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let root = directory.path().canonicalize().expect("项目根应可规范化");
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .expect("项目根应可规范化")
+        .into_path_buf();
     cx.update(|cx| init(cx, Arc::new(LanguageRegistry::new())));
 
     let (workspace, cx) = cx.add_window_view({
@@ -495,7 +499,9 @@ async fn deploying_project_search_focuses_query_input(cx: &mut TestAppContext) {
 async fn cmd_f_in_project_search_results_reuses_project_query(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let root = directory.path().canonicalize().expect("项目根应可规范化");
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .expect("项目根应可规范化")
+        .into_path_buf();
     let result_path = root.join("result.txt");
     cx.update(|cx| init(cx, Arc::new(LanguageRegistry::new())));
 

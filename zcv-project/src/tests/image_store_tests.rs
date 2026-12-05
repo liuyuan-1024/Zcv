@@ -1,4 +1,5 @@
 use gpui::TestAppContext;
+use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
 
 use crate::test_support::test_project;
@@ -64,7 +65,9 @@ fn open_image_reuses_the_living_document(cx: &mut TestAppContext) {
 fn renamed_image_keeps_identity_and_reloads_from_new_path(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时目录");
-    let root = directory.path().canonicalize().unwrap();
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .unwrap()
+        .into_path_buf();
     let old = root.join("old.svg");
     let new = root.join("new.svg");
     std::fs::write(&old, SMALL_SVG).unwrap();
@@ -98,7 +101,9 @@ fn renamed_image_keeps_identity_and_reloads_from_new_path(cx: &mut TestAppContex
 fn moved_image_keeps_identity_and_uses_destination(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时目录");
-    let root = directory.path().canonicalize().unwrap();
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .unwrap()
+        .into_path_buf();
     std::fs::create_dir(root.join("target")).unwrap();
     let old = root.join("image.svg");
     let new = root.join("target/image.svg");

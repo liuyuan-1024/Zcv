@@ -33,6 +33,7 @@ libc.workspace = true
 sysinfo.workspace = true
 
 [dev-dependencies]
+zcv-path.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 zcv-fs-watch.workspace = true
 zcv-language.workspace = true

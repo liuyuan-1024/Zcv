@@ -7,6 +7,7 @@ use url::Url;
 use crate::{app_menus, feedback::retain_prompt_until_answer};
 use zcv_actions::{About, AddDirectoryToProject, OpenLocalFile, OpenSettings};
 use zcv_language::LanguageRegistry;
+use zcv_path::AbsolutePathBuf;
 use zcv_settings::SettingsStore;
 
 use zcv_workspace::{DockPosition, OpenOptions, WindowZoom};
@@ -259,7 +260,9 @@ fn background_activity_stays_visible_until_all_tasks_finish(cx: &mut TestAppCont
 #[gpui::test]
 fn latex_preview_precedes_search_on_the_document_toolbar(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().expect("应创建临时目录");
-    let root = directory.path().canonicalize().expect("应获得临时目录路径");
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .expect("应获得临时目录路径")
+        .into_path_buf();
     let latex = root.join("paper.tex");
     let text = root.join("notes.txt");
     fs::write(&latex, r"\documentclass{article}").expect("应写入 LaTeX 文件");
@@ -1003,6 +1006,7 @@ fn confirming_a_file_result_opens_the_workspace_document(cx: &mut TestAppContext
     cx.update(|cx| {
         init_test_settings(cx);
         zcv_editor::init(cx, languages.clone());
+        app_menus::install(cx);
     });
     let (workspace, visual) = cx.add_window_view(|window, cx| {
         build_workspace(
@@ -1041,6 +1045,7 @@ fn zoom_actions_follow_settings_and_survive_project_root_replacement(cx: &mut Te
     cx.update(|cx| {
         init_test_settings(cx);
         zcv_editor::init(cx, languages.clone());
+        app_menus::install(cx);
     });
     let (workspace, visual) = cx.add_window_view(|window, cx| {
         build_workspace(

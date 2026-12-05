@@ -6,6 +6,7 @@ use gpui::{AppContext as _, TestAppContext};
 use zcv_actions::CloseTab;
 use zcv_fs_watch::{FsEventStream, FsWatcher, Watcher};
 use zcv_language::LanguageRegistry;
+use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
 use zcv_workspace::{DockPosition, WindowZoom, Workspace};
 
@@ -40,10 +41,9 @@ impl Watcher for PassiveWatcher {
 fn new_terminal_uses_the_project_root_as_working_directory(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let temporary_directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let expected_root = temporary_directory
-        .path()
-        .canonicalize()
-        .expect("临时项目根目录应可规范化");
+    let expected_root = AbsolutePathBuf::canonicalize(temporary_directory.path())
+        .expect("临时项目根目录应可规范化")
+        .into_path_buf();
     let project = cx.new(|cx| {
         Project::new_with_watcher(
             vec![temporary_directory.path().to_path_buf()],

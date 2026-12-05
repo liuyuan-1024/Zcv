@@ -334,7 +334,9 @@ fn shared_source_rename_updates_single_and_composite_editors(cx: &mut TestAppCon
     use zcv_multi_buffer::ExcerptRange;
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .unwrap()
+        .into_path_buf();
     let other_root = root.join("second");
     fs::create_dir(&other_root).unwrap();
     let old = root.join("old.rs");

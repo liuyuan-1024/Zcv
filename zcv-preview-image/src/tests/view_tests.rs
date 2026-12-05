@@ -3,6 +3,7 @@ use std::sync::Arc;
 use gpui::{Entity, TestAppContext};
 use zcv_fs_watch::{FsEventStream, Watcher};
 use zcv_language::LanguageRegistry;
+use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
 use zcv_workspace::{ItemProvider, SerializedPaneItem};
 
@@ -53,11 +54,15 @@ async fn image_preview_loads_a_png_in_the_background(cx: &mut TestAppContext) {
     .expect("应写入测试图片");
 
     let project = test_project(cx);
-    let path = std::fs::canonicalize(path).expect("应规范化图片路径");
+    let requested = std::fs::canonicalize(&path).expect("应取得原生图片路径");
+    let path = AbsolutePathBuf::canonicalize(&path)
+        .expect("应规范化图片路径")
+        .into_path_buf();
     let file = cx
-        .update(|cx| ImageProvider.load(path.clone(), project, cx))
+        .update(|cx| ImageProvider.load(requested, project, cx))
         .await
         .expect("文件工厂应加载图片");
+    assert_eq!(file.path(), path.as_path());
     let item = cx.update(|cx| file.build(cx));
     let view = cx.read(|cx| {
         assert!(item.as_preview_item(cx).is_none());
@@ -82,10 +87,13 @@ fn image_preview_provides_breadcrumbs_without_a_source_item(cx: &mut TestAppCont
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("icon.png");
     std::fs::write(&path, []).unwrap();
-    let path = std::fs::canonicalize(path).unwrap();
+    let requested = std::fs::canonicalize(&path).unwrap();
+    let path = AbsolutePathBuf::canonicalize(&path)
+        .unwrap()
+        .into_path_buf();
     let project = test_project(cx);
     let image = project
-        .update(cx, |project, cx| project.open_image(&path, cx))
+        .update(cx, |project, cx| project.open_image(&requested, cx))
         .unwrap();
     let view = cx.new(|cx| ImagePreviewView::new(image, cx));
     cx.read(|cx| {

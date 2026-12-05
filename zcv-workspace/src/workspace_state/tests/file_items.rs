@@ -7,6 +7,7 @@ use crate::{
 };
 use gpui::{EventEmitter, Focusable, Modifiers, TestAppContext};
 use zcv_language::LanguageRegistry;
+use zcv_path::AbsolutePathBuf;
 use zcv_settings::UserSettings;
 
 use super::super::*;
@@ -82,8 +83,12 @@ fn fixed_file_items_survive_layout_round_trip(cx: &mut TestAppContext) {
     let layout_path = crate::layout_state::path_in(directory.path(), &[]);
     fs::write(&image, b"P6\n1 1\n255\n\xff\x00\x00").expect("应写入图片");
     fs::write(&text, "文本内容").expect("应写入文本");
-    let image = fs::canonicalize(image).expect("应规范化图片路径");
-    let text = fs::canonicalize(text).expect("应规范化文本路径");
+    let image = AbsolutePathBuf::canonicalize(&image)
+        .expect("应规范化图片路径")
+        .into_path_buf();
+    let text = AbsolutePathBuf::canonicalize(&text)
+        .expect("应规范化文本路径")
+        .into_path_buf();
     cx.update(|cx| {
         cx.set_global(SettingsStore::new(UserSettings::default()));
         register_item_provider(FileProvider, cx);
@@ -232,8 +237,8 @@ fn file_open_waits_for_asynchronous_restoration(cx: &mut TestAppContext) {
     let new = directory.path().join("requested.txt");
     fs::write(&old, "旧标签").unwrap();
     fs::write(&new, "新请求").unwrap();
-    let old = fs::canonicalize(old).unwrap();
-    let new = fs::canonicalize(new).unwrap();
+    let old = AbsolutePathBuf::canonicalize(&old).unwrap().into_path_buf();
+    let new = AbsolutePathBuf::canonicalize(&new).unwrap().into_path_buf();
     let layout_path = crate::layout_state::path_in(directory.path(), &[]);
     let layout = WorkspaceLayout {
         version: layout_state::LAYOUT_VERSION,
@@ -301,8 +306,8 @@ fn changed_project_roots_save_and_restore_layout_under_current_identity(cx: &mut
     let b = directory.path().join("b");
     fs::create_dir(&a).unwrap();
     fs::create_dir(&b).unwrap();
-    let a = fs::canonicalize(a).unwrap();
-    let b = fs::canonicalize(b).unwrap();
+    let a = AbsolutePathBuf::canonicalize(&a).unwrap().into_path_buf();
+    let b = AbsolutePathBuf::canonicalize(&b).unwrap().into_path_buf();
     let file = a.join("document.txt");
     fs::write(&file, "正文").unwrap();
     cx.update(|cx| {
@@ -573,8 +578,10 @@ fn partial_restoration_preserves_original_layout_until_user_resets_it(cx: &mut T
     let bad = directory.path().join("bad.broken");
     fs::write(&good, "可恢复").unwrap();
     fs::write(&bad, "暂不可恢复").unwrap();
-    let good = fs::canonicalize(good).unwrap();
-    let bad = fs::canonicalize(bad).unwrap();
+    let good = AbsolutePathBuf::canonicalize(&good)
+        .unwrap()
+        .into_path_buf();
+    let bad = AbsolutePathBuf::canonicalize(&bad).unwrap().into_path_buf();
     let path = layout_state::path_in(directory.path(), &[]);
     let layout = WorkspaceLayout {
         version: layout_state::LAYOUT_VERSION,

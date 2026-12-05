@@ -76,9 +76,9 @@ fn replacing_recent_roots_deduplicates_and_preserves_other_entries() {
     for path in [&a, &b, &c] {
         fs::create_dir(path).unwrap();
     }
-    let a = fs::canonicalize(a).unwrap();
-    let b = fs::canonicalize(b).unwrap();
-    let c = fs::canonicalize(c).unwrap();
+    let a = AbsolutePathBuf::canonicalize(&a).unwrap().into_path_buf();
+    let b = AbsolutePathBuf::canonicalize(&b).unwrap().into_path_buf();
+    let c = AbsolutePathBuf::canonicalize(&c).unwrap().into_path_buf();
     let path = directory.path().join("recent.json");
     replace_recent_project_at(&path, &[], slice::from_ref(&a)).unwrap();
     replace_recent_project_at(&path, &[], slice::from_ref(&c)).unwrap();
@@ -96,11 +96,11 @@ fn replacing_renamed_roots_removes_old_record_and_empty_roots_remove_new_record(
     let old = directory.path().join("old");
     let new = directory.path().join("new");
     fs::create_dir(&old).unwrap();
-    let old = fs::canonicalize(old).unwrap();
+    let old = AbsolutePathBuf::canonicalize(&old).unwrap().into_path_buf();
     let path = directory.path().join("recent.json");
     replace_recent_project_at(&path, &[], slice::from_ref(&old)).unwrap();
     fs::rename(&old, &new).unwrap();
-    let new = fs::canonicalize(new).unwrap();
+    let new = AbsolutePathBuf::canonicalize(&new).unwrap().into_path_buf();
     replace_recent_project_at(&path, &[old], slice::from_ref(&new)).unwrap();
     let saved: RecentProjectsFile = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(saved.recent.len(), 1);
@@ -113,7 +113,9 @@ fn replacing_renamed_roots_removes_old_record_and_empty_roots_remove_new_record(
 #[test]
 fn failed_recent_replacement_preserves_previous_file() {
     let directory = tempfile::tempdir().unwrap();
-    let old = fs::canonicalize(directory.path()).unwrap();
+    let old = AbsolutePathBuf::canonicalize(directory.path())
+        .unwrap()
+        .into_path_buf();
     let new = directory.path().join("new");
     fs::create_dir(&new).unwrap();
     let path = directory.path().join("recent.json");

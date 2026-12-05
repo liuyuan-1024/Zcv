@@ -12,7 +12,9 @@ pub enum FileDisplayContent {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileDisplayEntry {
+    /// 文件身份使用 `zcv-path` 规范路径；文本条目的权威路径仍由源文档持有。
     pub path: PathBuf,
+    /// 展示用路径，可以相对于工作树，不参与文件身份比较。
     pub display_path: PathBuf,
     pub content: FileDisplayContent,
 }

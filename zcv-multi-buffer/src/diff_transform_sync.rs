@@ -267,7 +267,14 @@ impl MultiBuffer {
 
         next.append(old.suffix());
         drop(old);
-        if next.transforms.is_empty() {
+        // 输出变换树不以带 `adds_newline` 的只读删除块裸露结尾：
+        // 其后由 0 字节工作区内容节点承接文尾可编辑空行，确保文尾位置天然属于工作区源坐标。
+        if next.transforms.is_empty()
+            || matches!(
+                next.transforms.last(),
+                Some(DiffTransform::DeletedHunk { region, .. }) if region.adds_newline
+            )
+        {
             next.push(DiffTransform::content(MBTextSummary::default(), Vec::new()));
         }
         let transforms = next.transforms;

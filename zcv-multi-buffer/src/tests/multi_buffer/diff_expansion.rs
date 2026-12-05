@@ -374,3 +374,63 @@ fn diff_expansion_is_discarded_when_a_hunk_disappears(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// 末尾展开的删除块因无尾换行而补出分隔换行时，文尾空行由工作区内容节点承接，行游标将其映射到工作区末尾而非越界的基线偏移，缩进引导线扫描也不得 panic。
+#[gpui::test]
+fn trailing_line_after_expanded_deleted_hunk_maps_to_working_end_without_panic(
+    cx: &mut TestAppContext,
+) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    for (working_text, base_text) in [
+        (
+            "fn main() {\n    keep();\n",
+            "fn main() {\n    keep();\n    removed()\n}",
+        ),
+        ("", "fn main() {\n    removed()\n}"),
+    ] {
+        let source = singleton("src/a.rs", working_text, cx);
+        let combined = cx.new(|cx| MultiBuffer::singleton(source.clone(), cx));
+        cx.update_entity(&combined, |buffer, cx| {
+            buffer.set_diff_hunks_expanded_by_default(true, cx);
+            buffer.inject_diffs(
+                Some(vec![test_diff(source.clone(), "src/a.rs", base_text)]),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+
+        cx.update_entity(&combined, |buffer, cx| {
+            let snapshot = buffer.snapshot(cx);
+            assert_output_coordinates(&snapshot);
+
+            let guides =
+                snapshot.indent_guides_in_range(Line::ZERO..Line::new(snapshot.line_count()), true);
+            assert!(
+                !guides.is_empty(),
+                "展开删除块内的缩进内容应正常产出缩进引导线"
+            );
+
+            let last_line = Line::new(snapshot.line_count() - 1);
+            let cursor = snapshot
+                .line_cursor(last_line)
+                .expect("文尾空行应可定位行游标");
+            assert_eq!(
+                cursor.line_content_range(),
+                Some((snapshot.len_bytes().get(), 0)),
+                "文尾空行的内容范围必须落在总字节末尾"
+            );
+            let trailing_source = cursor
+                .source()
+                .expect("文尾空行应由工作区内容节点承接，具备合法工作区源映射");
+            assert_eq!(
+                trailing_source.source_offset(),
+                ByteOffset::new(working_text.len()),
+                "文尾空行的源偏移必须等于工作区末尾，不得越界到删除块基线"
+            );
+            assert!(
+                cursor.diff_row_status().is_none(),
+                "文尾工作区空行不应携带删除块差异状态"
+            );
+        });
+    }
+}

@@ -561,7 +561,6 @@ struct ExcerptCoordinates {
     source_index: usize,
     source_range: TextRange,
     source_start_line: usize,
-    adds_newline: bool,
 }
 
 impl Deref for ExcerptMapping {
@@ -569,6 +568,33 @@ impl Deref for ExcerptMapping {
 
     fn deref(&self) -> &OutputRegion {
         &self.entry
+    }
+}
+
+impl ExcerptMapping {
+    /// 当前片段源内容在组合输出中的终点偏移；不含末尾由 `adds_newline` 合成的分隔换行。
+    fn content_output_end(&self) -> MultiBufferOffset {
+        MultiBufferOffset::new(self.output_range.start().get() + self.source_range.len())
+    }
+
+    /// 仅当输出偏移落在当前片段的源内容区间内时，映射为对应的源字节偏移。
+    ///
+    /// 落在 `adds_newline` 合成换行之后或区间外的虚拟位置没有对应源字节，返回 `None`。
+    fn source_offset_for_content(&self, output_offset: MultiBufferOffset) -> Option<ByteOffset> {
+        let start = self.output_range.start().get();
+        let content_end = self.content_output_end().get();
+        let offset = output_offset.get();
+        (start <= offset && offset <= content_end)
+            .then(|| ByteOffset::new(self.source_range.start().get() + (offset - start)))
+    }
+
+    /// 将组合输出偏移按片段边界钳制映射到源范围 `[source_range.start(), source_range.end()]`。
+    pub(crate) fn clamped_source_offset(&self, output_offset: MultiBufferOffset) -> ByteOffset {
+        let delta = output_offset
+            .get()
+            .saturating_sub(self.output_range.start().get())
+            .min(self.source_range.len());
+        ByteOffset::new(self.source_range.start().get() + delta)
     }
 }
 
@@ -1494,7 +1520,13 @@ impl<'a> MultiBufferCursor<'a> {
         if let Some(transform) = self.diff_transforms.item() {
             let start = self.diff_transforms.start().input_offset.get();
             let end = start + transform.transform_summary().input.len;
-            let input = if end > start { end - 1 } else { start };
+            let at_input_end = matches!(transform, DiffTransform::BufferContent { .. })
+                && end == self.excerpts_tree.summary().text.len;
+            let input = if end > start && !at_input_end {
+                end - 1
+            } else {
+                end
+            };
             self.sync_excerpts_at_input(ExcerptOffset::new(input), Bias::Right);
         }
     }
@@ -1824,10 +1856,7 @@ impl<'a> MultiBufferLineCursor<'a> {
         };
         let offset = self.line.get().checked_sub(self.at_lines)?;
         let source_line = Line::new(self.source_start_line + offset);
-        let Some(content) = source.text.line_content(source_line, None).ok() else {
-            return (self.line.get() + 1 == self.snapshot.line_count())
-                .then_some((self.snapshot.len_bytes().get(), 0));
-        };
+        let content = source.text.line_content(source_line, None).ok()?;
         let text_range = content.text_range();
         let start = text_range.start().get().max(self.source_range_start);
         let end = text_range.end().get().min(self.source_range_end);
@@ -1902,30 +1931,28 @@ impl<'a> MultiBufferLineCursor<'a> {
     pub fn source(&self) -> Option<MultiBufferSource<'a>> {
         let (output_start, _) = self.line_content_range()?;
         let mapping = self.cursor.mapping()?;
-        let source_offset = ByteOffset::new(
-            mapping.source_range.start().get() + output_start - mapping.output_range.start().get(),
-        );
-        Some(MultiBufferSource {
-            snapshot: self.snapshot,
+        MultiBufferSource::for_content_offset(
+            self.snapshot,
             mapping,
-            source_offset,
-        })
+            MultiBufferOffset::new(output_start),
+        )
     }
 
     /// 当前组合行在所属源片段中的行首缩进；只读取行首到首个非空白字节。
     fn line_indent(&self) -> Option<LineIndent> {
-        let source = self.source()?;
-        let (_, output_len) = self.line_content_range()?;
-        let source_end = source
-            .source_offset
-            .get()
-            .saturating_add(output_len)
-            .min(source.mapping.source_range.end().get());
+        let (output_start, output_len) = self.line_content_range()?;
+        let mapping = self.cursor.mapping()?;
+        let source = MultiBufferSource::for_content_offset(
+            self.snapshot,
+            mapping,
+            MultiBufferOffset::new(output_start),
+        )?;
+        let range = source.source_range_with_len(output_len);
         Some(
             source
                 .text()
-                .line_indent_in_range(source.source_offset, ByteOffset::new(source_end))
-                .expect("行游标的源范围必须有效"),
+                .line_indent_in_range(range.start(), range.end())
+                .expect("MultiBufferSource 裁剪后的源范围必须有效"),
         )
     }
 
@@ -2409,6 +2436,44 @@ pub struct MultiBufferSource<'a> {
 }
 
 impl<'a> MultiBufferSource<'a> {
+    pub(crate) fn for_content_offset(
+        snapshot: &'a MultiBufferSnapshot,
+        mapping: ExcerptMapping,
+        output_offset: MultiBufferOffset,
+    ) -> Option<Self> {
+        let source_offset = mapping.source_offset_for_content(output_offset)?;
+        Some(Self {
+            snapshot,
+            mapping,
+            source_offset,
+        })
+    }
+
+    pub(crate) fn from_clamped_output(
+        snapshot: &'a MultiBufferSnapshot,
+        mapping: ExcerptMapping,
+        output_offset: MultiBufferOffset,
+    ) -> Self {
+        let source_offset = mapping.clamped_source_offset(output_offset);
+        Self {
+            snapshot,
+            mapping,
+            source_offset,
+        }
+    }
+
+    /// 以当前源偏移为起点、按当前片段源范围裁剪后的有效源字节范围。
+    pub(crate) fn source_range_with_len(&self, len: usize) -> TextRange {
+        let end = ByteOffset::new(
+            self.source_offset
+                .get()
+                .saturating_add(len)
+                .min(self.mapping.source_range.end().get()),
+        );
+        TextRange::new(self.source_offset, end)
+            .expect("MultiBufferSource 不变量保证 source_offset <= source_range.end()")
+    }
+
     pub fn text(&self) -> &'a Snapshot {
         &self
             .snapshot

@@ -66,13 +66,11 @@ impl MultiBufferSnapshot {
     ///
     /// 删除 hunk 对应只读基线源；excerpt 间补充换行按边界规则关联相邻源。
     pub fn source_at(&self, offset: impl Into<MultiBufferOffset>) -> Option<MultiBufferSource<'_>> {
-        let (mapping, _, source_offset) =
-            self.source_point(ByteOffset::new(offset.into().get()))?;
-        Some(MultiBufferSource {
-            snapshot: self,
-            mapping,
-            source_offset,
-        })
+        let offset = offset.into();
+        let (mapping, _, _) = self.source_point(ByteOffset::new(offset.get()))?;
+        Some(MultiBufferSource::from_clamped_output(
+            self, mapping, offset,
+        ))
     }
 
     /// 组合输出位置映射到可编辑源后，查询该源同版本的输入政策。

@@ -220,12 +220,6 @@ impl MultiBufferSnapshot {
         let source_start = source.text.byte_to_position(entry.source_range.start())?;
         let source_position = source.text.byte_to_position(source_offset)?;
         let row_delta = source_position.line().get() - entry.source_start_line;
-        if offset == self.len_bytes() && entry.adds_newline {
-            return Ok(Position::new(
-                Line::new(self.diff_transforms.summary().output.lines),
-                LogicalColumn::ZERO,
-            ));
-        }
         let column = if row_delta == 0 {
             at.column_chars + source_position.column().get() - source_start.column().get()
         } else {
@@ -246,9 +240,6 @@ impl MultiBufferSnapshot {
         let source_start = source.text.byte_to_point(entry.source_range.start())?;
         let source_point = source.text.byte_to_point(source_offset)?;
         let row_delta = source_point.0.get() - entry.source_start_line;
-        if offset == self.len_bytes() && entry.adds_newline {
-            return Ok((Line::new(self.diff_transforms.summary().output.lines), 0));
-        }
         let column = if row_delta == 0 {
             at.column_bytes + source_point.1 - source_start.1
         } else {
@@ -384,13 +375,6 @@ impl MultiBufferSnapshot {
             .ok_or(CoordinateError::LineOutOfBounds(position.line()))?;
         let at = cursor.start();
         let row_delta = position.line().get() - at.lines;
-        if position.line().get() == self.diff_transforms.summary().output.lines
-            && position.column() == LogicalColumn::ZERO
-            && excerpt.adds_newline
-            && row_delta == excerpt.text_summary.lines + 1
-        {
-            return Ok(self.len_bytes());
-        }
         let source = self
             .source_snapshot(excerpt.source_index)
             .ok_or(CoordinateError::LineOutOfBounds(position.line()))?;
@@ -631,7 +615,6 @@ impl MultiBufferSnapshot {
             source_index: excerpt.source_index,
             source_range: excerpt.source_range.range(),
             source_start_line: excerpt.source_start_line,
-            adds_newline: excerpt.adds_newline,
         };
         let at = cursor.start().clone();
         let source = self
@@ -669,18 +652,14 @@ impl MultiBufferSnapshot {
         &self,
         offset: ByteOffset,
     ) -> Option<(ExcerptMapping, &ExcerptSourceSnapshot, ByteOffset)> {
-        let (mapping, at) = mapping_at_tree(
+        let (mapping, _) = mapping_at_tree(
             &self.excerpts,
             &self.diff_transforms,
             Sources::Snapshot(&self.excerpt_sources),
             offset,
         )?;
         let source = self.source_snapshot(mapping.source_index)?;
-        let delta = offset
-            .get()
-            .saturating_sub(at.bytes)
-            .min(mapping.source_range.len());
-        let source_offset = ByteOffset::new(mapping.source_range.start().get() + delta);
+        let source_offset = mapping.clamped_source_offset(MultiBufferOffset::new(offset.get()));
         Some((mapping, source, source_offset))
     }
 

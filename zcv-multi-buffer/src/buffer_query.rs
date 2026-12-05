@@ -22,8 +22,13 @@ impl MultiBuffer {
             return;
         }
         let source_syncs = mem::take(&mut self.state.pending_source_syncs);
+        let mut rebuild_display = false;
         for (source_id, sync) in source_syncs {
+            rebuild_display |= sync.rebuild_display;
             self.synchronize_source_change(source_id, None, sync.refresh_metadata, cx);
+        }
+        if rebuild_display {
+            self.rebuild_display(cx);
         }
     }
 

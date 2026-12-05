@@ -175,16 +175,15 @@ impl MultiBuffer {
                 cx.notify();
             }
             LanguageBufferEvent::MetadataChanged | LanguageBufferEvent::FileChanged => {
-                if matches!(event, LanguageBufferEvent::FileChanged) {
-                    this.rebuild_display(cx);
-                }
-
-                this.state
+                let is_file_changed = matches!(event, LanguageBufferEvent::FileChanged);
+                let entry = this
+                    .state
                     .pending_source_syncs
                     .entry(source_id)
-                    .or_default()
-                    .refresh_metadata = true;
-                cx.emit(if matches!(event, LanguageBufferEvent::FileChanged) {
+                    .or_default();
+                entry.refresh_metadata = true;
+                entry.rebuild_display |= is_file_changed;
+                cx.emit(if is_file_changed {
                     MultiBufferEvent::FileChanged
                 } else {
                     MultiBufferEvent::MetadataChanged

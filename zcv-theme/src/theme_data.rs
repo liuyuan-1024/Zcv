@@ -30,20 +30,13 @@ static THEMES: OnceLock<Vec<ThemeData>> = OnceLock::new();
 
 pub(crate) fn themes() -> &'static [ThemeData] {
     THEMES.get_or_init(|| {
-        // 登记表：文件名 → 嵌入资源路径；主题 id 取自文件名（去掉扩展名），改名或新增主题只动这里与主题文件本身。
-        [
-            ("dark.toml", "themes/dark.toml"),
-            ("light.toml", "themes/light.toml"),
-        ]
-        .into_iter()
-        .map(|(file, path)| {
-            let id = file
-                .strip_suffix(".toml")
-                .expect("主题文件名应以 .toml 结尾");
-            let source = zcv_assets::text(path).expect("内嵌主题文件应存在");
-            build_theme(id, &source)
-        })
-        .collect()
+        zcv_assets::BUILTIN_THEMES
+            .iter()
+            .map(|(id, path)| {
+                let source = zcv_assets::text(path).expect("内嵌主题文件应存在");
+                build_theme(id, &source)
+            })
+            .collect()
     })
 }
 

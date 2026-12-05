@@ -1,6 +1,6 @@
+use crate::ThemeChoice;
 use gpui::{BorrowAppContext as _, TestAppContext};
 use std::{cell::Cell, fs, num::NonZeroU32, rc::Rc};
-use zcv_theme::ThemeChoice;
 
 use super::*;
 use crate::{

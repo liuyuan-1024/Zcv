@@ -26,7 +26,6 @@ mod quick_access;
 mod recent_projects;
 mod searchable;
 mod status_bar;
-mod status_color;
 mod toolbar;
 mod top_bar;
 mod window_bounds;
@@ -62,7 +61,6 @@ pub use searchable::{
     Direction, SearchEvent, SearchableItem, SearchableItemHandle, WeakSearchableItemHandle,
 };
 pub use status_bar::StatusItemView;
-pub use status_color::git_status_color;
 pub use toolbar::{Toolbar, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
 pub use top_bar::TopBar;
 pub use window_bounds::load_window_bounds;

@@ -1,21 +1,6 @@
 use super::*;
 use gpui::{Context, IntoElement, Render, TestAppContext, Window, div, px};
 
-/// 设置字符串解析：system 与主题文件名 id 各归其位，未知主题报错。
-#[test]
-fn theme_choice_from_config() {
-    assert_eq!(ThemeChoice::from_config("system"), Ok(ThemeChoice::System));
-    assert_eq!(
-        ThemeChoice::from_config("dark"),
-        Ok(ThemeChoice::Named("dark"))
-    );
-    assert_eq!(
-        ThemeChoice::from_config("light"),
-        Ok(ThemeChoice::Named("light"))
-    );
-    assert!(ThemeChoice::from_config("unknown").is_err());
-}
-
 /// 供窗口测试挂载的最小 Render 视图（无内容，只为拿到 window）。
 #[derive(Default)]
 struct EmptyView;
@@ -26,12 +11,12 @@ impl Render for EmptyView {
     }
 }
 
-/// System 选择应返回与窗口外观匹配的主题。
+/// System 选择（theme_id = None）应返回与窗口外观匹配的主题。
 #[gpui::test]
 fn system_theme_matches_window_appearance(cx: &mut TestAppContext) {
     let (_, cx) = cx.add_window_view(|_window, _cx| EmptyView);
     let (appearance, theme_appearance) = cx.update(|window, _| {
-        let theme = ThemeChoice::System.effective(window.appearance());
+        let theme = effective_theme(None, window.appearance());
         (window.appearance(), theme.appearance)
     });
     assert_eq!(

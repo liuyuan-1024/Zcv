@@ -1,8 +1,8 @@
 # zcv-theme
 
-`zcv-theme` 提供界面视觉 token：语义色、语法高亮表、排版、间距与文件图标，以及主题注册表和 `ThemeChoice` 入口。
+`zcv-theme` 提供界面视觉 token：语义色、语法高亮表、排版、间距与文件图标，以及主题注册表与应用入口 `apply_theme`。
 
-公共入口是 [`src/theme.rs`](src/theme.rs)。主题数据（语义色 + 语法高亮）由 `theme_data` 注册表统一持有，新增主题只需添加 TOML 并在注册表登记。
+公共入口是 [`src/theme.rs`](src/theme.rs)。主题数据（语义色 + 语法高亮）由 `theme_data` 注册表统一持有，内置主题清单由 `zcv_assets::BUILTIN_THEMES` 单一维护。
 
 ## 职责
 
@@ -14,8 +14,7 @@
 
 ## 所有权
 
-- `theme_data` 是主题数据的唯一解析与持有者。
-- `ThemeChoice` 从主题注册表验证配置值；未知主题名属于配置错误，设置层保存已验证的选择。
+- `theme_data` 是主题数据的唯一解析与持有者；配置层的 `ThemeChoice` 由 `zcv-settings` 基于 `zcv_assets::BUILTIN_THEMES` 校验。
 - 当前语义色、语法表与基础排版分别存放在 **App 级 global** 中，随主题/设置整体替换；不保留任何进程级可变主题静态。
 - `color::current(cx)`、`syntax::style_table(names, cx)`、`typography::current(cx)` 是各自的读取入口。
 - 窗口根 `zcv-workspace::Workspace` 持有 `WindowZoom` 的界面与内容缩放比例；生效排版按基础字号乘比例派生，不回写设置或基础 global。渲染经窗口级入口读取同一快照。

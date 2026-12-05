@@ -14,9 +14,9 @@ use gpui::{
 use zcv_actions::OpenSettingsFile;
 use zcv_settings::{
     AutosaveSetting, CursorShape, IndentGuideSettingsContent, SettingsStore, SoftWrapMode,
-    TerminalCursorShape, UserSettingsContent, update_user_settings,
+    TerminalCursorShape, ThemeChoice, UserSettingsContent, update_user_settings,
 };
-use zcv_theme::{ThemeChoice, color, fixed, scale, typography};
+use zcv_theme::{color, fixed, scale, typography};
 use zcv_title_bar::TitleBar;
 use zcv_ui::{
     Button, ContextMenuEntry, DropdownMenu, PopoverLayer, Stepper, SvgIcon, Switch, ToastKind,

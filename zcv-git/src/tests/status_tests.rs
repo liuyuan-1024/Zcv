@@ -12,6 +12,41 @@ fn parse(output: &str) -> Vec<(PathBuf, FileStatus)> {
 }
 
 #[test]
+fn display_tone_follows_priority() {
+    assert_eq!(Untracked.display_tone(), Some(FileStatusTone::Added));
+    assert_eq!(Unmerged.display_tone(), Some(FileStatusTone::Conflict));
+    assert_eq!(Ignored.display_tone(), Some(FileStatusTone::Ignored));
+    let tracked = |index_status, worktree_status| Tracked {
+        index_status,
+        worktree_status,
+    };
+    assert_eq!(
+        tracked(StatusCode::Unmodified, StatusCode::Modified).display_tone(),
+        Some(FileStatusTone::Modified)
+    );
+    assert_eq!(
+        tracked(StatusCode::Unmodified, StatusCode::TypeChanged).display_tone(),
+        Some(FileStatusTone::Modified)
+    );
+    assert_eq!(
+        tracked(StatusCode::Added, StatusCode::Modified).display_tone(),
+        Some(FileStatusTone::Modified)
+    );
+    assert_eq!(
+        tracked(StatusCode::Unmodified, StatusCode::Added).display_tone(),
+        Some(FileStatusTone::Added)
+    );
+    assert_eq!(
+        tracked(StatusCode::Unmodified, StatusCode::Deleted).display_tone(),
+        Some(FileStatusTone::Deleted)
+    );
+    assert_eq!(
+        tracked(StatusCode::Unmodified, StatusCode::Unmodified).display_tone(),
+        None
+    );
+}
+
+#[test]
 fn status_rejects_paths_outside_project_relative_path_contract() {
     for output in [b"?? /tmp/outside\0".as_slice(), b"?? ../outside\0"] {
         assert!(GitStatus::from_bytes(output).is_err());

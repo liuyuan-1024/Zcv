@@ -31,7 +31,7 @@ use zcv_actions::{
 };
 use zcv_activity::ActivityPhase;
 use zcv_editor::Editor;
-use zcv_git::{DiffStat, FileStatus};
+use zcv_git::{DiffStat, FileStatus, FileStatusTone};
 use zcv_keymap::display_shortcut;
 use zcv_path::{AbsolutePathBuf, RelativePathBuf, compare_tree_entries};
 use zcv_project::{
@@ -44,7 +44,7 @@ use zcv_ui::{
     RowClickAction, Scrollbar, SvgIcon, TooltipSpec, TreeDisclosure, TreeNodeRow, TreeRow,
     TreeRowFrame, TreeState, auto_fold_dirs, row_click_action, selection_border, tree_row_label,
 };
-use zcv_workspace::{Panel, PanelEvent, git_status_color};
+use zcv_workspace::{Panel, PanelEvent};
 
 use crate::{
     branch_picker::{BranchPicker, GitBranchAction},
@@ -1294,7 +1294,16 @@ fn render_row(
             let path = entry.path.clone();
             let is_dir = entry.is_dir;
             let name = entry.name.clone();
-            let status_color = entry.status.and_then(|status| git_status_color(status, cx));
+            let status_color = entry.status.and_then(|status| {
+                let colors = color::current(cx);
+                status.display_tone().map(|tone| match tone {
+                    FileStatusTone::Conflict => colors.status_conflict,
+                    FileStatusTone::Deleted => colors.version_control_deleted,
+                    FileStatusTone::Modified => colors.version_control_modified,
+                    FileStatusTone::Added => colors.version_control_added,
+                    FileStatusTone::Ignored => colors.text_placeholder,
+                })
+            });
             // 删除线只作用于文件行。
             let is_deleted = !is_dir && entry.status.is_some_and(|status| status.is_deleted());
             // 文件名按 git 状态着色（删除文件加删除线）。

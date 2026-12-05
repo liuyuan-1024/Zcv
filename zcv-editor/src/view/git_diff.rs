@@ -133,6 +133,9 @@ impl Editor {
         working: &Entity<LanguageBuffer>,
         cx: &mut Context<Self>,
     ) {
+        let buffer_snapshot = self
+            .multi_buffer
+            .update(cx, |buffer, cx| buffer.snapshot(cx));
         let hunks = self
             .file_conflict_set
             .as_ref()
@@ -155,6 +158,7 @@ impl Editor {
                                     .expect("文件冲突必须有源路径")
                                     .display()
                             ),
+                            &buffer_snapshot,
                             region.outer.clone(),
                             region.theirs.start,
                             |offset| offset,

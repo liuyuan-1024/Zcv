@@ -12,7 +12,6 @@ use zcv_buffer_diff::{BufferDiff, BufferDiffInput};
 use zcv_multi_buffer::{DiffExcerptRanges, DiffFile, ExcerptRange, MultiBuffer, MultiBufferOffset};
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{Affinity, Buffer, BufferConfig, Edit, Line, TextRange, TransactionMetadata};
-use zcv_theme::ThemeChoice;
 
 use super::test_support::{WrapRowKind, projected_line_text};
 use super::*;
@@ -65,7 +64,7 @@ fn set_wrap_width(
 }
 
 fn apply_test_theme(cx: &mut TestAppContext, id: &'static str) {
-    cx.update(|cx| ThemeChoice::Named(id).apply_for_appearance(cx, cx.window_appearance()));
+    cx.update(|cx| zcv_theme::apply_theme(Some(id), cx, cx.window_appearance()));
 }
 
 #[gpui::test]

@@ -3,14 +3,13 @@
 //! 默认层的唯一数据源是内置 `initial_user_settings.jsonc`。
 
 use std::{collections::HashMap, sync::LazyLock};
-use zcv_theme::ThemeChoice;
 
 use super::{
     INITIAL_USER_SETTINGS,
     schema::{
         AutoIndentMode, AutosaveSetting, BuiltinSettingsContent, CursorShape, IndentGuideSettings,
         LanguageOverride, LanguageOverrideContent, SoftWrapMode, TabConfig, TerminalCursorShape,
-        UserSettingsContent, parse_builtin_settings,
+        ThemeChoice, UserSettingsContent, parse_builtin_settings,
     },
 };
 

@@ -32,6 +32,18 @@ impl StatusCode {
     }
 }
 
+/// 面向界面展示的 Git 状态语义色槽位（不含具体颜色值）。
+///
+/// 由 `FileStatus::display_tone` 统一裁决多态优先级，避免各面板各自拼接状态判断。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileStatusTone {
+    Conflict,
+    Deleted,
+    Modified,
+    Added,
+    Ignored,
+}
+
 /// 文件的完整 git 状态：索引 × 工作区 二维，外加未跟踪/忽略/冲突特殊态。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FileStatus {
@@ -46,6 +58,38 @@ pub enum FileStatus {
 }
 
 impl FileStatus {
+    /// 按统一优先级归类界面展示语义：冲突 > 未跟踪/忽略 > 删除 > 修改/类型变更 > 新增。
+    pub fn display_tone(self) -> Option<FileStatusTone> {
+        match self {
+            FileStatus::Unmerged => Some(FileStatusTone::Conflict),
+            FileStatus::Untracked => Some(FileStatusTone::Added),
+            FileStatus::Ignored => Some(FileStatusTone::Ignored),
+            FileStatus::Tracked {
+                index_status,
+                worktree_status,
+            } => {
+                let is_deleted = matches!(index_status, StatusCode::Deleted)
+                    || matches!(worktree_status, StatusCode::Deleted);
+                let is_modified =
+                    matches!(index_status, StatusCode::Modified | StatusCode::TypeChanged)
+                        || matches!(
+                            worktree_status,
+                            StatusCode::Modified | StatusCode::TypeChanged
+                        );
+                let is_added = matches!(index_status, StatusCode::Added)
+                    || matches!(worktree_status, StatusCode::Added);
+                if is_deleted {
+                    Some(FileStatusTone::Deleted)
+                } else if is_modified {
+                    Some(FileStatusTone::Modified)
+                } else if is_added {
+                    Some(FileStatusTone::Added)
+                } else {
+                    None
+                }
+            }
+        }
+    }
     /// 从 porcelain 输出的两位状态码生成 FileStatus。
     ///
     /// 参考 https://git-scm.com/docs/git-status#_output

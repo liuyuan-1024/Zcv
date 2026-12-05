@@ -8,7 +8,7 @@ use gpui::{AppContext, Empty, Styled, TestAppContext, div};
 use zcv_multi_buffer::MultiBufferOffset;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{Affinity, Buffer, BufferConfig, Line};
-use zcv_theme::{ThemeChoice, typography};
+use zcv_theme::typography;
 
 use super::{super::*, support::*};
 use crate::{
@@ -867,11 +867,8 @@ fn ellipsis_render_reads_theme_at_call_time(cx: &mut TestAppContext) {
 
             let mut dark_color = None;
             let mut light_color = None;
-            for (choice, slot) in [
-                (ThemeChoice::Named("dark"), &mut dark_color),
-                (ThemeChoice::Named("light"), &mut light_color),
-            ] {
-                choice.apply_for_appearance(cx, window.appearance());
+            for (theme_id, slot) in [("dark", &mut dark_color), ("light", &mut light_color)] {
+                zcv_theme::apply_theme(Some(theme_id), cx, window.appearance());
                 *slot = Some(zcv_theme::color::current(cx).text_placeholder);
                 let mut element = (renderer.render)(cx);
                 assert!(

@@ -2537,6 +2537,11 @@ impl Editor {
         // 搜索命中是独立于显示拓扑的装饰输入：查询、清空或活动匹配变化时
         // 显示版本可能不变，但装饰必须同步，否则高亮与滚动条标记会陈旧。
         self.sync_search_decorations(cx);
+        let after_search_version = self.display_snapshot(cx).version();
+        if after_search_version != self.processed_display_version {
+            self.scrollbar_marker_state.invalidate();
+            self.processed_display_version = after_search_version;
+        }
     }
 
     /// 把 Editor 拥有的匹配锚点解析结果交给显示链投影；输入未变化时 DisplayMap 快速返回。

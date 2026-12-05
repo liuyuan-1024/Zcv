@@ -188,6 +188,7 @@ impl MultiBuffer {
 
     /// 源文件路径变化后，按各源当前路径重建映射项（低频操作，允许整体重排）。
     pub(crate) fn rebuild_display(&mut self, cx: &mut Context<Self>) {
+        self.assert_no_active_transaction("MultiBuffer::rebuild_display");
         self.state.topology_version = self.state.topology_version.wrapping_add(1);
         let mut path_keys = mem::take(&mut self.state.path_keys);
         let mut path_key_indices = mem::take(&mut self.state.path_key_indices);

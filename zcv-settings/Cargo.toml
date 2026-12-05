@@ -22,7 +22,6 @@ tree-sitter.workspace = true
 tree-sitter-json.workspace = true
 zcv-assets.workspace = true
 zcv-fs-watch.workspace = true
-zcv-theme.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

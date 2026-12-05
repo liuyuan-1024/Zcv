@@ -47,6 +47,11 @@ impl Assets {
     }
 }
 
+/// 内置主题登记表：`(主题 id, 内嵌 TOML 资源路径)`。
+/// 新增或重命名内置主题只动这里与 `assets/themes/` 下的对应文件。
+pub const BUILTIN_THEMES: &[(&str, &str)] =
+    &[("dark", "themes/dark.toml"), ("light", "themes/light.toml")];
+
 /// 读取内置文本资源。
 pub fn text(path: &str) -> AnyhowResult<Cow<'static, str>> {
     let data = Assets::get(path)

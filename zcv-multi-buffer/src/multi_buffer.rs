@@ -3018,6 +3018,7 @@ struct ExcerptState {
 #[derive(Clone, Copy, Default)]
 struct PendingSourceSync {
     refresh_metadata: bool,
+    rebuild_display: bool,
 }
 
 /// 组合文档的写入能力。

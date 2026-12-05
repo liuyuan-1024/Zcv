@@ -262,6 +262,9 @@ fn ordinary_editor_consumes_the_shared_versioned_conflict_set(cx: &mut TestAppCo
             conflicts.text().version(),
             source.read_with(cx, |source, _| source.text_snapshot().version())
         );
+        let buffer_snapshot = editor.update(cx, |editor, cx| {
+            editor.display_snapshot(cx).buffer_snapshot().clone()
+        });
         let expected = conflicts
             .regions()
             .iter()
@@ -269,6 +272,7 @@ fn ordinary_editor_consumes_the_shared_versioned_conflict_set(cx: &mut TestAppCo
             .map(|(index, region)| {
                 crate::EditorHunk::conflict(
                     format!("{}\n{index}", path.display()),
+                    &buffer_snapshot,
                     region.outer.clone(),
                     region.theirs.start,
                     |offset| offset,

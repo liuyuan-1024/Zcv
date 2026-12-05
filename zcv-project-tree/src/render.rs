@@ -9,13 +9,13 @@ use gpui::{
     StyleRefinement, UniformListScrollHandle, WeakEntity, Window, div, prelude::*, uniform_list,
 };
 use zcv_editor::Editor;
+use zcv_git::{FileStatus, FileStatusTone};
 use zcv_path::AbsolutePathBuf;
 use zcv_theme::color;
 use zcv_ui::{
     RowClickAction, Scrollbar, TreeNodeRow, TreeState, row_click_action, selection_border,
     tree_row_label,
 };
-use zcv_workspace::git_status_color;
 
 use super::{
     ProjectTreePanel, ProjectTreeRow,
@@ -23,6 +23,17 @@ use super::{
     editing::{EditOperation, EditState},
     transfer::TransferOrigin,
 };
+
+fn git_status_color(status: FileStatus, cx: &App) -> Option<gpui::Rgba> {
+    let colors = color::current(cx);
+    status.display_tone().map(|tone| match tone {
+        FileStatusTone::Conflict => colors.status_conflict,
+        FileStatusTone::Deleted => colors.version_control_deleted,
+        FileStatusTone::Modified => colors.version_control_modified,
+        FileStatusTone::Added => colors.version_control_added,
+        FileStatusTone::Ignored => colors.text_placeholder,
+    })
+}
 
 impl ProjectTreePanel {
     pub(super) fn drag_marked_snapshot(&mut self) -> Rc<[AbsolutePathBuf]> {

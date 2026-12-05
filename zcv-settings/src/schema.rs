@@ -11,8 +11,74 @@ use std::{
 
 use anyhow::{Context as _, Result, ensure};
 use globset::Glob;
-use serde::{Deserialize, Deserializer, Serialize, de::Visitor};
-use zcv_theme::ThemeChoice;
+use serde::{
+    Deserialize, Deserializer, Serialize, Serializer,
+    de::{Error as _, Visitor},
+};
+
+/// 主题配置：跟随系统外观，或显式指定内置主题（id 来自 `zcv_assets::BUILTIN_THEMES`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeChoice {
+    System,
+    Named(&'static str),
+}
+
+impl ThemeChoice {
+    /// 设置与面板可选的完整主题列表：跟随系统在前，其后是内置主题。
+    pub fn available() -> impl Iterator<Item = Self> {
+        std::iter::once(Self::System).chain(
+            zcv_assets::BUILTIN_THEMES
+                .iter()
+                .map(|(id, _)| Self::Named(id)),
+        )
+    }
+
+    /// 写回设置文件时使用的稳定名称。
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Named(id) => id,
+        }
+    }
+
+    /// 显式具名主题的 id；跟随系统外观时返回 `None`。
+    pub fn named_id(self) -> Option<&'static str> {
+        match self {
+            Self::System => None,
+            Self::Named(id) => Some(id),
+        }
+    }
+
+    /// 从设置字符串解析；未知 id 是配置错误。
+    pub fn from_config(s: &str) -> Result<Self, String> {
+        match s {
+            "system" => Ok(Self::System),
+            _ => zcv_assets::BUILTIN_THEMES
+                .iter()
+                .find_map(|(id, _)| (*id == s).then_some(Self::Named(id)))
+                .ok_or_else(|| format!("未知主题：{s}")),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ThemeChoice {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let name = String::deserialize(deserializer)?;
+        Self::from_config(&name).map_err(D::Error::custom)
+    }
+}
+
+impl Serialize for ThemeChoice {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(self.id())
+    }
+}
 
 /// 软换行模式的设置值。
 ///

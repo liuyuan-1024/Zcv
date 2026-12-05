@@ -17,20 +17,21 @@ use std::{
 use gpui::SharedString;
 use zcv_buffer_diff::{DiffHunkKind, DiffHunkStaging};
 use zcv_multi_buffer::{
-    DiffHunkSource, MultiBufferOffset, MultiBufferRange, ResolvedDiffHunk, WordDiffs,
+    DiffHunkSource, MultiBufferAnchor, MultiBufferOffset, MultiBufferRange, MultiBufferSnapshot,
+    ResolvedDiffHunk, WordDiffs,
 };
-use zcv_text::{ByteOffset, Line, TextRange};
+use zcv_text::{Affinity, ByteOffset, Line, TextRange};
 
 use crate::scrollbar::ScrollbarMarkerKind;
 
 use super::{DisplayRange, DisplaySnapshot};
 
 /// 宿主注入的 hunk 展示数据。
-/// 文本内容仍由 MultiBuffer 持有，Editor 只消费范围和视觉语义。
+/// 文本内容仍由 MultiBuffer 持有，Editor 只消费锚点范围和视觉语义。
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditorHunk {
     pub id: SharedString,
-    pub range: MultiBufferRange,
+    pub range: Range<MultiBufferAnchor>,
     pub(crate) parts: Arc<[EditorHunkPart]>,
 }
 
@@ -38,39 +39,35 @@ impl EditorHunk {
     /// 由一段 Git 冲突标记构造未解决的冲突 hunk。
     ///
     /// `outer` 是包含冲突标记的完整源范围，`theirs_start` 是传入侧正文的起始偏移；
-    /// `map_offset` 把源字节偏移映射到目标文档坐标（普通编辑器为恒等映射，项目差异视图使用 excerpt 输出偏移）。范围无效时返回 `None`。
+    /// `map_offset` 把源字节偏移映射到目标文档坐标（普通编辑器为恒等映射，项目差异视图使用 excerpt 输出偏移），再锚定到当前 `snapshot`。范围无效时返回 `None`。
     pub fn conflict(
         id: impl Into<SharedString>,
+        snapshot: &MultiBufferSnapshot,
         outer: Range<usize>,
         theirs_start: usize,
         map_offset: impl Fn(usize) -> usize,
     ) -> Option<Self> {
-        let range = TextRange::new(
-            ByteOffset::new(map_offset(outer.start)),
-            ByteOffset::new(map_offset(outer.end)),
-        )
-        .ok()?;
-        let ours = TextRange::new(
-            ByteOffset::new(map_offset(outer.start)),
-            ByteOffset::new(map_offset(theirs_start)),
-        )
-        .ok()?;
-        let theirs = TextRange::new(
-            ByteOffset::new(map_offset(theirs_start)),
-            ByteOffset::new(map_offset(outer.end)),
-        )
-        .ok()?;
+        let start = map_offset(outer.start);
+        let mid = map_offset(theirs_start);
+        let end = map_offset(outer.end);
+        let len = snapshot.len_bytes().get();
+        if start > mid || mid > end || end > len {
+            return None;
+        }
+        let start_anchor = snapshot.anchor_at(MultiBufferOffset::new(start), Affinity::Before);
+        let mid_anchor = snapshot.anchor_at(MultiBufferOffset::new(mid), Affinity::Before);
+        let end_anchor = snapshot.anchor_at(MultiBufferOffset::new(end), Affinity::Before);
         Some(Self {
             id: id.into(),
-            range: range.into(),
+            range: start_anchor..end_anchor,
             parts: vec![
                 EditorHunkPart {
-                    range: ours.into(),
+                    range: start_anchor..mid_anchor,
                     content_kind: DiffHunkKind::Deleted,
                     marker_kind: EditorHunkMarkerKind::Conflict,
                 },
                 EditorHunkPart {
-                    range: theirs.into(),
+                    range: mid_anchor..end_anchor,
                     content_kind: DiffHunkKind::Added,
                     marker_kind: EditorHunkMarkerKind::Conflict,
                 },
@@ -80,9 +77,9 @@ impl EditorHunk {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct EditorHunkPart {
-    pub(crate) range: MultiBufferRange,
+    pub(crate) range: Range<MultiBufferAnchor>,
     pub(crate) content_kind: DiffHunkKind,
     pub(crate) marker_kind: EditorHunkMarkerKind,
 }
@@ -587,15 +584,28 @@ fn sort_controls(rendering: &mut HunkRendering) {
     }
 }
 
+fn resolve_anchor_range(
+    snapshot: &MultiBufferSnapshot,
+    range: &Range<MultiBufferAnchor>,
+) -> Option<MultiBufferRange> {
+    let start = snapshot.projected_anchor_offset(&range.start).ok()??;
+    let end = snapshot.projected_anchor_offset(&range.end).ok()??;
+    let text_range =
+        TextRange::new(ByteOffset::new(start.get()), ByteOffset::new(end.get())).ok()?;
+    Some(text_range.into())
+}
+
 pub(crate) fn editor_hunk_rendering(
     snapshot: &DisplaySnapshot,
     hunks: &[EditorHunk],
 ) -> Vec<(Range<usize>, EditorHunk)> {
+    let buffer = snapshot.buffer_snapshot();
     hunks
         .iter()
         .filter_map(|hunk| {
+            let range = resolve_anchor_range(buffer, &hunk.range)?;
             let projected = snapshot
-                .project_text_range(hunk.range)
+                .project_text_range(range)
                 .ok()?
                 .into_iter()
                 .next()?;
@@ -611,12 +621,14 @@ pub(crate) fn editor_hunk_part_rendering(
     snapshot: &DisplaySnapshot,
     hunks: &[EditorHunk],
 ) -> Vec<(Range<usize>, DiffHunkKind, EditorHunkMarkerKind)> {
+    let buffer = snapshot.buffer_snapshot();
     hunks
         .iter()
         .flat_map(|hunk| hunk.parts.iter())
         .filter_map(|part| {
+            let range = resolve_anchor_range(buffer, &part.range)?;
             let projected = snapshot
-                .project_text_range(part.range)
+                .project_text_range(range)
                 .ok()?
                 .into_iter()
                 .next()?;

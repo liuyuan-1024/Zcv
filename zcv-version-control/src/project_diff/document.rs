@@ -313,6 +313,7 @@ impl DiffDocument {
                 };
                 let Some(hunk) = EditorHunk::conflict(
                     format!("{}\n{index}", file.path.display()),
+                    &snapshot,
                     region.outer.clone(),
                     region.theirs.start,
                     output_offset,

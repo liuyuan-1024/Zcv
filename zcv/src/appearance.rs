@@ -1,8 +1,8 @@
 //! 从用户设置派生应用级主题与基础排版。
 
 use gpui::{App, Global, Window, WindowAppearance};
-use zcv_settings::{SettingsStore, UserSettings};
-use zcv_theme::{ThemeChoice, typography};
+use zcv_settings::{SettingsStore, ThemeChoice, UserSettings};
+use zcv_theme::typography;
 
 struct SystemAppearance(WindowAppearance);
 
@@ -16,7 +16,7 @@ pub(crate) fn init(cx: &mut App) {
 
     let system_appearance = cx.window_appearance();
     cx.set_global(SystemAppearance(system_appearance));
-    choice.apply_for_appearance(cx, system_appearance);
+    zcv_theme::apply_theme(choice.named_id(), cx, system_appearance);
 
     cx.observe_global::<SettingsStore>(move |cx| {
         let settings = SettingsStore::get(cx);
@@ -27,7 +27,7 @@ pub(crate) fn init(cx: &mut App) {
         }
         if choice != settings.theme {
             choice = settings.theme;
-            choice.apply_for_appearance(cx, cx.global::<SystemAppearance>().0);
+            zcv_theme::apply_theme(choice.named_id(), cx, cx.global::<SystemAppearance>().0);
             cx.refresh_windows();
         }
     })
@@ -56,7 +56,7 @@ pub(crate) fn observe_window(window: &Window) {
             }
             cx.set_global(SystemAppearance(appearance));
             if SettingsStore::get(cx).theme == ThemeChoice::System {
-                ThemeChoice::System.apply_for_appearance(cx, appearance);
+                zcv_theme::apply_theme(None, cx, appearance);
                 cx.refresh_windows();
             }
         })

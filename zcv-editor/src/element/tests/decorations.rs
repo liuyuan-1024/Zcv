@@ -597,8 +597,11 @@ fn diff_scrollbar_markers_render_from_diff_decorations(cx: &mut TestAppContext) 
     .expect("测试 Buffer 应能创建")
     .snapshot()
     .into();
-    let map = new_display_map(cx, snapshot);
-    let hunk = crate::display_map::EditorHunk::conflict("marker-test", 6..12, 9, |offset| offset)
+    let map = new_display_map(cx, snapshot.clone());
+    let hunk =
+        crate::display_map::EditorHunk::conflict("marker-test", &snapshot, 6..12, 9, |offset| {
+            offset
+        })
         .expect("冲突 hunk 范围应有效");
     cx.update_entity(&map, |map, cx| {
         map.set_editor_hunks(Arc::from(vec![hunk]), cx)

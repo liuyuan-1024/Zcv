@@ -606,7 +606,7 @@ fn external_reload_moves_selection_through_diff(cx: &mut TestAppContext) {
     });
 
     // 外部把 "bravo" 改写为 "brxavo"：行内词级 diff 把整个词视为替换，
-    // 落在替换内的光标按版本化坐标映射吸附到替换段起点。
+    // Fragment 树按「先插后删」顺序排列，落在被替换旧词内的光标收敛到替换段末端。
     cx.update_entity(&buffer, |buffer, cx| {
         buffer
             .replace_text("alpha\nbrxavo\ncharlie".to_owned(), cx)
@@ -617,7 +617,7 @@ fn external_reload_moves_selection_through_diff(cx: &mut TestAppContext) {
     cx.read_entity(&editor, |editor, cx| {
         assert_eq!(
             editor.selections(cx).primary().head(),
-            MultiBufferOffset::new(6)
+            MultiBufferOffset::new(12)
         );
     });
 }
@@ -630,7 +630,7 @@ fn external_reload_collapses_selection_when_text_is_rewritten(cx: &mut TestAppCo
         editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(2)), cx);
     });
 
-    // 完全重写（无公共内容）：diff 回退为整体替换段，光标塌缩到文档开头。
+    // 完全重写（无公共内容）：diff 回退为整体替换段，光标随 Fragment 树收敛到替换段末端。
     cx.update_entity(&buffer, |buffer, cx| {
         buffer
             .replace_text("x".to_owned(), cx)
@@ -639,7 +639,10 @@ fn external_reload_collapses_selection_when_text_is_rewritten(cx: &mut TestAppCo
     cx.run_until_parked();
 
     cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(editor.selections(cx), SelectionSet::default());
+        assert_eq!(
+            editor.selections(cx),
+            SelectionSet::caret(MultiBufferOffset::new(1))
+        );
     });
 }
 #[gpui::test]

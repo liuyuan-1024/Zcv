@@ -14,7 +14,6 @@ use crate::{
     },
     config::LargeTransactionPolicy,
     errors::{EditError, TextError, TextResult, TransactionError},
-    text_changes::TextPatch,
     tracking::EditLog,
     transaction::{
         EditEvent, EditList, EditOperation, Transaction, TransactionMetadata, TransactionSource,
@@ -148,11 +147,6 @@ impl Buffer {
             forward.clone(),
             undo,
         );
-        let next_coordinate_index = self.coordinate_index.appended(
-            event.old_version(),
-            event.new_version(),
-            TextPatch::from_operation(event.operation()),
-        );
 
         let mut next_history = self.history.clone();
         let mut next_session = self.session.clone();
@@ -170,7 +164,6 @@ impl Buffer {
             storage: next_storage,
             version: event.new_version(),
             edit_log: next_edit_log,
-            coordinate_index: next_coordinate_index,
             insertions: next_insertions,
             history: next_history,
             session: next_session,
@@ -226,7 +219,6 @@ impl Buffer {
             storage,
             version,
             edit_log,
-            coordinate_index,
             insertions,
             history,
             session,
@@ -237,7 +229,6 @@ impl Buffer {
         self.storage = storage;
         self.version = version;
         self.edit_log = edit_log;
-        self.coordinate_index = coordinate_index;
         self.insertions = insertions;
         self.history = history;
         self.session = session;

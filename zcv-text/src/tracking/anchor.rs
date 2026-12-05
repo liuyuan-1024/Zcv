@@ -3,12 +3,10 @@
 //! 所有文本更新都沿同一版本化坐标链推进；
 //! `resolve_in` 通过 Buffer 的不衰减坐标索引重新定位，不依赖会被预算裁剪的带文本编辑日志。
 
-use std::ops::Range;
-
 use super::insertion_index::InsertionId;
 use crate::{
     position_map::Affinity,
-    types::{BufferVersion, ByteOffset, TextRange},
+    types::{BufferVersion, ByteOffset},
 };
 
 /// 绑定 BufferVersion 的稳定位置。
@@ -66,29 +64,21 @@ impl Anchor {
         self.affinity
     }
 
-    /// 创建一个不吸收边界插入的锚点范围。
-    ///
-    /// 起点贴在插入内容之后，终点贴在插入内容之前；
-    /// 适合折叠等只跟随原有文本而不扩张的范围。
-    pub fn range_inside(version: BufferVersion, range: TextRange) -> Range<Self> {
-        Self::new(version, range.start()).with_affinity(Affinity::After)
-            ..Self::new(version, range.end()).with_affinity(Affinity::Before)
-    }
-
-    /// 创建一个吸收边界插入的锚点范围。
-    ///
-    /// 起点贴在插入内容之前，终点贴在插入内容之后。
-    /// 适合自动闭合对这类需要把内部新输入继续纳入范围的标记。
-    pub fn range_outside(version: BufferVersion, range: TextRange) -> Range<Self> {
-        Self::new(version, range.start()).with_affinity(Affinity::Before)
-            ..Self::new(version, range.end()).with_affinity(Affinity::After)
-    }
-
     /// 把锚点解析到目标快照的当前坐标。
     ///
     /// 目标快照更旧返回 [`AnchorError::TargetBeforeSource`]。
-    /// 调用方必须显式处理失败，不得把锚点原始偏移当成目标快照坐标。
+    /// 已绑定稳定插入身份的锚点直接在 Fragment 树上 O(log F) 解析，不合成历史版本链。
     pub fn resolve_in(&self, snapshot: &crate::Snapshot) -> crate::TextResult<ByteOffset> {
+        if self.version > snapshot.version() {
+            return Err(crate::errors::AnchorError::TargetBeforeSource {
+                anchor: self.version,
+                target: snapshot.version(),
+            }
+            .into());
+        }
+        if let Some(offset) = snapshot.resolve_anchored_offset(*self) {
+            return Ok(offset);
+        }
         let map = snapshot.position_map_since(self.version)?;
         Ok(map
             .map_old_position_with_affinity(self.offset, self.affinity)

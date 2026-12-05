@@ -4,8 +4,8 @@
 
 use crate::{
     buffer::history::{HistoryState, TransactionSession},
-    storage::RopeyStorage,
-    tracking::{CoordinateIndex, EditLog, InsertionIndex},
+    storage::RopeStorage,
+    tracking::{EditLog, InsertionIndex},
     transaction::{EditEvent, EditList, TransactionMetadata},
     types::{BufferVersion, TransactionId},
 };
@@ -22,10 +22,9 @@ pub(in crate::buffer) struct PreparedTransaction {
 /// 对齐 EditedBufferSnapshot：规划阶段不触碰主文档，安装阶段只做 move 换入与订阅发布，
 /// 因此不再需要先提交文本、再重放派生编辑。
 pub(in crate::buffer) struct DerivedBufferState {
-    pub(in crate::buffer) storage: RopeyStorage,
+    pub(in crate::buffer) storage: RopeStorage,
     pub(in crate::buffer) version: BufferVersion,
     pub(in crate::buffer) edit_log: EditLog,
-    pub(in crate::buffer) coordinate_index: CoordinateIndex,
     pub(in crate::buffer) insertions: InsertionIndex,
     pub(in crate::buffer) history: HistoryState,
     pub(in crate::buffer) session: Option<TransactionSession>,

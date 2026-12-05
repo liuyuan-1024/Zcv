@@ -11,9 +11,9 @@
 
 use crate::{
     BufferConfig, BufferId, BufferVersion, TransactionId,
-    storage::RopeyStorage,
+    storage::RopeStorage,
     text_changes::TextChangeTopic,
-    tracking::{CoordinateIndex, EditLog, InsertionIndex},
+    tracking::{EditLog, InsertionIndex},
 };
 
 mod coordinates;
@@ -42,15 +42,13 @@ pub struct Buffer {
     buffer_id: BufferId,
     read_only: bool,
     config: BufferConfig,
-    storage: RopeyStorage,
+    storage: RopeStorage,
     version: BufferVersion,
     next_transaction_id: TransactionId,
     text_changes: TextChangeTopic,
     /// 唯一的版本化编辑事实：Snapshot 据此重建净编辑，History 据此回放 undo/redo。
     edit_log: EditLog,
-    /// 不随编辑日志预算裁剪的版本坐标索引：Anchor 解析与跨版本坐标映射的唯一事实。
-    coordinate_index: CoordinateIndex,
-    /// 不随编辑日志预算裁剪的稳定插入身份索引：Anchor 文档序排序的唯一事实。
+    /// 单棵 `SumTree<Fragment>`：稳定插入身份、O(log F) 锚点解析与版本化可见性的唯一事实。
     insertions: InsertionIndex,
     history: history::HistoryState,
     /// 进行中的编辑会话（`start_transaction` 开启，`end_transaction` 提交）。

@@ -6,22 +6,22 @@ use super::{Buffer, history};
 use crate::{
     BufferConfig, BufferId, BufferVersion, TextResult, TransactionId,
     line_endings::normalize_to_lf,
-    storage::{RopeyStorage, TextRead},
-    tracking::{CoordinateIndex, InsertionIndex},
+    storage::{RopeStorage, TextRead},
+    tracking::InsertionIndex,
 };
 
 impl Buffer {
     /// 从已有文本创建匿名来源 Buffer；内部换行统一为 LF。
     pub fn from_text(text: String, config: BufferConfig) -> TextResult<Self> {
         let text = normalize_to_lf(text);
-        let storage = RopeyStorage::new(text);
+        let storage = RopeStorage::new(text);
         Ok(Self::from_parts(storage, config))
     }
 
     /// Buffer 构造的共享路径：绑定存储与默认状态。
     ///
     /// Buffer 字段默认值变更只需改这一处。
-    fn from_parts(storage: RopeyStorage, config: BufferConfig) -> Self {
+    fn from_parts(storage: RopeStorage, config: BufferConfig) -> Self {
         let insertions = InsertionIndex::with_text(storage.read().len_bytes().get());
         let mut buffer = Self {
             buffer_id: BufferId::next_local(),
@@ -32,7 +32,6 @@ impl Buffer {
             next_transaction_id: TransactionId::INITIAL,
             text_changes: Default::default(),
             edit_log: Default::default(),
-            coordinate_index: CoordinateIndex::default(),
             insertions,
             history: history::HistoryState::new(),
             session: None,

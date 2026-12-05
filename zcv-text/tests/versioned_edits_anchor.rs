@@ -165,7 +165,7 @@ fn replace_text_preserves_anchor_affinity_at_an_actual_insertion() {
 }
 
 #[test]
-fn replace_text_maps_anchor_inside_replaced_token_to_the_replacement_start() {
+fn replace_text_maps_anchor_inside_replaced_token_to_the_replacement_end() {
     let mut buffer = buffer("abc");
     let before = buffer.snapshot().anchor_before(b(2));
     let after = buffer
@@ -174,9 +174,11 @@ fn replace_text_maps_anchor_inside_replaced_token_to_the_replacement_start() {
 
     buffer.replace_text("XYZabc".to_string()).unwrap();
 
+    // Fragment 树采用「先插入新片段、再删除旧片段」顺序，
+    // 被整词替换掉的旧片段内部锚点统一收敛到替换末端，而不落在新词中间。
     let snapshot = buffer.snapshot();
-    assert_eq!(before.resolve_in(&snapshot).unwrap(), b(0));
-    assert_eq!(after.resolve_in(&snapshot).unwrap(), b(0));
+    assert_eq!(before.resolve_in(&snapshot).unwrap(), b(6));
+    assert_eq!(after.resolve_in(&snapshot).unwrap(), b(6));
 }
 
 #[test]

@@ -896,7 +896,6 @@ fn full_text(working: &Snapshot) -> String {
 /// 返回的 `buffer_range` 归属于 working，`diff_base_byte_range` 归属于 base_text；
 /// 二者共同构成后台执行所需的确定编辑依据。暂存语义初值为 NoStaging，由调用方随后标注。
 fn compute_hunks(base_text: Option<&str>, working_str: &str, working: &Snapshot) -> Vec<DiffHunk> {
-    let version = working.version();
     // base 不存在即整份工作区文本为新增（新建文件）。
     let Some(base_text) = base_text else {
         return vec![DiffHunk {
@@ -942,7 +941,7 @@ fn compute_hunks(base_text: Option<&str>, working_str: &str, working: &Snapshot)
                     &base_text[diff_base_byte_range.clone()],
                     &working_str[working_byte_range.clone()],
                     working_byte_range.start,
-                    version,
+                    working,
                 )
             } else {
                 (Vec::new(), Vec::new())
@@ -980,14 +979,13 @@ fn word_diff_anchors(
     base_snippet: &str,
     working_snippet: &str,
     working_offset: usize,
-    version: BufferVersion,
+    working: &Snapshot,
 ) -> (Vec<Range<usize>>, Vec<Range<Anchor>>) {
     let (base_word_diffs, buffer_word_diffs) = word_diff_ranges(base_snippet, working_snippet);
     let buffer_word_diffs = buffer_word_diffs
         .into_iter()
         .map(|range| {
-            Anchor::range_inside(
-                version,
+            working.anchor_range_inside(
                 TextRange::new(
                     ByteOffset::new(working_offset + range.start),
                     ByteOffset::new(working_offset + range.end),
@@ -1099,7 +1097,7 @@ fn anchor_ranges_union(
     }
     let (start, end) = bounds?;
     let range = TextRange::new(start, end).ok()?;
-    Some(Anchor::range_outside(working.version(), range))
+    Some(working.anchor_range_outside(range))
 }
 
 fn union_anchor_ranges(

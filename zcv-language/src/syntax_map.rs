@@ -163,7 +163,7 @@ impl InjectionKey {
 fn anchor_range(snapshot: &Snapshot, range: &Range<usize>) -> Option<Range<Anchor>> {
     let text_range =
         TextRange::new(ByteOffset::new(range.start), ByteOffset::new(range.end)).ok()?;
-    Some(Anchor::range_outside(snapshot.version(), text_range))
+    Some(snapshot.anchor_range_outside(text_range))
 }
 
 /// 把层的锚点范围解析到当前快照的字节范围。

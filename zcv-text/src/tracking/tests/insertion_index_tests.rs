@@ -16,7 +16,13 @@ fn replace(range: std::ops::Range<usize>, text: &str) -> Edit {
 }
 
 fn position(index: &InsertionIndex, offset: usize) -> InsertionPosition {
-    index.position_at(offset).expect("位置必须存在")
+    index
+        .position_at(offset, Affinity::After)
+        .expect("位置必须存在")
+}
+
+fn has_position(index: &InsertionIndex, offset: usize) -> bool {
+    index.position_at(offset, Affinity::After).is_some()
 }
 
 fn apply(mut index: InsertionIndex, edits: Vec<Edit>, version: u64) -> InsertionIndex {
@@ -30,9 +36,9 @@ fn sequential_insertions_keep_stable_order() {
     index = apply(index, vec![replace(0..0, "abc")], 1);
     index = apply(index, vec![replace(3..3, "def")], 2);
     index = apply(index, vec![replace(0..0, "xy")], 3);
-    assert!(index.position_at(7).is_some());
-    assert!(index.position_at(8).is_some());
-    assert!(index.position_at(9).is_none());
+    assert!(has_position(&index, 7));
+    assert!(has_position(&index, 8));
+    assert!(!has_position(&index, 9));
 
     let first = position(&index, 0);
     let second = position(&index, 2);
@@ -46,9 +52,9 @@ fn insertion_inside_a_run_sorts_between_split_halves() {
     let mut index = InsertionIndex::new();
     index = apply(index, vec![replace(0..0, "abcdef")], 1);
     index = apply(index, vec![replace(3..3, "XY")], 2);
-    assert!(index.position_at(7).is_some());
-    assert!(index.position_at(8).is_some());
-    assert!(index.position_at(9).is_none());
+    assert!(has_position(&index, 7));
+    assert!(has_position(&index, 8));
+    assert!(!has_position(&index, 9));
 
     let before = position(&index, 0);
     let inserted = position(&index, 3);
@@ -68,9 +74,9 @@ fn deletion_keeps_identity_of_surviving_text() {
     let before = position(&index, 0);
     let surviving = position(&index, 5);
     index = apply(index, vec![replace(1..3, "")], 2);
-    assert!(index.position_at(3).is_some());
-    assert!(index.position_at(4).is_some());
-    assert!(index.position_at(5).is_none());
+    assert!(has_position(&index, 3));
+    assert!(has_position(&index, 4));
+    assert!(!has_position(&index, 5));
     let after = position(&index, 3);
     assert_eq!(surviving.id, after.id);
     assert!(index.locator_of(before.id, before.offset) < index.locator_of(after.id, after.offset));
@@ -112,8 +118,8 @@ fn shared_index_keeps_older_versions_immutable_after_splits_and_undo() {
         BufferVersion::new(3),
     );
 
-    assert!(original.position_at(6).is_some());
-    assert!(original.position_at(7).is_none());
+    assert!(has_position(&original, 6));
+    assert!(!has_position(&original, 7));
     assert_eq!(
         original.locator_of(original_position.id, original_position.offset),
         original_locator.as_ref()
@@ -122,9 +128,9 @@ fn shared_index_keeps_older_versions_immutable_after_splits_and_undo() {
         inserted.locator_of(original_position.id, original_position.offset),
         original_locator.as_ref()
     );
-    assert!(inserted.position_at(7).is_some());
-    assert!(deleted.position_at(7).is_none());
-    assert!(restored.position_at(7).is_some());
+    assert!(has_position(&inserted, 7));
+    assert!(!has_position(&deleted, 7));
+    assert!(has_position(&restored, 7));
     assert!(!restored.has_edits_since(BufferVersion::new(1)));
 }
 
@@ -139,7 +145,28 @@ fn repeated_splits_keep_every_offset_of_the_original_insertion_addressable() {
     for offset in 0..=8 {
         assert!(index.locator_of(id, offset).is_some());
     }
-    assert!(index.position_at(9).is_some());
-    assert!(index.position_at(10).is_none());
+    assert!(has_position(&index, 9));
+    assert!(!has_position(&index, 10));
     assert!(index.locator_of(InsertionId(99), 0).is_none());
+}
+
+#[test]
+fn fragment_boundary_binds_before_to_left_and_after_to_right() {
+    let base = InsertionIndex::with_text(5); // "a\nb\nc"
+    let v1 = apply(base, vec![replace(2..2, "edited\n")], 1);
+
+    let before_pos = v1.position_at(2, Affinity::Before).unwrap();
+    let after_pos = v1.position_at(2, Affinity::After).unwrap();
+    assert_ne!(before_pos.id, after_pos.id);
+
+    let before_anchor = Anchor::new(BufferVersion::new(1), ByteOffset::new(2))
+        .with_affinity(Affinity::Before)
+        .with_insertion(before_pos.id, before_pos.offset);
+    let after_anchor = Anchor::new(BufferVersion::new(1), ByteOffset::new(2))
+        .with_affinity(Affinity::After)
+        .with_insertion(after_pos.id, after_pos.offset);
+
+    let v2 = apply(v1, vec![replace(2..2, "more\n")], 2);
+    assert_eq!(v2.resolve_anchor(before_anchor), Some(ByteOffset::new(2)));
+    assert_eq!(v2.resolve_anchor(after_anchor), Some(ByteOffset::new(7)));
 }

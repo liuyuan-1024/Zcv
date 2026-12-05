@@ -12,31 +12,28 @@ use crate::{
     position_map::PositionMap,
     slicing::{LineContent, LineSlice, TextSlice},
     slicing::{line_content_for_text, text_range_for_byte_range, text_range_for_line},
-    storage::{RopeySnapshot, TextRead, TextSummary, text_coordinate_gateway},
-    tracking::{CoordinateIndex, EditLog, InsertionIndex},
+    storage::{RopeSnapshot, TextRead, TextSummary, text_coordinate_gateway},
+    tracking::{EditLog, InsertionIndex},
 };
 
 /// 不可变文本快照。
 #[derive(Debug, Clone)]
 pub struct Snapshot {
-    storage: RopeySnapshot,
+    storage: RopeSnapshot,
     version: BufferVersion,
     config: BufferConfig,
     /// Buffer 在该版本时可见的版本化编辑日志，供 edits_since 增量同步。
     edit_log: EditLog,
-    /// 不随编辑日志预算衰减的版本坐标索引，供 Anchor 与跨版本坐标解析。
-    coordinate_index: CoordinateIndex,
-    /// 稳定插入身份索引：Anchor 的文档序排序依据。
+    /// 单棵 `SumTree<Fragment>`：稳定插入身份、O(log F) 锚点解析与版本化可见性索引。
     insertions: InsertionIndex,
 }
 
 impl Snapshot {
     pub(crate) fn new(
-        storage: RopeySnapshot,
+        storage: RopeSnapshot,
         version: BufferVersion,
         config: BufferConfig,
         edit_log: EditLog,
-        coordinate_index: CoordinateIndex,
         insertions: InsertionIndex,
     ) -> Self {
         Self {
@@ -44,7 +41,6 @@ impl Snapshot {
             version,
             config,
             edit_log,
-            coordinate_index,
             insertions,
         }
     }
@@ -53,9 +49,9 @@ impl Snapshot {
         self.version
     }
 
-    /// 用不衰减坐标索引返回 `since` 到当前版本的坐标映射。
+    /// 用 Fragment 树返回 `since` 到当前版本的坐标映射（O(k log F)，不随编辑日志预算衰减）。
     ///
-    /// `since` 晚于当前版本或不在索引覆盖范围内都会显式失败。
+    /// `since` 晚于当前版本时显式失败。
     pub fn position_map_since(&self, since: BufferVersion) -> TextResult<PositionMap> {
         if since > self.version {
             return Err(AnchorError::TargetBeforeSource {
@@ -64,13 +60,7 @@ impl Snapshot {
             }
             .into());
         }
-        let patch = self
-            .coordinate_index
-            .patch_since(since, self.version)
-            .ok_or(AnchorError::VersionNotIndexed {
-                requested: since,
-                current: self.version,
-            })?;
+        let patch = self.insertions.patch_since(since);
         Ok(PositionMap::from_text_patch(&patch))
     }
 
@@ -82,14 +72,13 @@ impl Snapshot {
         self.edit_log.batch_since(since, self.version)
     }
 
-    /// 自 `since` 版本到本快照版本的坐标编辑批次，不依赖会被预算裁剪的带文本编辑日志。
-    ///
-    /// 坐标索引不衰减，因此只要请求版本属于当前 Buffer 生命周期就可用。
+    /// 自 `since` 版本到本快照版本的坐标编辑批次，直接由 Fragment 树在 O(k log F) 内合成，
+    /// 不依赖会被预算裁剪的带文本编辑日志。
     pub fn coordinate_edits_since(&self, since: BufferVersion) -> Option<TextChangeBatch> {
         if since > self.version {
             return None;
         }
-        let patch = self.coordinate_index.patch_since(since, self.version)?;
+        let patch = self.insertions.patch_since(since);
         Some(TextChangeBatch::from_patch(since, self.version, patch))
     }
 
@@ -155,6 +144,21 @@ impl Snapshot {
         self.anchor_with_affinity(offset, Affinity::Before)
     }
 
+    /// 在 `offset` 处创建吸附到插入文本之后的锚点。
+    pub fn anchor_after(&self, offset: ByteOffset) -> Anchor {
+        self.anchor_with_affinity(offset, Affinity::After)
+    }
+
+    /// 创建不吸收边界插入的稳定锚点范围（起点 After、终点 Before）。
+    pub fn anchor_range_inside(&self, range: TextRange) -> Range<Anchor> {
+        self.anchor_after(range.start())..self.anchor_before(range.end())
+    }
+
+    /// 创建吸收边界插入的稳定锚点范围（起点 Before、终点 After）。
+    pub fn anchor_range_outside(&self, range: TextRange) -> Range<Anchor> {
+        self.anchor_before(range.start())..self.anchor_after(range.end())
+    }
+
     pub fn anchor_with_affinity(&self, offset: ByteOffset, affinity: Affinity) -> Anchor {
         let anchor = Anchor::new(self.version, offset).with_affinity(affinity);
         if (offset == ByteOffset::ZERO && affinity == Affinity::Before)
@@ -167,35 +171,20 @@ impl Snapshot {
 
     /// 给锚点绑定 `offset` 处的稳定插入身份；空文档保持未绑定。
     pub(crate) fn attach_insertion(&self, anchor: Anchor, offset: ByteOffset) -> Anchor {
-        match self.insertions.position_at(offset.get()) {
+        match self.insertions.position_at(offset.get(), anchor.affinity()) {
             Some(position) => anchor.with_insertion(position.id, position.offset),
             None => anchor,
         }
     }
 
+    /// 在 Fragment 树上 O(log F) 解析已绑定插入身份的锚点。
+    pub(crate) fn resolve_anchored_offset(&self, anchor: Anchor) -> Option<ByteOffset> {
+        self.insertions.resolve_anchor(anchor)
+    }
+
     /// 按稳定插入身份比较锚点的文档序；不解析文本坐标。
     pub fn stable_anchor_cmp(&self, left: &Anchor, right: &Anchor) -> Ordering {
-        let left_locator = self.insertions.locator_for_anchor(*left);
-        let right_locator = self.insertions.locator_for_anchor(*right);
-        match (left_locator, right_locator) {
-            (Some(a), Some(b)) => a
-                .cmp(b)
-                .then_with(|| left.insertion_offset().cmp(&right.insertion_offset()))
-                .then_with(|| left.affinity().cmp(&right.affinity())),
-            // 文档终端边界没有插入身份：Before/After 分别保持源文首／文尾的稳定边界序。
-            (None, Some(_)) => match left.affinity() {
-                Affinity::Before => Ordering::Less,
-                Affinity::After => Ordering::Greater,
-            },
-            (Some(_), None) => match right.affinity() {
-                Affinity::Before => Ordering::Greater,
-                Affinity::After => Ordering::Less,
-            },
-            (None, None) => left
-                .insertion()
-                .cmp(&right.insertion())
-                .then_with(|| left.affinity().cmp(&right.affinity())),
-        }
+        self.insertions.compare_anchors(left, right)
     }
 
     pub fn config(&self) -> &BufferConfig {

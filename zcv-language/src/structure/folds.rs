@@ -138,7 +138,7 @@ impl SyntaxSnapshot {
             let folded =
                 TextRange::new(start, end).expect("折叠范围已在上面校验为非空有序字节区间");
             ranges.push(FoldRange {
-                range: Anchor::range_inside(text.version(), folded),
+                range: text.anchor_range_inside(folded),
             });
         }
         ranges.sort_unstable_by_key(|range| (range.range.start.offset(), range.range.end.offset()));

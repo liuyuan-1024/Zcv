@@ -197,7 +197,7 @@ pub struct RepositorySnapshot {
 ///
 /// GitStore 仍是唯一状态所有者；该类型只是一次不可变的派生视图，不参与写回。
 #[derive(Clone, Default)]
-pub(crate) struct GitStatusSnapshot {
+pub struct GitStatusSnapshot {
     repositories: Vec<GitRepositoryStatusSnapshot>,
 }
 
@@ -240,7 +240,7 @@ fn directory_statuses(
 }
 
 impl GitStatusSnapshot {
-    pub(crate) fn statuses_for_rows(
+    pub fn statuses_for_rows(
         &self,
         rows: &[(AbsolutePathBuf, bool)],
     ) -> HashMap<AbsolutePathBuf, FileStatus> {
@@ -1225,7 +1225,7 @@ impl GitStore {
     }
 
     /// 捕获当前 Git 状态快照，供后台消费者按自己的可见行集合派生状态。
-    pub(crate) fn status_snapshot(&self) -> Arc<GitStatusSnapshot> {
+    pub fn status_snapshot(&self) -> Arc<GitStatusSnapshot> {
         Arc::clone(&self.status_index)
     }
 

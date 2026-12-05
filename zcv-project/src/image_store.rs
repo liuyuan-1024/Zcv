@@ -2,12 +2,13 @@
 //!
 //! 图片和文本一样是文件文档：`Project` 的文件监听按路径把磁盘变化交给这里，文档持有解码后的 `Arc<RenderImage>`，预览只消费文档句柄，不自行读盘或缓存字节。
 
-use std::{fs, path::Path, sync::Arc};
+use std::{collections::HashMap, fs, path::Path, sync::Arc};
 use zcv_language::FileHandle;
 
 use crate::document_index::DocumentIndex;
 use gpui::{
-    App, AppContext, Context, Entity, EntityId, EventEmitter, Image, ImageFormat, RenderImage, Task,
+    App, AppContext, Context, Entity, EntityId, EventEmitter, Image, ImageFormat, RenderImage,
+    Subscription, Task,
 };
 use zcv_path::normalize_for_comparison;
 
@@ -143,12 +144,14 @@ pub fn image_format_for_path(path: &Path) -> Option<ImageFormat> {
 /// 已打开图片文档的弱索引；文档实体由消费者持有，全部释放后自动结束。
 pub(crate) struct ImageStore {
     opened_images: DocumentIndex<ImageDocument>,
+    subscriptions: HashMap<EntityId, Subscription>,
 }
 
 impl ImageStore {
     pub(crate) fn new() -> Self {
         Self {
             opened_images: DocumentIndex::new(),
+            subscriptions: HashMap::new(),
         }
     }
 
@@ -174,6 +177,15 @@ impl ImageStore {
     }
     pub(crate) fn release_image(&mut self, id: EntityId) {
         self.opened_images.release(id);
+        self.subscriptions.remove(&id);
+    }
+
+    pub(crate) fn has_subscription(&self, id: EntityId) -> bool {
+        self.subscriptions.contains_key(&id)
+    }
+
+    pub(crate) fn insert_subscription(&mut self, id: EntityId, subscription: Subscription) {
+        self.subscriptions.insert(id, subscription);
     }
     pub(crate) fn validate_relocation(&self, from: &Path, to: &Path) -> anyhow::Result<()> {
         self.opened_images.validate_relocation(from, to)

@@ -128,7 +128,7 @@ fn worktree_snapshot_reconciles_changed_events_with_directory_contents(cx: &mut 
         "Changed 事件也应使新增条目进入快照"
     );
     let paths = cx.read_entity(&project, |project, _| {
-        project.worktrees[0]
+        project.worktrees.entries[0]
             .snapshot
             .visible_entries(&HashSet::from([root_path.clone()]))
             .into_iter()
@@ -183,7 +183,7 @@ fn changing_scan_exclusions_replaces_cached_directory_contents(cx: &mut TestAppC
     });
     cx.run_until_parked();
     assert!(cx.read_entity(&project, |project, _| {
-        project.worktrees[0]
+        project.worktrees.entries[0]
             .snapshot
             .visible_entries(&expanded)
             .iter()
@@ -191,12 +191,14 @@ fn changing_scan_exclusions_replaces_cached_directory_contents(cx: &mut TestAppC
     }));
 
     project.update(cx, |project, cx| {
-        project.set_exclusions(&["**/hidden.txt".to_string()]);
+        project
+            .worktrees
+            .update_exclusions(&["**/hidden.txt".to_string()], cx);
         project.request_expanded_directories(expanded.clone(), cx);
     });
     cx.run_until_parked();
     assert!(!cx.read_entity(&project, |project, _| {
-        project.worktrees[0]
+        project.worktrees.entries[0]
             .snapshot
             .visible_entries(&expanded)
             .iter()
@@ -300,7 +302,7 @@ fn empty_project_watches_its_open_file(cx: &mut TestAppContext) {
         .update(cx, |project, cx| project.open_buffer(&file, cx))
         .expect("空工作区应能打开文件");
     project.read_with(cx, |project, _| {
-        assert_eq!(project.external_watch_counts.len(), 1)
+        assert_eq!(project.worktrees.external_watch_counts.len(), 1)
     });
 
     fs::write(&file, "外部更新").expect("应修改文件");
@@ -326,11 +328,11 @@ fn empty_project_watches_its_open_file(cx: &mut TestAppContext) {
     cx.run_until_parked();
     project.read_with(cx, |project, _| {
         assert!(
-            project.external_watch_counts.is_empty(),
+            project.worktrees.external_watch_counts.is_empty(),
             "外部监听 {}，重载任务 {}，订阅 {}",
-            project.external_watch_counts.len(),
-            project.reload_tasks.len(),
-            project.buffer_subscriptions.len()
+            project.worktrees.external_watch_counts.len(),
+            project.buffer_store.reload_tasks.len(),
+            project.buffer_store.subscriptions.len()
         );
     });
 }
@@ -347,7 +349,7 @@ fn project_watches_open_file_outside_its_root(cx: &mut TestAppContext) {
         .update(cx, |project, cx| project.open_buffer(&file, cx))
         .expect("应打开项目外文件");
     project.read_with(cx, |project, _| {
-        assert_eq!(project.external_watch_counts.len(), 1)
+        assert_eq!(project.worktrees.external_watch_counts.len(), 1)
     });
 
     fs::write(&file, "外部更新").expect("应修改文件");
@@ -387,6 +389,7 @@ fn external_files_share_parent_watch_until_last_document_closes(cx: &mut TestApp
     project.read_with(cx, |project, _| {
         assert_eq!(
             project
+                .worktrees
                 .external_watch_counts
                 .values()
                 .copied()
@@ -400,6 +403,7 @@ fn external_files_share_parent_watch_until_last_document_closes(cx: &mut TestApp
     project.read_with(cx, |project, _| {
         assert_eq!(
             project
+                .worktrees
                 .external_watch_counts
                 .values()
                 .copied()
@@ -410,7 +414,7 @@ fn external_files_share_parent_watch_until_last_document_closes(cx: &mut TestApp
     drop(second);
     cx.update(|_| {});
     project.read_with(cx, |project, _| {
-        assert!(project.external_watch_counts.is_empty())
+        assert!(project.worktrees.external_watch_counts.is_empty())
     });
 }
 
@@ -442,8 +446,8 @@ fn adding_root_transfers_external_file_watch_ownership(cx: &mut TestAppContext) 
         "文档关闭后项目根仍须保持监听"
     );
     project.read_with(cx, |project, _| {
-        assert!(project.external_document_watches.is_empty());
-        assert!(project.external_watch_counts.is_empty());
+        assert!(project.worktrees.external_document_watches.is_empty());
+        assert!(project.worktrees.external_watch_counts.is_empty());
     });
 }
 
@@ -475,8 +479,8 @@ fn removing_root_returns_live_file_to_external_watch(cx: &mut TestAppContext) {
         "仍打开的文档必须接管目录监听"
     );
     project.read_with(cx, |project, _| {
-        assert_eq!(project.external_document_watches.len(), 1);
-        assert_eq!(project.external_watch_counts.len(), 1);
+        assert_eq!(project.worktrees.external_document_watches.len(), 1);
+        assert_eq!(project.worktrees.external_watch_counts.len(), 1);
     });
 
     drop(buffer);
@@ -505,7 +509,7 @@ fn failed_root_watch_does_not_claim_external_file_registration(cx: &mut TestAppC
         })
         .expect("监听失败仍应保留项目根并发出错误事件");
     project.read_with(cx, |project, _| {
-        assert_eq!(project.external_document_watches.len(), 1);
+        assert_eq!(project.worktrees.external_document_watches.len(), 1);
     });
     project
         .update(cx, |project, cx| {
@@ -737,6 +741,7 @@ fn external_text_and_image_release_the_shared_watch_after_both_close(cx: &mut Te
     project.read_with(cx, |project, _| {
         assert_eq!(
             project
+                .worktrees
                 .external_watch_counts
                 .values()
                 .copied()
@@ -749,6 +754,7 @@ fn external_text_and_image_release_the_shared_watch_after_both_close(cx: &mut Te
     project.read_with(cx, |project, _| {
         assert_eq!(
             project
+                .worktrees
                 .external_watch_counts
                 .values()
                 .copied()
@@ -759,6 +765,6 @@ fn external_text_and_image_release_the_shared_watch_after_both_close(cx: &mut Te
     drop(image);
     cx.update(|_| {});
     project.read_with(cx, |project, _| {
-        assert!(project.external_watch_counts.is_empty())
+        assert!(project.worktrees.external_watch_counts.is_empty())
     });
 }

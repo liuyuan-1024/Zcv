@@ -18,9 +18,9 @@ mod worktree;
 
 pub use git_store::{
     ConflictSet, ConflictSetChanged, ConflictSetSnapshot, DiffFileList, GitChangeFile,
-    GitJobStatus, GitOperationKind, GitOperationOutcome, GitScanState, GitStore, GitStoreEvent,
-    ProjectDiffKind, RemoteOperationState, RepositorySnapshot, RevisionLoadResult, StatusEntry,
-    diff_file_list,
+    GitJobStatus, GitOperationKind, GitOperationOutcome, GitScanState, GitStatusSnapshot, GitStore,
+    GitStoreEvent, ProjectDiffKind, RemoteOperationState, RepositorySnapshot, RevisionLoadResult,
+    StatusEntry, diff_file_list,
 };
 pub use image_store::{ImageDocument, ImageDocumentEvent, image_format_for_path};
 pub use project_store::{

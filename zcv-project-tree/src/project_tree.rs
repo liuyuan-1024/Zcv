@@ -253,14 +253,39 @@ impl ProjectTreePanel {
         }
         self.awaiting_scan = false;
         self.pending_rebuild = Some(cx.spawn(async move |this, cx| {
-            // Git 状态投影任务需在 UI 线程创建（读取 Project 实体），完成后回 UI 线程应用。
-            let Ok(collect) = this.update(cx, |panel, cx| {
-                panel.project.read(cx).collect_visible_rows(expanded, cx)
+            // 在 UI 线程读取 Worktree 条目与不可变 Git 状态快照，后台同帧合并避免无状态中间帧。
+            let Ok((entries, status_snapshot)) = this.update(cx, |panel, cx| {
+                let project = panel.project.read(cx);
+                let entries = project.visible_worktree_entries(&expanded);
+                let status_snapshot = project.git_store().read(cx).status_snapshot();
+                (entries, status_snapshot)
             }) else {
                 return;
             };
-            let entries = collect.await;
-            let _ = this.update(cx, |panel, cx| panel.apply_rebuild(generation, entries, cx));
+            let rows = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut entries = entries;
+                    let row_keys = entries
+                        .iter()
+                        .map(|entry| (entry.path.clone(), entry.is_dir))
+                        .collect::<Vec<_>>();
+                    let statuses = status_snapshot.statuses_for_rows(&row_keys);
+                    for entry in &mut entries {
+                        entry.is_ignored = statuses
+                            .get(&entry.path)
+                            .is_some_and(|status| status.is_ignored());
+                    }
+                    entries
+                        .into_iter()
+                        .map(|entry| {
+                            let status = statuses.get(&entry.path).copied();
+                            (entry, status)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |panel, cx| panel.apply_rebuild(generation, rows, cx));
         }));
     }
 
@@ -336,9 +361,10 @@ impl ProjectTreePanel {
             .iter()
             .map(|row| (row.path.clone(), row.is_dir))
             .collect();
-        let task = self
-            .project
-            .update(cx, |project, cx| project.git_statuses_for_rows(entries, cx));
+        let status_snapshot = self.project.read(cx).git_store().read(cx).status_snapshot();
+        let task = cx
+            .background_executor()
+            .spawn(async move { status_snapshot.statuses_for_rows(&entries) });
         self.pending_status_refresh = Some(cx.spawn(async move |this, cx| {
             let statuses = task.await;
             let _ = this.update(cx, |tree, cx| {

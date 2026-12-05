@@ -5,11 +5,10 @@
 
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
-    fs::{self, File, OpenOptions},
-    mem,
-    path::{Component, Path, PathBuf},
-    rc::{Rc, Weak},
+    collections::HashSet,
+    fs::File,
+    path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -23,10 +22,7 @@ use gpui::{
 use zcv_fs_watch::{FsWatcher, PathEvent, PathEventKind, Watcher};
 use zcv_git::{ConflictChoice, FileStatus, parse_conflict_regions, resolve_conflict};
 use zcv_language::{FileHandle, LanguageBuffer, LanguageBufferEvent, LanguageRegistry};
-use zcv_path::{
-    AbsolutePathBuf, DisplayPath, ProjectPath, ProjectRootDisplay, ProjectRootId,
-    normalize_for_comparison,
-};
+use zcv_path::{AbsolutePathBuf, DisplayPath, ProjectRootId, normalize_for_comparison};
 use zcv_settings::SettingsStore;
 use zcv_text::{ByteOffset, Edit, Snapshot, TextRange, TextResult, TransactionMetadata};
 
@@ -37,17 +33,20 @@ use crate::{
 
 mod autosave;
 mod discard;
+mod fs_ops;
 mod platform;
+mod worktrees;
 
 use super::{
-    buffer_store::{BufferStore, load_buffer},
-    git_store::{GitStatusSnapshot, GitStore},
+    buffer_store::{BufferStore, FileLoadLocation, load_buffer},
+    git_store::GitStore,
     search::{self, SearchResults},
     text_file::{
         BufferLoadError, BufferSaveError, decode_to_string, local_file_handle, write_buffer_to,
     },
-    worktree::{Worktree, WorktreeEntry, WorktreeSearchPlan, children_sorted},
+    worktree::WorktreeEntry,
 };
+use worktrees::WorktreeSet;
 
 /// 项目文件监听的合并窗口；对齐 worktree 的 FS_WATCH_LATENCY。
 const FS_WATCH_LATENCY: Duration = Duration::from_millis(100);
@@ -130,53 +129,16 @@ pub enum ProjectEvent {
     },
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct FileLoadLocation {
-    path: PathBuf,
-    revision: u64,
-}
-
 pub struct Project {
-    /// 工作区根集合（有序；首个为主根，承担展示与 git init 等单根语义）。
-    /// Project 始终存在，集合可以为空（空工作区）。
-    worktrees: Vec<ProjectWorktree>,
-    /// 当前应用的目录扫描排除名单；新添加的 worktree 沿用同一份。
-    scan_exclusions: Vec<String>,
-    loading_files: Vec<Weak<RefCell<FileLoadLocation>>>,
+    /// 工作区根集合、目录快照按需扫描与外部文档监听。
+    worktrees: WorktreeSet,
     /// git store 属于 Project 而非 worktree，无 worktree 时以无根状态存在（仓库查询与 git job 为空操作）。
     git_store: Entity<GitStore>,
     buffer_store: BufferStore,
     image_store: ImageStore,
-    fs_watcher: Arc<dyn Watcher>,
-    _fs_task: Task<()>,
-    external_watch_counts: HashMap<AbsolutePathBuf, usize>,
-    external_document_watches: HashMap<EntityId, AbsolutePathBuf>,
-    buffer_subscriptions: HashMap<EntityId, (Subscription, Subscription)>,
-    image_subscriptions: HashMap<EntityId, Subscription>,
-    reload_tasks: HashMap<EntityId, (u64, Task<()>)>,
-    autosave_tasks: HashMap<EntityId, Task<()>>,
-    disk_text_hashes: HashMap<EntityId, [u8; 32]>,
-    _settings_subscription: Subscription,
-    next_reload_id: u64,
     /// 应用装配层创建并注入的唯一语言注册表；项目内所有语言 Buffer 与 diff 源共享同一份，避免多处独立加载。
     language_registry: Arc<LanguageRegistry>,
-    /// 项目创建阶段尚未建立工作区订阅时产生的监听错误。
-    pending_file_watcher_errors: Vec<FileWatcherError>,
-    /// 下一个待分配的根 id；根移除后不复用。
-    next_root_id: u64,
-    requested_expanded: HashSet<AbsolutePathBuf>,
-    scan_generation: u64,
-    scan_in_flight: bool,
-    scan_task: Option<Task<()>>,
-    worktree_invalidation_epoch: u64,
-}
-
-struct ProjectWorktree {
-    id: ProjectRootId,
-    root: AbsolutePathBuf,
-    snapshot: Worktree,
-    /// 注册失败时不可把同路径的外部文档监听当作根监听移除。
-    watch_registered: bool,
+    _settings_subscription: Subscription,
 }
 
 impl Project {
@@ -224,45 +186,14 @@ impl Project {
         languages: Arc<LanguageRegistry>,
         cx: &mut Context<Self>,
     ) -> Self {
-        // ProjectWorktree、文件监听器和 GitStore 共用装配入口提供的绝对根路径。
+        // WorktreeSet、文件监听器和 GitStore 共用装配入口提供的绝对根路径。
         let fs_task = Self::spawn_fs_task(&fs_watcher, cx);
-
-        let mut pending_file_watcher_errors = Vec::new();
         let scan_exclusions = SettingsStore::file_scan_exclusions(cx);
-        let worktrees: Vec<_> = roots
-            .into_iter()
-            .enumerate()
-            .map(|(index, root)| {
-                let watch_registered = match fs_watcher.add(root.as_path()) {
-                    Ok(()) => true,
-                    Err(error) => {
-                        pending_file_watcher_errors.push(FileWatcherError {
-                            operation: FileWatcherOperation::Add,
-                            path: root.as_path().to_path_buf(),
-                            error: format!("{error:#}"),
-                        });
-                        false
-                    }
-                };
-                ProjectWorktree {
-                    id: ProjectRootId::new(index as u64 + 1),
-                    root: root.clone(),
-                    snapshot: {
-                        let mut snapshot = Worktree::new(root);
-                        snapshot.set_exclusions(&scan_exclusions);
-                        snapshot
-                    },
-                    watch_registered,
-                }
-            })
-            .collect();
+        let worktrees = WorktreeSet::new(roots, scan_exclusions, fs_watcher, fs_task);
 
         let git_store = cx.new(|cx| {
             GitStore::new(
-                worktrees
-                    .iter()
-                    .map(|worktree| worktree.root.as_path().to_path_buf())
-                    .collect(),
+                worktrees.roots().map(Path::to_path_buf).collect(),
                 Arc::clone(&languages),
                 cx,
             )
@@ -274,10 +205,7 @@ impl Project {
         let mut autosave_setting = SettingsStore::autosave(cx);
         let settings_subscription = cx.observe_global::<SettingsStore>(move |project, cx| {
             let exclusions = SettingsStore::file_scan_exclusions(cx);
-            if project.scan_exclusions != exclusions {
-                project.set_exclusions(&exclusions);
-                let expanded = project.requested_expanded.clone();
-                project.request_expanded_directories(expanded, cx);
+            if project.worktrees.update_exclusions(&exclusions, cx) {
                 cx.emit(ProjectEvent::EntriesChanged);
             }
             let setting = SettingsStore::autosave(cx);
@@ -286,33 +214,13 @@ impl Project {
                 project.update_autosave_setting(cx);
             }
         });
-        let next_root_id = worktrees.len() as u64 + 1;
         Self {
             worktrees,
-            scan_exclusions,
-            loading_files: Vec::new(),
             git_store,
             buffer_store: BufferStore::new(Arc::clone(&languages)),
             image_store: ImageStore::new(),
-            fs_watcher,
-            _fs_task: fs_task,
-            external_watch_counts: HashMap::new(),
-            external_document_watches: HashMap::new(),
-            buffer_subscriptions: HashMap::new(),
-            image_subscriptions: HashMap::new(),
-            reload_tasks: HashMap::new(),
-            autosave_tasks: HashMap::new(),
-            disk_text_hashes: HashMap::new(),
-            _settings_subscription: settings_subscription,
-            next_reload_id: 0,
             language_registry: languages,
-            pending_file_watcher_errors,
-            next_root_id,
-            requested_expanded: HashSet::new(),
-            scan_generation: 0,
-            scan_in_flight: false,
-            scan_task: None,
-            worktree_invalidation_epoch: 0,
+            _settings_subscription: settings_subscription,
         }
     }
 
@@ -346,21 +254,17 @@ impl Project {
 
     /// 取出项目创建期间尚未通过 ProjectEvent 投递的文件监听错误。
     pub fn take_pending_file_watcher_errors(&mut self) -> Vec<FileWatcherError> {
-        mem::take(&mut self.pending_file_watcher_errors)
+        self.worktrees.take_pending_file_watcher_errors()
     }
 
     /// 主根：首个工作区根，供窗口标题等单根展示语义使用。
     pub fn main_root(&self) -> Option<&Path> {
-        self.worktrees
-            .first()
-            .map(|worktree| worktree.root.as_path())
+        self.worktrees.main_root()
     }
 
     /// 全部工作区根（有序）。
     pub fn roots(&self) -> impl Iterator<Item = &Path> + '_ {
-        self.worktrees
-            .iter()
-            .map(|worktree| worktree.root.as_path())
+        self.worktrees.roots()
     }
 
     pub fn has_worktrees(&self) -> bool {
@@ -368,151 +272,38 @@ impl Project {
     }
 
     pub fn has_multiple_roots(&self) -> bool {
-        self.worktrees.len() > 1
+        self.worktrees.has_multiple_roots()
     }
 
-    /// 路径所属的 worktree 下标；嵌套根命中多个时取最长前缀（最内层根）。
     fn worktree_index_for_path(&self, path: &Path) -> Option<usize> {
-        self.worktrees
-            .iter()
-            .enumerate()
-            .filter(|(_, worktree)| path.starts_with(worktree.root.as_path()))
-            .max_by_key(|(_, worktree)| worktree.root.as_path().as_os_str().len())
-            .map(|(index, _)| index)
+        self.worktrees.index_for_path(path)
     }
 
     /// 路径所属的工作区根；供展示层做相对化，嵌套根命中多个时取最内层根。
     pub fn root_for_path(&self, path: &Path) -> Option<&Path> {
-        self.worktree_index_for_path(path)
-            .map(|index| self.worktrees[index].root.as_path())
+        self.worktrees.root_for_path(path)
     }
 
     /// 路径的面包屑/搜索结果显示投影；根标签由 Project 统一消歧。
     pub fn display_path_for_path(&self, path: &Path) -> Option<DisplayPath> {
-        let index = self.worktree_index_for_path(path)?;
-        let relative = self.worktrees[index].root.relative_path(path)?;
-        Some(DisplayPath::new(self.root_display(index), relative))
+        self.worktrees.display_path_for_path(path)
     }
 
     /// 路径相对其所属工作区根的展示形式；路径在所有根之外时返回 None。
     pub fn relative_display_path<'p>(&self, path: &'p Path) -> Option<&'p Path> {
-        self.root_for_path(path)
-            .and_then(|root| path.strip_prefix(root).ok())
-    }
-
-    fn root_display(&self, index: usize) -> ProjectRootDisplay {
-        let worktree = &self.worktrees[index];
-        ProjectRootDisplay {
-            id: worktree.id,
-            label: self.root_display_label(index),
-            full_path: worktree.root.clone(),
-        }
-    }
-
-    /// 根标签默认使用目录名；多个根同名时取最短唯一路径后缀。
-    fn root_display_label(&self, index: usize) -> Arc<str> {
-        let root = self.worktrees[index].root.as_path();
-        let basename = root
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| root.to_string_lossy().into_owned());
-        let is_unique = |label: &str| {
-            self.worktrees
-                .iter()
-                .enumerate()
-                .all(|(other_index, worktree)| {
-                    other_index == index
-                        || worktree
-                            .root
-                            .as_path()
-                            .file_name()
-                            .is_none_or(|name| name.to_string_lossy() != label)
-                })
-        };
-        if is_unique(&basename) {
-            return Arc::from(basename);
-        }
-
-        let components = root
-            .components()
-            .map(|component| component.as_os_str().to_os_string())
-            .collect::<Vec<_>>();
-        for length in 1..=components.len() {
-            let suffix = &components[components.len() - length..];
-            let label = suffix
-                .iter()
-                .map(|component| component.to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
-            let unique = self
-                .worktrees
-                .iter()
-                .enumerate()
-                .all(|(other_index, worktree)| {
-                    other_index == index
-                        || !path_ends_with_components(worktree.root.as_path(), suffix)
-                });
-            if unique {
-                return Arc::from(label);
-            }
-        }
-        Arc::from(root.to_string_lossy().into_owned())
+        self.worktrees.relative_display_path(path)
     }
 
     /// 路径是否位于任一工作区根下（含根自身）。
     fn is_worktree_path(&self, path: &Path) -> bool {
-        self.worktrees
-            .iter()
-            .any(|worktree| path.starts_with(worktree.root.as_path()))
+        self.worktrees.is_worktree_path(path)
     }
 
     /// 添加一个项目根：注册文件监听、建立目录快照并重新发现仓库。
     ///
     /// 与现有根重复时返回错误；嵌套根允许存在，归属查询取最内层根。
     pub fn add_worktree(&mut self, root: PathBuf, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        let root = AbsolutePathBuf::canonicalize(&root)
-            .with_context(|| format!("无法规范化项目根目录：{}", root.display()))?;
-        anyhow::ensure!(
-            self.worktrees
-                .iter()
-                .all(|worktree| worktree.root.as_path() != root.as_path()),
-            "项目已在工作区中：{}",
-            root.display()
-        );
-        let watch_registered = match self.fs_watcher.add(root.as_path()) {
-            Ok(()) => true,
-            Err(error) => {
-                cx.emit(ProjectEvent::FileWatcherError(FileWatcherError {
-                    operation: FileWatcherOperation::Add,
-                    path: root.as_path().to_path_buf(),
-                    error: format!("{error:#}"),
-                }));
-                false
-            }
-        };
-        let mut snapshot = Worktree::new(root.clone());
-        snapshot.set_exclusions(&self.scan_exclusions);
-        let id = ProjectRootId::new(self.next_root_id);
-        self.next_root_id += 1;
-        self.worktrees.push(ProjectWorktree {
-            id,
-            root: root.clone(),
-            snapshot,
-            watch_registered,
-        });
-        self.cancel_worktree_scan();
-        if watch_registered {
-            let covered_buffers = self
-                .external_document_watches
-                .iter()
-                .filter(|(_, parent)| parent.as_path().starts_with(root.as_path()))
-                .map(|(id, _)| *id)
-                .collect::<Vec<_>>();
-            for id in covered_buffers {
-                self.release_external_watch(id, cx);
-            }
-        }
+        let (id, root) = self.worktrees.add_root(root, cx)?;
         self.sync_git_roots(cx);
         self.refresh_buffer_locations(cx);
         cx.emit(ProjectEvent::WorktreeAdded {
@@ -527,23 +318,7 @@ impl Project {
     /// 根下已打开的文档保持存活，不再被根监听覆盖，提升为外部文档监听（父目录级）。
     /// 移除最后一个根后进入空工作区。
     pub fn remove_worktree(&mut self, root: &Path, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        let root = normalize_for_comparison(root)?;
-        let index = self
-            .worktrees
-            .iter()
-            .position(|worktree| worktree.root.as_path() == root.as_path())
-            .ok_or_else(|| anyhow::anyhow!("项目不在工作区中：{}", root.display()))?;
-        let removed = self.worktrees.remove(index);
-        self.cancel_worktree_scan();
-        if removed.watch_registered
-            && let Err(error) = self.fs_watcher.remove(root.as_path())
-        {
-            cx.emit(ProjectEvent::FileWatcherError(FileWatcherError {
-                operation: FileWatcherOperation::Remove,
-                path: root.as_path().to_path_buf(),
-                error: format!("{error:#}"),
-            }));
-        }
+        let (id, root) = self.worktrees.remove_root(root, cx)?;
         // 根移除后其下已打开的文档不再被根监听覆盖：提升为外部文档监听。
         let open_buffers = self.buffer_store.buffers_under_path(&root);
         let buffer_paths = open_buffers
@@ -554,21 +329,22 @@ impl Project {
                     .map(|path| (buffer.entity_id(), path))
             })
             .collect::<Vec<_>>();
-        for (id, path) in buffer_paths {
-            self.watch_external_document(id, path.as_path(), cx);
+        for (buffer_id, path) in buffer_paths {
+            self.worktrees
+                .watch_external_document(buffer_id, path.as_path(), cx);
         }
         let open_images = self.image_store.images_under_path(&root);
         let image_paths = open_images
             .iter()
             .map(|image| (image.entity_id(), image.read(cx).path().to_path_buf()))
             .collect::<Vec<_>>();
-        for (id, path) in image_paths {
-            self.watch_external_document(id, &path, cx);
+        for (image_id, path) in image_paths {
+            self.worktrees.watch_external_document(image_id, &path, cx);
         }
         self.sync_git_roots(cx);
         self.refresh_buffer_locations(cx);
         cx.emit(ProjectEvent::WorktreeRemoved {
-            id: removed.id,
+            id,
             root: root.into_path_buf(),
         });
         Ok(())
@@ -576,31 +352,9 @@ impl Project {
 
     /// 把当前根集合同步为 GitStore 的扫描基准（worktree 增删/重命名后调用）。
     fn sync_git_roots(&self, cx: &mut Context<Self>) {
-        let roots = self
-            .worktrees
-            .iter()
-            .map(|worktree| worktree.root.clone())
-            .collect::<Vec<_>>();
+        let roots = self.worktrees.owned_roots();
         self.git_store
             .update(cx, |store, cx| store.set_roots(roots, cx));
-    }
-
-    /// 更新目录扫描的排除规则（设置变化时由设置订阅方调用）；新添加的 worktree 沿用同一份名单。
-    fn set_exclusions(&mut self, exclusions: &[String]) {
-        if self.scan_exclusions == exclusions {
-            return;
-        }
-        self.scan_exclusions = exclusions.to_vec();
-        for worktree in &mut self.worktrees {
-            worktree.snapshot.set_exclusions(exclusions);
-        }
-        self.cancel_worktree_scan();
-    }
-
-    fn cancel_worktree_scan(&mut self) {
-        self.scan_generation += 1;
-        self.scan_in_flight = false;
-        self.scan_task = None;
     }
 
     /// 项目树提交当前展开意图；Worktree 只加载尚未缓存或已失效的目录。
@@ -609,202 +363,28 @@ impl Project {
         expanded: HashSet<AbsolutePathBuf>,
         cx: &mut Context<Self>,
     ) {
-        self.requested_expanded = expanded;
-        self.schedule_worktree_scan(cx);
+        self.worktrees.request_expanded_directories(expanded, cx);
     }
 
     pub fn expanded_directories_loaded(&self, expanded: &HashSet<AbsolutePathBuf>) -> bool {
-        self.worktrees
-            .iter()
-            .all(|worktree| worktree.snapshot.expanded_directories_loaded(expanded))
-    }
-
-    fn schedule_worktree_scan(&mut self, cx: &mut Context<Self>) {
-        if self.scan_in_flight {
-            return;
-        }
-        let plans = self
-            .worktrees
-            .iter()
-            .filter_map(|worktree| {
-                let directories = worktree
-                    .snapshot
-                    .directories_to_scan(&self.requested_expanded);
-                (!directories.is_empty()).then(|| {
-                    (
-                        worktree.id,
-                        worktree.root.clone(),
-                        worktree.snapshot.filter(),
-                        directories,
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
-        if plans.is_empty() {
-            return;
-        }
-        self.scan_in_flight = true;
-        self.scan_generation += 1;
-        let generation = self.scan_generation;
-        let invalidation_epoch = self.worktree_invalidation_epoch;
-        self.scan_task = Some(cx.spawn(
-            move |project: WeakEntity<Self>, asynccx: &mut AsyncApp| {
-                let mut cx = asynccx.clone();
-                async move {
-                    let scans = cx
-                        .background_executor()
-                        .spawn(async move {
-                            plans
-                                .into_iter()
-                                .flat_map(|(id, root, filter, directories)| {
-                                    directories
-                                        .into_iter()
-                                        .map(move |directory| {
-                                            let entries = children_sorted(
-                                                directory.as_path(),
-                                                root.as_path(),
-                                                &filter,
-                                            );
-                                            (id, directory, entries)
-                                        })
-                                        .collect::<Vec<_>>()
-                                })
-                                .collect::<Vec<_>>()
-                        })
-                        .await;
-                    let _ = project.update(&mut cx, |project, cx| {
-                        if generation != project.scan_generation {
-                            return;
-                        }
-                        project.scan_in_flight = false;
-                        let rescan = invalidation_epoch != project.worktree_invalidation_epoch;
-                        let mut changed = false;
-                        let mut existing_changed = false;
-                        for (id, directory, entries) in scans {
-                            if let Some(worktree) =
-                                project.worktrees.iter_mut().find(|tree| tree.id == id)
-                            {
-                                let entries = match entries {
-                                    Ok(entries) => entries,
-                                    Err(error) => {
-                                        worktree.snapshot.scan_failed(directory.clone());
-                                        cx.emit(ProjectEvent::DirectoryScanFailed {
-                                            path: directory.into_path_buf(),
-                                            error: error.to_string(),
-                                        });
-                                        continue;
-                                    }
-                                };
-                                let (entry_changed, prior_changed) =
-                                    worktree.snapshot.apply_scan(directory.clone(), entries);
-                                if rescan {
-                                    worktree.snapshot.mark_scanned_directory_dirty(directory);
-                                }
-                                changed |= entry_changed;
-                                existing_changed |= prior_changed;
-                            }
-                        }
-                        if changed {
-                            if existing_changed {
-                                project
-                                    .git_store
-                                    .update(cx, |store, cx| store.schedule_scan(cx));
-                            }
-                            cx.emit(ProjectEvent::EntriesChanged);
-                        } else {
-                            cx.emit(ProjectEvent::WorktreeScanCompleted);
-                        }
-                        project.schedule_worktree_scan(cx);
-                    });
-                }
-            },
-        ));
+        self.worktrees.expanded_directories_loaded(expanded)
     }
 
     fn invalidate_worktree_paths(&mut self, paths: &[(&Path, bool)], cx: &mut Context<Self>) {
         if paths.is_empty() {
             return;
         }
-        self.loading_files.retain(|load| {
-            let Some(location) = load.upgrade() else {
-                return false;
-            };
-            let mut location = location.borrow_mut();
-            if paths.iter().any(|(path, recursive)| {
-                location.path == *path || (*recursive && location.path.starts_with(path))
-            }) {
-                location.revision += 1;
-            }
-            true
-        });
-        for &(path, recursive) in paths {
-            for worktree in &mut self.worktrees {
-                if path.starts_with(worktree.root.as_path()) {
-                    worktree.snapshot.invalidate(path, recursive);
-                }
-            }
-        }
-        self.worktree_invalidation_epoch += 1;
-        self.schedule_worktree_scan(cx);
+        self.buffer_store.invalidate_loading_files(paths);
+        self.worktrees.invalidate_paths(paths, cx);
         cx.emit(ProjectEvent::FileSystemChanged);
     }
 
-    /// 从 Worktree 条目快照收集当前可见行，并同帧派生每行的 Git 状态。
-    ///
-    /// 条目快照与状态查询在同一个后台任务内合并，返回可直接渲染的完整行集，避免行模型先落地、状态再异步回填造成「无状态中间帧」。
-    /// 忽略状态也随这次派生一并确定，不再作为单独的渲染期查询。
-    pub fn collect_visible_rows(
+    /// 从已加载的 Worktree 快照收集指定展开目录集合下的可见条目。
+    pub fn visible_worktree_entries(
         &self,
-        expanded: HashSet<AbsolutePathBuf>,
-        cx: &App,
-    ) -> Task<Vec<(WorktreeEntry, Option<FileStatus>)>> {
-        if self.worktrees.is_empty() {
-            // 空工作区：直接返回空结果。
-            return cx
-                .background_executor()
-                .spawn(async { Vec::<(WorktreeEntry, Option<FileStatus>)>::new() });
-        }
-        let entries = self
-            .worktrees
-            .iter()
-            .flat_map(|worktree| worktree.snapshot.visible_entries(&expanded))
-            .collect::<Vec<_>>();
-        // 在 UI 线程捕获不可变状态快照，后台任务只读；GitStore 仍是状态的唯一所有者。
-        let snapshot: Arc<GitStatusSnapshot> = self.git_store.read(cx).status_snapshot();
-        cx.background_executor().spawn(async move {
-            let mut entries = entries;
-            let rows = entries
-                .iter()
-                .map(|entry| (entry.path.clone(), entry.is_dir))
-                .collect::<Vec<_>>();
-            let statuses = snapshot.statuses_for_rows(&rows);
-            // 忽略标志写在条目上，状态色则单独投影。
-            for entry in &mut entries {
-                entry.is_ignored = statuses
-                    .get(&entry.path)
-                    .is_some_and(|status| status.is_ignored());
-            }
-            entries
-                .into_iter()
-                .map(|entry| {
-                    let status = statuses.get(&entry.path).copied();
-                    (entry, status)
-                })
-                .collect()
-        })
-    }
-
-    /// 后台批量查询可见行的 Git 状态（Git 事件驱动，不重扫目录）。
-    ///
-    /// `rows` 为 (路径, 是否目录) 对：目录行取聚合状态，文件行取精确状态。
-    pub fn git_statuses_for_rows(
-        &self,
-        rows: Vec<(AbsolutePathBuf, bool)>,
-        cx: &App,
-    ) -> Task<HashMap<AbsolutePathBuf, FileStatus>> {
-        let snapshot: Arc<GitStatusSnapshot> = self.git_store.read(cx).status_snapshot();
-        cx.background_executor()
-            .spawn(async move { snapshot.statuses_for_rows(&rows) })
+        expanded: &HashSet<AbsolutePathBuf>,
+    ) -> Vec<WorktreeEntry> {
+        self.worktrees.visible_entries(expanded)
     }
 
     pub fn git_store(&self) -> Entity<GitStore> {
@@ -838,8 +418,7 @@ impl Project {
             Err(error) => return Task::ready(Err(BufferLoadError::Io(error))),
         };
         let location = Rc::new(RefCell::new(FileLoadLocation { path, revision: 0 }));
-        self.loading_files.retain(|load| load.strong_count() > 0);
-        self.loading_files.push(Rc::downgrade(&location));
+        self.buffer_store.track_loading_file(&location);
         cx.spawn(async move |this, cx| {
             loop {
                 let requested = location.borrow().clone();
@@ -948,15 +527,14 @@ impl Project {
         let id = image.entity_id();
         let path = image.read(cx).path().to_path_buf();
         self.watch_external_document(id, &path, cx);
-        if self.image_subscriptions.contains_key(&id) {
+        if self.image_store.has_subscription(id) {
             return;
         }
         let release = cx.observe_release(image, move |project, _, cx| {
             project.release_external_watch(id, cx);
             project.image_store.release_image(id);
-            project.image_subscriptions.remove(&id);
         });
-        self.image_subscriptions.insert(id, release);
+        self.image_store.insert_subscription(id, release);
     }
 
     fn subscribe_to_buffer(
@@ -975,7 +553,7 @@ impl Project {
         if let Some(path) = self.buffer_store.path_for_buffer(buffer) {
             self.watch_external_document(id, path.as_path(), cx);
         }
-        if self.buffer_subscriptions.contains_key(&id) {
+        if self.buffer_store.has_subscription(id) {
             return;
         }
         if on_disk {
@@ -994,71 +572,17 @@ impl Project {
         let release = cx.observe_release(buffer, move |project, _, cx| {
             project.release_external_watch(id, cx);
             project.buffer_store.release_buffer(id);
-            project.buffer_subscriptions.remove(&id);
-            project.reload_tasks.remove(&id);
-            project.autosave_tasks.remove(&id);
-            project.disk_text_hashes.remove(&id);
         });
-        self.buffer_subscriptions
-            .insert(id, (subscription, release));
+        self.buffer_store
+            .insert_subscription(id, (subscription, release));
     }
 
-    /// 为一个不在工作区根覆盖范围内的存活文档注册父目录监听。
-    ///
-    /// 缓冲区与图片文档共用同一套外部监听引用计数：同一父目录只注册一次，最后一个文档释放时才撤销。
     fn watch_external_document(&mut self, id: EntityId, path: &Path, cx: &mut Context<Self>) {
-        if self.external_document_watches.contains_key(&id) {
-            return;
-        }
-        if self.is_worktree_path(path) {
-            return;
-        }
-        let Some(parent) = path.parent() else {
-            return;
-        };
-        let Ok(parent) = AbsolutePathBuf::new(parent.to_path_buf()) else {
-            return;
-        };
-        if !self.external_watch_counts.contains_key(&parent)
-            && let Err(error) = self.fs_watcher.add(parent.as_path())
-        {
-            cx.emit(ProjectEvent::FileWatcherError(FileWatcherError {
-                operation: FileWatcherOperation::Add,
-                path: parent.as_path().to_path_buf(),
-                error: format!("{error:#}"),
-            }));
-            return;
-        }
-        *self
-            .external_watch_counts
-            .entry(parent.clone())
-            .or_default() += 1;
-        self.external_document_watches.insert(id, parent);
+        self.worktrees.watch_external_document(id, path, cx);
     }
 
     fn release_external_watch(&mut self, id: EntityId, cx: &mut Context<Self>) {
-        let Some(parent) = self.external_document_watches.remove(&id) else {
-            return;
-        };
-        let count = self
-            .external_watch_counts
-            .get_mut(&parent)
-            .expect("外部文档的目录监听引用计数必须存在");
-        *count -= 1;
-        if *count == 0 {
-            self.external_watch_counts.remove(&parent);
-            // 新根可能复用原外部目录的同一后端注册，此时只交出外部文档的所有权。
-            let root_owns_watch = self.worktrees.iter().any(|worktree| {
-                worktree.watch_registered && worktree.root.as_path() == parent.as_path()
-            });
-            if !root_owns_watch && let Err(error) = self.fs_watcher.remove(parent.as_path()) {
-                cx.emit(ProjectEvent::FileWatcherError(FileWatcherError {
-                    operation: FileWatcherOperation::Remove,
-                    path: parent.as_path().to_path_buf(),
-                    error: format!("{error:#}"),
-                }));
-            }
-        }
+        self.worktrees.release_external_watch(id, cx);
     }
 
     fn schedule_buffer_reload(
@@ -1069,8 +593,7 @@ impl Project {
     ) {
         let id = buffer.entity_id();
         let weak_buffer = buffer.downgrade();
-        self.next_reload_id += 1;
-        let reload_id = self.next_reload_id;
+        let reload_id = self.buffer_store.next_reload_id();
         let task = cx.spawn(move |project: WeakEntity<Self>, asynccx: &mut AsyncApp| {
             let mut cx = asynccx.clone();
             async move {
@@ -1144,62 +667,20 @@ impl Project {
                     }
                 }
                 let _ = project.update(&mut cx, |project, _| {
-                    if project
-                        .reload_tasks
-                        .get(&id)
-                        .is_some_and(|(current_id, _)| *current_id == reload_id)
-                        && let Some((_, task)) = project.reload_tasks.remove(&id)
-                    {
+                    if let Some(task) = project.buffer_store.finish_reload_task(id, reload_id) {
                         task.detach();
                     }
                 });
             }
         });
-        self.reload_tasks.insert(id, (reload_id, task));
+        self.buffer_store.set_reload_task(id, reload_id, task);
     }
 
-    /// 为单个根构造搜索计划：根 id、显示标签和嵌套根排除集合在同一处确定。
-    fn search_plan_for(&self, index: usize) -> WorktreeSearchPlan {
-        let worktree = &self.worktrees[index];
-        let nested_roots = self
-            .worktrees
-            .iter()
-            .enumerate()
-            .filter(|(other_index, other)| {
-                *other_index != index
-                    && other.root.as_path() != worktree.root.as_path()
-                    && other.root.as_path().starts_with(worktree.root.as_path())
-            })
-            .map(|(_, other)| other.root.clone())
-            .collect();
-        WorktreeSearchPlan::new(
-            worktree.id,
-            worktree.root.clone(),
-            self.root_display(index),
-            worktree.snapshot.filter(),
-            nested_roots,
-        )
-    }
-
-    /// 搜索计划按稳定根 id 升序；不依赖 worktrees 的存储顺序。
-    fn search_plans(&self) -> Vec<WorktreeSearchPlan> {
-        let mut plans = (0..self.worktrees.len())
-            .map(|index| self.search_plan_for(index))
-            .collect::<Vec<_>>();
-        plans.sort_by_key(|plan| plan.root_id);
-        plans
-    }
-
-    /// 在后台逐文件扫描 worktree 并匹配文本。
-    ///
-    /// 未打开文件只经唯一文件解码入口读取只读文本视图，搜索不登记权威文档；
-    /// 权威文档由调用方按命中路径 `open_buffer` 打开并复用。
-    /// 结果经流式通道产出，由 UI 线程按批装配进 MultiBuffer。
     pub fn search(&mut self, query: SearchQuery, cx: &mut Context<Self>) -> SearchResults {
         if self.worktrees.is_empty() {
             return SearchResults::empty();
         }
-        let plans = self.search_plans();
+        let plans = self.worktrees.search_plans();
         let opened_snapshots = self.buffer_store.opened_snapshots(cx);
         let background_executor = cx.background_executor().clone();
         let language_registry = Arc::clone(&self.language_registry);
@@ -1226,7 +707,7 @@ impl Project {
         if self.worktrees.is_empty() {
             return Task::ready(Vec::new());
         }
-        let plans = self.search_plans();
+        let plans = self.worktrees.search_plans();
         cx.background_executor().spawn(async move {
             let mut paths = Vec::new();
             for plan in &plans {
@@ -1306,7 +787,8 @@ impl Project {
                 let file = local_file_handle(path.clone())?;
                 let file = self.file_with_project_location(file);
                 self.remember_disk_text(language_buffer.entity_id(), &snapshot);
-                self.autosave_tasks.remove(&language_buffer.entity_id());
+                self.buffer_store
+                    .cancel_autosave(language_buffer.entity_id());
                 language_buffer.update(cx, |language_buffer, cx| {
                     language_buffer.file_updated(file, cx);
                     language_buffer.did_save(saved_version, cx);
@@ -1394,17 +876,7 @@ impl Project {
     }
 
     fn file_with_project_location(&self, file: FileHandle) -> FileHandle {
-        let location = self.worktree_index_for_path(file.path()).map(|index| {
-            let worktree = &self.worktrees[index];
-            let relative = worktree
-                .root
-                .relative_path(file.path())
-                .expect("项目文件必须位于所属根下");
-            (
-                ProjectPath::new(worktree.id, relative.clone()),
-                DisplayPath::new(self.root_display(index), relative),
-            )
-        });
+        let location = self.worktrees.project_location_for_path(file.path());
         file.with_project_location(location)
     }
 
@@ -1417,19 +889,7 @@ impl Project {
     }
 
     fn relocate_documents(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
-        self.loading_files.retain(|load| {
-            if let Some(location) = load.upgrade() {
-                let mut location = location.borrow_mut();
-                let path = crate::translate_path(&location.path, from, to);
-                if path != location.path {
-                    location.path = path;
-                    location.revision += 1;
-                }
-                true
-            } else {
-                false
-            }
-        });
+        self.buffer_store.relocate_loading_files(from, to);
         let buffers = self.buffer_store.relocate(from, to);
         let images = self.image_store.relocate(from, to);
         for (buffer, target) in &buffers {
@@ -1451,7 +911,7 @@ impl Project {
             let path = buffer.read(cx).file_path().expect("文件文档必须有路径");
             self.release_external_watch(id, cx);
             self.watch_external_document(id, &path, cx);
-            if self.reload_tasks.remove(&id).is_some() {
+            if self.buffer_store.cancel_reload_task(id) {
                 self.schedule_buffer_reload(
                     AbsolutePathBuf::new(path).expect("文档路径必须为绝对路径"),
                     buffer,
@@ -1465,335 +925,6 @@ impl Project {
             self.release_external_watch(id, cx);
             self.watch_external_document(id, &path, cx);
         }
-    }
-
-    /// 在同一父目录内重命名文件或目录，并迁移项目持有的路径状态。
-    pub fn rename_path(
-        &mut self,
-        from: &Path,
-        to: &Path,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        let from = normalize_for_comparison(from)?;
-        let to = normalize_for_comparison(to)?;
-        anyhow::ensure!(from != to, "新旧路径不能相同");
-        anyhow::ensure!(from.parent() == to.parent(), "重命名不能移动条目");
-        let index = self
-            .worktree_index_for_path(&from)
-            .ok_or_else(|| anyhow::anyhow!("条目不在当前工作区中"))?;
-        let indexed_from = AbsolutePathBuf::canonicalize(&from)?;
-        if to.exists() {
-            anyhow::ensure!(
-                AbsolutePathBuf::canonicalize(&to)?.as_path() == indexed_from.as_path(),
-                "目标已存在：{}",
-                to.display()
-            );
-        }
-        let indexed_to = indexed_from
-            .parent()
-            .and_then(|parent| to.file_name().map(|name| parent.join(name)))
-            .ok_or_else(|| anyhow::anyhow!("无法确定重命名目标路径"))?;
-        self.buffer_store
-            .validate_relocation(indexed_from.as_path(), &indexed_to)?;
-        self.image_store
-            .validate_relocation(indexed_from.as_path(), &indexed_to)?;
-        fs::rename(&from, &to)?;
-        let root_change = if from.as_path() == self.worktrees[index].root.as_path() {
-            let new_root = AbsolutePathBuf::canonicalize(&to)?;
-            if let Err(error) = self.fs_watcher.add(&to) {
-                cx.emit(ProjectEvent::FileWatcherError(FileWatcherError {
-                    operation: FileWatcherOperation::Add,
-                    path: to.as_path().to_path_buf(),
-                    error: format!("{error:#}"),
-                }));
-            }
-            if let Err(error) = self.fs_watcher.remove(&from) {
-                cx.emit(ProjectEvent::FileWatcherError(FileWatcherError {
-                    operation: FileWatcherOperation::Remove,
-                    path: from.as_path().to_path_buf(),
-                    error: format!("{error:#}"),
-                }));
-            }
-            let worktree = &mut self.worktrees[index];
-            let id = worktree.id;
-            worktree.root = new_root.clone();
-            worktree.snapshot.set_root(new_root.clone());
-            self.cancel_worktree_scan();
-            // 根路径变化后 GitStore 的扫描基准与路径归属同步更新。
-            self.sync_git_roots(cx);
-            Some(ProjectEvent::WorktreeRootChanged {
-                id,
-                from: from.as_path().to_path_buf(),
-                to: new_root.as_path().to_path_buf(),
-            })
-        } else {
-            self.invalidate_worktree_paths(&[(&from, true), (&to, true)], cx);
-            None
-        };
-        self.relocate_documents(indexed_from.as_path(), &indexed_to, cx);
-        self.refresh_buffer_locations(cx);
-        cx.emit(ProjectEvent::PathChanged {
-            from: from.into_path_buf(),
-            to: to.into_path_buf(),
-        });
-        if let Some(event) = root_change {
-            cx.emit(event);
-        }
-        Ok(())
-    }
-
-    /// 在项目内新建一个空文件或目录，并补齐缺失的父目录。
-    pub fn create_path(
-        &mut self,
-        path: &Path,
-        is_dir: bool,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        let path = normalize_for_comparison(path)?;
-        let root = self
-            .root_for_path(&path)
-            .ok_or_else(|| anyhow::anyhow!("条目不在当前工作区中"))?;
-        let relative = path
-            .strip_prefix(root)
-            .map_err(|_| anyhow::anyhow!("条目不在当前工作区中"))?;
-        anyhow::ensure!(
-            relative
-                .components()
-                .all(|component| matches!(component, Component::Normal(_))),
-            "条目路径不安全：{}",
-            path.display()
-        );
-        let parent = path
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("条目没有父目录"))?;
-        anyhow::ensure!(!path.exists(), "目标已存在：{}", path.display());
-
-        fs::create_dir_all(parent)?;
-        if is_dir {
-            fs::create_dir(&path)?;
-        } else {
-            OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)?;
-        }
-        self.invalidate_worktree_paths(&[(&path, false)], cx);
-        Ok(())
-    }
-
-    /// 将文件或目录交给系统回收站。
-    ///
-    /// 同步完成路径校验后返回驱动任务：回收站调用在后台线程执行，避免 Shell 的模态消息循环
-    /// 在 UI 线程重入 gpui 导致崩溃（与 `copy_path` 的边界一致）。是否真正回收、回收站已满时
-    /// 如何处置，全部交给系统决定；成功后由 Worktree 核对受影响目录。
-    pub fn trash_path(
-        &mut self,
-        path: &Path,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<Task<anyhow::Result<()>>> {
-        let path = normalize_for_comparison(path)?;
-        anyhow::ensure!(
-            self.is_worktree_path(path.as_path()),
-            "条目不在当前工作区中：{}",
-            path.display()
-        );
-        anyhow::ensure!(
-            self.worktrees
-                .iter()
-                .all(|worktree| worktree.root.as_path() != path.as_path()),
-            "不能删除项目根目录"
-        );
-        let path = path.as_path().to_path_buf();
-        Ok(
-            cx.spawn(move |project: WeakEntity<Self>, asynccx: &mut AsyncApp| {
-                let mut cx = asynccx.clone();
-                async move {
-                    let target = path.clone();
-                    let result = cx
-                        .background_executor()
-                        .spawn(async move { platform::recycle(&target) })
-                        .await;
-                    match result {
-                        Ok(()) => {
-                            let _ = project.update(&mut cx, |project, cx| {
-                                project.invalidate_worktree_paths(&[(&path, true)], cx);
-                                cx.emit(ProjectEvent::PathsDeleted {
-                                    paths: vec![path.clone()],
-                                });
-                            });
-                            Ok(())
-                        }
-                        Err(error) => Err(error),
-                    }
-                }
-            }),
-        )
-    }
-
-    /// 在工作区内移动文件或目录到新位置（可跨目录、跨项目根），并迁移项目持有的路径状态。
-    ///
-    /// 与 `rename_path` 的区别：不要求同父目录；`overwrite` 为真时允许替换已存在的目标。
-    pub fn move_path(
-        &mut self,
-        from: &Path,
-        to: &Path,
-        overwrite: bool,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        let from = normalize_for_comparison(from)?;
-        let to = normalize_for_comparison(to)?;
-        anyhow::ensure!(from != to, "新旧路径不能相同");
-        anyhow::ensure!(
-            self.is_worktree_path(from.as_path()),
-            "条目不在当前工作区中"
-        );
-        anyhow::ensure!(
-            self.worktrees
-                .iter()
-                .all(|worktree| worktree.root.as_path() != from.as_path()),
-            "不能移动项目根目录"
-        );
-        anyhow::ensure!(self.is_worktree_path(to.as_path()), "目标不在当前工作区中");
-        anyhow::ensure!(!to.starts_with(&from), "不能把条目移动到自身内部");
-        // 对称守卫：目标是源的祖先目录时，覆盖路径的「先删目标」会把源一起递归删掉。
-        anyhow::ensure!(
-            !from.starts_with(&to),
-            "不能把条目移动到自身的祖先目录：{}",
-            to.display()
-        );
-        if to.exists() {
-            anyhow::ensure!(overwrite, "目标已存在：{}", to.display());
-        }
-        let indexed_from = AbsolutePathBuf::canonicalize(&from)?.into_path_buf();
-        let parent = to
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("无法确定移动目标路径"))?;
-        let name = to
-            .file_name()
-            .ok_or_else(|| anyhow::anyhow!("无法确定移动目标路径"))?;
-        // 目标父目录必须已存在：目录移动场景下由调用方保证，缺失时在 canonicalize 处报错。
-        let indexed_to = AbsolutePathBuf::canonicalize(parent)?.as_path().join(name);
-        self.buffer_store
-            .validate_relocation(&indexed_from, &indexed_to)?;
-        self.image_store
-            .validate_relocation(&indexed_from, &indexed_to)?;
-        // 优先直接 rename：同文件系统上 POSIX rename 原子替换文件/空目录目标，没有「先删后写」的危险中间态；
-        // 仅当失败且目标是非空目录（rename 无法原地替换的唯一情形）才退化为「删目标再 rename」，最终失败经 Result 向上传播。
-        if let Err(error) = fs::rename(&from, &to) {
-            let is_nonempty_dir =
-                to.is_dir() && fs::read_dir(&to).is_ok_and(|mut entries| entries.next().is_some());
-            if !(overwrite && is_nonempty_dir) {
-                return Err(error)
-                    .with_context(|| format!("移动失败：{} → {}", from.display(), to.display()));
-            }
-            remove_entry(&to)?;
-            fs::rename(&from, &to)
-                .with_context(|| format!("移动失败：{} → {}", from.display(), to.display()))?;
-        }
-        self.relocate_documents(&indexed_from, &indexed_to, cx);
-        cx.emit(ProjectEvent::PathChanged {
-            from: from.as_path().to_path_buf(),
-            to: to.as_path().to_path_buf(),
-        });
-        // from 不可能是根（校验已排除），条目变化无需区分 WorktreeRootChanged。
-        self.invalidate_worktree_paths(&[(&from, true), (&to, true)], cx);
-        Ok(())
-    }
-
-    /// 在工作区内递归复制文件或目录到新位置（可跨项目根；后台执行，不阻塞 UI 线程）。
-    ///
-    /// 同步完成参数校验后返回驱动任务：复制本体在后台线程执行，完成后由 Worktree 核对目标目录；
-    /// 任务返回值携带执行结果（调用方驱动进度用）。
-    /// 失败通过任务结果交给调用方展示；失败项不发出变更事件。
-    pub fn copy_path(
-        &mut self,
-        source: &Path,
-        destination: &Path,
-        overwrite: bool,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<Task<anyhow::Result<()>>> {
-        self.copy_path_impl(source, destination, overwrite, false, cx)
-    }
-
-    /// 从系统文件输入复制文件或目录到项目内，源路径可位于项目外。
-    /// 源路径只读，目标仍由项目文件边界校验和通知。
-    pub fn copy_external_path(
-        &mut self,
-        source: &Path,
-        destination: &Path,
-        overwrite: bool,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<Task<anyhow::Result<()>>> {
-        self.copy_path_impl(source, destination, overwrite, true, cx)
-    }
-
-    fn copy_path_impl(
-        &mut self,
-        source: &Path,
-        destination: &Path,
-        overwrite: bool,
-        external: bool,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<Task<anyhow::Result<()>>> {
-        let source = normalize_for_comparison(source)?;
-        let destination = normalize_for_comparison(destination)?;
-        anyhow::ensure!(
-            self.worktrees
-                .iter()
-                .all(|worktree| worktree.root.as_path() != source.as_path()),
-            "不能复制项目根目录"
-        );
-        if !external {
-            anyhow::ensure!(
-                self.is_worktree_path(source.as_path()),
-                "条目不在当前工作区中"
-            );
-        }
-        anyhow::ensure!(
-            self.is_worktree_path(destination.as_path()),
-            "目标不在当前工作区中"
-        );
-        anyhow::ensure!(
-            !destination.starts_with(&source),
-            "不能把条目复制到自身内部"
-        );
-        // 对称守卫：目标是源的祖先目录时，覆盖路径的「先删目标」会把源一起递归删掉。
-        anyhow::ensure!(
-            !source.starts_with(&destination),
-            "不能把条目复制到自身的祖先目录：{}",
-            destination.display()
-        );
-        anyhow::ensure!(
-            overwrite || !destination.exists(),
-            "目标已存在：{}",
-            destination.display()
-        );
-        anyhow::ensure!(source.exists(), "源条目不存在：{}", source.display());
-        // 不在同步阶段预删已存在目标：后台复制先把完整副本落到同级临时条目，成功后才替换目标（见 `copy_entry_overwrite`），任何一步失败原目标内容完好。
-        let source = source.as_path().to_path_buf();
-        let destination = destination.as_path().to_path_buf();
-        // 任务交由调用方驱动（drop 即取消）：进度面板逐项 await 推进，不随 Project 持久保存字段。
-        Ok(
-            cx.spawn(move |project: WeakEntity<Self>, asynccx: &mut AsyncApp| {
-                let mut cx = asynccx.clone();
-                async move {
-                    let target = destination.clone();
-                    let result = cx
-                        .background_executor()
-                        .spawn(async move { copy_entry_overwrite(&source, &destination) })
-                        .await;
-                    match result {
-                        Ok(()) => {
-                            let _ = project.update(&mut cx, |project, cx| {
-                                project.invalidate_worktree_paths(&[(&target, true)], cx);
-                            });
-                            Ok(())
-                        }
-                        Err(error) => Err(error),
-                    }
-                }
-            }),
-        )
     }
 
     fn process_fs_events(&mut self, events: Vec<PathEvent>, cx: &mut Context<Self>) {
@@ -1890,15 +1021,6 @@ impl Project {
     }
 }
 
-/// 某个根的路径分量是否以给定后缀结尾；用于根标签重名时的最短唯一后缀。
-fn path_ends_with_components(path: &Path, suffix: &[std::ffi::OsString]) -> bool {
-    let components = path
-        .components()
-        .map(|component| component.as_os_str().to_os_string())
-        .collect::<Vec<_>>();
-    components.len() >= suffix.len() && components[components.len() - suffix.len()..] == *suffix
-}
-
 /// 路径是否位于 .git 内部：这些事件只更新 Git 状态，不影响项目树的可见行结构。
 fn is_dot_git_path(path: &Path) -> bool {
     path.components()
@@ -1986,116 +1108,6 @@ fn write_snapshot_to_file(snapshot: &Snapshot, file: &mut File) -> Result<(), Bu
     write_buffer_to(snapshot, snapshot.version(), file)?;
     file.set_len(snapshot.len_bytes().get() as u64)?;
     file.sync_all()?;
-    Ok(())
-}
-
-/// 删除已存在的文件或目录（移动/复制以 overwrite 替换目标时调用）。
-///
-/// 用 `symlink_metadata` 判断类型：符号链接删除链接本身（`remove_dir_all` 对链接会失败）。
-fn remove_entry(path: &Path) -> anyhow::Result<()> {
-    let metadata = fs::symlink_metadata(path)?;
-    if metadata.is_dir() {
-        fs::remove_dir_all(path)?;
-    } else {
-        fs::remove_file(path)?;
-    }
-    Ok(())
-}
-
-/// 生成目标的同级临时路径：同父目录，名称追加 `.zcv-copy-tmp` 后缀。
-fn sibling_tmp_path(destination: &Path) -> PathBuf {
-    let name = destination
-        .file_name()
-        .map(|name| format!("{}.zcv-copy-tmp", name.to_string_lossy()))
-        .unwrap_or_else(|| ".zcv-copy-tmp".to_string());
-    destination.with_file_name(name)
-}
-
-/// 递归复制并替换已存在目标：完整副本先落到目标的同级临时条目，成功后再 rename 入位。
-///
-/// 触碰已存在目标的唯一时机是复制完全成功之后（目录：删旧目标再 rename；
-/// 文件：rename 原地替换），任何一步失败都清理临时产物并把错误传出，原目标内容不会被损坏。
-fn copy_entry_overwrite(source: &Path, destination: &Path) -> anyhow::Result<()> {
-    let tmp = sibling_tmp_path(destination);
-    let result = copy_entry_overwrite_inner(source, destination, &tmp);
-    if result.is_err() && tmp.symlink_metadata().is_ok() {
-        // 失败清理：临时产物不残留（失败路径未触碰原目标，无需恢复）。
-        let _ = remove_entry(&tmp);
-    }
-    result
-}
-
-fn copy_entry_overwrite_inner(source: &Path, destination: &Path, tmp: &Path) -> anyhow::Result<()> {
-    let metadata = fs::symlink_metadata(source)
-        .with_context(|| format!("读取源条目失败：{}", source.display()))?;
-    if metadata.file_type().is_dir() {
-        // 目录：整树复制到临时目录 → 删除旧目标 → rename 入位。
-        copy_entry_recursive(source, tmp)?;
-        if destination.exists() {
-            remove_entry(destination)?;
-        }
-        fs::rename(tmp, destination)
-            .with_context(|| format!("临时目录入位失败：{}", destination.display()))?;
-    } else {
-        // 文件与符号链接：先写临时文件再 rename 入位（POSIX rename 原子替换文件目标）。
-        copy_single_entry(source, tmp, metadata.file_type())?;
-        // 已存在目标类型不匹配（如文件覆盖目录）时 rename 会失败：先行删除。
-        if destination.exists() && !destination.is_file() {
-            remove_entry(destination)?;
-        }
-        if fs::rename(tmp, destination).is_err() {
-            // 兜底：个别平台 rename 不自动替换已存在文件目标，删除后重试一次。
-            if destination.exists() {
-                remove_entry(destination)?;
-            }
-            fs::rename(tmp, destination)
-                .with_context(|| format!("临时文件入位失败：{}", destination.display()))?;
-        }
-    }
-    Ok(())
-}
-
-/// 复制单个非目录条目（文件或符号链接）到目标路径。
-///
-/// 符号链接按链接本身复制（读出链接目标后重建），不跟随链接指向的内容。
-fn copy_single_entry(
-    source: &Path,
-    destination: &Path,
-    file_type: fs::FileType,
-) -> anyhow::Result<()> {
-    if file_type.is_symlink() {
-        let target = fs::read_link(source)
-            .with_context(|| format!("读取符号链接失败：{}", source.display()))?;
-        platform::create_symlink(source, &target, destination, file_type)?;
-    } else {
-        fs::copy(source, destination)
-            .with_context(|| format!("复制文件失败：{}", source.display()))?;
-    }
-    Ok(())
-}
-
-/// 递归复制文件或目录（同步实现，供后台线程调用）。
-///
-/// 类型判断基于 `symlink_metadata`：符号链接按链接本身复制，不跟随链接目标，避免指向祖先目录的链接环引发无限递归。
-fn copy_entry_recursive(source: &Path, destination: &Path) -> anyhow::Result<()> {
-    let metadata = fs::symlink_metadata(source)
-        .with_context(|| format!("读取源条目失败：{}", source.display()))?;
-    let file_type = metadata.file_type();
-    if file_type.is_symlink() {
-        copy_single_entry(source, destination, file_type)?;
-    } else if file_type.is_dir() {
-        fs::create_dir_all(destination)
-            .with_context(|| format!("创建目录失败：{}", destination.display()))?;
-        for entry in
-            fs::read_dir(source).with_context(|| format!("读取目录失败：{}", source.display()))?
-        {
-            let entry = entry?;
-            copy_entry_recursive(&entry.path(), &destination.join(entry.file_name()))?;
-        }
-    } else {
-        fs::copy(source, destination)
-            .with_context(|| format!("复制文件失败：{}", source.display()))?;
-    }
     Ok(())
 }
 

@@ -51,7 +51,7 @@ fn released_document_drops_project_subscription_and_path_index(cx: &mut TestAppC
         .expect("应打开文件");
     let indexed_file = normalize_for_comparison(&file).expect("文件路径应可规范化");
     project.read_with(cx, |project, _| {
-        assert_eq!(project.buffer_subscriptions.len(), 1);
+        assert_eq!(project.buffer_store.subscriptions.len(), 1);
         assert_eq!(
             project.buffer_store.buffers_under_path(&indexed_file),
             vec![buffer.clone()]
@@ -61,7 +61,7 @@ fn released_document_drops_project_subscription_and_path_index(cx: &mut TestAppC
     drop(buffer);
     cx.run_until_parked();
     project.read_with(cx, |project, _| {
-        assert!(project.buffer_subscriptions.is_empty());
+        assert!(project.buffer_store.subscriptions.is_empty());
         assert!(
             project
                 .buffer_store

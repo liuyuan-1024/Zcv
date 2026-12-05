@@ -5,7 +5,10 @@ use gpui::{AppContext, TestAppContext};
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{ByteOffset, Edit, TransactionMetadata};
 
-use super::super::*;
+use super::super::{
+    fs_ops::{copy_entry_overwrite, copy_entry_recursive, sibling_tmp_path},
+    *,
+};
 use crate::test_support::test_project;
 
 #[gpui::test]

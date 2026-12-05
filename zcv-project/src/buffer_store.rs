@@ -3,9 +3,11 @@
 //! Store 只保留弱引用；只要还有 Editor 或 View 持有文档，它就能按路径复用，最后一个使用者释放后，整条文档实体链也随之结束。
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
     fs::File,
     path::{Path, PathBuf},
+    rc::{Rc, Weak},
     sync::Arc,
     time::Instant,
 };
@@ -14,10 +16,16 @@ use crate::{
     document_index::DocumentIndex,
     text_file::{BufferLoadError, decode_to_string},
 };
-use gpui::{App, AppContext, Entity, EntityId};
+use gpui::{App, AppContext, Entity, EntityId, Subscription, Task};
 use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
 use zcv_text::{Buffer, BufferConfig, Snapshot};
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct FileLoadLocation {
+    pub(crate) path: PathBuf,
+    pub(crate) revision: u64,
+}
 
 /// 从磁盘读取并解码文件，创建文本 `Buffer`。
 ///
@@ -41,6 +49,12 @@ pub(crate) fn load_buffer(path: &Path) -> Result<Buffer, BufferLoadError> {
 pub(crate) struct BufferStore {
     opened_buffers: DocumentIndex<LanguageBuffer>,
     language_registry: Arc<LanguageRegistry>,
+    loading_files: Vec<Weak<RefCell<FileLoadLocation>>>,
+    pub(crate) subscriptions: HashMap<EntityId, (Subscription, Subscription)>,
+    pub(crate) reload_tasks: HashMap<EntityId, (u64, Task<()>)>,
+    next_reload_id: u64,
+    autosave_tasks: HashMap<EntityId, Task<()>>,
+    disk_text_hashes: HashMap<EntityId, [u8; 32]>,
 }
 
 impl BufferStore {
@@ -48,6 +62,12 @@ impl BufferStore {
         Self {
             opened_buffers: DocumentIndex::new(),
             language_registry,
+            loading_files: Vec::new(),
+            subscriptions: HashMap::new(),
+            reload_tasks: HashMap::new(),
+            next_reload_id: 0,
+            autosave_tasks: HashMap::new(),
+            disk_text_hashes: HashMap::new(),
         }
     }
 
@@ -133,6 +153,110 @@ impl BufferStore {
     }
     pub(crate) fn release_buffer(&mut self, id: EntityId) {
         self.opened_buffers.release(id);
+        self.subscriptions.remove(&id);
+        self.reload_tasks.remove(&id);
+        self.autosave_tasks.remove(&id);
+        self.disk_text_hashes.remove(&id);
+    }
+
+    pub(crate) fn has_subscription(&self, id: EntityId) -> bool {
+        self.subscriptions.contains_key(&id)
+    }
+
+    pub(crate) fn insert_subscription(
+        &mut self,
+        id: EntityId,
+        subscriptions: (Subscription, Subscription),
+    ) {
+        self.subscriptions.insert(id, subscriptions);
+    }
+
+    pub(crate) fn track_loading_file(&mut self, location: &Rc<RefCell<FileLoadLocation>>) {
+        self.loading_files.retain(|load| load.strong_count() > 0);
+        self.loading_files.push(Rc::downgrade(location));
+    }
+
+    pub(crate) fn invalidate_loading_files(&mut self, paths: &[(&Path, bool)]) {
+        self.loading_files.retain(|load| {
+            let Some(location) = load.upgrade() else {
+                return false;
+            };
+            let mut location = location.borrow_mut();
+            if paths.iter().any(|(path, recursive)| {
+                location.path == *path || (*recursive && location.path.starts_with(path))
+            }) {
+                location.revision += 1;
+            }
+            true
+        });
+    }
+
+    pub(crate) fn relocate_loading_files(&mut self, from: &Path, to: &Path) {
+        self.loading_files.retain(|load| {
+            let Some(location) = load.upgrade() else {
+                return false;
+            };
+            let mut location = location.borrow_mut();
+            let path = crate::translate_path(&location.path, from, to);
+            if path != location.path {
+                location.path = path;
+                location.revision += 1;
+            }
+            true
+        });
+    }
+
+    pub(crate) fn next_reload_id(&mut self) -> u64 {
+        self.next_reload_id += 1;
+        self.next_reload_id
+    }
+
+    pub(crate) fn set_reload_task(&mut self, id: EntityId, reload_id: u64, task: Task<()>) {
+        self.reload_tasks.insert(id, (reload_id, task));
+    }
+
+    pub(crate) fn finish_reload_task(&mut self, id: EntityId, reload_id: u64) -> Option<Task<()>> {
+        if self
+            .reload_tasks
+            .get(&id)
+            .is_some_and(|(current, _)| *current == reload_id)
+        {
+            self.reload_tasks.remove(&id).map(|(_, task)| task)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn cancel_reload_task(&mut self, id: EntityId) -> bool {
+        self.reload_tasks.remove(&id).is_some()
+    }
+
+    pub(crate) fn clear_autosave_tasks(&mut self) {
+        self.autosave_tasks.clear();
+    }
+
+    pub(crate) fn cancel_autosave(&mut self, id: EntityId) {
+        self.autosave_tasks.remove(&id);
+    }
+
+    pub(crate) fn take_autosave(&mut self, id: EntityId) -> Option<Task<()>> {
+        self.autosave_tasks.remove(&id)
+    }
+
+    pub(crate) fn set_autosave(&mut self, id: EntityId, task: Task<()>) {
+        self.autosave_tasks.insert(id, task);
+    }
+
+    pub(crate) fn set_disk_text_hash(&mut self, id: EntityId, hash: [u8; 32]) {
+        self.disk_text_hashes.insert(id, hash);
+    }
+
+    pub(crate) fn has_disk_text_hash(&self, id: EntityId) -> bool {
+        self.disk_text_hashes.contains_key(&id)
+    }
+
+    pub(crate) fn disk_text_hash(&self, id: EntityId) -> Option<&[u8; 32]> {
+        self.disk_text_hashes.get(&id)
     }
     pub(crate) fn validate_relocation(&self, from: &Path, to: &Path) -> anyhow::Result<()> {
         self.opened_buffers.validate_relocation(from, to)

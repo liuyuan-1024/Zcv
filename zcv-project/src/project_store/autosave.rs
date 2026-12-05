@@ -23,11 +23,12 @@ impl Project {
         for chunk in snapshot.chunks(range).expect("文件快照必须可读取") {
             hash.update(chunk.as_bytes());
         }
-        self.disk_text_hashes.insert(id, hash.finalize().into());
+        self.buffer_store
+            .set_disk_text_hash(id, hash.finalize().into());
     }
 
     pub(super) fn update_autosave_setting(&mut self, cx: &mut Context<Self>) {
-        self.autosave_tasks.clear();
+        self.buffer_store.clear_autosave_tasks();
         if let AutosaveSetting::AfterDelay { .. } = SettingsStore::autosave(cx) {
             for (buffer, _) in self.buffer_store.opened_file_buffers() {
                 self.schedule_autosave(&buffer, cx);
@@ -41,12 +42,13 @@ impl Project {
         cx: &mut Context<Self>,
     ) {
         let id = buffer.entity_id();
-        self.autosave_tasks.remove(&id);
+        self.buffer_store.cancel_autosave(id);
         let AutosaveSetting::AfterDelay { milliseconds } = SettingsStore::autosave(cx) else {
             return;
         };
         let source = buffer.read(cx);
-        if !source.is_dirty() || source.is_read_only() || !self.disk_text_hashes.contains_key(&id) {
+        if !source.is_dirty() || source.is_read_only() || !self.buffer_store.has_disk_text_hash(id)
+        {
             return;
         }
         let buffer = buffer.downgrade();
@@ -56,7 +58,7 @@ impl Project {
         let task = cx.spawn(async move |this, cx| {
             timer.await;
             this.update(cx, |project, cx| {
-                if let Some(task) = project.autosave_tasks.remove(&id) {
+                if let Some(task) = project.buffer_store.take_autosave(id) {
                     task.detach();
                 }
                 if SettingsStore::autosave(cx) != (AutosaveSetting::AfterDelay { milliseconds }) {
@@ -70,7 +72,7 @@ impl Project {
             })
             .ok();
         });
-        self.autosave_tasks.insert(id, task);
+        self.buffer_store.set_autosave(id, task);
     }
 
     /// 保存当前项目中仍存活的可写文件文档。
@@ -115,7 +117,7 @@ impl Project {
     }
 
     pub(super) fn disk_matches_baseline(&self, buffer: &Entity<LanguageBuffer>) -> bool {
-        let Some(baseline) = self.disk_text_hashes.get(&buffer.entity_id()) else {
+        let Some(baseline) = self.buffer_store.disk_text_hash(buffer.entity_id()) else {
             return false;
         };
         let Some(path) = self.buffer_store.path_for_buffer(buffer) else {
@@ -135,7 +137,7 @@ impl Project {
         path: &Path,
         cx: &mut Context<Self>,
     ) -> Result<File, BufferSaveError> {
-        if let Some(baseline) = self.disk_text_hashes.get(&buffer.entity_id())
+        if let Some(baseline) = self.buffer_store.disk_text_hash(buffer.entity_id())
             && let Some(mut file) =
                 open_regular_file(path, OpenOptions::new().read(true).write(true))?
             && disk_text_hash(&mut file)?.as_ref() == Some(baseline)

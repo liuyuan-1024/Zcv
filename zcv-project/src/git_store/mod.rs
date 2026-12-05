@@ -15,6 +15,8 @@
 use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 mod background;
 mod conflict_set;
+mod diff_file_list;
+pub use diff_file_list::{DiffFileList, GitChangeFile, ProjectDiffKind, diff_file_list};
 mod jobs;
 mod snapshots;
 
@@ -106,6 +108,8 @@ pub enum GitStoreEvent {
     StatusScanFailed(String),
     /// 已加载修订在可组合文本与不支持的内容之间切换。
     RevisionSupportChanged,
+    /// 工作树文件输入失效；状态未变时消费方仍可定向核对内容。
+    WorktreeChanged(Vec<PathBuf>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1257,11 +1261,27 @@ impl GitStore {
 
     /// 增量刷新：对变更路径重查状态（fs 事件、保存操作后调用）。
     pub fn refresh_statuses_for_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        // 调用方传入的路径可能未 canonicalize，与归一化后的 root 比较前先归一化。
-        let paths: BTreeSet<AbsolutePathBuf> = paths
+        // 所有消费者使用同一份规范化后的文件身份，包括删除与符号链接路径。
+        let paths = paths
             .iter()
             .filter_map(|path| normalize_for_comparison(path).ok())
             .filter(|path| self.is_workspace_path(path.as_path()))
+            .collect::<Vec<_>>();
+        let changed = paths
+            .iter()
+            .filter(|path| {
+                !path
+                    .as_path()
+                    .components()
+                    .any(|component| component.as_os_str() == ".git")
+            })
+            .map(|path| path.as_path().to_path_buf())
+            .collect::<Vec<_>>();
+        if !changed.is_empty() {
+            cx.emit(GitStoreEvent::WorktreeChanged(changed));
+        }
+        let paths: BTreeSet<AbsolutePathBuf> = paths
+            .into_iter()
             .map(|path| {
                 // `.git` 元数据的变化会影响整个仓库的状态；
                 // 将其归一化为仓库根，让后台以空 pathspec 查询完整工作树，而不是查询 `.git/index` 本身。

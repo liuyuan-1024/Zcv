@@ -12,6 +12,12 @@ impl Editor {
         self.advance_snapshots(cx);
         let snapshot = self.display_snapshot(cx);
         let text = snapshot.buffer_snapshot();
+        let previous_blocks = self.display_map.read(cx).file_blocks().clone();
+        let active_block_path = self.active_file_block_path(cx);
+        let selection_path = text
+            .source_path_for_anchor(&self.cursor_anchor())
+            .map(Path::to_path_buf);
+        let active_path = active_block_path.as_ref().or(selection_path.as_ref());
         let starts = text.excerpts().fold(HashMap::new(), |mut starts, excerpt| {
             starts
                 .entry(excerpt.path().to_path_buf())
@@ -46,12 +52,40 @@ impl Editor {
         blocks.reverse();
         let single_default = single && !blocks.is_empty();
         self.file_display_layout = display.layout;
-        let single_path = display.files.first().map(|file| file.path.clone());
         self.set_file_blocks(blocks, cx);
-        if single_default {
-            let path = single_path.expect("单文件默认页面必须有文件身份");
-            self.navigate_to_file_block(&path, cx);
+        let current_blocks = self.display_map.read(cx).file_blocks().clone();
+        let snapshot = self.display_snapshot(cx);
+        self.scroll_manager
+            .reconcile_file_display(&previous_blocks, &current_blocks, &snapshot);
+        if let Some(path) = active_path {
+            if let Some(block) = current_blocks
+                .iter()
+                .find(|block| &block.properties.path == path)
+            {
+                if self.active_file_block != Some(block.id) {
+                    // 源选择仍归原文档；默认页面只接管当前交互目标。
+                    self.end_selection();
+                    self.active_file_block = Some(block.id);
+                    self.composition = None;
+                    self.selections_did_change(cx);
+                }
+            } else if active_block_path.is_some()
+                && let Some(start) = starts.get(path)
+            {
+                self.composition = None;
+                if selection_path.as_ref() != Some(path) {
+                    // 直接打开非文本页面时还没有该源的选择，出现文本后在新源起点建立选择。
+                    self.set_selections(SelectionSet::caret(*start), cx);
+                } else {
+                    self.selections_did_change(cx);
+                }
+            }
         }
+        if single_default && self.active_file_block.is_none() {
+            let id = current_blocks[0].id;
+            self.activate_file_block(id, cx);
+        }
+        self.advance_snapshots(cx);
     }
 
     pub(crate) fn resize_single_default_page(

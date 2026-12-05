@@ -370,10 +370,6 @@ impl TextRead for Snapshot {
     fn next_grapheme_boundary(&self, offset: ByteOffset) -> TextResult<ByteOffset> {
         self.storage.next_grapheme_boundary(offset)
     }
-
-    fn line_ending_style(&self) -> crate::LineEndingStyle {
-        self.storage.line_ending_style()
-    }
 }
 
 #[cfg(test)]

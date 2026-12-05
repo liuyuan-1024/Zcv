@@ -15,10 +15,7 @@ use super::{
 use crate::{
     errors::{CoordinateError, EditError, StorageError, TextResult},
     transaction::EditList,
-    types::{
-        ByteOffset, CharOffset, Line, LineEndingStyle, LogicalColumn, Position, TextRange,
-        Utf16Offset,
-    },
+    types::{ByteOffset, CharOffset, Line, LogicalColumn, Position, TextRange, Utf16Offset},
 };
 
 #[inline]
@@ -71,6 +68,7 @@ struct RopeyPreparedReplace {
 }
 
 impl RopeyStorage {
+    /// 调用方已在 Buffer 构造入口规范化为 LF；后续写入只接受 EditList。
     pub(crate) fn new(text: String) -> Self {
         Self {
             text: RopeySnapshot {
@@ -286,10 +284,6 @@ impl TextRead for RopeySnapshot {
     fn next_grapheme_boundary(&self, offset: ByteOffset) -> TextResult<ByteOffset> {
         next_grapheme_boundary_in_rope(&self.rope, offset)
     }
-
-    fn line_ending_style(&self) -> LineEndingStyle {
-        detect_line_ending_style_in_rope(&self.rope)
-    }
 }
 
 // ============================================================
@@ -305,10 +299,6 @@ fn byte_to_position_in_rope(rope: &Rope, offset: ByteOffset) -> TextResult<Posit
         return Err(CoordinateError::InvalidByteBoundary(offset).into());
     }
     let char_offset = rope.byte_to_char(byte_offset);
-
-    if is_crlf_middle(rope, char_offset) {
-        return Err(CoordinateError::OutOfBounds(offset).into());
-    }
 
     let line_idx = rope.char_to_line(char_offset);
     let line_char_start = rope.line_to_char(line_idx);
@@ -332,10 +322,6 @@ fn position_to_byte_in_rope(rope: &Rope, position: Position) -> TextResult<ByteO
 fn char_to_position_in_rope(rope: &Rope, offset: CharOffset) -> TextResult<Position> {
     let offset_value = offset.get();
     if offset_value > rope.len_chars() {
-        return Err(CoordinateError::CharOutOfBounds(offset).into());
-    }
-
-    if is_crlf_middle(rope, offset_value) {
         return Err(CoordinateError::CharOutOfBounds(offset).into());
     }
 
@@ -430,10 +416,7 @@ fn byte_to_char_in_rope(rope: &Rope, offset: ByteOffset) -> TextResult<CharOffse
     Ok(CharOffset::new(rope.byte_to_char(byte_offset)))
 }
 
-/// `byte_to_position` 的省列变体：单次 `rope.byte_to_line` 调用，省掉
-/// `byte_to_char → is_crlf_middle → char_to_line → line_to_char` 这条链路里
-/// 后三段的额外 O(log N)。CRLF 中点检测在此放宽：调用方场景（fold 几何）只关心
-/// 行号且字节区间已在 fold 创建处校验过；返回的行号以 `\n` 为分界，与外部协议一致。
+/// 只读取行号，避免计算逻辑列。
 fn byte_to_line_in_rope(rope: &Rope, offset: ByteOffset) -> TextResult<Line> {
     let byte_offset = offset.get();
 
@@ -625,50 +608,6 @@ fn next_grapheme_boundary_in_rope(rope: &Rope, offset: ByteOffset) -> TextResult
     }
 }
 
-fn detect_line_ending_style_in_rope(rope: &Rope) -> LineEndingStyle {
-    let mut has_lf = false;
-    let mut has_crlf = false;
-    let mut has_lone_cr = false;
-    let mut pending_cr = false;
-
-    for chunk in rope.chunks() {
-        for byte in chunk.as_bytes() {
-            match *byte {
-                b'\n' if pending_cr => {
-                    has_crlf = true;
-                    pending_cr = false;
-                }
-                b'\n' => {
-                    has_lf = true;
-                }
-                b'\r' => {
-                    if pending_cr {
-                        has_lone_cr = true;
-                    }
-                    pending_cr = true;
-                }
-                _ => {
-                    if pending_cr {
-                        has_lone_cr = true;
-                        pending_cr = false;
-                    }
-                }
-            }
-        }
-    }
-
-    if pending_cr {
-        has_lone_cr = true;
-    }
-
-    match (has_lf, has_crlf, has_lone_cr) {
-        (false, false, false) => LineEndingStyle::None,
-        (true, false, false) => LineEndingStyle::Lf,
-        (false, true, false) => LineEndingStyle::Crlf,
-        _ => LineEndingStyle::Mixed,
-    }
-}
-
 fn line_content_end(rope: &Rope, line_start: usize, next_line_start: usize) -> usize {
     if next_line_start <= line_start {
         return next_line_start;
@@ -682,20 +621,7 @@ fn line_content_end(rope: &Rope, line_start: usize, next_line_start: usize) -> u
         return next_line_start;
     }
 
-    let without_lf = next_line_start - 1;
-
-    if without_lf > 0 && char_at(rope, without_lf - 1) == Some('\r') {
-        without_lf - 1
-    } else {
-        without_lf
-    }
-}
-
-fn is_crlf_middle(rope: &Rope, char_offset: usize) -> bool {
-    char_offset > 0
-        && char_offset < rope.len_chars()
-        && char_at(rope, char_offset - 1) == Some('\r')
-        && char_at(rope, char_offset) == Some('\n')
+    next_line_start - 1
 }
 
 fn char_at(rope: &Rope, char_offset: usize) -> Option<char> {

@@ -1432,15 +1432,23 @@ impl Project {
                 false
             }
         });
-        let buffers = self.buffer_store.buffers_under_path(from);
-        let images = self.image_store.images_under_path(from);
-        let updates = self.buffer_store.relocate(from, to, cx);
-        for (buffer, file) in updates {
+        let buffers = self.buffer_store.relocate(from, to);
+        let images = self.image_store.relocate(from, to);
+        for (buffer, target) in &buffers {
+            let file = buffer
+                .read(cx)
+                .file()
+                .expect("文件索引中的文档必须关联文件")
+                .relocated(target.clone());
             let file = self.file_with_project_location(file);
             buffer.update(cx, |buffer, cx| buffer.file_updated(file, cx));
         }
-        self.image_store.relocate(from, to, cx);
-        for buffer in buffers {
+        for (image, target) in &images {
+            let file = image.read(cx).file().relocated(target.clone());
+            let file = self.file_with_project_location(file);
+            image.update(cx, |image, cx| image.file_updated(file, cx));
+        }
+        for (buffer, _) in buffers {
             let id = buffer.entity_id();
             let path = buffer.read(cx).file_path().expect("文件文档必须有路径");
             self.release_external_watch(id, cx);
@@ -1453,7 +1461,7 @@ impl Project {
                 );
             }
         }
-        for image in images {
+        for (image, _) in images {
             let id = image.entity_id();
             let path = image.read(cx).path().to_path_buf();
             self.release_external_watch(id, cx);

@@ -9,7 +9,7 @@ use std::borrow::Cow;
 
 use crate::{
     errors::TextResult,
-    types::{ByteOffset, CharOffset, Line, LineEndingStyle, Position, TextRange, Utf16Offset},
+    types::{ByteOffset, CharOffset, Line, Position, TextRange, Utf16Offset},
 };
 
 /// 只读文本视图。
@@ -128,9 +128,6 @@ pub trait TextRead {
     /// 端点必须落在 UTF-16 code unit 边界（不能落在 surrogate pair 中间），
     /// 否则返回 `CoordinateError::InvalidUtf16Boundary`。
     fn utf16_cu_to_byte(&self, offset: Utf16Offset) -> TextResult<ByteOffset>;
-
-    /// 检测文本中实际出现的换行风格。
-    fn line_ending_style(&self) -> LineEndingStyle;
 }
 
 /// Buffer / Snapshot 共用的坐标门面批量转发宏。
@@ -251,10 +248,7 @@ macro_rules! text_coordinate_gateway {
             self.$storage$(.$read())?.next_grapheme_boundary_char(offset)
         }
 
-        /// 检测文本中实际出现的换行风格。
-        pub fn line_ending_style(&self) -> $crate::LineEndingStyle {
-            self.$storage$(.$read())?.line_ending_style()
-        }
+
     };
 }
 pub(crate) use text_coordinate_gateway;

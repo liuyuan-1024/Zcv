@@ -2671,3 +2671,147 @@ async fn project_owns_scan_settings_without_a_tree_panel(cx: &mut TestAppContext
         .await;
     assert_eq!(files, vec![root.join("hidden.txt")]);
 }
+
+#[gpui::test]
+fn mixed_directory_rename_preserves_documents_and_replaces_both_indexes(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let old = root.join("old");
+    let new = root.join("new");
+    fs::create_dir(&old).unwrap();
+    fs::write(old.join("note.txt"), "原文\n").unwrap();
+    fs::write(
+        old.join("image.svg"),
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#,
+    )
+    .unwrap();
+    let project = test_project(root, cx);
+    let text = project
+        .update(cx, |project, cx| {
+            project.open_buffer(&old.join("note.txt"), cx)
+        })
+        .unwrap();
+    let image = project
+        .update(cx, |project, cx| {
+            project.open_image(&old.join("image.svg"), cx)
+        })
+        .unwrap();
+    text.update(cx, |text, cx| {
+        text.edit(
+            [Edit::insert(ByteOffset::ZERO, "未保存\n").unwrap()],
+            TransactionMetadata::default(),
+            cx,
+        )
+    })
+    .unwrap();
+    let version = text.read_with(cx, |text, _| text.text_snapshot().version());
+    project
+        .update(cx, |project, cx| project.rename_path(&old, &new, cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        project
+            .update(cx, |project, cx| project
+                .open_buffer(&new.join("note.txt"), cx))
+            .unwrap(),
+        text
+    );
+    assert_eq!(
+        project
+            .update(cx, |project, cx| project
+                .open_image(&new.join("image.svg"), cx))
+            .unwrap(),
+        image
+    );
+    text.read_with(cx, |text, _| {
+        assert_eq!(text.text_snapshot().version(), version);
+        assert!(text.is_dirty());
+        assert_eq!(text.file_path(), Some(new.join("note.txt")));
+    });
+    image.read_with(cx, |image, _| {
+        assert_eq!(image.path(), new.join("image.svg"));
+        assert!(image.image().is_some());
+    });
+    project.read_with(cx, |project, _| {
+        assert!(project.buffer_store.buffers_under_path(&old).is_empty());
+        assert!(project.image_store.images_under_path(&old).is_empty());
+    });
+}
+
+#[gpui::test]
+fn external_text_and_image_release_the_shared_watch_after_both_close(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let text_path = directory.path().join("note.txt");
+    let image_path = directory.path().join("image.svg");
+    fs::write(&text_path, "原文").unwrap();
+    fs::write(
+        &image_path,
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#,
+    )
+    .unwrap();
+    let project = cx
+        .new(|cx| Project::empty_with_watcher(test_languages(), Arc::new(TestWatcher::new()), cx));
+    let text = project
+        .update(cx, |project, cx| project.open_buffer(&text_path, cx))
+        .unwrap();
+    let image = project
+        .update(cx, |project, cx| project.open_image(&image_path, cx))
+        .unwrap();
+    cx.run_until_parked();
+    project.read_with(cx, |project, _| {
+        assert_eq!(
+            project
+                .external_watch_counts
+                .values()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![2]
+        )
+    });
+    drop(text);
+    cx.update(|_| {});
+    project.read_with(cx, |project, _| {
+        assert_eq!(
+            project
+                .external_watch_counts
+                .values()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![1]
+        )
+    });
+    drop(image);
+    cx.update(|_| {});
+    project.read_with(cx, |project, _| {
+        assert!(project.external_watch_counts.is_empty())
+    });
+}
+
+#[gpui::test]
+fn moving_over_a_living_image_rejects_before_touching_disk(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let from = root.join("source.svg");
+    let to = root.join("target.svg");
+    let original = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#;
+    fs::write(&from, original).unwrap();
+    fs::write(&to, original).unwrap();
+    let project = test_project(root, cx);
+    let target = project
+        .update(cx, |project, cx| project.open_image(&to, cx))
+        .unwrap();
+    assert!(
+        project
+            .update(cx, |project, cx| project.move_path(&from, &to, true, cx))
+            .is_err()
+    );
+    assert_eq!(fs::read(&from).unwrap(), original);
+    assert_eq!(fs::read(&to).unwrap(), original);
+    assert_eq!(
+        target.read_with(cx, |image, _| image.path().to_path_buf()),
+        to
+    );
+}

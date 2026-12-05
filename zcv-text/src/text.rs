@@ -44,6 +44,6 @@ pub use transaction::{
     Edit, EditOperation, TransactionMergePolicy, TransactionMetadata, TransactionSource,
 };
 pub use types::{
-    BufferId, BufferVersion, ByteOffset, CharOffset, Line, LineEndingStyle, LineRange,
-    LogicalColumn, Position, TextRange, TransactionId, Utf16Offset,
+    BufferId, BufferVersion, ByteOffset, CharOffset, Line, LineRange, LogicalColumn, Position,
+    TextRange, TransactionId, Utf16Offset,
 };

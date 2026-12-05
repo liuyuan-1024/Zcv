@@ -12,8 +12,8 @@ use std::{borrow::Cow, ops::Range};
 use gpui::{Bounds, Pixels, Point, TextLayout, point};
 use unicode_segmentation::UnicodeSegmentation;
 use zcv_text::{
-    ByteOffset, CharOffset, CoordinateError, Line, LineEndingStyle, LogicalColumn, Position,
-    TextRange, TextRead, TextResult, Utf16Offset, WordBoundaryPolicy, is_inside_word_in_range,
+    ByteOffset, CharOffset, CoordinateError, Line, LogicalColumn, Position, TextRange, TextRead,
+    TextResult, Utf16Offset, WordBoundaryPolicy, is_inside_word_in_range,
     surrounding_word_in_range,
 };
 
@@ -405,16 +405,6 @@ impl TextRead for SelectableText {
             return Ok(ByteOffset::new(self.text.len()));
         }
         Err(CoordinateError::InvalidUtf16Boundary(offset).into())
-    }
-
-    fn line_ending_style(&self) -> LineEndingStyle {
-        if self.text.contains("\r\n") {
-            LineEndingStyle::Crlf
-        } else if self.text.contains('\n') {
-            LineEndingStyle::Lf
-        } else {
-            LineEndingStyle::None
-        }
     }
 }
 

@@ -324,6 +324,7 @@ pub struct Editor {
     preferred_line_length: usize,
     file_diff_task: Option<Task<()>>,
     file_git_subscriptions: Option<[Subscription; 2]>,
+    file_conflict_set: Option<(Entity<zcv_project::ConflictSet>, Subscription)>,
     diff_hunk_delegate: Option<Arc<dyn DiffHunkDelegate>>,
     hovered_diff_hunk: Option<usize>,
     /// 鼠标是否位于 gutter 内；只有进入或离开时需要刷新折叠指示。
@@ -662,19 +663,19 @@ impl Editor {
     /// 应用 Git diff 视图装配的新 excerpts，并按事件提供的工作区范围局部同步。
     pub fn update_diff_excerpt_ranges(
         &mut self,
-        display_path: &Path,
+        source_path: &Path,
         excerpt_ranges: DiffExcerptRanges,
         changed_range: Option<Range<zcv_text::Anchor>>,
         cx: &mut Context<Self>,
     ) -> bool {
         let updated = self.multi_buffer.update(cx, |buffer, cx| {
-            buffer.update_diff_excerpt_ranges(display_path, excerpt_ranges, changed_range, cx)
+            buffer.update_diff_excerpt_ranges(source_path, excerpt_ranges, changed_range, cx)
         });
         self.reset_after_diff_injection(updated, cx);
         updated
     }
 
-    /// 移除指定显示路径的 diff。
+    /// 移除指定源路径的 diff。
     pub fn remove_diff(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
         let rebuilt = self
             .multi_buffer
@@ -692,9 +693,9 @@ impl Editor {
         rebuilt
     }
 
-    /// 当前已挂接 diff 的显示路径集合（按组合文档顺序）。
+    /// 当前已挂接 diff 的源路径集合（按组合文档顺序）。
     pub fn diff_paths(&self, cx: &App) -> Vec<PathBuf> {
-        self.multi_buffer.read(cx).diff_paths()
+        self.multi_buffer.read(cx).diff_paths(cx)
     }
 
     pub fn set_diff_hunk_delegate(
@@ -1916,6 +1917,7 @@ impl Editor {
             scroll_manager: ScrollManager::default(),
             file_diff_task: None,
             file_git_subscriptions: None,
+            file_conflict_set: None,
             diff_hunk_delegate: None,
             drag_autoscroll: DragAutoscroll::default(),
             drag_autoscroll_task: None,

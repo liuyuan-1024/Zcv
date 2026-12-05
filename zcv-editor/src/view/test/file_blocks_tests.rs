@@ -389,3 +389,162 @@ fn file_fold_identity_survives_default_page_replaced_by_text(cx: &mut TestAppCon
         assert!(!editor.is_buffer_folded(source.read(cx).buffer_id(), cx));
     });
 }
+
+#[gpui::test]
+fn changing_file_content_kind_preserves_selection_and_does_not_request_navigation(
+    cx: &mut TestAppContext,
+) {
+    use crate::{FileDisplay, FileDisplayContent, FileDisplayEntry};
+    let (editor, buffer, source) = mixed_editor(cx);
+    let display = |content| {
+        FileDisplay::multiple(vec![
+            FileDisplayEntry {
+                path: "a.txt".into(),
+                display_path: "a.txt".into(),
+                content,
+            },
+            FileDisplayEntry {
+                path: "c.txt".into(),
+                display_path: "c.txt".into(),
+                content: FileDisplayContent::Text,
+            },
+        ])
+    };
+    editor.update(cx, |editor, cx| {
+        editor.set_file_display(display(FileDisplayContent::Text), cx);
+        editor.select_byte_range(1..1, cx);
+        let snapshot = editor.display_snapshot(cx);
+        editor.scroll_manager.update_viewport(
+            ScrollViewport::new(
+                snapshot.line_count(),
+                px(400.),
+                px(20.),
+                px(400.),
+                px(20.),
+                Pixels::ZERO,
+            ),
+            &snapshot,
+        );
+        editor.apply_pending_autoscroll_vertical(cx);
+    });
+    let before = editor.read_with(cx, |editor, _| editor.cursor_anchor());
+    buffer.update(cx, |buffer, cx| {
+        buffer.remove_excerpts_for_path(Path::new("a.txt"), cx);
+    });
+    editor.update(cx, |editor, cx| {
+        editor.set_file_display(
+            display(FileDisplayContent::DefaultPage(
+                zcv_workspace::DefaultPage::message("没有可见差异"),
+            )),
+            cx,
+        );
+        assert_eq!(
+            editor.active_file_block_path(cx),
+            Some(PathBuf::from("a.txt"))
+        );
+        assert_eq!(
+            editor.cursor_anchor(),
+            before,
+            "默认页面不能替换仍归原源文档的选择锚点"
+        );
+        assert!(
+            !editor.apply_pending_autoscroll_vertical(cx),
+            "后台内容切换不能创建滚动请求"
+        );
+    });
+    buffer.update(cx, |buffer, cx| {
+        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(source, 0..1, cx)], cx);
+    });
+    editor.update(cx, |editor, cx| {
+        editor.set_file_display(display(FileDisplayContent::Text), cx);
+        assert!(editor.active_file_block_path(cx).is_none());
+        assert_eq!(
+            editor.excerpt_location(cx).unwrap().path,
+            Path::new("a.txt")
+        );
+        assert_eq!(editor.cursor_anchor(), before);
+        assert!(!editor.apply_pending_autoscroll_vertical(cx));
+    });
+}
+
+#[gpui::test]
+fn background_content_changes_do_not_scroll_back_to_the_selected_file(cx: &mut TestAppContext) {
+    use crate::{FileDisplay, FileDisplayContent, FileDisplayEntry};
+    let (editor, buffer, source) = mixed_editor(cx);
+    let display = |content| {
+        FileDisplay::multiple(vec![
+            FileDisplayEntry {
+                path: "a.txt".into(),
+                display_path: "a.txt".into(),
+                content,
+            },
+            FileDisplayEntry {
+                path: "c.txt".into(),
+                display_path: "c.txt".into(),
+                content: FileDisplayContent::Text,
+            },
+        ])
+    };
+    let before = editor.update(cx, |editor, cx| {
+        editor.set_file_display(display(FileDisplayContent::Text), cx);
+        editor.select_byte_range(0..0, cx);
+        let snapshot = editor.display_snapshot(cx);
+        editor.scroll_manager.update_viewport(
+            ScrollViewport::new(
+                snapshot.line_count(),
+                px(400.),
+                px(20.),
+                px(400.),
+                px(20.),
+                Pixels::ZERO,
+            ),
+            &snapshot,
+        );
+        let text = snapshot.buffer_snapshot();
+        let c = text
+            .excerpts()
+            .find(|excerpt| excerpt.path() == Path::new("c.txt"))
+            .unwrap();
+        let row = snapshot
+            .offset_to_display_point(c.output_range().start())
+            .unwrap()
+            .row();
+        editor
+            .scroll_manager
+            .scroll_to(px(20.) * row.get(), &snapshot);
+        editor.scroll_manager.scroll_anchor()
+    });
+    buffer.update(cx, |buffer, cx| {
+        buffer.remove_excerpts_for_path(Path::new("a.txt"), cx);
+    });
+    editor.update(cx, |editor, cx| {
+        editor.set_file_display(
+            display(FileDisplayContent::DefaultPage(
+                zcv_workspace::DefaultPage::message("没有可见差异"),
+            )),
+            cx,
+        );
+        assert_eq!(
+            editor.active_file_block_path(cx),
+            Some(PathBuf::from("a.txt"))
+        );
+        assert_eq!(
+            editor.scroll_manager.scroll_anchor(),
+            before,
+            "选中文件内容变化不能改变另一个文件上的滚动锚点"
+        );
+        assert!(!editor.apply_pending_autoscroll_vertical(cx));
+    });
+    buffer.update(cx, |buffer, cx| {
+        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(source, 0..1, cx)], cx);
+    });
+    editor.update(cx, |editor, cx| {
+        editor.set_file_display(display(FileDisplayContent::Text), cx);
+        assert_eq!(
+            editor.excerpt_location(cx).unwrap().path,
+            Path::new("a.txt")
+        );
+        assert_eq!(editor.scroll_manager.scroll_anchor(), before);
+        assert!(!editor.apply_pending_autoscroll_vertical(cx));
+    });
+}

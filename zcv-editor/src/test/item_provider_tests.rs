@@ -227,3 +227,79 @@ async fn unsupported_file_follows_project_rename_without_item_path_writes(cx: &m
         assert_eq!(item.tab_content_text(cx), "new.bin");
     });
 }
+
+#[gpui::test]
+fn ordinary_editor_consumes_the_shared_versioned_conflict_set(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (_directory, root, project) = project_with_repo(cx);
+    let path = root.join("tracked.txt");
+    run_git(&root, &["checkout", "-q", "-b", "incoming"]);
+    fs::write(&path, "传入内容\n").unwrap();
+    run_git(&root, &["commit", "-qam", "incoming"]);
+    run_git(&root, &["checkout", "-q", "master"]);
+    fs::write(&path, "当前内容\n").unwrap();
+    run_git(&root, &["commit", "-qam", "current"]);
+    let merge = Command::new("git")
+        .args(["merge", "incoming"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(!merge.status.success());
+    let store = project.read_with(cx, |project, _| project.git_store());
+    store.update(cx, |store, cx| {
+        store.refresh_statuses_for_paths(&[root.join(".git")], cx)
+    });
+    cx.run_until_parked();
+    let editor = editor_for_file(&path, &project, cx);
+    let source = project
+        .update(cx, |project, cx| project.open_buffer(&path, cx))
+        .unwrap();
+    let shared = store.update(cx, |store, cx| store.conflict_set(source.clone(), cx));
+    cx.run_until_parked();
+    let assert_current_projection = |cx: &mut TestAppContext| {
+        let conflicts = shared.read_with(cx, |set, _| set.snapshot()).unwrap();
+        assert_eq!(
+            conflicts.text().version(),
+            source.read_with(cx, |source, _| source.text_snapshot().version())
+        );
+        let expected = conflicts
+            .regions()
+            .iter()
+            .enumerate()
+            .map(|(index, region)| {
+                crate::EditorHunk::conflict(
+                    format!("{}\n{index}", path.display()),
+                    region.outer.clone(),
+                    region.theirs.start,
+                    |offset| offset,
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let actual = editor.read_with(cx, |editor, cx| {
+            editor
+                .display_snapshot(cx)
+                .diff_decorations()
+                .rendering_for_viewport(0..usize::MAX)
+                .editor_hunks
+                .into_iter()
+                .map(|(_, hunk)| hunk)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(actual, expected);
+    };
+    assert_current_projection(cx);
+    editor.update(cx, |editor, cx| {
+        editor.set_text("前言\n<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n", cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        store.update(cx, |store, cx| store.conflict_set(source.clone(), cx)),
+        shared
+    );
+    assert_current_projection(cx);
+    editor.update(cx, |editor, cx| editor.set_text("已解决\n", cx));
+    cx.run_until_parked();
+    assert_current_projection(cx);
+    assert!(shared.read_with(cx, |set, _| set.snapshot().unwrap().regions().is_empty()));
+}

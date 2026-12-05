@@ -1,6 +1,6 @@
 //! Editor 视图滚动状态。
 
-use crate::FileBlockId;
+use crate::{FileBlockId, file_blocks::FileBlock};
 use zcv_multi_buffer::MultiBufferAnchor;
 
 use gpui::{OngoingScroll, Pixels, Point, TouchPhase, point, px};
@@ -132,6 +132,52 @@ impl ScrollManager {
             self.display_point = point;
         }
     }
+    /// 内容种类改变时沿同一文件身份迁移现有滚动状态，不生成导航请求。
+    pub(super) fn reconcile_file_display(
+        &mut self,
+        previous: &[FileBlock],
+        current: &[FileBlock],
+        snapshot: &DisplaySnapshot,
+    ) {
+        let text = snapshot.buffer_snapshot();
+        let replacement = |id: FileBlockId| {
+            let path = &previous
+                .iter()
+                .find(|block| block.id == id)?
+                .properties
+                .path;
+            let excerpt = text.excerpts().find(|excerpt| excerpt.path() == path)?;
+            Some((
+                path,
+                text.anchor_at(excerpt.output_range().start(), Affinity::Before),
+            ))
+        };
+        if let Some((id, _)) = self.anchor.file_block {
+            if !current.iter().any(|block| block.id == id) {
+                if let Some((path, anchor)) = replacement(id)
+                    && text.source_path_for_anchor(&self.anchor.anchor) != Some(path.as_path())
+                {
+                    self.anchor.anchor = anchor;
+                }
+                self.anchor.file_block = None;
+            }
+        } else if let Some(path) = text.source_path_for_anchor(&self.anchor.anchor)
+            && let Some(block) = current.iter().find(|block| block.properties.path == path)
+        {
+            self.anchor.file_block = Some((block.id, 0));
+        }
+        if let Some(PendingAutoscroll::FileBlock(id)) = self.pending_autoscroll
+            && !current.iter().any(|block| block.id == id)
+        {
+            self.pending_autoscroll =
+                replacement(id).map(|(_, anchor)| PendingAutoscroll::TopRelative {
+                    anchor,
+                    offset_rows: 0,
+                });
+        }
+        self.refresh(snapshot);
+    }
+
     pub(super) fn update_viewport(
         &mut self,
         viewport: ScrollViewport,

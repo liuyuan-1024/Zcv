@@ -10,9 +10,12 @@ use std::{
     time::Instant,
 };
 
-use crate::text_file::{BufferLoadError, decode_to_string};
-use gpui::{App, AppContext, Entity, EntityId, WeakEntity};
-use zcv_language::{FileHandle, LanguageBuffer, LanguageRegistry};
+use crate::{
+    document_index::DocumentIndex,
+    text_file::{BufferLoadError, decode_to_string},
+};
+use gpui::{App, AppContext, Entity, EntityId};
+use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
 use zcv_text::{Buffer, BufferConfig, Snapshot};
 
@@ -36,14 +39,14 @@ pub(crate) fn load_buffer(path: &Path) -> Result<Buffer, BufferLoadError> {
 }
 
 pub(crate) struct BufferStore {
-    opened_buffers: HashMap<AbsolutePathBuf, WeakEntity<LanguageBuffer>>,
+    opened_buffers: DocumentIndex<LanguageBuffer>,
     language_registry: Arc<LanguageRegistry>,
 }
 
 impl BufferStore {
     pub(crate) fn new(language_registry: Arc<LanguageRegistry>) -> Self {
         Self {
-            opened_buffers: HashMap::new(),
+            opened_buffers: DocumentIndex::new(),
             language_registry,
         }
     }
@@ -93,8 +96,8 @@ impl BufferStore {
         load: impl FnOnce() -> Result<Buffer, BufferLoadError>,
         cx: &mut App,
     ) -> Result<Entity<LanguageBuffer>, BufferLoadError> {
-        let path = index_path(path).map_err(BufferLoadError::Io)?;
-        if let Some(buffer) = self.opened_buffers.get(&path).and_then(WeakEntity::upgrade) {
+        let path = normalize_for_comparison(path).map_err(BufferLoadError::Io)?;
+        if let Some(buffer) = self.opened_buffers.get(&path) {
             return Ok(buffer);
         }
         let buffer = load()?;
@@ -103,102 +106,44 @@ impl BufferStore {
         let language_buffer = cx.new(|cx| {
             LanguageBuffer::new(buffer, Some(file), Arc::clone(&self.language_registry), cx)
         });
-        self.opened_buffers
-            .insert(path, language_buffer.downgrade());
+        self.opened_buffers.insert(path, &language_buffer);
         Ok(language_buffer)
     }
 
     pub(crate) fn opened_snapshots(&self, cx: &App) -> HashMap<AbsolutePathBuf, Snapshot> {
         self.opened_buffers
-            .iter()
-            .filter_map(|(path, buffer)| {
-                let buffer = buffer.upgrade()?;
-                Some((path.clone(), buffer.read(cx).text_snapshot()))
-            })
+            .living()
+            .map(|(path, buffer)| (path.clone(), buffer.read(cx).text_snapshot()))
             .collect()
     }
-
     pub(crate) fn opened_file_buffers(&self) -> Vec<(Entity<LanguageBuffer>, PathBuf)> {
         self.opened_buffers
-            .iter()
-            .filter_map(|(path, buffer)| Some((buffer.upgrade()?, path.as_path().to_path_buf())))
+            .living()
+            .map(|(path, buffer)| (buffer, path.as_path().to_path_buf()))
             .collect()
     }
-
-    /// 文件事件可能只报告目录或 Rescan 根；只返回受该路径覆盖的存活文档。
     pub(crate) fn buffers_under_path(&self, path: &Path) -> Vec<Entity<LanguageBuffer>> {
-        self.opened_buffers
-            .iter()
-            .filter(|(opened_path, _)| opened_path.starts_with(path))
-            .filter_map(|(_, buffer)| buffer.upgrade())
-            .collect()
+        self.opened_buffers.under_path(path)
     }
-
     pub(crate) fn path_for_buffer(
         &self,
         buffer: &Entity<LanguageBuffer>,
     ) -> Option<AbsolutePathBuf> {
-        self.opened_buffers.iter().find_map(|(path, opened)| {
-            (opened.upgrade().as_ref() == Some(buffer)).then(|| path.clone())
-        })
+        self.opened_buffers.path_for(buffer)
     }
-
     pub(crate) fn release_buffer(&mut self, id: EntityId) {
-        self.opened_buffers.retain(|_, opened| {
-            opened
-                .upgrade()
-                .is_some_and(|buffer| buffer.entity_id() != id)
-        });
+        self.opened_buffers.release(id);
     }
-
     pub(crate) fn validate_relocation(&self, from: &Path, to: &Path) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            !self
-                .opened_buffers
-                .iter()
-                .any(|(path, document)| path.as_path().starts_with(to)
-                    && !path.as_path().starts_with(from)
-                    && document.upgrade().is_some()),
-            "移动目标包含已打开的文本文档，请先关闭目标文档：{}",
-            to.display()
-        );
-        Ok(())
+        self.opened_buffers.validate_relocation(from, to)
     }
-
     pub(crate) fn relocate(
         &mut self,
         from: &Path,
         to: &Path,
-        cx: &mut App,
-    ) -> Vec<(Entity<LanguageBuffer>, FileHandle)> {
-        let mut next = HashMap::new();
-        let mut updates = Vec::new();
-        for (path, weak) in self.opened_buffers.drain() {
-            let Some(buffer) = weak.upgrade() else {
-                continue;
-            };
-            let target = crate::translate_path(path.as_path(), from, to);
-            if target != path.as_path() {
-                let file = buffer
-                    .read(cx)
-                    .file()
-                    .expect("文件索引中的文档必须关联文件")
-                    .relocated(target.clone());
-                updates.push((buffer, file));
-            }
-            next.insert(
-                AbsolutePathBuf::new(target).expect("绝对路径迁移仍然是绝对路径"),
-                weak,
-            );
-        }
-        self.opened_buffers = next;
-        updates
+    ) -> Vec<(Entity<LanguageBuffer>, PathBuf)> {
+        self.opened_buffers.relocate(from, to)
     }
-}
-
-/// 为已存在与刚删除的文件生成同一种规范化索引路径。
-fn index_path(path: &Path) -> std::io::Result<AbsolutePathBuf> {
-    normalize_for_comparison(path)
 }
 
 #[cfg(test)]

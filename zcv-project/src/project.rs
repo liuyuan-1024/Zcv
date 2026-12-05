@@ -2,6 +2,7 @@
 //! 此文件是 `zcv-project` crate 的公共入口。
 
 mod buffer_store;
+mod document_index;
 mod git_store;
 mod image_store;
 mod project_store;
@@ -16,9 +17,10 @@ mod test_support;
 mod worktree;
 
 pub use git_store::{
-    ConflictSet, ConflictSetChanged, ConflictSetSnapshot, GitJobStatus, GitOperationKind,
-    GitOperationOutcome, GitScanState, GitStore, GitStoreEvent, RemoteOperationState,
-    RepositorySnapshot, RevisionLoadResult, StatusEntry,
+    ConflictSet, ConflictSetChanged, ConflictSetSnapshot, DiffFileList, GitChangeFile,
+    GitJobStatus, GitOperationKind, GitOperationOutcome, GitScanState, GitStore, GitStoreEvent,
+    ProjectDiffKind, RemoteOperationState, RepositorySnapshot, RevisionLoadResult, StatusEntry,
+    diff_file_list,
 };
 pub use image_store::{ImageDocument, ImageDocumentEvent, image_format_for_path};
 pub use project_store::{

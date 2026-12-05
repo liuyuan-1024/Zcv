@@ -10,7 +10,7 @@
 - 未删除拼接偏移（组合层内部 `ExcerptOffset`）：各 excerpt 可见内容拼接后的偏移，不含展开的删除段。
 - `MultiBufferOffset` / `MultiBufferPoint` / `MultiBufferRow`：最终组合文档偏移，含展开的删除段。
 
-excerpt 结构由 `SumTree` 承载，查询通过 summary 与连续 cursor 推进，不构造扁平数组后二分。`MultiBufferAnchor` 是长期位置；excerpt 的完整路径身份由 `PathKey` 表达，项目路径身份来自 `ProjectPath`，锚点只携带快照内的紧凑序号。`anchor_offset` 为选择、滚动等位置状态提供总坐标解析：路径或片段退出投影时按当前结构落到相邻边界，空投影落到文首。`projected_anchor_offset` 只返回仍属于当前源片段的位置，供折叠、搜索等附属状态在源退出投影时失效；源 Anchor 的版本错误不会被转换成边界坐标。
+excerpt 结构由 `SumTree` 承载，查询通过 summary 与连续 cursor 推进，不构造扁平数组后二分。`MultiBufferAnchor` 是长期位置；excerpt 的完整路径身份由 `PathKey` 表达，项目路径身份来自 `ProjectPath`，锚点只携带快照内的紧凑序号。`anchor_offset` 为选择、滚动等位置状态提供总坐标解析：路径或片段退出投影时按当前结构落到相邻边界，空投影落到文首。`projected_anchor_offset` 只返回仍属于当前源片段的位置，供折叠、搜索等附属状态在源退出投影时失效；源 Anchor 的版本错误不会被转换成边界坐标。`source_path_for_anchor` 查询锚点所属源的路径身份，片段退出投影后仍可读取；它不把相邻边界解释成原锚点所属的另一个文件，供显示层迁移文本／默认页面交互状态。
 
 `MultiBufferLineCursor::source` 复用已定位的行游标取得源映射。`MultiBufferSource::project_range` 从该映射开始，只访问候选跨越的连续工作区片段，返回当前快照内的 `MultiBufferOffset` 范围；不能跨过未展示的源区间。消费方直接用这些坐标筛选可见候选，需要长期保存时再创建组合 Anchor。
 
@@ -39,6 +39,8 @@ Anchor 查询通过路径键、源身份与 excerpt 摘要中的末端 Anchor �
 - 源编辑的输出增量同时覆盖 excerpt 内容和合成分隔换行；源末尾换行与分隔换行相互替换时，按旧、新输出坐标合并相邻失效范围。普通编辑、外部编辑与撤销／重做共用这一投影入口，文档末尾不补合成换行。
 
 ## diff 投影
+
+`DiffFile.display_path` 只作为显示标签；`diff_paths(cx)` 枚举真实源路径，`remove_diff` 与 `update_diff_excerpt_ranges` 也按源路径查询，不接受显示标签作为替代身份。`add_diff` 按工作区源实体复用登记。
 
 diff 显示拓扑由 `diff_projection` 持有：`DiffFile`、`DiffDisplaySnapshot`、`DisplayHunk`、`ResolvedDiffHunk`、`WordDiffs`。唯一 diff 事实来自 `zcv-buffer-diff`，组合层只把它叠加为投影，不把 diff 视图做成另一种文档类型。
 

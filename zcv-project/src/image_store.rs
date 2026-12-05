@@ -2,14 +2,14 @@
 //!
 //! 图片和文本一样是文件文档：`Project` 的文件监听按路径把磁盘变化交给这里，文档持有解码后的 `Arc<RenderImage>`，预览只消费文档句柄，不自行读盘或缓存字节。
 
-use std::{collections::HashMap, fs, path::Path, sync::Arc};
+use std::{fs, path::Path, sync::Arc};
 use zcv_language::FileHandle;
 
+use crate::document_index::DocumentIndex;
 use gpui::{
-    App, AppContext, Context, Entity, EntityId, EventEmitter, Image, ImageFormat, RenderImage,
-    Task, WeakEntity,
+    App, AppContext, Context, Entity, EntityId, EventEmitter, Image, ImageFormat, RenderImage, Task,
 };
-use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
+use zcv_path::normalize_for_comparison;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageDocumentEvent {
@@ -41,6 +41,10 @@ impl ImageDocument {
         };
         document.start_load(cx);
         document
+    }
+
+    pub(crate) fn file(&self) -> &FileHandle {
+        &self.file
     }
 
     pub fn path(&self) -> &Path {
@@ -138,13 +142,13 @@ pub fn image_format_for_path(path: &Path) -> Option<ImageFormat> {
 
 /// 已打开图片文档的弱索引；文档实体由消费者持有，全部释放后自动结束。
 pub(crate) struct ImageStore {
-    opened_images: HashMap<AbsolutePathBuf, WeakEntity<ImageDocument>>,
+    opened_images: DocumentIndex<ImageDocument>,
 }
 
 impl ImageStore {
     pub(crate) fn new() -> Self {
         Self {
-            opened_images: HashMap::new(),
+            opened_images: DocumentIndex::new(),
         }
     }
 
@@ -155,63 +159,31 @@ impl ImageStore {
         cx: &mut App,
     ) -> anyhow::Result<Entity<ImageDocument>> {
         let path = normalize_for_comparison(path)?;
-        if let Some(document) = self.opened_images.get(&path).and_then(WeakEntity::upgrade) {
+        if let Some(document) = self.opened_images.get(&path) {
             return Ok(document);
         }
         let file = crate::text_file::local_file_handle(path.as_path().to_path_buf())?;
         let document = cx.new(|cx| ImageDocument::new(file, cx));
-        self.opened_images.insert(path, document.downgrade());
+        self.opened_images.insert(path, &document);
         Ok(document)
     }
 
     /// 文件事件可能只报告目录或 Rescan 根；返回受该路径覆盖的存活图片文档。
     pub(crate) fn images_under_path(&self, path: &Path) -> Vec<Entity<ImageDocument>> {
-        self.opened_images
-            .iter()
-            .filter(|(opened_path, _)| opened_path.as_path().starts_with(path))
-            .filter_map(|(_, document)| document.upgrade())
-            .collect()
+        self.opened_images.under_path(path)
     }
-
     pub(crate) fn release_image(&mut self, id: EntityId) {
-        self.opened_images.retain(|_, opened| {
-            opened
-                .upgrade()
-                .is_some_and(|document| document.entity_id() != id)
-        });
+        self.opened_images.release(id);
     }
-
     pub(crate) fn validate_relocation(&self, from: &Path, to: &Path) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            !self
-                .opened_images
-                .iter()
-                .any(|(path, document)| path.as_path().starts_with(to)
-                    && !path.as_path().starts_with(from)
-                    && document.upgrade().is_some()),
-            "移动目标包含已打开的图片文档，请先关闭目标文档：{}",
-            to.display()
-        );
-        Ok(())
+        self.opened_images.validate_relocation(from, to)
     }
-
-    pub(crate) fn relocate(&mut self, from: &Path, to: &Path, cx: &mut App) {
-        let mut next = HashMap::new();
-        for (path, weak) in self.opened_images.drain() {
-            let Some(document) = weak.upgrade() else {
-                continue;
-            };
-            let target = crate::translate_path(path.as_path(), from, to);
-            if target != path.as_path() {
-                let file = document.read(cx).file.relocated(target.clone());
-                document.update(cx, |document, cx| document.file_updated(file, cx));
-            }
-            next.insert(
-                AbsolutePathBuf::new(target).expect("绝对路径迁移仍然是绝对路径"),
-                weak,
-            );
-        }
-        self.opened_images = next;
+    pub(crate) fn relocate(
+        &mut self,
+        from: &Path,
+        to: &Path,
+    ) -> Vec<(Entity<ImageDocument>, std::path::PathBuf)> {
+        self.opened_images.relocate(from, to)
     }
 }
 

@@ -1,15 +1,21 @@
-use std::{fs, path::Path, process::Command, slice, sync::Arc};
+use super::document::FileAssembly;
+use std::{collections::HashMap, fs, ops::Range, path::Path, process::Command, slice, sync::Arc};
+use zcv_git::{FileStatus, StatusCode};
 use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
+use zcv_project::GitChangeFile;
 
 use gpui::{AvailableSpace, Context, TestAppContext, px};
 
 use zcv_actions::DeployFind;
-use zcv_buffer_diff::{DiffHunkKind, DiffHunkStaging, PendingHunk};
+use zcv_buffer_diff::{BufferDiff, BufferDiffInput, DiffHunkKind, DiffHunkStaging, PendingHunk};
 use zcv_multi_buffer::{
-    DiffExcerptRanges, DisplayHunk, ExcerptDiffKind, MultiBuffer, MultiBufferOffset,
+    DiffExcerptRanges, DiffFile, DisplayHunk, ExcerptDiffKind, ExcerptRange, MultiBuffer,
+    MultiBufferOffset,
 };
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_text::{Buffer, BufferConfig, ByteOffset, Edit, Line, TextRange, TransactionMetadata};
+use zcv_text::{
+    Buffer, BufferConfig, BufferId, ByteOffset, Edit, Line, TextRange, TransactionMetadata,
+};
 use zcv_workspace::SearchableItem;
 
 /// 测试用：走生产路径（快照 `resolved_diff_hunks`）读取组合文档 diff 视图。
@@ -29,43 +35,6 @@ fn hunk_expanded_flags(buffer: &mut MultiBuffer, cx: &mut Context<MultiBuffer>) 
         .into_iter()
         .map(|(_, resolved)| resolved.expanded)
         .collect()
-}
-
-#[test]
-fn includes_matches_section_membership_for_every_status() {
-    // 冲突条目只属于冲突组，不进入暂存/未暂存组。
-    assert!(!ProjectDiffKind::Staged.includes(FileStatus::Unmerged));
-    assert!(!ProjectDiffKind::Unstaged.includes(FileStatus::Unmerged));
-    assert!(ProjectDiffKind::Conflict.includes(FileStatus::Unmerged));
-
-    assert!(!ProjectDiffKind::Staged.includes(FileStatus::Untracked));
-    assert!(ProjectDiffKind::Unstaged.includes(FileStatus::Untracked));
-
-    assert!(!ProjectDiffKind::Staged.includes(FileStatus::Ignored));
-    assert!(!ProjectDiffKind::Unstaged.includes(FileStatus::Ignored));
-    assert!(!ProjectDiffKind::Conflict.includes(FileStatus::Ignored));
-
-    let staged = FileStatus::Tracked {
-        index_status: StatusCode::Modified,
-        worktree_status: StatusCode::Unmodified,
-    };
-    assert!(ProjectDiffKind::Staged.includes(staged));
-    assert!(!ProjectDiffKind::Unstaged.includes(staged));
-
-    let unstaged = FileStatus::Tracked {
-        index_status: StatusCode::Unmodified,
-        worktree_status: StatusCode::Modified,
-    };
-    assert!(!ProjectDiffKind::Staged.includes(unstaged));
-    assert!(ProjectDiffKind::Unstaged.includes(unstaged));
-
-    // 部分暂存：两组同时出现。
-    let partial = FileStatus::Tracked {
-        index_status: StatusCode::Added,
-        worktree_status: StatusCode::Deleted,
-    };
-    assert!(ProjectDiffKind::Staged.includes(partial));
-    assert!(ProjectDiffKind::Unstaged.includes(partial));
 }
 
 #[test]
@@ -141,11 +110,17 @@ fn binary_files_remain_selectable_without_text_projection(cx: &mut TestAppContex
             } else {
                 "untracked.icns"
             });
-            assert!(view.files.iter().any(|file| file.path == binary));
+            assert!(
+                view.document
+                    .file_list
+                    .files
+                    .iter()
+                    .any(|file| file.path == binary)
+            );
             view.move_to_path(binary.clone(), cx);
             assert_eq!(view.active_path(cx), Some(binary.clone()));
             assert!(matches!(
-                view.contents.get(&binary),
+                view.document.content(&binary),
                 Some(FileContent::Unsupported)
             ));
             assert!(!view.text_active(cx));
@@ -304,16 +279,21 @@ fn conflict_projection_shows_only_conflicts_with_context(cx: &mut TestAppContext
     let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Conflict, project, cx));
     cx.run_until_parked();
     view.update(cx, |view, cx| {
-        view.files = vec![GitChangeFile {
+        view.document.file_list.files = vec![GitChangeFile {
             path: path.clone(),
             status: FileStatus::Unmerged,
         }];
-        view.load_revision_text_in_order(cx);
+        load_test_documents(view, cx);
     });
     cx.run_until_parked();
 
     view.update(cx, |view, cx| {
-        let source = view.conflict_files[&path].source.clone();
+        let source = view.document.records[&path]
+            .conflict
+            .as_ref()
+            .unwrap()
+            .source
+            .clone();
         let text = source.read(cx).text_snapshot();
         let snapshot = view
             .multi_buffer
@@ -342,10 +322,17 @@ fn conflict_projection_shows_only_conflicts_with_context(cx: &mut TestAppContext
                 .all(|excerpt| excerpt.display_path() == Path::new("conflicted.rs")),
             "单根冲突视图应显示根内相对路径，不应显示根名称"
         );
-        assert_eq!(view.conflict_editor_hunks(cx).len(), 2);
+        assert_eq!(view.document.conflict_editor_hunks(cx).len(), 2);
     });
 
-    let source = view.read_with(cx, |view, _| view.conflict_files[&path].source.clone());
+    let source = view.read_with(cx, |view, _| {
+        view.document.records[&path]
+            .conflict
+            .as_ref()
+            .unwrap()
+            .source
+            .clone()
+    });
     source.update(cx, |source, cx| {
         let text = source.text_snapshot();
         let range = TextRange::new(ByteOffset::ZERO, text.len_bytes()).unwrap();
@@ -366,7 +353,7 @@ fn conflict_projection_shows_only_conflicts_with_context(cx: &mut TestAppContext
             .multi_buffer
             .update(cx, |buffer, cx| buffer.snapshot(cx));
         assert_eq!(snapshot.excerpts().count(), 1, "相邻上下文窗口应合并");
-        assert_eq!(view.conflict_editor_hunks(cx).len(), 2);
+        assert_eq!(view.document.conflict_editor_hunks(cx).len(), 2);
     });
 }
 
@@ -394,11 +381,11 @@ fn conflict_projection_refresh_preserves_unchanged_files(cx: &mut TestAppContext
     };
 
     view.update(cx, |view, cx| {
-        view.files = vec![
+        view.document.file_list.files = vec![
             project_file(first.clone()),
             project_file(second_display.clone()),
         ];
-        view.load_revision_text_in_order(cx);
+        load_test_documents(view, cx);
     });
     cx.run_until_parked();
     let (topology, source_ids) = cx.update_entity(&view, |view, cx| {
@@ -416,7 +403,7 @@ fn conflict_projection_refresh_preserves_unchanged_files(cx: &mut TestAppContext
     });
     assert_eq!(source_ids.len(), 2);
 
-    view.update(cx, |view, cx| view.sync_conflict_projection(cx));
+    view.update(cx, |view, cx| view.document.sync_conflict_projection(cx));
     let refreshed = cx.update_entity(&view, |view, cx| {
         view.multi_buffer
             .update(cx, |buffer, cx| buffer.snapshot(cx))
@@ -424,12 +411,12 @@ fn conflict_projection_refresh_preserves_unchanged_files(cx: &mut TestAppContext
     assert_eq!(refreshed.topology_version(), topology);
 
     view.update(cx, |view, cx| {
-        view.files = vec![
+        view.document.file_list.files = vec![
             project_file(second_display.clone()),
             project_file(third.clone()),
         ];
-        view.sync_conflict_projection(cx);
-        view.load_revision_text_in_order(cx);
+        view.document.sync_conflict_projection(cx);
+        load_test_documents(view, cx);
     });
     cx.run_until_parked();
     let (paths, remaining_ids, hunks, topology_after_paths) =
@@ -451,7 +438,7 @@ fn conflict_projection_refresh_preserves_unchanged_files(cx: &mut TestAppContext
             (
                 paths,
                 ids,
-                view.conflict_editor_hunks(cx),
+                view.document.conflict_editor_hunks(cx),
                 snapshot.topology_version(),
             )
         });
@@ -484,7 +471,7 @@ fn conflict_projection_refresh_preserves_unchanged_files(cx: &mut TestAppContext
         let snapshot = view
             .multi_buffer
             .update(cx, |buffer, cx| buffer.snapshot(cx));
-        (snapshot.clone(), view.conflict_editor_hunks(cx))
+        (snapshot.clone(), view.document.conflict_editor_hunks(cx))
     });
     let second_buffer_id = cx.read_entity(&second_source, |source, _| source.buffer_id());
     assert!(updated.buffer_range(second_buffer_id).is_none());
@@ -501,15 +488,15 @@ fn conflict_projection_refresh_preserves_unchanged_files(cx: &mut TestAppContext
     assert_eq!(hunks.len(), 1, "源文本解决冲突后仅保留其他文件的装饰");
 
     view.update(cx, |view, cx| {
-        view.files.clear();
-        view.sync_conflict_projection(cx);
+        view.document.file_list.files.clear();
+        view.document.sync_conflict_projection(cx);
     });
     cx.update_entity(&view, |view, cx| {
         let snapshot = view
             .multi_buffer
             .update(cx, |buffer, cx| buffer.snapshot(cx));
         assert_eq!(snapshot.excerpts().count(), 0);
-        assert!(view.conflict_editor_hunks(cx).is_empty());
+        assert!(view.document.conflict_editor_hunks(cx).is_empty());
     });
 }
 
@@ -614,14 +601,14 @@ fn project_diff_control_render_cost(cx: &mut TestAppContext) {
                     )
                 });
                 view.update(cx, |view, cx| {
-                    view.files.push(GitChangeFile {
+                    view.document.file_list.files.push(GitChangeFile {
                         path: path.clone(),
                         status: FileStatus::Tracked {
                             index_status: StatusCode::Modified,
                             worktree_status: StatusCode::Modified,
                         },
                     });
-                    view.subscribe_to_diff_ranges(&diff, cx);
+                    subscribe_test_diff(view, &diff, cx);
                 });
                 files.push(DiffFile {
                     diff,
@@ -765,7 +752,16 @@ fn hunk_actions_keep_the_source_after_display_indices_change(cx: &mut TestAppCon
                 cx,
             )
         });
-        view.update(cx, |view, cx| view.subscribe_to_diff_ranges(&diff, cx));
+        view.update(cx, |view, cx| {
+            view.document.file_list.files.push(GitChangeFile {
+                path: path.clone(),
+                status: FileStatus::Tracked {
+                    index_status: StatusCode::Unmodified,
+                    worktree_status: StatusCode::Modified,
+                },
+            });
+            subscribe_test_diff(view, &diff, cx);
+        });
         files.push(DiffFile {
             diff,
             display_path: path,
@@ -871,8 +867,8 @@ fn created_file_and_pure_deletion_targets_stage_and_unstage_without_display_look
                 .as_ref()
                 .expect("纯删除必须保留行级源 hunk");
             let diff = &view
-                .diff_subscriptions
-                .get(&targets[1].buffer_id)
+                .document
+                .diff_for_buffer(targets[1].buffer_id, cx)
                 .unwrap()
                 .diff;
             let text = diff.read(cx).working().read(cx).text_snapshot();
@@ -923,7 +919,7 @@ fn empty_project_diff_renders_focusable_notice(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     let focus = cx.read_entity(&view, |view, cx| {
-        assert!(view.files.is_empty());
+        assert!(view.document.file_list.files.is_empty());
         assert!(view.focus_handle(cx) == view.empty_focus);
         assert!(
             view.editor.read(cx).cursor_text(cx).is_empty(),
@@ -1409,7 +1405,10 @@ fn open_diff_views_follow_active_repository(cx: &mut TestAppContext) {
     );
 
     staged.update(cx, |view, _| {
-        view.pending_path = Some(first.join("staged.txt"));
+        view.pending_navigation = Some(PendingNavigation {
+            path: first.join("staged.txt"),
+            repository: Some(first.clone()),
+        });
     });
     store.update(cx, |store, cx| {
         store.set_active_repository(
@@ -1449,11 +1448,16 @@ fn open_diff_views_follow_active_repository(cx: &mut TestAppContext) {
         "切换活动仓库后冲突视图应立即换到新仓库"
     );
     staged.update(cx, |view, cx| {
-        assert!(view.pending_path.is_none(), "旧仓库的待定位路径应被清理");
         assert!(
-            view.diff_subscriptions
-                .values()
-                .all(|subscription| !subscription.diff.read(cx).path().starts_with(&first)),
+            view.pending_navigation.is_none(),
+            "旧仓库的待定位路径应被清理"
+        );
+        assert!(
+            view.document.diffs().all(|subscription| !subscription
+                .diff
+                .read(cx)
+                .path()
+                .starts_with(&first)),
             "旧仓库的 diff 订阅应被释放"
         );
         assert_eq!(
@@ -1563,8 +1567,8 @@ fn staging_one_hunk_refreshes_the_projection_with_new_index(cx: &mut TestAppCont
         assert_eq!(hunks.len(), 1, "暂存后未暂存视图只应剩第二个 hunk");
         let source = &hunks[0].1.source;
         let diff = &view
-            .diff_subscriptions
-            .get(&source.buffer_id)
+            .document
+            .diff_for_buffer(source.buffer_id, cx)
             .expect("源 diff 应保留订阅")
             .diff;
         assert!(
@@ -1777,12 +1781,10 @@ fn staged_projection_refreshes_without_status_change_or_restart(cx: &mut TestApp
                     .all(|(_, hunk)| hunk.hunk.staging == DiffHunkStaging::Staged)
             );
             assert!(
-                view.diff_subscriptions
-                    .values()
-                    .all(|subscription| subscription
-                        .diff
-                        .read(cx)
-                        .is_current_version_calculated(cx))
+                view.document.diffs().all(|subscription| subscription
+                    .diff
+                    .read(cx)
+                    .is_current_version_calculated(cx))
             );
         });
     }
@@ -1863,8 +1865,8 @@ fn clearing_pending_hunk_restores_projection_without_rebuilding_files(cx: &mut T
         assert_eq!(snapshot.diff_hunk_count(), 1);
         let source_id = snapshot.excerpts().next().unwrap().buffer_id();
         let diff = view
-            .diff_subscriptions
-            .get(&source_id)
+            .document
+            .diff_for_buffer(source_id, cx)
             .unwrap()
             .diff
             .clone();
@@ -2230,9 +2232,12 @@ fn assert_project_diff_find_seeds_query_from_editor_selection(
                     cx,
                 )
             });
-            view.contents.insert(path.clone(), FileContent::Text);
-            view.selected_path.get_or_insert_with(|| path.clone());
-            view.files.push(GitChangeFile {
+            view.document.records.insert(path.clone(), {
+                let mut record = FileAssembly::new(FileStatus::Unmerged);
+                record.content = FileContent::Text;
+                record
+            });
+            view.document.file_list.files.push(GitChangeFile {
                 path,
                 status: FileStatus::Tracked {
                     index_status: StatusCode::Unmodified,
@@ -2316,9 +2321,12 @@ fn diff_view_scroll_keeps_host_quiet_and_folding_notifies(cx: &mut TestAppContex
                     cx,
                 )
             });
-            view.contents.insert(path.clone(), FileContent::Text);
-            view.selected_path.get_or_insert_with(|| path.clone());
-            view.files.push(GitChangeFile {
+            view.document.records.insert(path.clone(), {
+                let mut record = FileAssembly::new(FileStatus::Unmerged);
+                record.content = FileContent::Text;
+                record
+            });
+            view.document.file_list.files.push(GitChangeFile {
                 path,
                 status: FileStatus::Tracked {
                     index_status: StatusCode::Modified,
@@ -2419,7 +2427,7 @@ fn conflict_notice_distinguishes_unsupported_failure_and_retry(cx: &mut TestAppC
     let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Conflict, project, cx));
     cx.run_until_parked();
     view.update(cx, |view, cx| {
-        view.files = vec![binary.clone(), missing.clone()]
+        view.document.file_list.files = vec![binary.clone(), missing.clone()]
             .into_iter()
             .map(|path| GitChangeFile {
                 path,
@@ -2427,13 +2435,19 @@ fn conflict_notice_distinguishes_unsupported_failure_and_retry(cx: &mut TestAppC
             })
             .collect();
         view.move_to_path(binary.clone(), cx);
-        view.load_revision_text_in_order(cx);
+        load_test_documents(view, cx);
     });
     cx.run_until_parked();
     view.update(cx, |view, cx| {
-        assert_eq!(view.files.len(), 2);
-        assert_eq!(view.contents[&binary], FileContent::Unsupported);
-        assert!(matches!(view.contents[&missing], FileContent::Failed(_)));
+        assert_eq!(view.document.file_list.files.len(), 2);
+        assert_eq!(
+            view.document.records[&binary].content,
+            FileContent::Unsupported
+        );
+        assert!(matches!(
+            view.document.records[&missing].content,
+            FileContent::Failed(_)
+        ));
         assert!(
             view.multi_buffer
                 .update(cx, |buffer, cx| buffer.snapshot(cx))
@@ -2444,17 +2458,22 @@ fn conflict_notice_distinguishes_unsupported_failure_and_retry(cx: &mut TestAppC
         view.move_to_path(missing.clone(), cx);
     });
     fs::write(&missing, "<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n").unwrap();
-    view.update(cx, |view, cx| view.load_revision_text_in_order(cx));
+    view.update(cx, |view, cx| load_test_documents(view, cx));
     cx.run_until_parked();
     view.read_with(cx, |view, cx| {
         assert!(view.text_active(cx));
         assert_eq!(view.active_path(cx), Some(missing));
-        assert_eq!(view.files.len(), 2);
+        assert_eq!(view.document.file_list.files.len(), 2);
     });
     view.update(cx, |view, cx| {
         view.refresh_files(cx);
-        assert!(view.files.is_empty());
-        assert!(view.conflict_files.is_empty());
+        assert!(view.document.file_list.files.is_empty());
+        assert!(
+            view.document
+                .records
+                .values()
+                .all(|record| record.conflict.is_none())
+        );
         assert!(view.active_path(cx).is_none());
         assert!(
             view.multi_buffer
@@ -2484,7 +2503,17 @@ fn late_loads_preserve_notice_and_live_editor_navigation_selects_text(cx: &mut T
     let editor = view.read_with(cx, |view, cx| {
         assert_eq!(view.active_path(cx), Some(root.join("binary.dat")));
         assert!(!view.text_active(cx));
+        assert!(view.pending_navigation.is_none());
+        assert_eq!(
+            view.editor.read(cx).active_file_block_path(cx),
+            Some(root.join("binary.dat"))
+        );
         view.editor.clone()
+    });
+    view.update(cx, |view, cx| view.refresh_files(cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.active_path(cx), Some(root.join("binary.dat")))
     });
     editor.update(cx, |editor, cx| {
         <Editor as Item>::navigate_to_byte_range(editor, 0..0, cx);
@@ -2533,18 +2562,33 @@ fn notice_file_actions_stage_and_unstage_without_text(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     staged.update(cx, |view, cx| {
-        assert!(view.files.iter().any(|file| file.path == path));
-        assert!(matches!(view.contents[&path], FileContent::Unsupported));
+        assert!(
+            view.document
+                .file_list
+                .files
+                .iter()
+                .any(|file| file.path == path)
+        );
+        assert!(matches!(
+            view.document.records[&path].content,
+            FileContent::Unsupported
+        ));
         view.toggle_file_staged(&path, GitHunkOperation::Unstage, cx);
     });
     cx.run_until_parked();
     unstaged.read_with(cx, |view, _| {
-        assert!(view.files.iter().any(|file| file.path == path))
+        assert!(
+            view.document
+                .file_list
+                .files
+                .iter()
+                .any(|file| file.path == path)
+        )
     });
     staged.read_with(cx, |view, cx| {
-        assert!(view.files.is_empty());
+        assert!(view.document.file_list.files.is_empty());
         assert!(view.active_path(cx).is_none());
-        assert!(view.pending_path.is_none());
+        assert!(view.pending_navigation.is_none());
     });
 }
 
@@ -2579,7 +2623,7 @@ fn notice_switch_preserves_dirty_documents_after_projection_removal(cx: &mut Tes
     view.update(cx, |view, cx| {
         view.move_to_path(root.join("binary.dat"), cx);
         assert!(view.is_dirty(cx));
-        assert!(!view.can_save(cx));
+        assert!(view.can_save(cx), "保存能力应包含退出投影后仍承载的脏源");
     });
     fs::write(&path, b"disk\0binary").unwrap();
     store.update(cx, |store, cx| {
@@ -2587,7 +2631,10 @@ fn notice_switch_preserves_dirty_documents_after_projection_removal(cx: &mut Tes
     });
     cx.run_until_parked();
     view.update(cx, |view, cx| {
-        assert!(matches!(view.contents[&path], FileContent::Unsupported));
+        assert!(matches!(
+            view.document.records[&path].content,
+            FileContent::Unsupported
+        ));
         assert!(view.is_dirty(cx));
         let buffers = view.file_buffers(cx);
         assert!(
@@ -2797,7 +2844,10 @@ fn restored_notice_reloads_content_and_closing_cancels_view_assembly(cx: &mut Te
     cx.run_until_parked();
     restored.read_with(cx, |view, cx| {
         assert_eq!(view.active_path(cx), Some(path.clone()));
-        assert!(matches!(view.contents[&path], FileContent::Unsupported));
+        assert!(matches!(
+            view.document.records[&path].content,
+            FileContent::Unsupported
+        ));
         assert!(!view.text_active(cx));
     });
 }
@@ -2847,9 +2897,16 @@ fn closing_notice_saves_dirty_documents_that_left_the_projection(cx: &mut TestAp
     });
     visual.run_until_parked();
     view.update(&mut *visual, |view, cx| {
-        assert!(!view.files.iter().any(|file| file.path == path));
+        assert!(
+            !view
+                .document
+                .file_list
+                .files
+                .iter()
+                .any(|file| file.path == path)
+        );
         assert!(view.is_dirty(cx));
-        assert!(!view.can_save(cx));
+        assert!(view.can_save(cx), "保存能力应包含退出投影后仍承载的脏源");
         assert!(
             view.multi_buffer
                 .update(cx, |buffer, cx| buffer.snapshot(cx))
@@ -2922,5 +2979,190 @@ fn text_and_unsupported_files_remain_in_one_continuous_change_list(cx: &mut Test
     view.read_with(visual, |view, cx| {
         assert_eq!(view.active_path(cx), Some(root.join("a.txt")));
         assert!(view.text_active(cx));
+    });
+}
+
+/// 仅用于直接构造投影的测试；生产成员入口始终是 Git 领域集合。
+fn prepare_test_records(view: &mut DiffView) {
+    view.document.records.retain(|path, _| {
+        view.document
+            .file_list
+            .files
+            .iter()
+            .any(|file| file.path == *path)
+    });
+    for file in &view.document.file_list.files {
+        let record = view
+            .document
+            .records
+            .entry(file.path.clone())
+            .or_insert_with(|| FileAssembly::new(file.status));
+        if matches!(record.content, FileContent::Failed(_)) {
+            record.content = FileContent::Loading;
+        }
+    }
+}
+fn load_test_documents(view: &mut DiffView, cx: &mut Context<DiffView>) {
+    prepare_test_records(view);
+    view.document.load_pending_files(cx);
+}
+fn subscribe_test_diff(view: &mut DiffView, diff: &Entity<BufferDiff>, cx: &mut Context<DiffView>) {
+    prepare_test_records(view);
+    view.document.subscribe_to_diff_ranges(diff, cx);
+    view.document
+        .records
+        .get_mut(diff.read(cx).path())
+        .unwrap()
+        .content = FileContent::Text;
+}
+
+#[gpui::test]
+fn unchanged_members_refresh_keeps_ready_documents_and_projection(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (_directory, root) = notice_repository();
+    let path = root.join("text.txt");
+    fs::write(&path, "changed\n").unwrap();
+    let project = test_project(root, cx);
+    let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
+    cx.run_until_parked();
+    let (source, topology) = view.update(cx, |view, cx| {
+        let source = view
+            .file_buffers(cx)
+            .into_iter()
+            .find(|(_, file)| file == &path)
+            .unwrap()
+            .0;
+        let topology = view
+            .multi_buffer
+            .update(cx, |buffer, cx| buffer.snapshot(cx).topology_version());
+        view.refresh_files(cx);
+        assert_eq!(
+            view.document.content(&path),
+            Some(&FileContent::Text),
+            "未变化的刷新不得退回加载页面"
+        );
+        (source, topology)
+    });
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        assert_eq!(
+            view.file_buffers(cx)
+                .into_iter()
+                .find(|(_, file)| file == &path)
+                .unwrap()
+                .0,
+            source
+        );
+        assert_eq!(
+            view.multi_buffer
+                .update(cx, |buffer, cx| buffer.snapshot(cx).topology_version()),
+            topology
+        );
+    });
+}
+
+#[gpui::test]
+fn staging_the_visible_middle_file_preserves_the_scroll_boundary(cx: &mut TestAppContext) {
+    use gpui::{ScrollDelta, ScrollEvent, point};
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (_directory, root) = notice_repository();
+    let text = |prefix: &str, lines| {
+        (0..lines)
+            .map(|line| format!("{prefix} {line}\n"))
+            .collect::<String>()
+    };
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        fs::write(root.join(name), text("base", 250)).unwrap();
+    }
+    run_in(&root, &["git", "add", "."]);
+    run_in(&root, &["git", "commit", "-qm", "建立多文件基准"]);
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        fs::write(root.join(name), text("changed", 250)).unwrap();
+    }
+    let project = test_project(root.clone(), cx);
+    let path = root.join("b.txt");
+    let (view, visual) =
+        cx.add_window_view(move |_, cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
+    visual.run_until_parked();
+    view.update(&mut *visual, |view, cx| view.move_to_path(path.clone(), cx));
+    visual.refresh().unwrap();
+    visual.simulate_event(ScrollEvent {
+        position: point(px(300.), px(300.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-120.))),
+        ..Default::default()
+    });
+    visual.refresh().unwrap();
+    let before = view.update(&mut *visual, |view, cx| {
+        let before = view
+            .editor
+            .update(cx, |editor, cx| {
+                <Editor as Item>::visible_source_anchor(editor, cx)
+            })
+            .unwrap();
+        let target = view.multi_buffer.update(cx, |buffer, cx| {
+            let snapshot = buffer.snapshot(cx);
+            let source = snapshot
+                .excerpts()
+                .find(|excerpt| excerpt.path() == path)
+                .unwrap()
+                .buffer_id();
+            snapshot
+                .resolved_diff_hunks()
+                .into_iter()
+                .find(|(_, hunk)| hunk.source.buffer_id == source)
+                .unwrap()
+                .1
+                .source
+        });
+        view.apply_hunk_action(target, GitHunkOperation::Stage, cx);
+        before
+    });
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    view.update(&mut *visual, |view, cx| {
+        assert!(
+            !view
+                .document
+                .file_list
+                .files
+                .iter()
+                .any(|file| file.path == path)
+        );
+        assert!(view.pending_navigation.is_none());
+        let after = view
+            .editor
+            .update(cx, |editor, cx| {
+                <Editor as Item>::visible_source_anchor(editor, cx)
+            })
+            .unwrap();
+        let snapshot = view
+            .multi_buffer
+            .update(cx, |buffer, cx| buffer.snapshot(cx));
+        assert_eq!(
+            snapshot.anchor_offset(&before).unwrap(),
+            snapshot.anchor_offset(&after).unwrap(),
+            "源文件退出投影后应停在相邻结构边界，不能导航到集合第一项"
+        );
+    });
+}
+
+#[gpui::test]
+fn pending_navigation_ends_when_discovery_confirms_no_repository(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let root = canonical_root(directory.path());
+    let project = test_project(root.clone(), cx);
+    let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
+    view.update(cx, |view, cx| {
+        view.move_to_path(root.join("missing.txt"), cx)
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert!(
+            view.pending_navigation.is_none(),
+            "发现已完成且没有仓库时，待定位请求必须结束"
+        );
+        assert!(view.active_path(cx).is_none());
+        assert!(view.file_buffers(cx).is_empty());
     });
 }

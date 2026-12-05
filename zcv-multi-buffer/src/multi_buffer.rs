@@ -51,9 +51,9 @@ use zcv_path::ProjectPath;
 use zcv_settings::IndentGuideSettings;
 use zcv_text::{
     Affinity, Anchor, Buffer, BufferConfig, BufferId, BufferVersion, ByteOffset, CharOffset,
-    CoordinateError, Edit, Line, LineEndingStyle, LineIndent, LogicalColumn, MovementDirection,
-    MovementUnit, Position, PositionMap, Snapshot, Stickiness, StorageError, TextChangeBatch,
-    TextError, TextRange, TextRead, TextResult, TextSubscription, TransactionError, TransactionId,
+    CoordinateError, Edit, Line, LineIndent, LogicalColumn, MovementDirection, MovementUnit,
+    Position, PositionMap, Snapshot, Stickiness, StorageError, TextChangeBatch, TextError,
+    TextRange, TextRead, TextResult, TextSubscription, TransactionError, TransactionId,
     TransactionMetadata, Utf16Offset, WordBoundaryPolicy,
 };
 
@@ -2756,38 +2756,6 @@ impl TextRead for MultiBufferSnapshot {
         }
         Ok(self.len_bytes().into())
     }
-
-    fn line_ending_style(&self) -> LineEndingStyle {
-        let mut saw_lf = false;
-        let mut saw_crlf = false;
-        let mut saw_lone_cr = false;
-        let mut previous_was_cr = false;
-        for chunk in self.bytes_in_range(ByteOffset::ZERO.into()..self.len_bytes()) {
-            for byte in chunk.text.bytes() {
-                match byte {
-                    b'\n' if previous_was_cr => saw_crlf = true,
-                    b'\n' => saw_lf = true,
-                    b'\r' => {
-                        if previous_was_cr {
-                            saw_lone_cr = true;
-                        }
-                    }
-                    _ if previous_was_cr => saw_lone_cr = true,
-                    _ => {}
-                }
-                previous_was_cr = byte == b'\r';
-            }
-        }
-        if previous_was_cr {
-            saw_lone_cr = true;
-        }
-        match (saw_lf, saw_crlf, saw_lone_cr) {
-            (false, false, false) => LineEndingStyle::None,
-            (true, false, false) => LineEndingStyle::Lf,
-            (false, true, false) => LineEndingStyle::Crlf,
-            _ => LineEndingStyle::Mixed,
-        }
-    }
 }
 
 impl<'a> Iterator for MultiBufferBytes<'a> {
@@ -3497,6 +3465,19 @@ impl SeekTarget<'_, ExcerptSummary, ExcerptSummary> for AnchorSeekTarget<'_> {
     }
 }
 
+fn anchor_source_path<'a, S: SourceTexts + ?Sized>(
+    path_keys: &'a [PathKey],
+    sources: &'a S,
+    source_indices: &HashMap<EntityId, usize>,
+    anchor: &ExcerptAnchor,
+) -> Option<&'a PathKey> {
+    anchor
+        .source_id
+        .and_then(|id| source_indices.get(&id))
+        .and_then(|index| sources.source_path(*index))
+        .or_else(|| path_keys.get(anchor.path.get() as usize))
+}
+
 fn source_for_id<'a, S: SourceTexts + ?Sized>(
     sources: &'a S,
     indices: &HashMap<EntityId, usize>,
@@ -3573,20 +3554,13 @@ fn resolve_anchor_in_mappings<S: SourceTexts + ?Sized>(
         }
         MultiBufferAnchor::Excerpt(anchor) => anchor,
     };
-    let path_key = if let Some(path) = anchor
-        .source_id
-        .and_then(|id| source_indices.get(&id))
-        .and_then(|index| sources.source_path(*index))
-    {
-        path
-    } else {
-        path_keys
-            .get(anchor.path.get() as usize)
-            .ok_or_else(|| TextError::InvariantViolation {
+    let path_key =
+        anchor_source_path(path_keys, sources, source_indices, anchor).ok_or_else(|| {
+            TextError::InvariantViolation {
                 location: "MultiBuffer::anchor_offset",
                 detail: "组合 Anchor 的路径索引不属于当前 MultiBuffer".into(),
-            })?
-    };
+            }
+        })?;
     let source = source_for_id(sources, source_indices, anchor.source_id);
     let source_offset = source
         .map(|source| anchor.text_anchor.resolve_in(source))

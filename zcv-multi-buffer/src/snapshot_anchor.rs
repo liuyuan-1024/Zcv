@@ -22,6 +22,21 @@ impl MultiBufferSnapshot {
         .unwrap_or_else(|| MultiBufferAnchor::boundary(offset))
     }
 
+    /// 锚点所属源的路径身份，独立于该源是否仍在可见片段中。
+    /// 文档边界锚点不属于某个源；显示层用此身份在文本与默认页面之间迁移交互状态。
+    pub fn source_path_for_anchor(&self, anchor: &MultiBufferAnchor) -> Option<&Path> {
+        let MultiBufferAnchor::Excerpt(anchor) = anchor else {
+            return None;
+        };
+        anchor_source_path(
+            &self.path_keys,
+            &self.excerpt_sources,
+            &self.source_indices,
+            anchor,
+        )
+        .map(PathKey::as_path)
+    }
+
     /// 把稳定锚点定位到当前组合坐标。
     ///
     /// 这是位置状态（选择、滚动）的总解析：

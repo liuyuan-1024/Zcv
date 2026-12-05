@@ -1,11 +1,10 @@
 //! 普通文件编辑器的 Git 差异投影与冲突标记。
 
 use gpui::{Context, Entity};
-use zcv_git::{FileStatus, parse_conflict_regions};
+use zcv_git::FileStatus;
 use zcv_language::{LanguageBuffer, LanguageBufferEvent};
 use zcv_multi_buffer::{DiffExcerptRanges, DiffFile};
 use zcv_project::{GitStore, GitStoreEvent};
-use zcv_text::{ByteOffset, TextRange};
 
 use super::{Editor, EditorHunk};
 
@@ -36,7 +35,7 @@ impl Editor {
             let mut path = working.read(cx).file_path();
             move |editor, working, event, cx| match event {
                 LanguageBufferEvent::TextChanged => {
-                    editor.sync_file_conflicts(&working, &store, cx);
+                    editor.update_file_conflict_hunks(&working, cx);
                 }
                 LanguageBufferEvent::MetadataChanged | LanguageBufferEvent::FileChanged => {
                     let current_path = working.read(cx).file_path();
@@ -104,34 +103,66 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let path = working.read(cx).file_path();
-        let Some(path) = path.filter(|path| {
+        let Some(_) = path.filter(|path| {
             store
                 .read(cx)
                 .status_for_path(path)
                 .is_some_and(|entry| entry.status == FileStatus::Unmerged)
         }) else {
+            self.file_conflict_set = None;
             self.set_editor_hunks(Vec::new(), cx);
             return;
         };
-        let snapshot = working.read(cx).text_snapshot();
-        let text_range =
-            TextRange::new(ByteOffset::ZERO, snapshot.len_bytes()).expect("工作区文本范围必须有效");
-        let text = snapshot
-            .slice_text(text_range)
-            .expect("工作区文本快照必须可切片")
-            .to_string();
-        let hunks = parse_conflict_regions(&text)
-            .into_iter()
-            .enumerate()
-            .filter_map(|(index, region)| {
-                EditorHunk::conflict(
-                    format!("{}\n{index}", path.display()),
-                    region.outer.clone(),
-                    region.theirs.start,
-                    |offset| offset,
-                )
+        let set = store.update(cx, |store, cx| store.conflict_set(working.clone(), cx));
+        if self
+            .file_conflict_set
+            .as_ref()
+            .is_none_or(|(current, _)| *current != set)
+        {
+            let source = working.clone();
+            let subscription = cx.subscribe(&set, move |editor, _, _, cx| {
+                editor.update_file_conflict_hunks(&source, cx);
+            });
+            self.file_conflict_set = Some((set, subscription));
+        }
+        self.update_file_conflict_hunks(working, cx);
+    }
+
+    fn update_file_conflict_hunks(
+        &mut self,
+        working: &Entity<LanguageBuffer>,
+        cx: &mut Context<Self>,
+    ) {
+        let hunks = self
+            .file_conflict_set
+            .as_ref()
+            .and_then(|(set, _)| set.read(cx).snapshot())
+            .filter(|snapshot| {
+                snapshot.text().version() == working.read(cx).text_snapshot().version()
             })
-            .collect();
+            .map(|snapshot| {
+                snapshot
+                    .regions()
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, region)| {
+                        EditorHunk::conflict(
+                            format!(
+                                "{}\n{index}",
+                                working
+                                    .read(cx)
+                                    .file_path()
+                                    .expect("文件冲突必须有源路径")
+                                    .display()
+                            ),
+                            region.outer.clone(),
+                            region.theirs.start,
+                            |offset| offset,
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         self.set_editor_hunks(hunks, cx);
     }
 }

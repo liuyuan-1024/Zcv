@@ -435,9 +435,7 @@ impl Pane {
         cx.spawn_in(window, async move |pane, cx| {
             let save = pane
                 .update_in(cx, |pane, window, cx| {
-                    if pane.index_for_item(item_id).is_none() {
-                        return None;
-                    }
+                    pane.index_for_item(item_id)?;
                     if pane.source_is_retained(item.as_ref(), cx) {
                         pane.remove_tab(item_id, window, cx);
                         return None;

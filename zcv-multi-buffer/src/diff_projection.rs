@@ -725,9 +725,7 @@ impl MultiBuffer {
             return true;
         }
         let existing = self.diffs.iter().position(|current| {
-            current.display_path.as_path() == file.display_path
-                || current.diff.read(cx).working().entity_id()
-                    == file.diff.read(cx).working().entity_id()
+            current.diff.read(cx).working().entity_id() == file.diff.read(cx).working().entity_id()
         });
         if let Some(index) = existing {
             let current = &self.diffs[index];
@@ -740,10 +738,12 @@ impl MultiBuffer {
             self.replace_diff_file(index, file, cx);
             return true;
         }
-        let display_key = PathKey::with_order(&file.display_path, self.path_order);
-        let insert_at = self
-            .diffs
-            .partition_point(|current| current.display_path < display_key);
+        let source_key =
+            crate::path_key_for_source(file.diff.read(cx).working().read(cx), self.path_order);
+        let insert_at = self.diffs.partition_point(|current| {
+            crate::path_key_for_source(current.diff.read(cx).working().read(cx), self.path_order)
+                < source_key
+        });
         self.insert_diff_file(insert_at, file, cx);
         true
     }
@@ -751,7 +751,7 @@ impl MultiBuffer {
     /// 更新 Git diff 视图装配的 excerpt 范围，并按 BufferDiff 事件范围同步投影。
     pub fn update_diff_excerpt_ranges(
         &mut self,
-        display_path: &Path,
+        source_path: &Path,
         excerpt_ranges: DiffExcerptRanges,
         changed_range: Option<Range<Anchor>>,
         cx: &mut Context<Self>,
@@ -759,7 +759,7 @@ impl MultiBuffer {
         let Some(index) = self
             .diffs
             .iter()
-            .position(|file| file.display_path.as_path() == display_path)
+            .position(|file| file.diff.read(cx).path() == source_path)
         else {
             return false;
         };
@@ -827,7 +827,7 @@ impl MultiBuffer {
         self.replace_materialized_file(insert_at, cx);
     }
 
-    /// 移除指定显示路径的 diff；用于 Git 状态中不再存在的文件。
+    /// 移除指定源路径的 diff；用于 Git 状态中不再存在的文件。
     ///
     /// 按路径增量移除该文件的 excerpts（不动其余文件的源订阅），再只重算显示坐标。
     /// 移除最后一个文件时回退到整份清理路径（可能恢复整文件 excerpt）。
@@ -838,7 +838,7 @@ impl MultiBuffer {
         let Some(file_index) = self
             .diffs
             .iter()
-            .position(|file| file.display_path.as_path() == path)
+            .position(|file| file.diff.read(cx).path() == path)
         else {
             return false;
         };
@@ -877,8 +877,12 @@ impl MultiBuffer {
     pub fn set_diff_files(&mut self, mut inputs: Vec<DiffFile>, cx: &mut Context<Self>) -> bool {
         self.sync_pending_sources(cx);
         inputs.sort_by(|left, right| {
-            PathKey::with_order(&left.display_path, self.path_order)
-                .cmp(&PathKey::with_order(&right.display_path, self.path_order))
+            crate::path_key_for_source(left.diff.read(cx).working().read(cx), self.path_order).cmp(
+                &crate::path_key_for_source(
+                    right.diff.read(cx).working().read(cx),
+                    self.path_order,
+                ),
+            )
         });
         if inputs.is_empty()
             && let Some(source) = self.singleton_source.clone()
@@ -1078,11 +1082,11 @@ impl MultiBuffer {
         self.refresh_diff_display_after_hunk_update(cx);
     }
 
-    /// 已挂接 diff 的显示路径集合（按组合文档顺序）。
-    pub fn diff_paths(&self) -> Vec<PathBuf> {
+    /// 已挂接 diff 的源路径集合（按组合文档顺序）。
+    pub fn diff_paths(&self, cx: &App) -> Vec<PathBuf> {
         self.diffs
             .iter()
-            .map(|file| file.display_path.as_path().to_path_buf())
+            .map(|file| file.diff.read(cx).path().clone())
             .collect()
     }
 

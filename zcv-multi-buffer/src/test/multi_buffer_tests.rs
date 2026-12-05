@@ -443,7 +443,7 @@ fn inserting_middle_diff_file_matches_fresh_three_file_build(cx: &mut TestAppCon
     let incremental_state = cx.update_entity(&incremental, |buffer, cx| {
         (
             buffer
-                .diff_paths()
+                .diff_paths(cx)
                 .into_iter()
                 .map(|path| path.to_string_lossy().into_owned())
                 .collect::<Vec<_>>(),
@@ -453,7 +453,7 @@ fn inserting_middle_diff_file_matches_fresh_three_file_build(cx: &mut TestAppCon
     let fresh_state = cx.update_entity(&fresh, |buffer, cx| {
         (
             buffer
-                .diff_paths()
+                .diff_paths(cx)
                 .into_iter()
                 .map(|path| path.to_string_lossy().into_owned())
                 .collect::<Vec<_>>(),
@@ -514,7 +514,7 @@ fn removing_middle_diff_file_matches_fresh_two_file_build(cx: &mut TestAppContex
     let incremental = cx.update_entity(&three, |buffer, cx| {
         (
             buffer
-                .diff_paths()
+                .diff_paths(cx)
                 .into_iter()
                 .map(|path| path.to_string_lossy().into_owned())
                 .collect::<Vec<_>>(),
@@ -524,7 +524,7 @@ fn removing_middle_diff_file_matches_fresh_two_file_build(cx: &mut TestAppContex
     let fresh = cx.update_entity(&two, |buffer, cx| {
         (
             buffer
-                .diff_paths()
+                .diff_paths(cx)
                 .into_iter()
                 .map(|path| path.to_string_lossy().into_owned())
                 .collect::<Vec<_>>(),
@@ -649,7 +649,7 @@ fn single_file_version_change_matches_fresh_three_file_build(cx: &mut TestAppCon
     let incremental_state = cx.update_entity(&incremental, |buffer, cx| {
         (
             buffer
-                .diff_paths()
+                .diff_paths(cx)
                 .into_iter()
                 .map(|path| path.to_string_lossy().into_owned())
                 .collect::<Vec<_>>(),
@@ -659,7 +659,7 @@ fn single_file_version_change_matches_fresh_three_file_build(cx: &mut TestAppCon
     let fresh_state = cx.update_entity(&fresh, |buffer, cx| {
         (
             buffer
-                .diff_paths()
+                .diff_paths(cx)
                 .into_iter()
                 .map(|path| path.to_string_lossy().into_owned())
                 .collect::<Vec<_>>(),
@@ -670,7 +670,7 @@ fn single_file_version_change_matches_fresh_three_file_build(cx: &mut TestAppCon
 }
 
 /// DiffView 形态：源路径为绝对路径、显示路径为相对路径。
-/// 组合映射树按源路径排序，中间插入与按显示路径移除都必须与之对齐。
+/// 显示标签不承担身份；中间插入、源路径移除和显示元数据必须保持一致。
 #[gpui::test]
 fn relative_display_paths_stay_consistent_across_middle_edit(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
@@ -700,9 +700,10 @@ fn relative_display_paths_stay_consistent_across_middle_edit(cx: &mut TestAppCon
     cx.run_until_parked();
     let expected = read_diff_state(&three, cx);
 
-    // 按显示路径移除中间文件，必须真正移除对应源路径的 excerpts。
+    // 相对显示标签不能移除源；显式源路径移除不能误伤相邻文件。
     three.update(cx, |buffer, cx| {
-        assert!(buffer.remove_diff(Path::new("src/b.rs"), cx));
+        assert!(!buffer.remove_diff(Path::new("src/b.rs"), cx));
+        assert!(buffer.remove_diff(Path::new("/repo/src/b.rs"), cx));
     });
     cx.run_until_parked();
     let two = cx.new(MultiBuffer::empty);
@@ -718,7 +719,7 @@ fn relative_display_paths_stay_consistent_across_middle_edit(cx: &mut TestAppCon
     cx.run_until_parked();
     assert_eq!(read_diff_state(&three, cx), read_diff_state(&two, cx));
 
-    // 再以显示相对路径插回中间，投影必须与初始三文件一致。
+    // 使用同一源身份和相对显示标签插回中间，投影必须与初始三文件一致。
     let b_diff = DiffFile {
         diff: test_diff_entity(b.clone(), "/repo/src/b.rs", Some("b1\nbX\n"), None, cx),
         display_path: PathBuf::from("src/b.rs"),
@@ -731,18 +732,25 @@ fn relative_display_paths_stay_consistent_across_middle_edit(cx: &mut TestAppCon
     assert_eq!(read_diff_state(&three, cx), expected);
 }
 
-/// 读取投影的可观察状态（显示路径顺序 + 显示 hunk）。
+/// 读取投影的可观察状态（源路径、显示标签顺序与显示 hunk）。
 fn read_diff_state(
     buffer: &Entity<MultiBuffer>,
     cx: &mut TestAppContext,
-) -> (Vec<String>, Vec<DisplayHunk>) {
+) -> (Vec<String>, Vec<PathBuf>, Vec<DisplayHunk>) {
     cx.update_entity(buffer, |buffer, cx| {
+        let mut labels = buffer
+            .snapshot(cx)
+            .excerpts()
+            .map(|excerpt| excerpt.display_path().to_path_buf())
+            .collect::<Vec<_>>();
+        labels.dedup();
         (
             buffer
-                .diff_paths()
+                .diff_paths(cx)
                 .into_iter()
                 .map(|path| path.to_string_lossy().into_owned())
                 .collect(),
+            labels,
             diff_hunks(buffer, cx),
         )
     })
@@ -6246,4 +6254,102 @@ fn project_path_keys_order_by_stable_root_id_before_relative_path() {
             PathOrder::Natural
         )
     );
+}
+
+#[gpui::test]
+fn diff_labels_do_not_identify_or_replace_source_documents(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let first = singleton("/repo/a.rs", "new a\n", cx);
+    let second = singleton("/repo/b.rs", "new b\n", cx);
+    let multi = cx.new(MultiBuffer::empty);
+    multi.update(cx, |multi, cx| {
+        let mut a = test_diff_file(first.clone(), "/repo/a.rs", "old a\n", cx);
+        a.display_path = PathBuf::from("shared.rs");
+        let mut b = test_diff_file(second.clone(), "/repo/b.rs", "old b\n", cx);
+        b.display_path = PathBuf::from("shared.rs");
+        multi.add_diff(a, cx);
+        multi.add_diff(b, cx);
+    });
+    cx.run_until_parked();
+    multi.update(cx, |multi, cx| {
+        assert_eq!(
+            multi.diff_paths(cx).len(),
+            2,
+            "相同显示标签不能替换不同源文档"
+        );
+        let file = DiffFile {
+            diff: multi
+                .diffs
+                .iter()
+                .find(|file| file.diff.read(cx).path() == Path::new("/repo/a.rs"))
+                .unwrap()
+                .diff
+                .clone(),
+            display_path: PathBuf::from("renamed-label.rs"),
+            excerpt_ranges: DiffExcerptRanges::FullFile,
+        };
+        multi.add_diff(file, cx);
+        assert_eq!(multi.diff_paths(cx).len(), 2);
+        let source_ids = multi
+            .snapshot(cx)
+            .excerpts()
+            .map(|excerpt| excerpt.buffer_id())
+            .collect::<HashSet<_>>();
+        assert!(source_ids.contains(&first.read(cx).buffer_id()));
+        assert!(source_ids.contains(&second.read(cx).buffer_id()));
+        assert!(multi.remove_diff(Path::new("/repo/a.rs"), cx));
+        assert_eq!(multi.diff_paths(cx), vec![PathBuf::from("/repo/b.rs")]);
+    });
+}
+
+#[gpui::test]
+fn detached_anchor_keeps_source_identity_until_projection_returns(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let a = singleton("src/a.rs", "a\n", cx);
+    let b = singleton("src/b.rs", "b\n", cx);
+    let multi = cx.new(MultiBuffer::empty);
+    let anchor = multi.update(cx, |multi, cx| {
+        multi.set_excerpts(
+            vec![
+                ExcerptRange::line_range(a, 0..1, cx),
+                ExcerptRange::line_range(b.clone(), 0..1, cx),
+            ],
+            cx,
+        );
+        let snapshot = multi.snapshot(cx);
+        let start = snapshot
+            .excerpts()
+            .find(|excerpt| excerpt.path() == Path::new("src/b.rs"))
+            .unwrap()
+            .output_range()
+            .start()
+            .get();
+        snapshot.anchor_at(start + 1, Affinity::After)
+    });
+    multi.update(cx, |multi, cx| {
+        multi.remove_excerpts_for_path(Path::new("src/b.rs"), cx);
+        let snapshot = multi.snapshot(cx);
+        assert_eq!(
+            snapshot.source_path_for_anchor(&anchor),
+            Some(Path::new("src/b.rs"))
+        );
+        assert!(snapshot.projected_anchor_offset(&anchor).unwrap().is_none());
+        assert_eq!(
+            snapshot.anchor_offset(&anchor).unwrap(),
+            snapshot.len_bytes()
+        );
+        assert!(
+            snapshot
+                .source_path_for_anchor(&MultiBufferAnchor::Min)
+                .is_none()
+        );
+        multi.set_excerpts_for_path(vec![ExcerptRange::line_range(b, 0..1, cx)], cx);
+        assert!(
+            multi
+                .snapshot(cx)
+                .projected_anchor_offset(&anchor)
+                .unwrap()
+                .is_some()
+        );
+    });
 }

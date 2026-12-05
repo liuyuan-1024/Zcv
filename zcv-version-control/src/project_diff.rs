@@ -5,72 +5,37 @@
 
 use std::{
     any::TypeId,
-    collections::{HashMap, HashSet},
-    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use futures::{StreamExt, stream};
-use futures_lite::future::yield_now;
 use gpui::{
     AnyElement, AnyEntity, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
     ParentElement, Render, SharedString, Styled, Subscription, Task, WeakEntity, Window, div,
     prelude::*,
 };
 use zcv_actions::{DeployFind, DeployReplace};
-use zcv_buffer_diff::{BufferDiff, BufferDiffEvent, BufferDiffInput, diff_line_boundary};
 use zcv_editor::{
-    DiffHunkDelegate, Editor, EditorEvent, EditorHunk, FileDisplay, FileDisplayContent,
-    FileDisplayEntry, HunkControlTarget,
+    DiffHunkDelegate, Editor, EditorEvent, EditorHunk, FileDisplay, HunkControlTarget,
 };
-use zcv_git::{ConflictChoice, FileStatus, GitHunkOperation, GitRevision, StatusCode};
-use zcv_language::{LanguageBuffer, LanguageBufferEvent};
-use zcv_multi_buffer::{
-    DiffExcerptRanges, DiffFile, DiffHunkSource, ExcerptLocation, ExcerptRange, MultiBuffer,
-};
-use zcv_path::{AbsolutePathBuf, compare_tree_entries};
-use zcv_project::{
-    ConflictSet, ConflictSetSnapshot, FileSaveConflictPolicy, GitStoreEvent, Project,
-};
+use zcv_git::{ConflictChoice, GitHunkOperation};
+use zcv_language::LanguageBuffer;
+use zcv_multi_buffer::{DiffHunkSource, ExcerptLocation, MultiBuffer};
+use zcv_path::AbsolutePathBuf;
+use zcv_project::{FileSaveConflictPolicy, GitStoreEvent, Project, ProjectDiffKind};
 use zcv_search::{SearchBar, SearchBarBinding, SearchBarConfig, SearchBarPresentation};
-use zcv_text::{BufferId, ByteOffset, Snapshot, TextRange};
+use zcv_text::Snapshot;
 use zcv_theme::{color, scale};
 use zcv_ui::{Button, ButtonSize, ButtonStyle, Checkbox, SvgIcon};
 use zcv_workspace::{
     DefaultPage, Item, ItemEvent, ItemHandle, SearchableItemHandle, SerializedItemProvider,
     SerializedPaneItem, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView, Workspace,
 };
+#[path = "project_diff/document.rs"]
+mod document;
+use document::{DiffDocument, FileContent};
+
 const PROJECT_DIFF_SERIALIZED_KIND: &str = "project-diff";
-const DIFF_CONTEXT_LINES: usize = 2;
-const MAX_CONCURRENT_BUFFER_LOADS: usize = 16;
-
-#[derive(Clone)]
-struct GitChangeFile {
-    path: PathBuf,
-    status: FileStatus,
-}
-
-/// 内容装配结果独立于 Git 文件成员关系；文本投影就绪后才允许交互。
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum FileContent {
-    Loading,
-    Text,
-    Unsupported,
-    Failed(String),
-}
-
-struct DiffFileSubscription {
-    diff: Entity<BufferDiff>,
-    _subscription: Subscription,
-}
-
-struct ConflictFileSubscription {
-    source: Entity<LanguageBuffer>,
-    set: Entity<ConflictSet>,
-    _subscription: Subscription,
-}
-
 struct ProjectDiffHunkDelegate {
     view: WeakEntity<DiffView>,
 }
@@ -161,7 +126,7 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
         let view = self.view.upgrade()?;
         let (kind, is_dirty, path) = {
             let view = view.read(cx);
-            let is_dirty = view.diff_subscriptions.values().any(|subscription| {
+            let is_dirty = view.document.diffs().any(|subscription| {
                 let diff = subscription.diff.read(cx);
                 diff.path() == path && diff.working().read(cx).is_dirty()
             });
@@ -218,7 +183,8 @@ impl ProjectDiffHunkDelegate {
         };
         let (kind, is_created_file) = {
             let view = view.read(cx);
-            let Some(subscription) = view.diff_subscriptions.get(&hunk_source.buffer_id) else {
+            let Some(subscription) = view.document.diff_for_buffer(hunk_source.buffer_id, cx)
+            else {
                 return div().into_any_element();
             };
             (view.kind, subscription.diff.read(cx).is_created())
@@ -301,81 +267,36 @@ impl ProjectDiffHunkDelegate {
     }
 }
 
-/// 版本管理面板分组对应的比较范围。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProjectDiffKind {
-    Staged,
-    Unstaged,
-    Conflict,
+fn diff_title(kind: ProjectDiffKind) -> &'static str {
+    match kind {
+        ProjectDiffKind::Staged => "已暂存更改",
+        ProjectDiffKind::Unstaged => "未暂存更改",
+        ProjectDiffKind::Conflict => "冲突解决",
+    }
 }
 
-impl ProjectDiffKind {
-    fn base_revision(self) -> GitRevision {
-        match self {
-            Self::Staged => GitRevision::Head,
-            Self::Unstaged => GitRevision::Index,
-            Self::Conflict => GitRevision::Index,
-        }
+fn diff_icon(kind: ProjectDiffKind) -> &'static str {
+    match kind {
+        ProjectDiffKind::Staged => "icons/lock.svg",
+        ProjectDiffKind::Unstaged => "icons/diff.svg",
+        ProjectDiffKind::Conflict => "icons/warning.svg",
     }
+}
 
-    pub(crate) fn includes(self, status: FileStatus) -> bool {
-        match self {
-            Self::Staged => status.has_staged(),
-            Self::Unstaged => status.has_unstaged(),
-            Self::Conflict => matches!(status, FileStatus::Unmerged),
-        }
+fn serialized_diff_kind(kind: ProjectDiffKind) -> &'static str {
+    match kind {
+        ProjectDiffKind::Staged => "staged",
+        ProjectDiffKind::Unstaged => "unstaged",
+        ProjectDiffKind::Conflict => "conflict",
     }
+}
 
-    fn is_deleted(self, status: FileStatus) -> bool {
-        matches!(
-            (self, status),
-            (
-                Self::Staged,
-                FileStatus::Tracked {
-                    index_status: StatusCode::Deleted,
-                    ..
-                },
-            ) | (
-                Self::Unstaged,
-                FileStatus::Tracked {
-                    worktree_status: StatusCode::Deleted,
-                    ..
-                },
-            )
-        )
-    }
-
-    fn title(self) -> &'static str {
-        match self {
-            Self::Staged => "已暂存更改",
-            Self::Unstaged => "未暂存更改",
-            Self::Conflict => "冲突解决",
-        }
-    }
-
-    fn icon(self) -> &'static str {
-        match self {
-            Self::Staged => "icons/lock.svg",
-            Self::Unstaged => "icons/diff.svg",
-            Self::Conflict => "icons/warning.svg",
-        }
-    }
-
-    fn serialized_name(self) -> &'static str {
-        match self {
-            Self::Staged => "staged",
-            Self::Unstaged => "unstaged",
-            Self::Conflict => "conflict",
-        }
-    }
-
-    fn from_serialized_name(name: &str) -> Option<Self> {
-        match name {
-            "staged" => Some(Self::Staged),
-            "unstaged" => Some(Self::Unstaged),
-            "conflict" => Some(Self::Conflict),
-            _ => None,
-        }
+fn deserialize_diff_kind(name: &str) -> Option<ProjectDiffKind> {
+    match name {
+        "staged" => Some(ProjectDiffKind::Staged),
+        "unstaged" => Some(ProjectDiffKind::Unstaged),
+        "conflict" => Some(ProjectDiffKind::Conflict),
+        _ => None,
     }
 }
 
@@ -383,7 +304,14 @@ impl ProjectDiffKind {
 enum DiffViewEvent {
     Editor(EditorEvent),
     RepositoryChanged,
-    SelectionChanged,
+    DocumentChanged,
+    NavigationRequested,
+}
+
+/// 显式导航请求可早于仓库发现；确定仓库后只属于该范围。
+struct PendingNavigation {
+    path: PathBuf,
+    repository: Option<PathBuf>,
 }
 
 struct DiffView {
@@ -392,16 +320,8 @@ struct DiffView {
     empty_focus: FocusHandle,
     editor: Entity<Editor>,
     multi_buffer: Entity<MultiBuffer>,
-    files: Vec<GitChangeFile>,
-    selected_path: Option<PathBuf>,
-    pending_path: Option<PathBuf>,
-    contents: HashMap<PathBuf, FileContent>,
-    /// 投影退出后仍持有未保存的真实文档，直到保存完成或视图关闭。
-    retained_documents: HashMap<BufferId, (Entity<LanguageBuffer>, Subscription)>,
-    revision_load_task: Option<Task<()>>,
-    /// 按工作区 Buffer 身份拥有 diff 订阅，控件与文件头共享此领域入口。
-    diff_subscriptions: HashMap<BufferId, DiffFileSubscription>,
-    conflict_files: HashMap<PathBuf, ConflictFileSubscription>,
+    document: DiffDocument,
+    pending_navigation: Option<PendingNavigation>,
     /// 本差异视图的搜索会话：查询、匹配选项、可见性与替换开关由它唯一持有。
     search_bar: Entity<SearchBar>,
     _subscriptions: Vec<Subscription>,
@@ -529,7 +449,7 @@ impl DiffView {
             ))));
             return;
         }
-        self.sync_conflict_projection(cx);
+        self.document.sync_conflict_projection(cx);
         cx.notify();
     }
 
@@ -538,8 +458,8 @@ impl DiffView {
     /// 逐个 hunk 应用会因投影重建让后续 hunk 的显示坐标失配，且同一文件的 pending 会互相覆盖，结果只重做了第一个文件的一部分。
     fn restore_all(&mut self, cx: &mut Context<Self>) {
         let grouped = self
-            .diff_subscriptions
-            .values()
+            .document
+            .diffs()
             .filter_map(|subscription| {
                 let diff = subscription.diff.read(cx);
                 // 新增文件没有可还原的旧侧内容，重做会清空文件。
@@ -586,26 +506,19 @@ impl DiffView {
             editor
         });
         let git_store = project.read(cx).git_store();
+        let own = cx.entity();
         let subscriptions = vec![
+            cx.subscribe(&own, |view, _, event, cx| {
+                if matches!(event, DiffViewEvent::DocumentChanged) {
+                    view.sync_file_display(cx);
+                }
+            }),
             // diff hunk 在后台完成后由 MultiBuffer 重新物化 excerpts；
             // 此时重试待定位路径，避免首次点击只能停在默认的第一个文件，第二次点击才生效。
             cx.observe(&multi_buffer, |view, _, cx| view.sync_file_display(cx)),
-            cx.subscribe(&editor, |view, _, event: &EditorEvent, cx| {
-                if matches!(event, EditorEvent::SelectionsChanged) && view.pending_path.is_none() {
-                    let path = view.editor.read(cx).active_file_block_path(cx).or_else(|| {
-                        view.editor
-                            .read(cx)
-                            .excerpt_location(cx)
-                            .map(|location| location.path)
-                    });
-                    if let Some(path) = path
-                        && view.files.iter().any(|file| file.path == path)
-                        && view.selected_path.as_ref() != Some(&path)
-                    {
-                        view.selected_path = Some(path);
-                        cx.emit(DiffViewEvent::SelectionChanged);
-                        cx.notify();
-                    }
+            cx.subscribe(&editor, |_, _, event: &EditorEvent, cx| {
+                if matches!(event, EditorEvent::SelectionsChanged) {
+                    cx.notify();
                 }
                 cx.emit(DiffViewEvent::Editor(event.clone()));
             }),
@@ -623,7 +536,10 @@ impl DiffView {
                 | EditorEvent::Error(_) => {}
             }),
             cx.subscribe(&git_store, |view, _, event, cx| match event {
-                GitStoreEvent::Repositories | GitStoreEvent::Statuses | GitStoreEvent::Head => {
+                GitStoreEvent::Repositories
+                | GitStoreEvent::RepositoryDiscoveryChanged
+                | GitStoreEvent::Statuses
+                | GitStoreEvent::Head => {
                     if matches!(event, GitStoreEvent::Head) {
                         // HEAD 变化后旧 hunk 的旧侧坐标空间失效：按默认策略重置展开状态，避免新 diff 按失效的行号误迁移状态。
                         view.editor
@@ -633,9 +549,12 @@ impl DiffView {
                 }
                 GitStoreEvent::RevisionSupportChanged | GitStoreEvent::ActiveRepositoryChanged => {
                     if matches!(event, GitStoreEvent::ActiveRepositoryChanged) {
-                        view.reset_projection_for_repository_change(cx);
+                        cx.emit(DiffViewEvent::RepositoryChanged);
                     }
                     view.refresh_files(cx);
+                }
+                GitStoreEvent::WorktreeChanged(paths) => {
+                    view.document.invalidate_worktree_paths(paths, cx);
                 }
                 GitStoreEvent::HunkOperationFailed(message) => {
                     cx.emit(DiffViewEvent::Editor(EditorEvent::Error(format!(
@@ -649,25 +568,23 @@ impl DiffView {
                 | GitStoreEvent::UncommitFailed(_, _)
                 | GitStoreEvent::PathOperationFailed(_)
                 | GitStoreEvent::RevisionLoadFailed(_)
-                | GitStoreEvent::StatusScanFailed(_)
-                | GitStoreEvent::RepositoryDiscoveryChanged => {}
+                | GitStoreEvent::StatusScanFailed(_) => {}
             }),
         ];
         let language_registry = project.read(cx).language_registry();
         let mut view = Self {
             kind,
-            project,
+            project: project.clone(),
             empty_focus,
-            editor,
-            multi_buffer,
-            files: Vec::new(),
-            selected_path: None,
-            pending_path: None,
-            contents: HashMap::new(),
-            retained_documents: HashMap::new(),
-            revision_load_task: None,
-            diff_subscriptions: HashMap::default(),
-            conflict_files: HashMap::default(),
+            editor: editor.clone(),
+            multi_buffer: multi_buffer.clone(),
+            document: DiffDocument::new(
+                kind,
+                project.clone(),
+                editor.clone(),
+                multi_buffer.clone(),
+            ),
+            pending_navigation: None,
             search_bar: cx.new(move |cx| {
                 SearchBar::new(
                     SearchBarConfig {
@@ -687,351 +604,34 @@ impl DiffView {
         view
     }
 
-    /// 活动仓库切换时，旧仓库的投影、订阅与待定位路径都不再属于当前视图。
-    ///
-    /// 不同仓库可能存在相同的相对路径，不能依赖显示路径判断旧投影是否仍可见；
-    /// 这里先整体清除本视图拥有的投影，再由 refresh_files 从新仓库重建。
-    fn reset_projection_for_repository_change(&mut self, cx: &mut Context<Self>) {
-        self.retain_dirty_documents(cx);
-        self.revision_load_task = None;
-        self.selected_path = None;
-        self.pending_path = None;
-        self.contents.clear();
-        self.editor.update(cx, |editor, cx| {
-            editor.set_file_display(FileDisplay::multiple(Vec::new()), cx)
-        });
-        self.editor
-            .update(cx, |editor, cx| editor.reset_diff_hunk_expansion_state(cx));
-        if self.kind == ProjectDiffKind::Conflict {
-            self.conflict_files.clear();
-            self.multi_buffer.update(cx, |buffer, cx| buffer.clear(cx));
-            self.editor
-                .update(cx, |editor, cx| editor.set_editor_hunks(Vec::new(), cx));
-        } else {
-            self.diff_subscriptions.clear();
-            self.editor.update(cx, |editor, cx| {
-                editor.clear_diffs(cx);
-            });
-        }
-        cx.emit(DiffViewEvent::RepositoryChanged);
-    }
-
-    /// 从 GitStore 权威快照重建文件集合；真实内容始终复用 Project 的文档实体。
     fn refresh_files(&mut self, cx: &mut Context<Self>) {
-        let git_store = self.project.read(cx).git_store();
-        let changed = {
-            let store = git_store.read(cx);
-            let mut changed = store
-                .active_repository_workdir()
-                .map(|workdir| {
-                    store
-                        .statuses_for_repository(workdir)
-                        .filter(|(_, entry)| self.kind.includes(entry.status))
-                        .map(|(relative, entry)| GitChangeFile {
-                            path: workdir.join(relative.as_path()),
-                            status: entry.status,
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            changed.sort_by(|left, right| {
-                compare_tree_entries((&left.path, false), (&right.path, false))
-            });
-            changed
-        };
-
-        self.retain_dirty_documents(cx);
-        self.revision_load_task = None;
-        self.files = changed;
-        self.contents = self
-            .files
-            .iter()
-            .map(|file| (file.path.clone(), FileContent::Loading))
-            .collect();
-        if self
-            .selected_path
-            .as_ref()
-            .is_none_or(|path| !self.contents.contains_key(path))
-        {
-            self.selected_path = self.files.first().map(|file| file.path.clone());
-        }
-        self.pending_path = self.selected_path.clone();
-        cx.emit(DiffViewEvent::SelectionChanged);
-        cx.notify();
-        let visible_source_paths = self
-            .files
-            .iter()
-            .map(|file| file.path.clone())
-            .collect::<HashSet<_>>();
-        self.diff_subscriptions.retain(|_, subscription| {
-            visible_source_paths.contains(subscription.diff.read(cx).path())
-        });
-
-        if self.kind == ProjectDiffKind::Conflict {
-            self.sync_conflict_projection(cx);
-        } else {
-            self.sync_projection_paths(cx);
-        }
+        self.document.refresh_files(cx);
+        self.reconcile_pending_navigation(cx);
         self.sync_file_display(cx);
-        self.load_revision_text_in_order(cx);
     }
 
-    /// 状态刷新时移除消失的文件；未挂接文件由有界加载任务按路径加入。
-    fn sync_projection_paths(&mut self, cx: &mut Context<Self>) {
-        let visible = {
-            let project = self.project.read(cx);
-            self.files
-                .iter()
-                .map(|file| {
-                    project
-                        .relative_display_path(&file.path)
-                        .unwrap_or(&file.path)
-                        .to_path_buf()
-                })
-                .collect::<HashSet<_>>()
-        };
-        let attached = self.editor.read(cx).diff_paths(cx);
-        for path in attached {
-            if !visible.contains(&path) {
-                self.editor.update(cx, |editor, cx| {
-                    editor.remove_diff(&path, cx);
-                });
-            }
-        }
-    }
-
-    /// Git 状态决定文件集合；冲突范围快照决定各文件可见窗口。
-    fn sync_conflict_projection(&mut self, cx: &mut Context<Self>) {
-        self.retain_dirty_documents(cx);
-        let attached = self.multi_buffer.update(cx, |buffer, cx| {
-            buffer.snapshot(cx).excerpts().fold(
-                HashMap::<PathBuf, Vec<_>>::new(),
-                |mut paths, excerpt| {
-                    paths
-                        .entry(excerpt.display_path().to_path_buf())
-                        .or_default()
-                        .push((
-                            excerpt.path().to_path_buf(),
-                            excerpt.buffer_id(),
-                            excerpt.source_range(),
-                        ));
-                    paths
-                },
-            )
-        });
-        let visible_files = self
-            .files
-            .iter()
-            .map(|file| file.path.clone())
-            .collect::<HashSet<_>>();
-        let visible_display_paths = {
-            let project = self.project.read(cx);
-            self.files
-                .iter()
-                .map(|file| {
-                    project
-                        .relative_display_path(&file.path)
-                        .unwrap_or(&file.path)
-                        .to_path_buf()
-                })
-                .collect::<HashSet<_>>()
-        };
-        self.conflict_files
-            .retain(|path, _| visible_files.contains(path));
-        for (display_path, excerpts) in &attached {
-            if !visible_display_paths.contains(display_path) {
-                self.multi_buffer.update(cx, |buffer, cx| {
-                    buffer.remove_excerpts_for_path(&excerpts[0].0, cx);
-                });
-            }
-        }
-        for file in &self.files {
-            let Some(subscription) = self.conflict_files.get(&file.path) else {
-                continue;
-            };
-            let Some(conflicts) = subscription.set.read(cx).snapshot() else {
-                continue;
-            };
-            if conflicts.text().version() != subscription.source.read(cx).text_snapshot().version()
-            {
-                continue;
-            }
-            let windows = conflict_excerpt_windows(&conflicts, DIFF_CONTEXT_LINES);
-            let display_path = self
-                .project
-                .read(cx)
-                .relative_display_path(&file.path)
-                .unwrap_or(&file.path)
-                .to_path_buf();
-            let current = attached.get(&display_path);
-            if windows.is_empty() {
-                if let Some(current) = current {
-                    self.multi_buffer.update(cx, |buffer, cx| {
-                        buffer.remove_excerpts_for_path(&current[0].0, cx);
-                    });
-                }
-                continue;
-            }
-            let excerpts = windows
-                .into_iter()
-                .map(|lines| {
-                    ExcerptRange::line_range(subscription.source.clone(), lines, cx)
-                        .with_display_path(display_path.clone())
-                })
-                .collect::<Vec<_>>();
-            let same_ranges = current.is_some_and(|current| {
-                current.len() == excerpts.len()
-                    && current
-                        .iter()
-                        .zip(&excerpts)
-                        .all(|((_, buffer_id, range), excerpt)| {
-                            *buffer_id == subscription.source.read(cx).buffer_id()
-                                && *range == excerpt.source_range()
-                        })
-            });
-            if !same_ranges {
-                self.multi_buffer.update(cx, |buffer, cx| {
-                    buffer.set_excerpts_for_path(excerpts, cx);
-                });
-            }
-        }
-        let hunks = self.conflict_editor_hunks(cx);
-        self.editor.update(cx, |editor, cx| {
-            editor.set_editor_hunks(hunks, cx);
-        });
-    }
-
-    fn conflict_editor_hunks(&mut self, cx: &mut Context<Self>) -> Vec<EditorHunk> {
-        let snapshot = self
-            .multi_buffer
-            .update(cx, |buffer, cx| buffer.snapshot(cx));
-        let mut hunks = Vec::new();
-        for file in &self.files {
-            let Some(subscription) = self.conflict_files.get(&file.path) else {
-                continue;
-            };
-            let Some(conflicts) = subscription.set.read(cx).snapshot() else {
-                continue;
-            };
-            if conflicts.text().version() != subscription.source.read(cx).text_snapshot().version()
-            {
-                continue;
-            }
-            let display_path = self
-                .project
-                .read(cx)
-                .relative_display_path(&file.path)
-                .unwrap_or(&file.path)
-                .to_path_buf();
-            for (index, region) in conflicts.regions().iter().enumerate() {
-                let Some(excerpt) = snapshot.excerpts().find(|excerpt| {
-                    excerpt.display_path() == display_path
-                        && excerpt.source_range().start().get() <= region.outer.start
-                        && excerpt.source_range().end().get() >= region.outer.end
-                }) else {
-                    continue;
-                };
-                let output_offset = |offset: usize| {
-                    excerpt.output_range().start().get() + offset
-                        - excerpt.source_range().start().get()
-                };
-                let Some(hunk) = EditorHunk::conflict(
-                    format!("{}\n{index}", file.path.display()),
-                    region.outer.clone(),
-                    region.theirs.start,
-                    output_offset,
-                ) else {
-                    continue;
-                };
-                hunks.push(hunk);
-            }
-        }
-        hunks
-    }
-
-    /// 构造单个变更文件的统一投影项（预创建 diff 实体 + 显示策略）。
-    fn build_file_input(
-        &mut self,
-        file: &GitChangeFile,
-        working: Entity<LanguageBuffer>,
-        revisions: (Option<Arc<str>>, Option<Arc<str>>),
-        cx: &mut Context<Self>,
-    ) -> DiffFile {
-        let git_store = self.project.read(cx).git_store();
-        let (base_text, index_text) = revisions;
-        let display_path = self
-            .project
-            .read(cx)
-            .relative_display_path(&file.path)
-            .unwrap_or(&file.path)
-            .to_path_buf();
-        let input = BufferDiffInput {
-            working,
-            base_text,
-            index_text,
-            path: file.path.clone(),
-            language_registry: git_store.read(cx).language_registry(),
-            key: self.kind as u64,
-            operations: (self.kind != ProjectDiffKind::Conflict).then(|| {
-                git_store
-                    .read(cx)
-                    .diff_operations(self.kind.base_revision())
-            }),
-        };
-        // GitStore 预创建并按 (working, base, index) 共享；同一文件跨视图复用 diff 实体。
-        let base_revision = self.kind.base_revision();
-        let diff = git_store.update(cx, |store, cx| store.file_diff(&input, base_revision, cx));
-        self.subscribe_to_diff_ranges(&diff, cx);
-        let excerpt_ranges = project_diff_excerpt_ranges(&diff, DIFF_CONTEXT_LINES, cx);
-        DiffFile {
-            diff,
-            display_path,
-            excerpt_ranges,
-        }
-    }
-
-    /// Git diff 视图拥有可见 hunk 范围，并在 BufferDiff 变化时先更新 excerpts；
-    /// MultiBuffer 随后仅按同一事件的受影响范围同步 diff transform。
-    fn subscribe_to_diff_ranges(&mut self, diff: &Entity<BufferDiff>, cx: &mut Context<Self>) {
-        let buffer_id = diff.read(cx).working().read(cx).buffer_id();
-        if self
-            .diff_subscriptions
-            .get(&buffer_id)
-            .is_some_and(|subscription| subscription.diff.entity_id() == diff.entity_id())
-        {
+    fn reconcile_pending_navigation(&mut self, cx: &App) {
+        let Some(request) = &mut self.pending_navigation else {
             return;
-        }
-        let event_path = diff.read(cx).path().clone();
-        let subscription = cx.subscribe(diff, move |view, diff, event, cx| {
-            let BufferDiffEvent::DiffChanged { changed_range } = event;
-            if !view.files.iter().any(|file| file.path == event_path) {
-                return;
+        };
+        let store = self.project.read(cx).git_store();
+        let store = store.read(cx);
+        let scope_changed = match (&request.repository, store.active_repository_workdir()) {
+            (Some(expected), active) => active != Some(expected.as_path()),
+            (None, Some(active)) if request.path.starts_with(active) => {
+                request.repository = Some(active.to_path_buf());
+                false
             }
-            let display_path = view
-                .project
-                .read(cx)
-                .relative_display_path(&event_path)
-                .unwrap_or(&event_path)
-                .to_path_buf();
-            let excerpt_ranges = project_diff_excerpt_ranges(&diff, DIFF_CONTEXT_LINES, cx);
-            view.retain_dirty_documents(cx);
-            view.editor.update(cx, |editor, cx| {
-                editor.update_diff_excerpt_ranges(
-                    &display_path,
-                    excerpt_ranges,
-                    changed_range.clone(),
-                    cx,
-                );
-            });
-            view.sync_file_display(cx);
-        });
-        self.diff_subscriptions.insert(
-            buffer_id,
-            DiffFileSubscription {
-                diff: diff.clone(),
-                _subscription: subscription,
-            },
-        );
+            (None, Some(_)) => true,
+            (None, None) => store.repository_discovery().ready().is_some(),
+        };
+        let members_known = store
+            .active_repository_status()
+            .and_then(|state| state.ready())
+            .is_some();
+        if scope_changed || (members_known && self.document.content(&request.path).is_none()) {
+            self.pending_navigation = None;
+        }
     }
 
     /// 把打开请求中的 Deleted 片段换算为工作区文件中的合法定位行列（0-based）。
@@ -1076,7 +676,7 @@ impl DiffView {
         operation: GitHunkOperation,
         cx: &mut Context<Self>,
     ) {
-        let Some(subscription) = self.diff_subscriptions.get(&info.buffer_id) else {
+        let Some(subscription) = self.document.diff_for_buffer(info.buffer_id, cx) else {
             return;
         };
         let diff = subscription.diff.clone();
@@ -1112,384 +712,77 @@ impl DiffView {
         // 整文件路径操作由 GitStore 状态事件刷新。
     }
 
-    fn revision_requirements_ready(&self, file: &GitChangeFile, cx: &App) -> bool {
-        let git_store = self.project.read(cx).git_store();
-        let store = git_store.read(cx);
-        (self.kind == ProjectDiffKind::Conflict
-            || store.revision_document_loaded(self.kind.base_revision(), &file.path))
-            && (self.kind != ProjectDiffKind::Staged
-                || store.revision_document_loaded(GitRevision::Index, &file.path))
-    }
-
-    /// 按路径顺序读取并挂接变更文件，同一文件的修订可以并行读取。
-    /// 加载任务由视图持有；状态刷新或视图关闭时取消旧任务。
-    fn load_revision_text_in_order(&mut self, cx: &mut Context<Self>) {
-        let git_store = self.project.read(cx).git_store();
-        let project = self.project.clone();
-        let kind = self.kind;
-        let revisions = revisions_for_kind(kind);
-        let background = cx.background_executor().clone();
-        let files = self.files.clone();
-        if files.is_empty() {
-            self.revision_load_task = None;
-            return;
-        }
-        self.revision_load_task = Some(cx.spawn(async move |this, cx| {
-            let async_cx = cx.clone();
-            let mut loads = stream::iter(files.into_iter().map(move |file| {
-                let git_store = git_store.clone();
-                let project = project.clone();
-                let revisions = revisions.clone();
-                let background = background.clone();
-                let mut cx = async_cx.clone();
-                async move {
-                    let source_load = (kind != ProjectDiffKind::Staged).then(|| {
-                        project.update(&mut cx, |project, cx| {
-                            if kind.is_deleted(file.status) && !file.path.exists() {
-                                Task::ready(project.open_deleted_buffer(&file.path, cx))
-                            } else {
-                                project.open_buffer_async(file.path.clone(), cx)
-                            }
-                        })
-                    });
-                    let tasks = git_store.update(&mut cx, |store, cx| {
-                        let mut tasks = Vec::new();
-                        for revision in revisions {
-                            tasks.push(store.load_revision_document(revision, &file.path, cx));
-                        }
-                        tasks
-                    });
-                    let mut error = None;
-                    for task in tasks {
-                        if let Err(failure) = task.await {
-                            error = Some(format!("{failure:#}"));
-                        }
-                    }
-                    let mut unsupported = git_store.read_with(&cx, |store, _| {
-                        revisions_for_kind(kind).into_iter().any(|revision| {
-                            store
-                                .revision_unsupported_reason(revision, &file.path)
-                                .is_some()
-                        })
-                    });
-                    let working = if let Some(source_load) = source_load {
-                        match source_load.await {
-                            Ok(source) => Some(source),
-                            Err(failure) => {
-                                if failure.unsupported_reason().is_some() {
-                                    unsupported = true;
-                                } else {
-                                    error = Some(format!("{failure:#}"));
-                                }
-                                None
-                            }
-                        }
-                    } else {
-                        None
-                    };
-                    let revision_texts = if error.is_none()
-                        && !unsupported
-                        && kind != ProjectDiffKind::Conflict
-                    {
-                        let (base, index) = git_store.update(&mut cx, |store, cx| {
-                            let base = store
-                                .revision_document(kind.base_revision(), &file.path)
-                                .map(|source| source.read(cx).text_snapshot());
-                            let index = (kind == ProjectDiffKind::Staged)
-                                .then(|| store.revision_document(GitRevision::Index, &file.path))
-                                .flatten()
-                                .map(|source| source.read(cx).text_snapshot());
-                            (base, index)
-                        });
-                        background
-                            .spawn(async move {
-                                let base = base.map(revision_snapshot_text);
-                                let index = if kind == ProjectDiffKind::Staged {
-                                    Some(
-                                        index
-                                            .map(revision_snapshot_text)
-                                            .unwrap_or_else(|| Arc::from("")),
-                                    )
-                                } else {
-                                    base.clone()
-                                };
-                                (base, index)
-                            })
-                            .await
-                    } else {
-                        (None, None)
-                    };
-                    (file, working, revision_texts, unsupported, error)
-                }
-            }))
-            .buffered(MAX_CONCURRENT_BUFFER_LOADS);
-
-            while let Some((file, working, revisions, unsupported, error)) = loads.next().await {
-                yield_now().await;
-                this.update(cx, |view, cx| {
-                    if let Some(error) = error {
-                        view.remove_file_projection(&file.path, cx);
-                        view.contents
-                            .insert(file.path.clone(), FileContent::Failed(error.clone()));
-                        cx.emit(DiffViewEvent::Editor(EditorEvent::Error(format!(
-                            "读取变更文件失败（{}）：{error}",
-                            file.path.display()
-                        ))));
-                    } else if unsupported {
-                        view.remove_file_projection(&file.path, cx);
-                        view.contents
-                            .insert(file.path.clone(), FileContent::Unsupported);
-                    } else {
-                        view.contents.insert(file.path.clone(), FileContent::Text);
-                        if kind == ProjectDiffKind::Conflict {
-                            if let Some(source) = working {
-                                let git_store = view.project.read(cx).git_store();
-                                let set = git_store
-                                    .update(cx, |store, cx| store.conflict_set(source.clone(), cx));
-                                let subscription = cx.subscribe(&set, |view, _, _, cx| {
-                                    view.sync_conflict_projection(cx);
-                                    view.sync_file_display(cx);
-                                });
-                                view.conflict_files.insert(
-                                    file.path.clone(),
-                                    ConflictFileSubscription {
-                                        source,
-                                        set,
-                                        _subscription: subscription,
-                                    },
-                                );
-                                view.sync_conflict_projection(cx);
-                            }
-                            view.sync_file_display(cx);
-                            cx.notify();
-                            return;
-                        }
-                        let display_path = view
-                            .project
-                            .read(cx)
-                            .relative_display_path(&file.path)
-                            .unwrap_or(&file.path);
-                        if !view
-                            .editor
-                            .read(cx)
-                            .diff_paths(cx)
-                            .iter()
-                            .any(|path| path == display_path)
-                            && view.files.iter().any(|current| current.path == file.path)
-                            && view.revision_requirements_ready(&file, cx)
-                        {
-                            let source = if kind == ProjectDiffKind::Staged {
-                                let git_store = view.project.read(cx).git_store();
-                                git_store.update(cx, |store, cx| {
-                                    store.revision_diff_document(GitRevision::Index, &file.path, cx)
-                                })
-                            } else {
-                                working
-                            };
-                            if let Some(source) = source {
-                                let diff_file = view.build_file_input(&file, source, revisions, cx);
-                                view.editor.update(cx, |editor, cx| {
-                                    editor.add_diff(diff_file, cx);
-                                });
-                            }
-                        }
-                    }
-                    view.sync_file_display(cx);
-                    cx.notify();
-                })
-                .ok();
-            }
-        }));
-    }
-
-    fn retain_dirty_documents(&mut self, cx: &mut Context<Self>) {
-        self.retained_documents
-            .retain(|_, (source, _)| source.read(cx).is_dirty());
-        if self.kind == ProjectDiffKind::Staged {
-            return;
-        }
-        for (source, _) in self.multi_buffer.read(cx).file_buffers(cx) {
-            let id = source.read(cx).buffer_id();
-            if source.read(cx).is_dirty() && !self.retained_documents.contains_key(&id) {
-                let subscription = cx.subscribe(&source, |view, source, event, cx| {
-                    if matches!(
-                        event,
-                        LanguageBufferEvent::TextChanged | LanguageBufferEvent::MetadataChanged
-                    ) {
-                        if !source.read(cx).is_dirty() {
-                            view.retained_documents.remove(&source.read(cx).buffer_id());
-                        }
-                        cx.emit(DiffViewEvent::Editor(EditorEvent::DirtyChanged));
-                    }
-                });
-                self.retained_documents.insert(id, (source, subscription));
-            }
-        }
-    }
-
-    fn remove_file_projection(&mut self, path: &Path, cx: &mut Context<Self>) {
-        self.retain_dirty_documents(cx);
-        self.diff_subscriptions
-            .retain(|_, subscription| subscription.diff.read(cx).path() != path);
-        self.conflict_files.remove(path);
-        if self.kind == ProjectDiffKind::Conflict {
-            self.multi_buffer.update(cx, |buffer, cx| {
-                buffer.remove_excerpts_for_path(path, cx);
-            });
-            self.sync_conflict_projection(cx);
-        } else {
-            let display = self
-                .project
-                .read(cx)
-                .relative_display_path(path)
-                .unwrap_or(path)
-                .to_path_buf();
-            self.editor.update(cx, |editor, cx| {
-                editor.remove_diff(&display, cx);
-            });
-        }
-    }
-
     fn text_active(&self, cx: &App) -> bool {
         self.editor
             .read(cx)
             .excerpt_location(cx)
             .is_some_and(|location| {
-                self.selected_path.as_ref() == Some(&location.path)
-                    && self.contents.get(&location.path) == Some(&FileContent::Text)
+                self.active_path(cx).as_ref() == Some(&location.path)
+                    && self.document.content(&location.path) == Some(&FileContent::Text)
             })
-    }
-
-    fn calculated_paths(&self, cx: &App) -> HashSet<PathBuf> {
-        if self.kind == ProjectDiffKind::Conflict {
-            self.conflict_files
-                .iter()
-                .filter_map(|(path, file)| {
-                    let snapshot = file.set.read(cx).snapshot()?;
-                    (snapshot.text().version() == file.source.read(cx).text_snapshot().version())
-                        .then(|| path.clone())
-                })
-                .collect::<HashSet<_>>()
-        } else {
-            self.diff_subscriptions
-                .values()
-                .filter_map(|file| {
-                    let diff = file.diff.read(cx);
-                    diff.is_current_version_calculated(cx)
-                        .then(|| diff.path().clone())
-                })
-                .collect::<HashSet<_>>()
-        }
     }
 
     fn sync_file_display(&mut self, cx: &mut Context<Self>) {
-        let snapshot = self
-            .multi_buffer
-            .update(cx, |buffer, cx| buffer.snapshot(cx));
-        let projected = snapshot
-            .excerpts()
-            .map(|excerpt| excerpt.path().to_path_buf())
-            .collect::<HashSet<_>>();
-        let calculated_paths = self.calculated_paths(cx);
-        let selection_kind_changed = self.selected_path.as_ref().is_some_and(|path| {
-            let selected_block = self.editor.read(cx).active_file_block_path(cx);
-            let was_default_page = selected_block.as_ref() == Some(path);
-            let is_default_page = !projected.contains(path);
-            was_default_page != is_default_page
-        });
-        let entries = self
-            .files
-            .iter()
-            .map(|file| {
-                let display_path = self
-                    .project
-                    .read(cx)
-                    .relative_display_path(&file.path)
-                    .unwrap_or(&file.path)
-                    .to_path_buf();
-                let content = if projected.contains(&file.path) {
-                    FileDisplayContent::Text
-                } else {
-                    let page = match self.contents.get(&file.path) {
-                        Some(FileContent::Unsupported) => {
-                            DefaultPage::unsupported_file(file.path.clone())
-                        }
-                        Some(FileContent::Failed(error)) => {
-                            DefaultPage::message(format!("读取变更文件失败：{error}"))
-                        }
-                        Some(FileContent::Text) if calculated_paths.contains(&file.path) => {
-                            DefaultPage::message("该文件没有可展示的文本差异")
-                        }
-                        Some(FileContent::Loading | FileContent::Text) | None => {
-                            DefaultPage::message("正在加载变更文件…")
-                        }
-                    };
-                    FileDisplayContent::DefaultPage(page)
-                };
-                FileDisplayEntry {
-                    path: file.path.clone(),
-                    display_path,
-                    content,
-                }
-            })
-            .collect();
+        let entries = self.document.display_entries(cx);
         self.editor.update(cx, |editor, cx| {
             editor.set_file_display(FileDisplay::multiple(entries), cx)
         });
-        if selection_kind_changed && self.pending_path.is_none() {
-            self.pending_path = self.selected_path.clone();
-        }
-        self.apply_pending_path(cx);
-        if selection_kind_changed {
-            cx.notify();
-        }
+        self.apply_pending_navigation(cx);
     }
 
     fn move_to_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.selected_path = Some(path.clone());
-        self.pending_path = Some(path);
-        self.apply_pending_path(cx);
-        cx.emit(DiffViewEvent::SelectionChanged);
+        let repository = self
+            .project
+            .read(cx)
+            .git_store()
+            .read(cx)
+            .active_repository_workdir()
+            .map(Path::to_path_buf);
+        self.pending_navigation = Some(PendingNavigation { path, repository });
+        self.sync_file_display(cx);
+        cx.emit(DiffViewEvent::NavigationRequested);
         cx.notify();
     }
 
-    fn apply_pending_path(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.pending_path.as_ref() else {
+    fn apply_pending_navigation(&mut self, cx: &mut Context<Self>) {
+        let Some(request) = self.pending_navigation.as_ref() else {
             return;
         };
+        let path = &request.path;
+        if matches!(
+            self.document.content(path),
+            None | Some(FileContent::Loading)
+        ) {
+            return;
+        }
         let snapshot = self
             .multi_buffer
             .update(cx, |buffer, cx| buffer.snapshot(cx));
         let mut excerpts = snapshot.excerpts();
         let Some(excerpt) = excerpts.find(|excerpt| excerpt.path() == path) else {
-            let path = path.clone();
-            let moved = self
-                .editor
-                .update(cx, |editor, cx| editor.navigate_to_file_block(&path, cx));
-            let loading = match self.contents.get(&path) {
-                Some(FileContent::Loading) | None => true,
-                Some(FileContent::Text) => !self.calculated_paths(cx).contains(&path),
-                Some(FileContent::Unsupported | FileContent::Failed(_)) => false,
-            };
-            if moved && !loading {
-                self.pending_path = None;
+            if self.document.content(path) == Some(&FileContent::Text)
+                && !self.document.calculated_paths(cx).contains(path)
+            {
+                return;
             }
+            let path = path.clone();
+            self.pending_navigation = None;
+            self.editor
+                .update(cx, |editor, cx| editor.navigate_to_file_block(&path, cx));
             return;
         };
         let offset = excerpt.output_range().start().get();
-        let moved = self.editor.update(cx, |editor, cx| {
+        self.pending_navigation = None;
+        self.editor.update(cx, |editor, cx| {
             <Editor as Item>::navigate_to_byte_range(editor, offset..offset, cx)
         });
-        if moved {
-            self.pending_path = None;
-        }
     }
 }
 impl EventEmitter<DiffViewEvent> for DiffView {}
 
 impl Focusable for DiffView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        if self.files.is_empty() {
+        if self.document.file_list.files.is_empty() {
             self.empty_focus.clone()
         } else {
             self.editor.read(cx).focus_handle()
@@ -1499,14 +792,14 @@ impl Focusable for DiffView {
 
 impl Render for DiffView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = if self.files.is_empty() {
+        let content = if self.document.file_list.files.is_empty() {
             DefaultPage::message("当前分组没有变更文件").into_any_element()
         } else {
             self.editor.clone().into_any_element()
         };
         div()
             .debug_selector({
-                let empty = self.files.is_empty();
+                let empty = self.document.file_list.files.is_empty();
                 move || {
                     if empty {
                         "empty-project-diff-view".into()
@@ -1543,7 +836,7 @@ impl Item for DiffView {
     type Event = DiffViewEvent;
 
     fn tab_content_text(&self, cx: &App) -> SharedString {
-        let title = self.kind.title();
+        let title = diff_title(self.kind);
         let project = self.project.read(cx);
         let git_store = project.git_store();
         let git_store = git_store.read(cx);
@@ -1557,26 +850,39 @@ impl Item for DiffView {
     }
 
     fn tab_icon(&self, _cx: &App) -> Option<SharedString> {
-        Some(self.kind.icon().into())
+        Some(diff_icon(self.kind).into())
     }
 
     fn to_item_events(event: &Self::Event, emit: &mut dyn FnMut(ItemEvent)) {
         match event {
+            DiffViewEvent::Editor(
+                EditorEvent::SelectionsChanged | EditorEvent::DocumentChanged,
+            ) => emit(ItemEvent::UpdateBreadcrumbs),
             DiffViewEvent::Editor(event) => <Editor as Item>::to_item_events(event, emit),
             DiffViewEvent::RepositoryChanged => emit(ItemEvent::UpdateTab),
-            DiffViewEvent::SelectionChanged => emit(ItemEvent::UpdateBreadcrumbs),
+            DiffViewEvent::NavigationRequested => emit(ItemEvent::UpdateBreadcrumbs),
+            DiffViewEvent::DocumentChanged => emit(ItemEvent::UpdateBreadcrumbs),
         }
     }
 
-    fn active_path(&self, _cx: &App) -> Option<PathBuf> {
-        self.selected_path.clone()
+    fn active_path(&self, cx: &App) -> Option<PathBuf> {
+        self.pending_navigation
+            .as_ref()
+            .map(|request| request.path.clone())
+            .or_else(|| {
+                let editor = self.editor.read(cx);
+                editor
+                    .active_file_block_path(cx)
+                    .or_else(|| editor.excerpt_location(cx).map(|location| location.path))
+                    .filter(|path| self.document.content(path).is_some())
+            })
     }
 
     fn serialized_pane_item(&self, cx: &App) -> Option<SerializedPaneItem> {
         Some(SerializedPaneItem::Custom {
             kind: PROJECT_DIFF_SERIALIZED_KIND.into(),
             state: serde_json::json!({
-                "kind": self.kind.serialized_name(),
+                "kind": serialized_diff_kind(self.kind),
                 "active_path": self.active_path(cx),
             }),
         })
@@ -1587,28 +893,14 @@ impl Item for DiffView {
     }
 
     fn can_save(&self, cx: &App) -> bool {
-        self.text_active(cx)
-            && self.kind != ProjectDiffKind::Staged
-            && <Editor as Item>::can_save(self.editor.read(cx), cx)
+        self.file_buffers(cx).iter().any(|(source, _)| {
+            let source = source.read(cx);
+            source.is_dirty() && !source.is_read_only()
+        })
     }
 
     fn file_buffers(&self, cx: &App) -> Vec<(Entity<LanguageBuffer>, PathBuf)> {
-        if self.kind == ProjectDiffKind::Staged {
-            return Vec::new();
-        }
-        let mut buffers = self.multi_buffer.read(cx).file_buffers(cx);
-        let mut ids = buffers
-            .iter()
-            .map(|(source, _)| source.entity_id())
-            .collect::<HashSet<_>>();
-        for (source, _) in self.retained_documents.values() {
-            if ids.insert(source.entity_id())
-                && let Some(path) = source.read(cx).file_path()
-            {
-                buffers.push((source.clone(), path));
-            }
-        }
-        buffers
+        self.document.file_buffers(cx)
     }
 
     fn is_dirty(&self, cx: &App) -> bool {
@@ -1631,9 +923,6 @@ impl Item for DiffView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<anyhow::Result<()>> {
-        if !self.text_active(cx) {
-            return Task::ready(Err(anyhow::anyhow!("当前文件不支持文本保存")));
-        }
         let buffers = self
             .file_buffers(cx)
             .into_iter()
@@ -1719,112 +1008,13 @@ fn project_diff_state(
     let kind = state
         .get("kind")
         .and_then(serde_json::Value::as_str)
-        .and_then(ProjectDiffKind::from_serialized_name)
+        .and_then(deserialize_diff_kind)
         .ok_or_else(|| anyhow::anyhow!("项目差异标签缺少有效分组"))?;
     let active_path = state
         .get("active_path")
         .and_then(serde_json::Value::as_str)
         .map(PathBuf::from);
     Ok((kind, active_path))
-}
-
-fn revisions_for_kind(kind: ProjectDiffKind) -> Vec<GitRevision> {
-    match kind {
-        ProjectDiffKind::Staged => vec![GitRevision::Head, GitRevision::Index],
-        ProjectDiffKind::Unstaged => vec![GitRevision::Index],
-        ProjectDiffKind::Conflict => Vec::new(),
-    }
-}
-
-/// Git diff 视图把可见 hunk 扩展为配置上下文行，并合并相交或相邻的窗口。
-fn revision_snapshot_text(snapshot: Snapshot) -> Arc<str> {
-    let range =
-        TextRange::new(ByteOffset::ZERO, snapshot.len_bytes()).expect("修订全文范围必须有效");
-    Arc::from(
-        snapshot
-            .slice_text(range)
-            .expect("修订全文必须可读")
-            .as_str(),
-    )
-}
-
-fn project_diff_excerpt_ranges(
-    diff: &Entity<BufferDiff>,
-    context_lines: usize,
-    cx: &App,
-) -> DiffExcerptRanges {
-    let diff = diff.read(cx);
-    let working = diff.working().clone();
-    let working_text = working.read(cx).text_snapshot();
-    let line_count = working_text.line_count();
-    if diff.is_created() && !diff.is_current_version_calculated(cx) {
-        return DiffExcerptRanges::FullFile;
-    }
-    if !diff.is_current_version_calculated(cx) {
-        return DiffExcerptRanges::Windows(Vec::new());
-    }
-    let hunks = diff.snapshot().visible_hunks(&working_text);
-    if hunks.is_empty() {
-        return if diff.is_created() {
-            DiffExcerptRanges::FullFile
-        } else {
-            DiffExcerptRanges::Windows(Vec::new())
-        };
-    }
-
-    let mut ranges = Vec::<Range<usize>>::with_capacity(hunks.len());
-    for hunk in hunks {
-        let start = hunk
-            .buffer_range
-            .start
-            .resolve_in(&working_text)
-            .expect("当前 BufferDiff hunk 必须能映射到 working 快照");
-        let end = hunk
-            .buffer_range
-            .end
-            .resolve_in(&working_text)
-            .expect("当前 BufferDiff hunk 必须能映射到 working 快照");
-        let start = diff_line_boundary(&working_text, start)
-            .min(line_count)
-            .saturating_sub(context_lines);
-        let end = diff_line_boundary(&working_text, end)
-            .min(line_count)
-            .saturating_add(context_lines)
-            .min(line_count);
-        if let Some(previous) = ranges.last_mut()
-            && start <= previous.end
-        {
-            previous.end = previous.end.max(end);
-        } else {
-            ranges.push(start..end);
-        }
-    }
-    DiffExcerptRanges::Windows(ranges)
-}
-
-/// 冲突标记连同上下文构成可见窗口；相邻窗口在组合层只有一个 excerpt。
-fn conflict_excerpt_windows(
-    conflicts: &ConflictSetSnapshot,
-    context_lines: usize,
-) -> Vec<Range<usize>> {
-    let text = conflicts.text();
-    let line_count = text.line_count();
-    let mut windows = Vec::<Range<usize>>::new();
-    for region in conflicts.regions() {
-        let start = diff_line_boundary(text, ByteOffset::new(region.outer.start))
-            .saturating_sub(context_lines);
-        let end = diff_line_boundary(text, ByteOffset::new(region.outer.end))
-            .saturating_add(context_lines)
-            .min(line_count);
-        if let Some(previous) = windows.last_mut()
-            && start <= previous.end
-        {
-            previous.end = previous.end.max(end);
-        } else {
-            windows.push(start..end);
-        }
-    }
-    windows
 }
 
 fn subscribe_to_open_excerpts(

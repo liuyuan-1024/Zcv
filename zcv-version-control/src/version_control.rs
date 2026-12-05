@@ -36,7 +36,7 @@ use zcv_git::{DiffStat, FileStatus};
 use zcv_keymap::display_shortcut;
 use zcv_path::{AbsolutePathBuf, RelativePathBuf, compare_tree_entries};
 use zcv_project::{
-    GitOperationKind, GitScanState, GitStoreEvent, Project, RemoteOperationState,
+    GitOperationKind, GitScanState, GitStoreEvent, Project, ProjectDiffKind, RemoteOperationState,
     RepositorySnapshot,
 };
 use zcv_theme::{color, scale, typography};
@@ -49,7 +49,6 @@ use zcv_workspace::{Panel, PanelEvent, git_status_color};
 
 use crate::{
     branch_picker::{BranchPicker, GitBranchAction},
-    project_diff::ProjectDiffKind,
     repository_picker::RepositoryPicker,
 };
 
@@ -98,6 +97,13 @@ impl<T> GitSections<T> {
         .into_iter()
     }
 
+    fn get_mut(&mut self, section: GitSection) -> &mut T {
+        match section {
+            GitSection::Conflict => &mut self.conflict,
+            GitSection::Staged => &mut self.staged,
+            GitSection::Unstaged => &mut self.unstaged,
+        }
+    }
     fn get(&self, section: GitSection) -> &T {
         match section {
             GitSection::Conflict => &self.conflict,
@@ -120,52 +126,39 @@ fn build_section_trees<'a>(
     let Some(workdir) = active_workdir else {
         return roots;
     };
-    let Some((_, Some(snapshot))) = repositories
+    let Some(snapshot) = repositories
         .iter()
-        .find(|(candidate, _)| *candidate == workdir)
+        .find(|(path, _)| *path == workdir)
+        .and_then(|(_, snapshot)| *snapshot)
     else {
         return roots;
     };
-    for (relative, entry) in &snapshot.statuses_by_path {
-        if entry.status.is_ignored() {
-            continue;
-        }
-        let absolute = workdir.join(relative.as_path());
-        let owner = repositories
-            .iter()
-            .filter(|(candidate, _)| absolute.starts_with(candidate))
-            .max_by_key(|(candidate, _)| candidate.components().count())
-            .map(|(candidate, _)| *candidate);
-        if owner != Some(workdir) {
-            continue;
-        }
-        let in_staged = ProjectDiffKind::Staged.includes(entry.status);
-        let in_unstaged = ProjectDiffKind::Unstaged.includes(entry.status);
-        if in_staged {
+    for (kind, section) in [
+        (ProjectDiffKind::Staged, GitSection::Staged),
+        (ProjectDiffKind::Unstaged, GitSection::Unstaged),
+        (ProjectDiffKind::Conflict, GitSection::Conflict),
+    ] {
+        for file in
+            zcv_project::diff_file_list(kind, Some(workdir), repositories.iter().copied()).files
+        {
+            let relative = RelativePathBuf::from_path(
+                file.path
+                    .strip_prefix(workdir)
+                    .expect("集合路径必须属于仓库"),
+            )
+            .expect("仓库路径必须为相对路径");
+            let entry = &snapshot.statuses_by_path[&relative];
+            let stat = if kind == ProjectDiffKind::Staged {
+                entry.staged_diff_stat
+            } else {
+                entry.unstaged_diff_stat
+            };
             insert_entry(
-                &mut roots.staged,
+                roots.get_mut(section),
                 workdir,
-                relative,
-                entry.status,
-                entry.staged_diff_stat,
-            );
-        }
-        if in_unstaged {
-            insert_entry(
-                &mut roots.unstaged,
-                workdir,
-                relative,
-                entry.status,
-                entry.unstaged_diff_stat,
-            );
-        }
-        if ProjectDiffKind::Conflict.includes(entry.status) {
-            insert_entry(
-                &mut roots.conflict,
-                workdir,
-                relative,
-                entry.status,
-                entry.unstaged_diff_stat,
+                &relative,
+                file.status,
+                stat,
             );
         }
     }
@@ -471,7 +464,8 @@ impl VersionControlPanel {
                 | GitStoreEvent::UncommitFailed(_, _)
                 | GitStoreEvent::RevisionLoadFailed(_)
                 | GitStoreEvent::StatusScanFailed(_)
-                | GitStoreEvent::RevisionSupportChanged => {}
+                | GitStoreEvent::RevisionSupportChanged
+                | GitStoreEvent::WorktreeChanged(_) => {}
             }
             cx.notify();
         })

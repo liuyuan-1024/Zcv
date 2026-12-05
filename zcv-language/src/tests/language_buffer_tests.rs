@@ -500,3 +500,48 @@ fn is_dirty_is_clean_after_undoing_a_deletion(cx: &mut TestAppContext) {
     });
     assert!(!language_buffer.read_with(cx, |language_buffer, _| language_buffer.is_dirty()));
 }
+
+/// 回归：snapshot_with_text 后台计算 diff 期间主文档若前进版本，必须以 VersionMismatch 拒绝。
+#[gpui::test]
+async fn snapshot_with_text_rejects_stale_base_version(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let language_buffer = cx.new(|cx| {
+        LanguageBuffer::new(
+            test_buffer("fn main() {}\n"),
+            Some(FileHandle::new(
+                PathBuf::from("main.rs"),
+                FileDiskState::Historic,
+            )),
+            test_registry(),
+            cx,
+        )
+    });
+    let base_version = language_buffer.read_with(cx, |buffer, _| buffer.version());
+    let task = language_buffer.update(cx, |buffer, cx| {
+        buffer.snapshot_with_text("fn main() { let x = 1; }\n".to_string(), cx)
+    });
+
+    language_buffer.update(cx, |buffer, cx| {
+        buffer
+            .edit(
+                [Edit::insert(ByteOffset::new(3), "async ").unwrap()],
+                TransactionMetadata::default(),
+                cx,
+            )
+            .expect("并发编辑应成功");
+    });
+    let current_version = language_buffer.read_with(cx, |buffer, _| buffer.version());
+
+    let result = task.await;
+    match result {
+        Err(zcv_text::TextError::Transaction(zcv_text::TransactionError::VersionMismatch {
+            expected,
+            actual,
+        })) => {
+            assert_eq!(expected, current_version);
+            assert_eq!(actual, base_version);
+        }
+        Ok(_) => panic!("预期 VersionMismatch，实际却成功返回"),
+        Err(other) => panic!("预期 VersionMismatch，实际得到: {other:?}"),
+    }
+}

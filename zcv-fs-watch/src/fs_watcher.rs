@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-use crossbeam_channel::Sender as CbSender;
+use async_channel::Sender as DispatchSender;
 use futures::{StreamExt as _, stream::Stream};
 use notify::{Event, EventKind, RecursiveMode, Watcher as NotifyWatcher};
 use zcv_path::AbsolutePathBuf;
@@ -314,7 +314,7 @@ pub(crate) struct GlobalWatcher {
     state: Mutex<WatcherState>,
     native_watcher: Mutex<Option<Box<dyn WatchBackend>>>,
     poll_watcher: Mutex<Option<Box<dyn WatchBackend>>>,
-    event_tx: CbSender<DispatchEvent>,
+    event_tx: DispatchSender<DispatchEvent>,
 }
 
 impl GlobalWatcher {
@@ -400,15 +400,11 @@ impl GlobalWatcher {
             return;
         }
         // 调度线程持有的 recv 端若已关闭则忽略
-        self.event_tx.send((mode, event)).ok();
+        self.event_tx.try_send((mode, event)).ok();
     }
 
     /// 批量调度一批事件。
-    fn dispatch_batch(
-        &self,
-        first: DispatchEvent,
-        rx: &crossbeam_channel::Receiver<DispatchEvent>,
-    ) {
+    fn dispatch_batch(&self, first: DispatchEvent, rx: &async_channel::Receiver<DispatchEvent>) {
         // 同一后端的无路径 Rescan 覆盖全部注册，批次内只需调度一次；
         // 指向具体子树的 Rescan 各自保留。
         let mut native_rescan = false;
@@ -565,13 +561,13 @@ static GLOBAL_WATCHER: OnceLock<GlobalWatcher> = OnceLock::new();
 
 fn global_watcher() -> &'static GlobalWatcher {
     GLOBAL_WATCHER.get_or_init(|| {
-        let (event_tx, event_rx) = crossbeam_channel::unbounded::<DispatchEvent>();
+        let (event_tx, event_rx) = async_channel::unbounded::<DispatchEvent>();
 
         // 专用调度线程：接收来自 notify 后端的原始事件，批量分发给各注册回调
         thread::Builder::new()
             .name("fs-watcher-dispatch".into())
             .spawn(move || {
-                while let Ok(first) = event_rx.recv() {
+                while let Ok(first) = event_rx.recv_blocking() {
                     global_watcher().dispatch_batch(first, &event_rx);
                 }
             })

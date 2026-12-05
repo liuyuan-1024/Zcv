@@ -1,12 +1,13 @@
 //! 会话内差异文档装配。状态与任务随宿主释放；交互、搜索和 Item 协议留在宿主。
 use super::{DiffView, DiffViewEvent};
-use futures_lite::future::yield_now;
 use gpui::{App, Context, Entity, Subscription, Task};
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
+    future::poll_fn,
     ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
+    task::Poll,
 };
 use zcv_buffer_diff::{BufferDiff, BufferDiffEvent, BufferDiffInput, diff_line_boundary};
 use zcv_editor::{
@@ -15,6 +16,20 @@ use zcv_editor::{
 use zcv_git::{FileStatus, GitRevision};
 use zcv_language::{LanguageBuffer, LanguageBufferEvent};
 use zcv_multi_buffer::{DiffExcerptRanges, DiffFile, ExcerptRange, MultiBuffer};
+
+async fn yield_now() {
+    let mut yielded = false;
+    poll_fn(|cx| {
+        if yielded {
+            Poll::Ready(())
+        } else {
+            yielded = true;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }
+    })
+    .await;
+}
 use zcv_project::{
     ConflictSet, ConflictSetSnapshot, DiffFileList, GitChangeFile, Project, ProjectDiffKind,
     diff_file_list,

@@ -16,7 +16,6 @@ globset.workspace = true
 gpui.workspace = true
 futures.workspace = true
 regex.workspace = true
-regex-automata.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 trash.workspace = true

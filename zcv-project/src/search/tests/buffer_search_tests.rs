@@ -153,7 +153,7 @@ fn regex_search_should_respect_options_and_reject_invalid_patterns() {
         multi_line: true,
         ..RegexSearchOptions::new()
     };
-    let regex = build_regex_automata(pattern, options).unwrap();
+    let regex = build_bytes_regex(pattern, options).unwrap();
     let result =
         search_regex_streaming_with_regex(&snapshot, snapshot.version(), pattern, &regex, options)
             .unwrap();
@@ -164,7 +164,7 @@ fn regex_search_should_respect_options_and_reject_invalid_patterns() {
         vec![range(0, 2), range(3, 6), range(7, 11)]
     );
 
-    let invalid = build_regex_automata("(", RegexSearchOptions::new()).unwrap_err();
+    let invalid = build_bytes_regex("(", RegexSearchOptions::new()).unwrap_err();
     assert!(matches!(invalid, SearchError::InvalidRegex { .. }));
 }
 
@@ -181,7 +181,7 @@ fn regex_search_should_not_reject_haystacks_beyond_the_old_8mib_cap() {
     let snapshot = buffer.snapshot();
     let pattern = "bravo";
     let options = RegexSearchOptions::new();
-    let regex = build_regex_automata(pattern, options).unwrap();
+    let regex = build_bytes_regex(pattern, options).unwrap();
     let result =
         search_regex_streaming_with_regex(&snapshot, snapshot.version(), pattern, &regex, options)
             .unwrap();
@@ -197,7 +197,7 @@ fn regex_replacement_should_expand_captures() {
     let snapshot = buffer.snapshot();
     let pattern = r"([a-z]+)=(\d+)";
     let options = RegexSearchOptions::new();
-    let regex = build_regex_automata(pattern, options).unwrap();
+    let regex = build_bytes_regex(pattern, options).unwrap();
     let result =
         search_regex_streaming_with_regex(&snapshot, snapshot.version(), pattern, &regex, options)
             .unwrap();

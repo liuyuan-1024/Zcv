@@ -1,11 +1,8 @@
 //! TopBar —— 窗口级顶部外壳。
 
-use gpui::{
-    AnyElement, AnyView, App, Context, Div, Entity, Subscription, WeakEntity, Window, div,
-    prelude::*,
-};
+use gpui::{AnyElement, AnyView, App, Context, Div, Entity, WeakEntity, Window, div, prelude::*};
 use zcv_actions::OpenSettings;
-use zcv_project::{GitStoreEvent, Project, ProjectEvent};
+use zcv_project::Project;
 use zcv_title_bar::TitleBar;
 use zcv_ui::{Button, PopoverLayer};
 
@@ -24,7 +21,6 @@ pub struct TopBar {
     update_control: Option<AnyView>,
     title_bar: TitleBar,
     application_menu: ApplicationMenu,
-    _subscriptions: Vec<Subscription>,
 }
 
 impl TopBar {
@@ -47,41 +43,14 @@ impl TopBar {
                 cx,
             )
         });
-        let quick_access = cx.new(|cx| {
-            QuickAccess::new(
-                project.clone(),
-                workspace.clone(),
-                picker_layer.clone(),
-                window,
-                cx,
-            )
-        });
-        let git_store = project.read(cx).git_store();
-        let git_subscription = cx.subscribe(&git_store, |_, _, event, cx| {
-            if matches!(
-                event,
-                GitStoreEvent::Repositories | GitStoreEvent::ActiveRepositoryChanged
-            ) {
-                cx.notify();
-            }
-        });
-        let project_subscription = cx.subscribe(&project, |_, _, event, cx| {
-            if matches!(
-                event,
-                ProjectEvent::WorktreeAdded { .. }
-                    | ProjectEvent::WorktreeRemoved { .. }
-                    | ProjectEvent::WorktreeRootChanged { .. }
-            ) {
-                cx.notify();
-            }
-        });
+        let quick_access =
+            cx.new(|cx| QuickAccess::new(project, workspace, picker_layer, window, cx));
         Self {
             recent_projects,
             quick_access,
             update_control: None,
             title_bar: TitleBar::default(),
             application_menu,
-            _subscriptions: vec![git_subscription, project_subscription],
         }
     }
 

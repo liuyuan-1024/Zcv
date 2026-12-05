@@ -7,7 +7,6 @@ description = "本地崩溃采集：panic 记录、独立采集进程与事故�
 [dependencies]
 anyhow.workspace = true
 zcv-log.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 crash-handler = "0.8"
 minidumper = "0.11"

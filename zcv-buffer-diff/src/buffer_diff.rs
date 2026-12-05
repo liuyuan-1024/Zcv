@@ -15,7 +15,6 @@ use zcv_language::{
     LanguageRegistry,
 };
 
-use futures::join;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Task};
 use imara_diff::{Algorithm, Diff, InternedInput};
 use sum_tree::{Item, SumTree};
@@ -423,24 +422,22 @@ impl Item for DiffHunk {
     }
 }
 
-/// 一次 diff 计算的全部输入版本。
+/// 一次 diff 计算的语言缓冲输入版本。
 ///
-/// working、base、index 三者任一前进都会使在途结果过期；
+/// working 与 base 任一前进或修订文本变化都会使在途结果过期；
 /// 结果安装前必须整体相等，不能只比较 working 文本版本。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct DiffInputVersions {
     working: BufferVersion,
     base: Option<BufferVersion>,
-    index: Option<BufferVersion>,
 }
 
 /// 单个文件的 diff 状态实体。
 pub struct BufferDiff {
     working: Entity<LanguageBuffer>,
     base_source: Option<Entity<LanguageBuffer>>,
-    index_source: Option<Entity<LanguageBuffer>>,
     path: PathBuf,
-    /// 新建 base/index 缓冲用的注册表，与宿主装配层共用同一份。
+    /// 新建 base 缓冲用的注册表，与宿主装配层共用同一份。
     language_registry: Arc<LanguageRegistry>,
     snapshot: BufferDiffSnapshot,
     operations: Option<Arc<dyn DiffOperations>>,
@@ -569,7 +566,8 @@ impl EventEmitter<BufferDiffEvent> for BufferDiff {}
 impl BufferDiff {
     /// 依据 base/index 文本与 working 实体建立 diff 状态。
     ///
-    /// base/index 语言缓冲由本实体创建并持有，修订更新与源文本变化共用同一个后台任务。
+    /// base 语言缓冲由本实体创建并持有，index 仅作为 hunk 暂存语义的不可变文本参照；
+    /// 修订更新与源文本变化共用同一个后台任务。
     pub fn new(input: BufferDiffInput, cx: &mut Context<Self>) -> Self {
         let BufferDiffInput {
             working,
@@ -593,7 +591,6 @@ impl BufferDiff {
         let mut this = Self {
             working,
             base_source: None,
-            index_source: None,
             path,
             language_registry,
             snapshot,
@@ -632,10 +629,6 @@ impl BufferDiff {
             .calculated_inputs
             .as_ref()
             .is_some_and(|inputs| inputs.revisions.base == revisions.base);
-        let index_unchanged = self
-            .calculated_inputs
-            .as_ref()
-            .is_some_and(|inputs| inputs.revisions.index == revisions.index);
         let base = prepare_revision(
             self.base_source.clone(),
             revisions.base.clone(),
@@ -644,21 +637,13 @@ impl BufferDiff {
             &self.language_registry,
             cx,
         );
-        let index = prepare_revision(
-            self.index_source.clone(),
-            revisions.index.clone(),
-            index_unchanged,
-            &self.path,
-            &self.language_registry,
-            cx,
-        );
+        let expected_revisions = revisions.clone();
         let background = cx.background_executor().clone();
         let task = cx.spawn(async move |this, cx| {
-            let prepare = async |revision: Option<RevisionPreparation>| match revision {
+            let base = match base {
                 Some(revision) => Some(revision.finish().await),
                 None => None,
             };
-            let (base, index) = join!(prepare(base), prepare(index));
             let hunks = background
                 .spawn(async move {
                     let working_text = full_text(&working);
@@ -676,13 +661,12 @@ impl BufferDiff {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.input_versions(cx) != before {
+                if this.input_versions(cx) != before || this.revision_texts != expected_revisions {
                     this.recompute(cx);
                     return;
                 }
-                // base/index 与 hunks 属于同一批输入；消费者不会看到半安装的修订结果。
+                // base 与 hunks 属于同一批输入；消费者不会看到半安装的修订结果。
                 this.base_source = base.map(|revision| revision.install(cx));
-                this.index_source = index.map(|revision| revision.install(cx));
                 let versions = this.input_versions(cx);
                 this.apply_recomputed_hunks(versions, hunks, cx);
             });
@@ -767,7 +751,7 @@ impl BufferDiff {
         true
     }
 
-    /// 当前 working/base/index 版本。
+    /// 当前 working/base 版本。
     fn input_versions(&self, cx: &App) -> DiffInputVersions {
         DiffInputVersions {
             working: self.working.read(cx).text_snapshot().version(),
@@ -775,10 +759,6 @@ impl BufferDiff {
                 .base_source
                 .as_ref()
                 .map(|base| base.read(cx).text_snapshot().version()),
-            index: self
-                .index_source
-                .as_ref()
-                .map(|index| index.read(cx).text_snapshot().version()),
         }
     }
 
@@ -789,10 +769,9 @@ impl BufferDiff {
 
     /// 当前 working/base/index 输入的后台计算是否已经完成。
     pub fn is_current_version_calculated(&self, cx: &App) -> bool {
-        self.calculated_inputs
-            .as_ref()
-            .map(|inputs| inputs.versions)
-            == Some(self.input_versions(cx))
+        self.calculated_inputs.as_ref().is_some_and(|inputs| {
+            inputs.versions == self.input_versions(cx) && inputs.revisions == self.revision_texts
+        })
     }
 
     pub fn snapshot(&self) -> &BufferDiffSnapshot {
@@ -805,11 +784,6 @@ impl BufferDiff {
 
     pub fn base_source(&self) -> Option<&Entity<LanguageBuffer>> {
         self.base_source.as_ref()
-    }
-
-    /// index 参照文档；hunk 暂存语义相对它判定。
-    pub fn index_source(&self) -> Option<&Entity<LanguageBuffer>> {
-        self.index_source.as_ref()
     }
 
     pub fn path(&self) -> &PathBuf {

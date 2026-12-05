@@ -59,7 +59,7 @@ impl Watcher for TestWatcher {
     }
 
     fn watch(&self, _latency: Duration) -> FsEventStream {
-        Box::pin(futures_lite::stream::pending())
+        Box::pin(futures::stream::pending())
     }
 }
 
@@ -92,7 +92,7 @@ fn editor_for_file(
     cx: &mut TestAppContext,
 ) -> Entity<Editor> {
     let task = cx.update(|cx| FileDisplayProvider.load(path.to_path_buf(), project.clone(), cx));
-    let file = futures_lite::future::block_on(task).expect("应加载文本文件");
+    let file = futures::executor::block_on(task).expect("应加载文本文件");
     let item = cx.update(|cx| file.build(cx));
     cx.read(|cx| item.act_as::<Editor>(cx).expect("文本文件应打开为编辑器"))
 }

@@ -1147,19 +1147,14 @@ impl MultiBuffer {
 
     /// 拥有指定源的 diff；源不属于任何已挂接 diff 时返回 None。
     ///
-    /// working、base 与 index 是一个 diff 的全部文本输入，三者的变化都必须回到该 diff，不能按普通组合文档源各自处理。
+    /// working 与 base 是一个 diff 的语言缓冲输入，两者的变化都必须回到该 diff，不能按普通组合文档源各自处理。
     fn diff_source(&self, source_id: EntityId, cx: &App) -> Option<Entity<BufferDiff>> {
         self.diff.as_ref()?;
         self.diffs.iter().find_map(|file| {
             let diff = file.diff.read(cx);
-            if diff.working().entity_id() == source_id {
-                return Some(file.diff.clone());
-            }
-            if diff
-                .base_source()
-                .is_some_and(|source| source.entity_id() == source_id)
+            if diff.working().entity_id() == source_id
                 || diff
-                    .index_source()
+                    .base_source()
                     .is_some_and(|source| source.entity_id() == source_id)
             {
                 return Some(file.diff.clone());

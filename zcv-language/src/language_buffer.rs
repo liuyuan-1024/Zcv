@@ -9,7 +9,8 @@ use gpui::{App, AppContext, Context, EventEmitter, Task};
 use zcv_settings::SettingsStore;
 use zcv_text::{
     Buffer, BufferId, BufferVersion, ByteOffset, Edit, EditedBufferSnapshot, HistoryEditOutcome,
-    Line, Snapshot, TextRange, TextResult, TextSubscription, TransactionId, TransactionMetadata,
+    Line, Snapshot, TextRange, TextResult, TextSubscription, TransactionError, TransactionId,
+    TransactionMetadata,
 };
 
 use crate::{
@@ -394,12 +395,12 @@ impl LanguageBuffer {
         text: String,
         cx: &mut Context<Self>,
     ) -> Task<TextResult<EditedLanguageBufferSnapshot>> {
-        let old_text = {
+        let (base_version, old_text) = {
             let snapshot = self.buffer.snapshot();
             let range = TextRange::new(ByteOffset::ZERO, snapshot.len_bytes())
                 .expect("全文范围必须满足 start <= end");
             match snapshot.slice_text(range) {
-                Ok(slice) => slice.as_str().to_owned(),
+                Ok(slice) => (snapshot.version(), slice.as_str().to_owned()),
                 Err(error) => return Task::ready(Err(error)),
             }
         };
@@ -421,9 +422,18 @@ impl LanguageBuffer {
             let edits = cx
                 .background_spawn(async move { zcv_text::diff_edits(&old_text, &text) })
                 .await;
-            entity
-                .update(cx, |entity, cx| entity.snapshot_with_edits(edits, cx))
-                .await
+            let next_task = entity.update(cx, |entity, cx| {
+                let current_version = entity.buffer.version();
+                if current_version != base_version {
+                    return Task::ready(Err(TransactionError::VersionMismatch {
+                        expected: current_version,
+                        actual: base_version,
+                    }
+                    .into()));
+                }
+                entity.snapshot_with_edits(edits, cx)
+            });
+            next_task.await
         })
     }
 

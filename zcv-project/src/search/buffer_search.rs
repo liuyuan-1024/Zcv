@@ -2,8 +2,7 @@
 //!
 //! 只消费 `zcv-text` 的 `TextRead` 与 `Snapshot`；不做跨文件索引，也不承担 UI 高亮语义。
 
-use regex::{Regex, RegexBuilder};
-use regex_automata::meta;
+use regex::{Regex, RegexBuilder, bytes as regex_bytes};
 
 use zcv_text::{
     BufferVersion, ByteOffset, CoordinateError, Snapshot, TextError, TextRange, TextRead,
@@ -33,7 +32,7 @@ impl SearchQuery {
         let regex = self
             .regex
             .then(|| {
-                build_regex_automata(
+                build_bytes_regex(
                     &self.query,
                     RegexSearchOptions::new().with_case_sensitive(self.case_sensitive),
                 )
@@ -70,7 +69,7 @@ impl SearchQuery {
 /// 已完成语法解析的查询；跨文件搜索时只需复用其中的正则自动机。
 pub struct PreparedSearchQuery {
     query: SearchQuery,
-    regex: Option<meta::Regex>,
+    regex: Option<regex_bytes::Regex>,
 }
 
 impl PreparedSearchQuery {
@@ -421,7 +420,7 @@ fn search_regex_streaming_with_regex<T: TextRead>(
     storage: &T,
     version: BufferVersion,
     pattern: &str,
-    regex: &meta::Regex,
+    regex: &regex_bytes::Regex,
     options: RegexSearchOptions,
 ) -> SearchTextResult<RegexSearchResult> {
     let search_range = resolve_search_range(storage, options.range())?;
@@ -640,22 +639,17 @@ fn build_regex(pattern: &str, options: RegexSearchOptions) -> SearchTextResult<R
         })
 }
 
-fn build_regex_automata(
+fn build_bytes_regex(
     pattern: &str,
     options: RegexSearchOptions,
-) -> SearchTextResult<meta::Regex> {
-    let syntax = regex_automata::util::syntax::Config::new()
+) -> SearchTextResult<regex_bytes::Regex> {
+    regex_bytes::RegexBuilder::new(pattern)
         .case_insensitive(!options.is_case_sensitive())
         .multi_line(options.is_multi_line())
-        .dot_matches_new_line(options.dot_matches_new_line());
-
-    let meta_config =
-        regex_automata::meta::Config::new().dfa_size_limit(Some(options.dfa_size_limit()));
-
-    meta::Builder::new()
-        .configure(meta_config)
-        .syntax(syntax)
-        .build(pattern)
+        .dot_matches_new_line(options.dot_matches_new_line())
+        .size_limit(options.size_limit())
+        .dfa_size_limit(options.dfa_size_limit())
+        .build()
         .map_err(|error| SearchError::InvalidRegex {
             pattern: pattern.to_string(),
             message: error.to_string(),

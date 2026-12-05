@@ -24,7 +24,7 @@ impl Watcher for TestWatcher {
     }
 
     fn watch(&self, _latency: Duration) -> FsEventStream {
-        Box::pin(futures_lite::stream::pending())
+        Box::pin(futures::stream::pending())
     }
 }
 

@@ -263,12 +263,7 @@ fn latest_revision_text_supersedes_an_in_flight_change(cx: &mut TestAppContext) 
         });
         cx.run_until_parked();
         diff.read_with(cx, |diff, cx| {
-            let source = if base {
-                diff.base_source()
-            } else {
-                diff.index_source()
-            }
-            .unwrap();
+            let source = diff.base_source().unwrap();
             assert_eq!(
                 super::full_text(&source.read(cx).text_snapshot()),
                 "原始\n",
@@ -631,10 +626,6 @@ fn revision_inputs_and_hunks_are_published_together(cx: &mut TestAppContext) {
                     super::full_text(&diff.base_source().unwrap().read(cx).text_snapshot()),
                     "新基线\n"
                 );
-                assert_eq!(
-                    super::full_text(&diff.index_source().unwrap().read(cx).text_snapshot()),
-                    "工作区\n"
-                );
                 assert!(diff.is_current_version_calculated(cx));
                 assert!(
                     diff.snapshot()
@@ -653,7 +644,10 @@ fn revision_inputs_and_hunks_are_published_together(cx: &mut TestAppContext) {
             "旧基线\n",
             "在途计算保留上一批完整输入"
         );
-        assert!(diff.index_source().is_none());
+        assert!(
+            !diff.is_current_version_calculated(cx),
+            "修订更新在途期间不应标记为当前版本已计算"
+        );
     });
     cx.run_until_parked();
     assert!(

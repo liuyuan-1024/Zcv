@@ -30,7 +30,6 @@ pub(crate) struct SvgPreviewView {
     /// 源码 Item（通常是编辑器），渲染数据源与标签元数据都转发给它。
     source_item: Box<dyn ItemHandle>,
     multi_buffer: Entity<MultiBuffer>,
-    resources_dir: Option<PathBuf>,
     focus: FocusHandle,
     state: SvgPreviewState,
     requested_scale: Option<f32>,
@@ -44,34 +43,26 @@ pub(crate) struct SvgPreviewView {
 impl SvgPreviewView {
     pub(crate) fn new(document: PreviewDocument, cx: &mut Context<Self>) -> Self {
         let PreviewDocument {
-            path,
             source_item,
             multi_buffer,
             ..
         } = document;
-        let resources_dir = path.parent().map(PathBuf::from);
         let document_subscription = cx.observe(&multi_buffer, |view, _, cx| {
-            view.start_render(1., cx);
+            view.rerender_if_scaled(cx);
         });
-        // 源码文件位置变化时刷新资源目录；后续渲染始终读取当前源快照。
+        // 源码文件位置变化时重新栅格化；资源目录每次从源码路径实时派生。
         let item_subscription = zcv_workspace::subscribe_to_preview_source(
             source_item.as_ref(),
             cx,
             |view: &mut Self, event, cx| {
                 if matches!(event, ItemEvent::PathChanged) {
-                    let path = view
-                        .source_item
-                        .item_path(cx)
-                        .expect("源码 SVG 必须有文件位置");
-                    view.resources_dir = path.parent().map(PathBuf::from);
-                    view.start_render(1., cx);
+                    view.rerender_if_scaled(cx);
                 }
             },
         );
-        let mut view = Self {
+        Self {
             source_item,
             multi_buffer,
-            resources_dir,
             focus: cx.focus_handle(),
             state: SvgPreviewState::Loading,
             requested_scale: None,
@@ -80,9 +71,21 @@ impl SvgPreviewView {
             render_task: None,
             _document_subscription: document_subscription,
             _item_subscription: item_subscription,
-        };
-        view.start_render(1., cx);
-        view
+        }
+    }
+
+    fn rerender_if_scaled(&mut self, cx: &mut Context<Self>) {
+        if let Some(content_scale) = self.requested_scale {
+            self.start_render(content_scale, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn resources_dir(&self, cx: &App) -> Option<PathBuf> {
+        self.source_item
+            .item_path(cx)
+            .and_then(|path| path.parent().map(PathBuf::from))
     }
 
     fn start_render(&mut self, content_scale: f32, cx: &mut Context<Self>) {
@@ -92,7 +95,7 @@ impl SvgPreviewView {
         // SVG 光栅化需要整份文档文本；这是只读边界，不进入编辑/显示热路径。
         let bytes = snapshot.text_bytes();
         let version = snapshot.version();
-        let resources_dir = self.resources_dir.clone();
+        let resources_dir = self.resources_dir(cx);
         let raster_scale = svg_raster_scale(content_scale);
         self.render_generation = self.render_generation.wrapping_add(1);
         let generation = self.render_generation;

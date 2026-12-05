@@ -8,9 +8,11 @@
 //! 变换树在装配时保持规范形：相邻同构段必须归并，由 `push_isomorphic` 与 `append_canonical` 统一维护并在 `check_invariants` 中校验。
 //! 折叠与换行是正交的两层变换：折叠先塌缩文本，换行再按像素宽度切分。
 
-use std::{borrow::Cow, collections::VecDeque, fmt, mem, ops::Range, sync::Arc, time::Duration};
+use std::{
+    borrow::Cow, collections::VecDeque, fmt, future::poll_fn, mem, ops::Range, sync::Arc,
+    task::Poll, time::Duration,
+};
 
-use futures_lite::future::yield_now;
 use gpui::{
     AppContext as _, Context, Font, IndentAdjustment, LineFragment, LineWrapperHandle, Pixels,
     Task, TextSystem,
@@ -22,6 +24,20 @@ use zcv_multi_buffer::{
     MultiBufferSnapshot,
 };
 use zcv_text::{CoordinateError, Line, LogicalColumn};
+
+async fn yield_now() {
+    let mut yielded = false;
+    poll_fn(|cx| {
+        if yielded {
+            Poll::Ready(())
+        } else {
+            yielded = true;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }
+    })
+    .await;
+}
 
 use super::{
     WrapPoint, WrapRange, WrapRow,

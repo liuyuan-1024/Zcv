@@ -87,6 +87,11 @@ fn preview_starts_loading_and_installs_background_result(cx: &mut TestAppContext
 
     cx.read_entity(&view, |view, _| {
         assert!(matches!(view.state, SvgPreviewState::Loading));
+        assert!(view.render_task.is_none());
+    });
+    view.update(cx, |view, cx| view.start_render(1., cx));
+    cx.read_entity(&view, |view, _| {
+        assert!(matches!(view.state, SvgPreviewState::Loading));
         assert!(view.render_task.is_some());
     });
     cx.run_until_parked();
@@ -193,6 +198,7 @@ fn preview_follows_source_location_and_dirty_state_without_duplicate_events(
             cx,
         )
     });
+    view.update(cx, |view, cx| view.start_render(1.5, cx));
     cx.run_until_parked();
     let events = Rc::new(RefCell::new(Vec::new()));
     let observed = events.clone();
@@ -207,7 +213,8 @@ fn preview_follows_source_location_and_dirty_state_without_duplicate_events(
     cx.run_until_parked();
     view.read_with(cx, |view, cx| {
         assert_eq!(view.item_path(cx), Some(new.clone()));
-        assert_eq!(view.resources_dir.as_deref(), new.parent());
+        assert_eq!(view.resources_dir(cx).as_deref(), new.parent());
+        assert_eq!(view.requested_scale, Some(1.5));
         assert!(matches!(view.state, SvgPreviewState::Ready(_)));
     });
     assert_eq!(

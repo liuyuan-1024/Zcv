@@ -478,13 +478,16 @@ fn file_diff_is_shared_by_working_base_and_index(cx: &mut TestAppContext) {
         third.entity_id(),
         "修订文本变化必须复用同一 diff 实体"
     );
-    assert_eq!(
+    assert!(
         first.read_with(cx, |diff, cx| {
-            diff.index_source()
-                .map(|source| snapshot_text(&source.read(cx).text_snapshot()))
+            diff.is_current_version_calculated(cx)
+                && diff.snapshot().hunk_count() > 0
+                && diff
+                    .snapshot()
+                    .hunks()
+                    .all(|hunk| hunk.staging == zcv_buffer_diff::DiffHunkStaging::Staged)
         }),
-        Some("第一行\n已修改\n".to_owned()),
-        "index 参照文本必须就地在原实体上推进"
+        "index 参照文本更新后应就地在原实体上推进 hunk 暂存状态"
     );
 }
 

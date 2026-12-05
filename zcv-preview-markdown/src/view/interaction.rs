@@ -1,0 +1,267 @@
+//! Markdown 预览的选区交互、光标闪烁与拖拽自动滚动控制器。
+
+use std::{cell::RefCell, ops::Range, rc::Rc};
+
+use gpui::{
+    App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Pixels, Point, ScrollHandle, Task,
+    Window, point, prelude::*,
+};
+use zcv_ui::{AUTOSCROLL_INTERVAL, BlinkManager, DragAutoscroll};
+
+use crate::{
+    document::Block,
+    selection::{SelectableText, SelectionLayout, SelectionModel},
+};
+
+use super::MarkdownPreviewView;
+
+pub(super) struct SelectionController {
+    /// 选择坐标空间；refresh 时从块树投影，两次 refresh 之间稳定。
+    pub(super) selectable: SelectableText,
+    /// 选择状态与鼠标手势；由事件驱动，渲染只读取快照。
+    pub(super) selection: SelectionModel,
+    /// 当前帧命中几何；渲染逐帧重建，事件读取最新一帧。
+    pub(super) layout: Rc<RefCell<SelectionLayout>>,
+    /// 拖拽选区的越界自动滚动意图；16ms tick 消费。
+    drag_autoscroll: DragAutoscroll,
+    drag_autoscroll_task: Option<Task<()>>,
+    /// 光标闪烁；焦点驱动启停，交互时暂停，与 Editor 共用同一状态机。
+    blink_manager: Entity<BlinkManager>,
+    blink_manager_initialized: bool,
+}
+
+impl SelectionController {
+    pub(super) fn new(cx: &mut Context<MarkdownPreviewView>) -> Self {
+        let blink_manager = cx.new(|_| BlinkManager::new(true));
+        // 闪烁翻转驱动重绘；订阅与视图同生命周期。
+        cx.observe(&blink_manager, |_, _, cx| cx.notify()).detach();
+        Self {
+            selectable: SelectableText::from_blocks(&[]),
+            selection: SelectionModel::default(),
+            layout: Rc::default(),
+            drag_autoscroll: DragAutoscroll::default(),
+            drag_autoscroll_task: None,
+            blink_manager,
+            blink_manager_initialized: false,
+        }
+    }
+
+    /// 首次渲染时注册焦点与窗口激活监听（构造函数中没有 Window）。
+    pub(super) fn ensure_blink_listeners(
+        &mut self,
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<MarkdownPreviewView>,
+    ) {
+        if self.blink_manager_initialized {
+            return;
+        }
+        cx.on_focus(focus, window, |view, window, cx| {
+            view.interaction
+                .sync_cursor_blinking(&view.focus, window, cx);
+        })
+        .detach();
+        cx.on_blur(focus, window, |view, window, cx| {
+            view.interaction
+                .sync_cursor_blinking(&view.focus, window, cx);
+        })
+        .detach();
+        cx.observe_window_activation(window, |view, window, cx| {
+            view.interaction
+                .sync_cursor_blinking(&view.focus, window, cx);
+        })
+        .detach();
+        self.blink_manager_initialized = true;
+    }
+
+    /// 文档块树重建后重置选择并重建选择坐标空间。
+    pub(super) fn reset_for_blocks(&mut self, blocks: &[Block]) {
+        self.selection.reset();
+        self.drag_autoscroll.clear();
+        self.drag_autoscroll_task = None;
+        self.selectable = SelectableText::from_blocks(blocks);
+    }
+
+    /// 开始新一帧渲染：重建命中几何并返回本帧选区与光标快照。
+    pub(super) fn begin_frame(
+        &self,
+        focus: &FocusHandle,
+        window: &Window,
+        cx: &App,
+    ) -> (Option<Range<usize>>, Option<usize>) {
+        self.layout
+            .borrow_mut()
+            .begin_frame(self.selectable.segments());
+        let selection = self.selection.range();
+        // 光标是活动端的渲染投影：有焦点、存在锚点且闪烁可见时显示。
+        let caret = (window.is_window_active()
+            && focus.is_focused(window)
+            && self.selection.has_anchor()
+            && self.blink_manager.read(cx).visible())
+        .then(|| self.selection.head());
+        (selection, caret)
+    }
+
+    /// 窗口激活与预览焦点统一决定闪烁生命周期。
+    pub(super) fn sync_cursor_blinking(
+        &mut self,
+        focus: &FocusHandle,
+        window: &Window,
+        cx: &mut Context<MarkdownPreviewView>,
+    ) {
+        let should_blink = window.is_window_active() && focus.is_focused(window);
+        self.blink_manager.update(cx, |manager, cx| {
+            if should_blink {
+                manager.enable(cx);
+            } else {
+                manager.disable(cx);
+            }
+        });
+    }
+
+    /// 交互后暂停闪烁：光标立即可见，短暂静止后恢复闪烁。
+    pub(super) fn pause_cursor_blinking(&mut self, cx: &mut Context<MarkdownPreviewView>) {
+        self.blink_manager.update(cx, BlinkManager::pause_blinking);
+    }
+
+    pub(super) fn begin_pointer_selection(
+        &mut self,
+        offset: usize,
+        click_count: usize,
+        extend: bool,
+        cx: &mut Context<MarkdownPreviewView>,
+    ) {
+        self.selection
+            .begin_selection(&self.selectable, offset, click_count, extend);
+        self.pause_cursor_blinking(cx);
+        cx.notify();
+    }
+
+    pub(super) fn handle_pointer_move(
+        &mut self,
+        position: Point<Pixels>,
+        dragging: bool,
+        viewport: Bounds<Pixels>,
+        autoscroll_line_height: Pixels,
+        cx: &mut Context<MarkdownPreviewView>,
+    ) {
+        if !dragging {
+            // 无按键移动：兜底结束漏网的拖拽（窗口外释放后移回）。
+            self.end_pointer_selection(cx);
+            return;
+        }
+        if !self.selection.has_pending_selection() {
+            return;
+        }
+        let Some(offset) = self.layout.borrow().index_for_position(position) else {
+            return;
+        };
+        self.selection.update_selection(&self.selectable, offset);
+        self.pause_cursor_blinking(cx);
+        self.drag_autoscroll
+            .update(position, viewport, autoscroll_line_height);
+        if self.drag_autoscroll.is_active() {
+            self.schedule_drag_autoscroll(cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn end_pointer_selection(&mut self, cx: &mut Context<MarkdownPreviewView>) {
+        if self.selection.has_pending_selection() {
+            self.selection.end_selection();
+            self.drag_autoscroll.clear();
+            self.drag_autoscroll_task = None;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn select_all(&mut self, cx: &mut Context<MarkdownPreviewView>) {
+        self.selection.select_all(&self.selectable);
+        self.pause_cursor_blinking(cx);
+        cx.notify();
+    }
+
+    pub(super) fn select_left(&mut self, cx: &mut Context<MarkdownPreviewView>) {
+        let target = self.selectable.prev_grapheme_offset(self.selection.head());
+        self.selection.extend_to(target);
+        self.pause_cursor_blinking(cx);
+        cx.notify();
+    }
+
+    pub(super) fn select_right(&mut self, cx: &mut Context<MarkdownPreviewView>) {
+        let target = self.selectable.next_grapheme_offset(self.selection.head());
+        self.selection.extend_to(target);
+        self.pause_cursor_blinking(cx);
+        cx.notify();
+    }
+
+    pub(super) fn select_vertical(&mut self, up: bool, cx: &mut Context<MarkdownPreviewView>) {
+        let head = self.selection.head();
+        let target = self.layout.borrow().vertical_move(head, up);
+        if let Some(target) = target {
+            self.selection.extend_to(target);
+            self.pause_cursor_blinking(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn copy_selected(&self, cx: &mut Context<MarkdownPreviewView>) {
+        if let Some(text) = self.selection.selected_text(&self.selectable) {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    /// 调度下一次拖拽自动滚动 tick；已有 tick 在途时不重复调度，实体销毁时自动取消。
+    fn schedule_drag_autoscroll(&mut self, cx: &mut Context<MarkdownPreviewView>) {
+        if self.drag_autoscroll_task.is_some() || !self.drag_autoscroll.is_active() {
+            return;
+        }
+        self.drag_autoscroll_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(AUTOSCROLL_INTERVAL).await;
+            let _ = this.update(cx, |view, cx| {
+                view.interaction.drag_autoscroll_task = None;
+                let scroll_handle = view.scroll_handle.clone();
+                view.interaction.drag_autoscroll_tick(&scroll_handle, cx);
+            });
+        }));
+    }
+
+    /// 拖拽自动滚动 tick：应用越界滚动量，并按滚动后的内容位置延伸选区。
+    fn drag_autoscroll_tick(
+        &mut self,
+        scroll_handle: &ScrollHandle,
+        cx: &mut Context<MarkdownPreviewView>,
+    ) {
+        if !self.selection.has_pending_selection() {
+            self.drag_autoscroll.clear();
+            return;
+        }
+        let delta = self.drag_autoscroll.delta();
+        if delta == point(Pixels::ZERO, Pixels::ZERO) {
+            return;
+        }
+        let max = scroll_handle.max_offset();
+        let current = scroll_handle.offset();
+        let target = point(
+            (current.x + delta.x).clamp(Pixels::ZERO, max.x),
+            (current.y + delta.y).clamp(-max.y, Pixels::ZERO),
+        );
+        if target == current {
+            // 已到内容边界：停止自动滚动，避免定时器空转。
+            self.drag_autoscroll.clear();
+            return;
+        }
+        scroll_handle.set_offset(target);
+        // 本帧几何尚未随滚动更新：把指针换算到滚动前的坐标系再命中，
+        // 等效于内容滚动后指针相对内容继续移动。
+        let position = self.drag_autoscroll.position();
+        let hit_position = point(position.x - delta.x, position.y - delta.y);
+        let offset = self.layout.borrow().index_for_position(hit_position);
+        if let Some(offset) = offset {
+            self.selection.update_selection(&self.selectable, offset);
+            self.pause_cursor_blinking(cx);
+        }
+        cx.notify();
+        self.schedule_drag_autoscroll(cx);
+    }
+}

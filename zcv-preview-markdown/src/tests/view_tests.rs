@@ -21,11 +21,17 @@ use crate::document::{BlockKind, Inline, InlineStyle, code_lines, parse};
 use crate::selection::{SelectableText, SelectionLayout};
 
 use super::{
-    InlineText, MARKDOWN_REPARSE_DEBOUNCE, MATH_PLACEHOLDER, MarkdownInlineText,
-    MarkdownPreviewView, MarkdownRenderContext, MathImage, MathImages, MathPlacement,
-    OpenPathCallback, heading_line_height, heading_size, highlight_code_blocks, inline_math_bounds,
-    list_marker_char_count, render_block, render_math, render_mermaid, render_mermaid_svg,
-    resolve_markdown_file_link, visible_highlights_for_line,
+    MarkdownPreviewView, OpenPathCallback,
+    document_pipeline::MARKDOWN_REPARSE_DEBOUNCE,
+    media::{
+        MathImage, MathImages, highlight_code_blocks, render_math, render_mermaid,
+        render_mermaid_svg,
+    },
+    render::{
+        InlineText, MATH_PLACEHOLDER, MarkdownInlineText, MarkdownRenderContext, MathPlacement,
+        heading_line_height, heading_size, inline_math_bounds, list_marker_char_count,
+        render_block, resolve_markdown_file_link, visible_highlights_for_line,
+    },
 };
 use zcv_language::{
     FileDiskState, FileHandle, HighlightSpan, LanguageRegistry, SnippetHighlightCancellation,
@@ -398,12 +404,12 @@ fn preview_rebuilds_when_source_document_changes(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     cx.read_entity(&view, |view, _| {
-        assert_eq!(view.blocks.len(), 1);
+        assert_eq!(view.document.blocks.len(), 1);
         let BlockKind::Heading {
             level,
             content,
             slug,
-        } = &view.blocks[0].kind
+        } = &view.document.blocks[0].kind
         else {
             panic!("应解析为标题");
         };
@@ -417,7 +423,7 @@ fn preview_rebuilds_when_source_document_changes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.read_entity(&view, |view, _| {
         assert_eq!(
-            view.blocks[0].kind,
+            view.document.blocks[0].kind,
             BlockKind::Paragraph(vec![plain("更新后的正文")])
         );
     });
@@ -461,7 +467,7 @@ fn preview_coalesces_rapid_document_changes(cx: &mut TestAppContext) {
     editor.update(cx, |editor, cx| editor.set_text("最终内容", cx));
     cx.read_entity(&view, |view, _| {
         assert_eq!(
-            view.blocks[0].kind,
+            view.document.blocks[0].kind,
             BlockKind::Paragraph(vec![plain("初始正文")])
         );
     });
@@ -470,7 +476,7 @@ fn preview_coalesces_rapid_document_changes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.read_entity(&view, |view, _| {
         assert_eq!(
-            view.blocks[0].kind,
+            view.document.blocks[0].kind,
             BlockKind::Paragraph(vec![plain("最终内容")])
         );
     });
@@ -899,13 +905,21 @@ fn selection_survives_renders_and_presentation_updates(cx: &mut TestAppContext) 
 
     // 在公式段落上建立选择，随后经历多次渲染与呈现缓存更新。
     view.update(cx, |view, cx| {
-        let start = view.selectable.text().find("中间").expect("应包含目标文本");
+        let start = view
+            .interaction
+            .selectable
+            .text()
+            .find("中间")
+            .expect("应包含目标文本");
         let end = start + "中间".len();
-        view.selection
-            .begin_selection(&view.selectable, start, 1, false);
-        view.selection.update_selection(&view.selectable, end);
-        view.selection.end_selection();
-        assert_eq!(view.selection.range(), Some(start..end));
+        view.interaction
+            .selection
+            .begin_selection(&view.interaction.selectable, start, 1, false);
+        view.interaction
+            .selection
+            .update_selection(&view.interaction.selectable, end);
+        view.interaction.selection.end_selection();
+        assert_eq!(view.interaction.selection.range(), Some(start..end));
         cx.notify();
     });
     cx.run_until_parked();
@@ -922,19 +936,27 @@ fn selection_survives_renders_and_presentation_updates(cx: &mut TestAppContext) 
                 size: size(px(40.), px(20.)),
             }),
         );
-        view.math_images = Arc::new(math_images);
+        view.media.math_images = Arc::new(math_images);
         cx.notify();
     });
     cx.refresh().expect("应完成一次渲染");
     cx.run_until_parked();
 
     view.update(cx, |view, _| {
-        let start = view.selectable.text().find("中间").expect("应包含目标文本");
+        let start = view
+            .interaction
+            .selectable
+            .text()
+            .find("中间")
+            .expect("应包含目标文本");
         let end = start + "中间".len();
         // 选择锚定块树投影，公式加载只改变呈现缓存，选区保持不变。
-        assert_eq!(view.selection.range(), Some(start..end));
+        assert_eq!(view.interaction.selection.range(), Some(start..end));
         assert_eq!(
-            view.selection.selected_text(&view.selectable).as_deref(),
+            view.interaction
+                .selection
+                .selected_text(&view.interaction.selectable)
+                .as_deref(),
             Some("中间")
         );
     });
@@ -983,9 +1005,10 @@ fn keyboard_actions_extend_selection_from_click_anchor(cx: &mut TestAppContext) 
         window.focus(&focus, cx);
     });
     view.update(cx, |view, cx| {
-        view.selection
-            .begin_selection(&view.selectable, 5, 1, false);
-        view.selection.end_selection();
+        view.interaction
+            .selection
+            .begin_selection(&view.interaction.selectable, 5, 1, false);
+        view.interaction.selection.end_selection();
         cx.notify();
     });
     cx.run_until_parked();
@@ -994,7 +1017,7 @@ fn keyboard_actions_extend_selection_from_click_anchor(cx: &mut TestAppContext) 
     cx.dispatch_action(SelectRight);
     cx.dispatch_action(SelectRight);
     view.update(cx, |view, _| {
-        assert_eq!(view.selection.range(), Some(5..7));
+        assert_eq!(view.interaction.selection.range(), Some(5..7));
     });
 
     // Shift+左 三次：收缩回锚点后反向扩展。
@@ -1002,14 +1025,17 @@ fn keyboard_actions_extend_selection_from_click_anchor(cx: &mut TestAppContext) 
     cx.dispatch_action(SelectLeft);
     cx.dispatch_action(SelectLeft);
     view.update(cx, |view, _| {
-        assert_eq!(view.selection.range(), Some(4..5));
-        assert_eq!(view.selection.head(), 4);
+        assert_eq!(view.interaction.selection.range(), Some(4..5));
+        assert_eq!(view.interaction.selection.head(), 4);
     });
 
     // 复制结果来自稳定投影。
     view.update(cx, |view, _| {
         assert_eq!(
-            view.selection.selected_text(&view.selectable).as_deref(),
+            view.interaction
+                .selection
+                .selected_text(&view.interaction.selectable)
+                .as_deref(),
             Some("o")
         );
     });
@@ -1058,7 +1084,8 @@ fn table_cell_click_hits_the_clicked_cell(cx: &mut TestAppContext) {
     view.update(cx, |view, _| {
         // 点击表头第一格的文本：命中第一格的投影区间 19..=25。
         let hit_first = view
-            .selection_layout
+            .interaction
+            .layout
             .borrow()
             .index_for_position(point(px(20.), px(60.)))
             .expect("表格内点击必须有命中");
@@ -1069,7 +1096,8 @@ fn table_cell_click_hits_the_clicked_cell(cx: &mut TestAppContext) {
         // 点击表头第二格的文本：命中第二格的投影区间 26..=32，
         // 不得被第一格的行内钳制吞掉。
         let hit_second = view
-            .selection_layout
+            .interaction
+            .layout
             .borrow()
             .index_for_position(point(px(975.), px(60.)))
             .expect("表格内点击必须有命中");
@@ -1138,7 +1166,10 @@ fn clicking_file_link_in_preview_opens_the_path(cx: &mut TestAppContext) {
     );
     // 链接命中优先于选择：点击不落下光标。
     view.update(cx, |view, _| {
-        assert!(!view.selection.has_anchor(), "点链接不应落下光标");
+        assert!(
+            !view.interaction.selection.has_anchor(),
+            "点链接不应落下光标"
+        );
     });
 }
 
@@ -1184,7 +1215,8 @@ fn local_markdown_images_resolve_to_reloadable_project_documents(cx: &mut TestAp
     cx.run_until_parked();
 
     let document = cx.read_entity(&view, |view, _| {
-        view.image_documents
+        view.images
+            .documents
             .get("img.svg")
             .cloned()
             .expect("本地图片应解析为项目图片文档")
@@ -1208,7 +1240,8 @@ fn local_markdown_images_resolve_to_reloadable_project_documents(cx: &mut TestAp
     );
     cx.read_entity(&view, |view, _| {
         assert_eq!(
-            view.image_documents
+            view.images
+                .documents
                 .get("img.svg")
                 .map(|document| document.entity_id()),
             Some(document.entity_id()),

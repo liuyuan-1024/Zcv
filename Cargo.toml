@@ -27,6 +27,7 @@ members = [
     "zcv-preview-image",
     "zcv-preview-svg",
     "zcv-preview-latex",
+    "zcv-preview-html",
     "zcv-path",
     "zcv-project",
     "zcv-search",
@@ -43,7 +44,7 @@ members = [
 ]
 resolver = "3"
 [workspace.package]
-version = "0.12.3"
+version = "0.12.4"
 edition = "2024"
 
 [workspace.lints.rust]
@@ -71,6 +72,7 @@ zcv-preview-markdown = { path = "zcv-preview-markdown" }
 zcv-preview-image = { path = "zcv-preview-image" }
 zcv-preview-svg = { path = "zcv-preview-svg" }
 zcv-preview-latex = { path = "zcv-preview-latex" }
+zcv-preview-html = { path = "zcv-preview-html" }
 zcv-path = { path = "zcv-path" }
 zcv-project = { path = "zcv-project" }
 zcv-project-tree = { path = "zcv-project-tree" }

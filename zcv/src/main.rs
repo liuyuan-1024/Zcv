@@ -172,6 +172,7 @@ fn main() {
         zcv_preview_markdown::init(Arc::clone(&languages), cx);
         zcv_preview_svg::init(cx);
         zcv_preview_latex::init(cx);
+        zcv_preview_html::init(cx);
         zcv_editor::init(cx, Arc::clone(&languages));
         zcv_preview_image::init(cx);
         zcv_search::init(cx);

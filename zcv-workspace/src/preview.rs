@@ -76,13 +76,20 @@ fn source_provider_for(path: &Path, cx: &App) -> Option<Arc<dyn PreviewProvider>
     })
 }
 
-/// 用户显式触发的外部源码预览，例如通过系统阅读器打开编译产物。
+/// 用户显式触发的外部源码预览，例如通过系统阅读器或默认浏览器打开。
 pub trait ExternalPreviewProvider: Send + Sync + 'static {
     fn supports(&self, item: &dyn ItemHandle, path: &Path, cx: &App) -> bool;
 
     fn label(&self) -> &'static str;
 
-    fn open(&self, item: Box<dyn ItemHandle>, path: PathBuf, window: &mut Window, cx: &mut App);
+    fn open(
+        &self,
+        workspace: &mut Workspace,
+        item: Box<dyn ItemHandle>,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    );
 }
 
 pub fn register_external_preview<P: ExternalPreviewProvider>(provider: P, cx: &mut App) {
@@ -185,9 +192,12 @@ impl Workspace {
 
     pub(crate) fn toggle_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let context = self.preview_context(cx);
-        self.pane().update(cx, |pane, cx| {
-            toggle_preview(pane, &context, window, cx);
-        });
+        let external = self
+            .pane()
+            .update(cx, |pane, cx| toggle_preview(pane, &context, window, cx));
+        if let Some((provider, item, path)) = external {
+            provider.open(self, item, path, window, cx);
+        }
     }
 }
 
@@ -284,12 +294,18 @@ pub(crate) fn open_persistent_preview(
     Some(pane.add_item_at(preview, None, false, window, cx))
 }
 
+pub(crate) type PendingExternalPreview = (
+    Arc<dyn ExternalPreviewProvider>,
+    Box<dyn ItemHandle>,
+    PathBuf,
+);
+
 pub(crate) fn toggle_preview(
     pane: &mut Pane,
     context: &PreviewContext,
     window: &mut Window,
     cx: &mut Context<Pane>,
-) -> Option<FocusHandle> {
+) -> Option<PendingExternalPreview> {
     let item = pane.active_item()?.boxed_clone();
     let item_id = item.item_id();
     let transient = pane.is_transient_item(item_id);
@@ -304,8 +320,7 @@ pub(crate) fn toggle_preview(
     } else {
         match SourcePreview::for_item(item.as_ref(), cx)? {
             SourcePreview::External { provider, path } => {
-                provider.open(item, path, window, cx);
-                return None;
+                return Some((provider, item, path));
             }
             SourcePreview::Tab { provider, path } => {
                 if let Some(index) = preview_index(pane, &path, cx) {
@@ -320,7 +335,7 @@ pub(crate) fn toggle_preview(
     };
     window.focus(&focus, cx);
     window.refresh();
-    Some(focus)
+    None
 }
 
 /// 阅读位置交接消费激活事件，不在标签容器中保存源码或预览位置。

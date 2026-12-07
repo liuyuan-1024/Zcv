@@ -1,0 +1,24 @@
+[package]
+name = "zcv-preview-html"
+version.workspace = true
+edition.workspace = true
+description = "HTML 默认浏览器外部预览"
+
+[lib]
+path = "src/preview_html.rs"
+
+[dependencies]
+anyhow.workspace = true
+gpui.workspace = true
+log.workspace = true
+smol.workspace = true
+zcv-editor.workspace = true
+zcv-project.workspace = true
+zcv-ui.workspace = true
+zcv-workspace.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+url.workspace = true
+
+[lints]
+workspace = true

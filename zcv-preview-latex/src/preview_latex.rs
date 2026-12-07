@@ -84,12 +84,15 @@ impl ExternalPreviewProvider for LatexPreviewProvider {
         "编译并预览 LaTeX"
     }
 
-    fn open(&self, item: Box<dyn ItemHandle>, path: PathBuf, window: &mut Window, cx: &mut App) {
-        if let Some(workspace) = window.root::<Workspace>().flatten() {
-            workspace.update(cx, |workspace, cx| {
-                compile_preview(workspace, item, path, window, cx);
-            });
-        }
+    fn open(
+        &self,
+        workspace: &mut Workspace,
+        item: Box<dyn ItemHandle>,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        compile_preview(workspace, item, path, window, cx);
     }
 }
 

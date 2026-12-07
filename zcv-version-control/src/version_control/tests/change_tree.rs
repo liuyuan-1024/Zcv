@@ -276,19 +276,42 @@ fn change_tree_uses_same_directory_and_name_order_as_file_tree() {
         [(root.as_path(), Some(&snapshot))].into_iter(),
     );
     let rows = flatten_rows(&trees, &HashSet::new(), &HashSet::new());
-    assert_eq!(
-        entry_keys(&rows),
-        vec![
-            (GitSection::Unstaged, "Zeta".into()),
-            (GitSection::Unstaged, "啊.rs".into()),
-            (GitSection::Unstaged, "波2.rs".into()),
-            (GitSection::Unstaged, "波10.rs".into()),
-            (GitSection::Unstaged, "中.rs".into()),
-            (GitSection::Unstaged, "File2.rs".into()),
-            (GitSection::Unstaged, "file2.rs".into()),
-            (GitSection::Unstaged, "file10.rs".into()),
-        ]
-    );
+    let actual = entry_keys(&rows);
+
+    // 直接对照文件树共用的 `compare_tree_entries` 顺序，不硬编码各平台中英文脚本的相对位置。
+    let mut expected_entries = vec![
+        ("Zeta", true),
+        ("file10.rs", false),
+        ("File2.rs", false),
+        ("file2.rs", false),
+        ("中.rs", false),
+        ("波10.rs", false),
+        ("啊.rs", false),
+        ("波2.rs", false),
+    ];
+    expected_entries.sort_by(|&(left, left_dir), &(right, right_dir)| {
+        zcv_path::compare_tree_entries((Path::new(left), left_dir), (Path::new(right), right_dir))
+    });
+    let expected: Vec<_> = expected_entries
+        .into_iter()
+        .map(|(name, _)| (GitSection::Unstaged, name.to_owned()))
+        .collect();
+    assert_eq!(actual, expected);
+
+    // 额外校验目录优先、中文拼音自然序与英文数字自然序本身成立。
+    assert_eq!(actual[0], (GitSection::Unstaged, "Zeta".into()));
+    let chinese: Vec<_> = actual
+        .iter()
+        .filter(|(_, name)| matches!(name.as_str(), "啊.rs" | "波2.rs" | "波10.rs" | "中.rs"))
+        .map(|(_, name)| name.as_str())
+        .collect();
+    assert_eq!(chinese, vec!["啊.rs", "波2.rs", "波10.rs", "中.rs"]);
+    let english: Vec<_> = actual
+        .iter()
+        .filter(|(_, name)| matches!(name.as_str(), "File2.rs" | "file2.rs" | "file10.rs"))
+        .map(|(_, name)| name.as_str())
+        .collect();
+    assert_eq!(english, vec!["File2.rs", "file2.rs", "file10.rs"]);
 }
 
 #[test]

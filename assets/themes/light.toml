@@ -8,7 +8,7 @@ appearance = "light"
 "attribute" = { fg = "#5c78e2ff" }
 "array" = { fg = "#242529ff" }
 "assignvalue" = { fg = "#242529ff" }
-"comment" = { fg = "#a2a3a7ff", modifiers = ["italic"] }
+"comment" = { fg = "#a2a3a7ff" }
 "boolean" = { fg = "gold" }
 "constant" = { fg = "#c18401ff" }
 "constant.numeric" = { fg = "gold" }

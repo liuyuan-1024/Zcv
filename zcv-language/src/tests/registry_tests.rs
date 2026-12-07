@@ -37,15 +37,8 @@ fn detects_baseline_languages_by_suffix() {
         ("main.c", "C"),
         ("main.cpp", "C++"),
         ("main.hpp", "C++"),
-        ("Program.cs", "C#"),
         ("main.go", "Go"),
-        ("app.rb", "Ruby"),
-        ("index.php", "PHP"),
-        ("main.swift", "Swift"),
-        ("Main.kt", "Kotlin"),
-        ("build.gradle.kts", "Kotlin"),
         ("init.lua", "Lua"),
-        ("main.zig", "Zig"),
         ("query.sql", "SQL"),
         ("script.ps1", "PowerShell"),
         ("module.psm1", "PowerShell"),
@@ -67,9 +60,6 @@ fn detects_baseline_languages_by_suffix() {
 #[test]
 fn detects_baseline_script_languages_from_first_line() {
     for (first_line, expected) in [
-        ("#!/usr/bin/env ruby", "Ruby"),
-        ("#!/usr/bin/php", "PHP"),
-        ("#!/usr/bin/env swift", "Swift"),
         ("#!/usr/bin/env lua5.4", "Lua"),
         ("//usr/bin/env go run $0 $@; exit", "Go"),
         ("#!/usr/bin/env pwsh", "PowerShell"),

@@ -5,7 +5,8 @@ fn embeds_each_resource_category() {
     for path in [
         "fonts/JetBrainsMono-Regular.ttf",
         "fonts/JetBrainsMono-Italic.ttf",
-        "fonts/SarasaMonoSC-Italic.ttf",
+        "fonts/SarasaMonoSC-Regular.ttf",
+        "fonts/SarasaMonoSC-Bold.ttf",
         "icons/settings.svg",
         "icons/file_icons/file_icons.json",
         "keymaps/default-linux.json",

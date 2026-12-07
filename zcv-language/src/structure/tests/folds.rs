@@ -39,32 +39,11 @@ fn baseline_languages_expose_brackets_indents_and_folds() {
             "main.cpp",
             "class Greeter {\npublic:\n  void greet() {}\n};\n",
         ),
-        (
-            "Program.cs",
-            "class Program {\n  static void Main() {}\n}\n",
-        ),
         ("main.go", "package main\nfunc main() {\n  println(1)\n}\n"),
-        (
-            "app.rb",
-            "class Greeter\n  def greet(name)\n    name\n  end\nend\n",
-        ),
-        (
-            "index.php",
-            "<?php\nfunction greet($name) {\n  return $name;\n}\n",
-        ),
-        (
-            "main.swift",
-            "struct Greeter {\n  func greet() {\n    print(1)\n  }\n}\n",
-        ),
-        (
-            "Main.kt",
-            "class Greeter {\n  fun greet() {\n    println(1)\n  }\n}\n",
-        ),
         (
             "init.lua",
             "local function greet(name)\n  return name\nend\n",
         ),
-        ("main.zig", "pub fn main() void {\n  const value = 1;\n}\n"),
         (
             "query.sql",
             "SELECT name\nFROM (\n  SELECT name FROM users\n) nested;\n",

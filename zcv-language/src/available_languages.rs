@@ -1443,18 +1443,6 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         )
         .with_input(CPP_INPUT),
         LanguageSpec::tree_sitter(
-            "C#",
-            LanguageMatcher {
-                suffixes: &["cs", "csx"],
-                first_line_pattern: None,
-            },
-            || tree_sitter_c_sharp::LANGUAGE.into(),
-            file_language_queries!("c_sharp", tree_sitter_c_sharp::HIGHLIGHTS_QUERY),
-            None,
-            COMMON_PAIRS,
-            DEFAULT_INPUT_FOLLOWERS,
-        ),
-        LanguageSpec::tree_sitter(
             "Go",
             LanguageMatcher {
                 suffixes: &["go"],
@@ -1575,18 +1563,6 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
             DEFAULT_INPUT_FOLLOWERS,
         ),
         LanguageSpec::tree_sitter(
-            "Kotlin",
-            LanguageMatcher {
-                suffixes: &["kt", "kts"],
-                first_line_pattern: None,
-            },
-            || tree_sitter_kotlin_ng::LANGUAGE.into(),
-            file_language_queries!("kotlin"),
-            None,
-            COMMON_PAIRS,
-            DEFAULT_INPUT_FOLLOWERS,
-        ),
-        LanguageSpec::tree_sitter(
             "Shell",
             LanguageMatcher {
                 suffixes: &["sh", "bash", "zsh", "ksh"],
@@ -1633,49 +1609,6 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         .with_input(BATCH_INPUT)
         .with_word_characters("%!"),
         LanguageSpec::tree_sitter(
-            "Ruby",
-            LanguageMatcher {
-                suffixes: &["rb", "rake", "gemspec"],
-                first_line_pattern: first_line(
-                    r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?ruby(?:\s|$)",
-                ),
-            },
-            || tree_sitter_ruby::LANGUAGE.into(),
-            file_language_queries!("ruby", tree_sitter_ruby::HIGHLIGHTS_QUERY),
-            None,
-            COMMON_PAIRS,
-            DEFAULT_INPUT_FOLLOWERS,
-        ),
-        LanguageSpec::tree_sitter(
-            "PHP",
-            LanguageMatcher {
-                suffixes: &["php", "php3", "php4", "php5", "php7", "php8", "phtml"],
-                first_line_pattern: first_line(
-                    r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?php(?:\s|$)",
-                ),
-            },
-            || tree_sitter_php::LANGUAGE_PHP.into(),
-            file_language_queries!("php", tree_sitter_php::HIGHLIGHTS_QUERY)
-                .with_injections(include_str!("../queries/php/injections.scm")),
-            None,
-            COMMON_PAIRS,
-            DEFAULT_INPUT_FOLLOWERS,
-        ),
-        LanguageSpec::tree_sitter(
-            "Swift",
-            LanguageMatcher {
-                suffixes: &["swift"],
-                first_line_pattern: first_line(
-                    r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?swift(?:\s|$)",
-                ),
-            },
-            || tree_sitter_swift::LANGUAGE.into(),
-            file_language_queries!("swift", tree_sitter_swift::HIGHLIGHTS_QUERY),
-            None,
-            COMMON_PAIRS,
-            DEFAULT_INPUT_FOLLOWERS,
-        ),
-        LanguageSpec::tree_sitter(
             "Lua",
             LanguageMatcher {
                 suffixes: &["lua"],
@@ -1686,18 +1619,6 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
             || tree_sitter_lua::LANGUAGE.into(),
             file_language_queries!("lua", tree_sitter_lua::HIGHLIGHTS_QUERY)
                 .with_injections(include_str!("../queries/lua/injections.scm")),
-            None,
-            COMMON_PAIRS,
-            DEFAULT_INPUT_FOLLOWERS,
-        ),
-        LanguageSpec::tree_sitter(
-            "Zig",
-            LanguageMatcher {
-                suffixes: &["zig"],
-                first_line_pattern: None,
-            },
-            || tree_sitter_zig::LANGUAGE.into(),
-            file_language_queries!("zig", tree_sitter_zig::HIGHLIGHTS_QUERY),
             None,
             COMMON_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,

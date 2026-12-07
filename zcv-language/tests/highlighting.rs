@@ -21,10 +21,6 @@ const FIXTURES: &[Fixture] = &[
         language: "C++",
     },
     Fixture {
-        file: "Program.cs",
-        language: "C#",
-    },
-    Fixture {
         file: "main.go",
         language: "Go",
     },
@@ -53,10 +49,6 @@ const FIXTURES: &[Fixture] = &[
         language: "Java",
     },
     Fixture {
-        file: "Main.kt",
-        language: "Kotlin",
-    },
-    Fixture {
         file: "script.sh",
         language: "Shell",
     },
@@ -69,24 +61,8 @@ const FIXTURES: &[Fixture] = &[
         language: "Batch",
     },
     Fixture {
-        file: "app.rb",
-        language: "Ruby",
-    },
-    Fixture {
-        file: "index.php",
-        language: "PHP",
-    },
-    Fixture {
-        file: "main.swift",
-        language: "Swift",
-    },
-    Fixture {
         file: "init.lua",
         language: "Lua",
-    },
-    Fixture {
-        file: "main.zig",
-        language: "Zig",
     },
     Fixture {
         file: "query.sql",

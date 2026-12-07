@@ -381,44 +381,14 @@ fn project_queries_highlight_representative_language_constructs() {
             &["keyword", "type", "function.definition", "string"],
         ),
         (
-            "Program.cs",
-            "public class Program { static int Main() { return 0; } }\n",
-            &["keyword", "type", "function", "number"],
-        ),
-        (
             "main.go",
             "package main\nfunc greet(name string) string { return \"Hi \" + name }\n",
             &["keyword", "function", "type", "string"],
         ),
         (
-            "app.rb",
-            "class Greeter\n  def greet(name)\n    \"Hi #{name}\"\n  end\nend\n",
-            &["keyword", "function.method", "variable.parameter", "string"],
-        ),
-        (
-            "index.php",
-            "<?php function greet(string $name): string { return \"Hi $name\"; }\n",
-            &["keyword", "function", "type.builtin", "string"],
-        ),
-        (
-            "main.swift",
-            "struct Greeter { func greet(name: String) -> String { return \"Hi\" } }\n",
-            &["keyword.type", "keyword.function", "type", "string"],
-        ),
-        (
-            "Main.kt",
-            "class Greeter { fun greet(name: String): String { return \"Hi $name\" } }\n",
-            &["keyword", "function.definition", "type", "string"],
-        ),
-        (
             "init.lua",
             "local function greet(name) return \"Hi \" .. name end\n",
             &["keyword", "function", "parameter", "string"],
-        ),
-        (
-            "main.zig",
-            "const std = @import(\"std\"); pub fn main() void { std.debug.print(\"hi\", .{}); }\n",
-            &["keyword", "function", "type.builtin", "string"],
         ),
         (
             "query.sql",
@@ -625,11 +595,6 @@ fn baseline_languages_inject_registered_nested_languages() {
         (
             "main.cpp",
             "const char *query = R\"sql(SELECT name FROM users)sql\";\n",
-            "SQL",
-        ),
-        (
-            "index.php",
-            "<?php\n$query = <<<SQL\nSELECT name FROM users;\nSQL;\n",
             "SQL",
         ),
         (

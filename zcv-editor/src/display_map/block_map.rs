@@ -584,11 +584,7 @@ fn materialize_range(
             }
             specs.push(BlockSpec {
                 wrap_row: row,
-                hidden_end: if file.properties.header {
-                    row
-                } else {
-                    snapshot.line_count()
-                },
+                hidden_end: row,
                 placement: Arc::new(BlockPlacement {
                     height,
                     kind,
@@ -600,6 +596,14 @@ fn materialize_range(
         }
     }
     specs.sort_by_key(|spec| (spec.wrap_row, usize::from(spec.placement.file.is_none())));
+    // 组合文档没有任何真实文本片段且完全由文件块承载时，底层空 MultiBuffer 的占位行不属于任何文本，由末尾文件块吸收，不投影为空文本行。
+    if !files.is_empty()
+        && snapshot.buffer_snapshot().excerpts().next().is_none()
+        && rows.end == snapshot.line_count()
+        && let Some(last) = specs.last_mut()
+    {
+        last.hidden_end = snapshot.line_count();
+    }
     for spec in specs {
         assert!(
             spec.wrap_row >= row && spec.hidden_end <= rows.end,

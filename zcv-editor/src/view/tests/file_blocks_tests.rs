@@ -548,3 +548,113 @@ fn background_content_changes_do_not_scroll_back_to_the_selected_file(cx: &mut T
         assert!(!editor.apply_pending_autoscroll_vertical(cx));
     });
 }
+
+#[gpui::test]
+fn multiple_non_text_files_hide_empty_placeholder_row_across_fold_and_sync(
+    cx: &mut TestAppContext,
+) {
+    use crate::{FileDisplay, FileDisplayContent, FileDisplayEntry};
+    use zcv_text::Line;
+    use zcv_workspace::DefaultPage;
+
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let buffer = cx.new(MultiBuffer::empty_tree_ordered);
+    let doc_a = PathBuf::from("a.docx");
+    let doc_b = PathBuf::from("b.bin");
+    let entry = |path: &PathBuf| FileDisplayEntry {
+        path: path.clone(),
+        display_path: path.clone(),
+        content: FileDisplayContent::DefaultPage(DefaultPage::unsupported_file(path.clone())),
+    };
+    let editor = cx.new(|cx| {
+        let mut editor = Editor::for_multi_buffer(buffer.clone(), cx);
+        editor.set_file_display(FileDisplay::multiple(vec![entry(&doc_a)]), cx);
+        editor
+    });
+
+    let assert_no_text_rows = |editor: &Editor, cx: &App, expected_rows: usize| {
+        let snapshot = editor.display_snapshot(cx);
+        assert_eq!(snapshot.line_count(), expected_rows);
+        let mut rows = snapshot.rows(DisplayRow::ZERO, expected_rows);
+        let mut seen = 0;
+        while let Some(row) = rows.next() {
+            assert!(
+                row.block().is_some(),
+                "全非文本视图不应投影出底层空 MultiBuffer 的占位文本行"
+            );
+            seen += row.height();
+        }
+        assert_eq!(seen, expected_rows);
+    };
+
+    editor.update(cx, |editor, cx| {
+        assert_no_text_rows(editor, cx, 7);
+        assert_eq!(editor.active_file_block_path(cx), Some(doc_a.clone()));
+        assert!(!editor.shows_gutter(cx));
+        assert!(editor.is_read_only(cx));
+        assert!(!editor.cursor_visible_with_focus(true, cx));
+        assert!(
+            editor
+                .active_lines_in_range(Some(&(Line::new(0)..Line::new(1))), cx)
+                .is_empty()
+        );
+
+        // 折叠唯一非文本文件后也不得露出底层空行。
+        editor.toggle_file_fold(&doc_a, cx);
+        assert_no_text_rows(editor, cx, 2);
+
+        // 多个非文本文件混合展开/折叠状态同样不投影空文本行。
+        editor.set_file_display(
+            FileDisplay::multiple(vec![entry(&doc_a), entry(&doc_b)]),
+            cx,
+        );
+        assert_no_text_rows(editor, cx, 2 + 7);
+        editor.toggle_file_fold(&doc_b, cx);
+        assert_no_text_rows(editor, cx, 2 + 2);
+    });
+
+    // 增量切入真实文本再切回全非文本：文本行与占位行边界都必须保持精确。
+    let text_source = cx.new(|cx| {
+        LanguageBuffer::new(
+            Buffer::from_text("hello".into(), BufferConfig::default()).unwrap(),
+            Some(test_file(PathBuf::from("c.txt"))),
+            Arc::new(LanguageRegistry::new()),
+            cx,
+        )
+    });
+    buffer.update(cx, |buffer, cx| {
+        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(text_source, 0..1, cx)], cx);
+    });
+    editor.update(cx, |editor, cx| {
+        editor.set_file_display(
+            FileDisplay::multiple(vec![
+                entry(&doc_a),
+                FileDisplayEntry {
+                    path: PathBuf::from("c.txt"),
+                    display_path: PathBuf::from("c.txt"),
+                    content: FileDisplayContent::Text,
+                },
+            ]),
+            cx,
+        );
+        assert!(editor.shows_gutter(cx));
+        let snapshot = editor.display_snapshot(cx);
+        let mut rows = snapshot.rows(DisplayRow::ZERO, snapshot.line_count());
+        let mut text_rows = 0;
+        while let Some(row) = rows.next() {
+            if row.block().is_none() {
+                text_rows += 1;
+            }
+        }
+        assert_eq!(text_rows, 1);
+    });
+
+    buffer.update(cx, |buffer, cx| {
+        buffer.remove_excerpts_for_path(Path::new("c.txt"), cx);
+    });
+    editor.update(cx, |editor, cx| {
+        editor.set_file_display(FileDisplay::multiple(vec![entry(&doc_a)]), cx);
+        assert_no_text_rows(editor, cx, 2);
+        assert!(!editor.shows_gutter(cx));
+    });
+}

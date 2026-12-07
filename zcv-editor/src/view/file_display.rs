@@ -50,7 +50,6 @@ impl Editor {
             }
         }
         blocks.reverse();
-        let single_default = single && !blocks.is_empty();
         self.file_display_layout = display.layout;
         self.set_file_blocks(blocks, cx);
         let current_blocks = self.display_map.read(cx).file_blocks().clone();
@@ -81,7 +80,7 @@ impl Editor {
                 }
             }
         }
-        if single_default && self.active_file_block.is_none() {
+        if starts.is_empty() && !current_blocks.is_empty() && self.active_file_block.is_none() {
             let id = current_blocks[0].id;
             self.activate_file_block(id, cx);
         }
@@ -106,6 +105,23 @@ impl Editor {
         blocks[0].properties.body_rows = body_rows;
         self.display_map
             .update(cx, |map, cx| map.set_file_blocks(blocks.into(), cx));
+    }
+
+    /// 当前视图是否完全由文件块承载（底层 MultiBuffer 无真实文本 excerpt）。
+    /// 单文件默认页面与全非文本多文件视图共享同一无文本语义。
+    pub(crate) fn has_only_file_blocks(&self, cx: &App) -> bool {
+        !self.display_map.read(cx).file_blocks().is_empty()
+            && self
+                .display_snapshot(cx)
+                .buffer_snapshot()
+                .excerpts()
+                .next()
+                .is_none()
+    }
+
+    /// 当前交互目标是否落在真实文本上（既未停在文件块上，也不是全非文本视图）。
+    pub(crate) fn has_active_text_target(&self, cx: &App) -> bool {
+        self.active_file_block.is_none() && !self.has_only_file_blocks(cx)
     }
 
     pub(crate) fn is_single_default_page(&self, cx: &App) -> bool {

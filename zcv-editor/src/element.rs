@@ -1083,7 +1083,7 @@ impl Element for EditorElement {
         let selected_whitespace =
             layout_selected_whitespace(&selections, &layout, line_height, window, cx);
         // 所有背景源逐行合成为互不重叠的片段。
-        let (selection_segments, mut carets) = if self.editor.read(cx).active_file_block.is_none() {
+        let (selection_segments, mut carets) = if self.editor.read(cx).has_active_text_target(cx) {
             layout_selections(&selections, &layout, cursor_params, window, cx)
         } else {
             (vec![Vec::new(); layout.lines.len()], Vec::new())

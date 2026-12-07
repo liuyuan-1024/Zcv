@@ -120,7 +120,7 @@ impl Item for Editor {
     }
 
     fn can_navigate_to_line_column(&self, cx: &App) -> bool {
-        self.active_file_block.is_none() && !self.is_single_default_page(cx)
+        self.has_active_text_target(cx)
     }
 
     fn save(
@@ -171,10 +171,8 @@ impl Item for Editor {
         self_handle: &Entity<Self>,
         cx: &App,
     ) -> Option<AnyEntity> {
-        (self.active_file_block.is_none()
-            && !self.is_single_default_page(cx)
-            && type_id == TypeId::of::<Self>())
-        .then(|| self_handle.clone().into())
+        (self.has_active_text_target(cx) && type_id == TypeId::of::<Self>())
+            .then(|| self_handle.clone().into())
     }
 
     fn as_searchable(
@@ -182,7 +180,7 @@ impl Item for Editor {
         self_handle: &Entity<Self>,
         cx: &App,
     ) -> Option<Box<dyn SearchableItemHandle>> {
-        (self.active_file_block.is_none() && !self.is_single_default_page(cx))
+        self.has_active_text_target(cx)
             .then(|| Box::new(self_handle.clone()) as Box<dyn SearchableItemHandle>)
     }
 }

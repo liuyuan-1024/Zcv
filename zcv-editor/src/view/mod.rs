@@ -409,7 +409,7 @@ impl Editor {
     /// 只读 Editor 仍保留稳定可见的 caret，使 MultiBuffer 与普通 Editor 共用同一套定位和选区反馈；
     /// 可编辑 Editor 才由 BlinkManager 控制闪烁。
     pub(crate) fn cursor_visible_with_focus(&self, is_focused: bool, cx: &App) -> bool {
-        self.active_file_block.is_none()
+        self.has_active_text_target(cx)
             && is_focused
             && (self.is_read_only(cx) || self.blink_manager.read(cx).visible())
     }
@@ -432,9 +432,7 @@ impl Editor {
     }
 
     pub fn is_read_only(&self, cx: &App) -> bool {
-        self.active_file_block.is_some()
-            || self.is_single_default_page(cx)
-            || self.multi_buffer.read(cx).is_read_only()
+        !self.has_active_text_target(cx) || self.multi_buffer.read(cx).is_read_only()
     }
 
     pub fn excerpt_location(&self, cx: &App) -> Option<ExcerptLocation> {
@@ -1286,7 +1284,7 @@ impl Editor {
     }
 
     pub(super) fn shows_gutter(&self, cx: &App) -> bool {
-        self.mode == EditorMode::Full && !self.is_single_default_page(cx)
+        self.mode == EditorMode::Full && !self.has_only_file_blocks(cx)
     }
 
     pub(super) fn active_lines_in_range(
@@ -1294,7 +1292,7 @@ impl Editor {
         visible: Option<&Range<Line>>,
         cx: &App,
     ) -> Vec<Line> {
-        if self.active_file_block.is_some() {
+        if !self.has_active_text_target(cx) {
             return Vec::new();
         }
         let Some(visible) = visible else {

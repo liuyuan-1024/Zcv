@@ -1,23 +1,8 @@
 //! 路径展示顺序；不参与路径身份、文件系统比较或祖先归并。
 
-use std::{cmp::Ordering, path::Path, sync::LazyLock};
+use std::{cmp::Ordering, path::Path};
 
-use icu_collator::{
-    Collator, CollatorBorrowed, CollatorPreferences,
-    options::{CollatorOptions, Strength},
-    preferences::CollationNumericOrdering,
-};
-use icu_locale_core::locale;
-
-// 固定校对规则使后台扫描、界面和有序路径键不受系统区域设置变化影响。
-// 这里只共享内置数据的只读比较器，不缓存文件名或排序结果。
-static NAME_COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
-    let mut options = CollatorOptions::default();
-    options.strength = Some(Strength::Secondary);
-    let mut preferences = CollatorPreferences::from(locale!("zh-u-co-pinyin"));
-    preferences.numeric_ordering = Some(CollationNumericOrdering::True);
-    Collator::try_new(preferences, options).expect("内置中文拼音与数字校对数据必须可用")
-});
+use crate::platform;
 
 /// 按路径分量自然排序，不按目录或文件分组。
 /// 中文按拼音、数字按数值比较；忽略大小写，校对等价时按原始路径区分身份。
@@ -48,7 +33,7 @@ fn compare_paths(left: &Path, right: &Path, directories: Option<(bool, bool)>) -
                         return kind;
                     }
                 }
-                let names = NAME_COLLATOR.compare(
+                let names = platform::compare_names(
                     &left_part.as_os_str().to_string_lossy(),
                     &right_part.as_os_str().to_string_lossy(),
                 );

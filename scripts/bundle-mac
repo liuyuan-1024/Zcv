@@ -231,7 +231,7 @@ if [[ "$MAKE_DMG" == "1" ]]; then
     echo "==> $DMG"
     rm -f "$DMG"
     hdiutil create -volname "$APP_NAME" -srcfolder "$APP" \
-        -ov -format UDZO "$DMG" >/dev/null
+        -ov -format ULMO "$DMG" >/dev/null
 fi
 
 echo

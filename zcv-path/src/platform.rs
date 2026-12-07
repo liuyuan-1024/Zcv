@@ -1,11 +1,16 @@
 //! 路径语义的平台后端。
 //!
-//! 只承载本机路径字符串语法与 Windows 扩展路径前缀转换；
-//! 值类型、相对路径规范化与稳定身份的表征逻辑留在 `path.rs`。
+//! 承载本机路径字符串语法、Windows 扩展路径前缀转换与系统原生名称校对；
+//! 值类型、相对路径规范化、稳定身份与路径逐层排序逻辑留在上层模块。
 
-use std::path::Path;
+use std::{cmp::Ordering, path::Path};
 
 use super::PathStyle;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
 
 #[cfg(target_os = "windows")]
 pub(super) const fn local_style() -> PathStyle {
@@ -35,4 +40,20 @@ pub(super) fn stable_identity(path: &Path) -> String {
 #[cfg(not(target_os = "windows"))]
 pub(super) fn stable_identity(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+/// 按固定中文拼音与数字自然顺序比较单个路径分量名称，忽略大小写。
+#[cfg(target_os = "macos")]
+pub(super) fn compare_names(left: &str, right: &str) -> Ordering {
+    macos::compare_names(left, right)
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn compare_names(left: &str, right: &str) -> Ordering {
+    windows::compare_names(left, right)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub(super) fn compare_names(left: &str, right: &str) -> Ordering {
+    left.to_lowercase().cmp(&right.to_lowercase())
 }

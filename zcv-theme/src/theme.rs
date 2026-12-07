@@ -4,8 +4,8 @@
 //! 主题数据（语义色 + 语法高亮）由 `theme_data` 注册表统一持有，内置主题清单由 `zcv_assets::BUILTIN_THEMES` 单一维护。
 
 pub mod color;
+mod file_icons;
 pub mod fixed;
-mod icon_theme;
 pub mod scale;
 pub mod syntax;
 mod theme_data;
@@ -15,7 +15,7 @@ use gpui::{App, WindowAppearance};
 
 use theme_data::{ThemeData, theme_by_id, themes};
 
-pub use icon_theme::FileIcons;
+pub use file_icons::FileIcons;
 
 /// 解析为具体主题：`None` 跟随系统外观，`Some(id)` 显式指定内置主题 id。
 pub(crate) fn effective_theme(

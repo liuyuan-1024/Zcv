@@ -9,12 +9,12 @@ use rust_embed::RustEmbed;
 
 #[derive(RustEmbed)]
 #[folder = "../assets"]
-#[include = "fonts/**/*"]
-#[include = "icons/**/*"]
-#[include = "icon_themes/**/*"]
-#[include = "keymaps/**/*"]
-#[include = "settings/**/*"]
-#[include = "themes/**/*"]
+#[include = "fonts/**/*.ttf"]
+#[include = "icons/**/*.svg"]
+#[include = "icons/file_icons/file_icons.json"]
+#[include = "keymaps/**/*.json"]
+#[include = "settings/**/*.jsonc"]
+#[include = "themes/**/*.toml"]
 pub struct Assets;
 
 impl AssetSource for Assets {

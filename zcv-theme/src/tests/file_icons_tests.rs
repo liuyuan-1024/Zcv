@@ -1,14 +1,14 @@
 use super::*;
 
 #[test]
-fn default_theme_has_required_fallbacks() {
-    let theme = default_icon_theme();
+fn file_icon_map_has_required_fallbacks() {
+    let icons = file_icon_map();
     assert_eq!(
-        theme.icon_for_type("default"),
+        icons.icon_for_type("default"),
         Some("icons/file_icons/file.svg")
     );
     assert_eq!(
-        theme.folder_icon(false),
+        icons.folder_icon(false),
         Some("icons/file_icons/folder.svg")
     );
 }

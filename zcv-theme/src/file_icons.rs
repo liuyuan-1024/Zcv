@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::Path, sync::LazyLock};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct IconTheme {
+pub(crate) struct FileIconMap {
     #[serde(default)]
     file_stems: BTreeMap<String, String>,
     #[serde(default)]
@@ -26,7 +26,7 @@ struct DirectoryIcons {
     expanded: Option<String>,
 }
 
-impl IconTheme {
+impl FileIconMap {
     pub(crate) fn file_type_for(&self, key: &str) -> Option<&str> {
         self.file_stems
             .get(key)
@@ -49,14 +49,14 @@ impl IconTheme {
     }
 }
 
-/// 根据路径从当前图标主题解析文件与目录图标。
+/// 根据路径从内置文件图标映射解析文件与目录图标。
 pub struct FileIcons;
 
 impl FileIcons {
-    /// 按完整文件名和逐级后缀匹配图标，未知类型回退到主题默认图标。
+    /// 按完整文件名和逐级后缀匹配图标，未知类型回退到默认文件图标。
     pub fn get_icon(path: &Path) -> String {
-        let theme = default_icon_theme();
-        let lookup = |key: &str| icon_for_key(theme, key);
+        let icons = file_icon_map();
+        let lookup = |key: &str| icon_for_key(icons, key);
 
         if let Some(mut name) = path.file_name().and_then(|name| name.to_str()) {
             if let Some(icon) = lookup(name) {
@@ -77,7 +77,7 @@ impl FileIcons {
             return icon;
         }
 
-        theme
+        icons
             .icon_for_type("default")
             .unwrap_or("icons/file_icons/file.svg")
             .to_string()
@@ -86,8 +86,8 @@ impl FileIcons {
     pub fn get_folder_icon(expanded: bool, path: &Path) -> String {
         path.file_name()
             .and_then(|name| name.to_str())
-            .and_then(|name| default_icon_theme().named_folder_icon(name, expanded))
-            .or_else(|| default_icon_theme().folder_icon(expanded))
+            .and_then(|name| file_icon_map().named_folder_icon(name, expanded))
+            .or_else(|| file_icon_map().folder_icon(expanded))
             .unwrap_or(if expanded {
                 "icons/file_icons/folder_open.svg"
             } else {
@@ -97,11 +97,11 @@ impl FileIcons {
     }
 }
 
-fn icon_for_key(theme: &IconTheme, key: &str) -> Option<String> {
-    let typ = theme
+fn icon_for_key(icons: &FileIconMap, key: &str) -> Option<String> {
+    let typ = icons
         .file_type_for(key)
-        .or_else(|| theme.file_type_for(&key.to_ascii_lowercase()))?;
-    theme.icon_for_type(typ).map(str::to_string)
+        .or_else(|| icons.file_type_for(&key.to_ascii_lowercase()))?;
+    icons.icon_for_type(typ).map(str::to_string)
 }
 
 fn directory_icon(icons: &DirectoryIcons, expanded: bool) -> Option<&str> {
@@ -112,16 +112,17 @@ fn directory_icon(icons: &DirectoryIcons, expanded: bool) -> Option<&str> {
     }
 }
 
-static DEFAULT_ICON_THEME: LazyLock<IconTheme> = LazyLock::new(|| {
-    let source = zcv_assets::text("icon_themes/default.json").expect("内置默认图标主题应存在");
-    serde_json_lenient::from_str(&source).expect("内置默认图标主题应是合法 JSONC")
+static FILE_ICON_MAP: LazyLock<FileIconMap> = LazyLock::new(|| {
+    let source =
+        zcv_assets::text("icons/file_icons/file_icons.json").expect("内置文件图标映射应存在");
+    serde_json_lenient::from_str(&source).expect("内置文件图标映射应是合法 JSONC")
 });
 
-/// 当前（唯一内置）图标主题；模块内直接取用，不对外暴露。
-fn default_icon_theme() -> &'static IconTheme {
-    &DEFAULT_ICON_THEME
+/// 内置文件图标映射；模块内直接取用，不对外暴露。
+fn file_icon_map() -> &'static FileIconMap {
+    &FILE_ICON_MAP
 }
 
 #[cfg(test)]
-#[path = "tests/icon_theme_tests.rs"]
+#[path = "tests/file_icons_tests.rs"]
 mod tests;

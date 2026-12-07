@@ -12,7 +12,7 @@ use anyhow::{Result, ensure};
 ///
 /// 仅 Windows 注册后端与测试消费；其他平台不编译，避免成为无用代码。
 #[cfg(any(target_os = "windows", test))]
-const DOCUMENT_EXTENSIONS: &str = include_str!("../../assets/document-extensions.txt");
+const DOCUMENT_EXTENSIONS: &str = include_str!("../../packaging/document-extensions.txt");
 
 /// 解析扩展名清单；空行忽略，任何非法行都是开发错误。
 #[cfg(any(target_os = "windows", test))]

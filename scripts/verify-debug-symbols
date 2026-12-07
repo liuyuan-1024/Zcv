@@ -75,6 +75,17 @@ def macho_identity(path):
     return identities
 
 
+def ensure_macho_stripped(path):
+    load_commands = subprocess.run(['xcrun', 'otool', '-l', str(path)], check=True, capture_output=True, text=True).stdout
+    if 'segname __DWARF' in load_commands:
+        raise ValueError('发布二进制仍包含 __DWARF 调试段，请先 strip 再签名')
+    symbols = subprocess.run(['xcrun', 'nm', '-ap', str(path)], check=True, capture_output=True, text=True).stdout
+    for line in symbols.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[1] == '-' and parts[4] != 'OPT':
+            raise ValueError('发布二进制仍包含未剥离的调试符号，请先 strip 再签名')
+
+
 def verify(binary, symbols):
     if binary.suffix.lower() == '.exe':
         actual = pe_identity(binary.read_bytes())
@@ -82,6 +93,7 @@ def verify(binary, symbols):
     else:
         actual = macho_identity(binary)
         expected = macho_identity(symbols)
+        ensure_macho_stripped(binary)
         debug_info = subprocess.run(['xcrun', 'dwarfdump', '--debug-info', '--recurse-depth=0', str(symbols)], check=True, capture_output=True, text=True).stdout
         if 'DW_TAG_compile_unit' not in debug_info or 'DW_AT_stmt_list' not in debug_info:
             raise ValueError('dSYM 缺少编译单元或源码行表，不能用于源码定位')

@@ -7,7 +7,7 @@ fn embeds_each_resource_category() {
         "fonts/JetBrainsMono-Italic.ttf",
         "fonts/SarasaMonoSC-Italic.ttf",
         "icons/settings.svg",
-        "icon_themes/default.json",
+        "icons/file_icons/file_icons.json",
         "keymaps/default-linux.json",
         "settings/initial_user_settings.jsonc",
         "themes/dark.toml",

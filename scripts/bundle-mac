@@ -21,12 +21,12 @@ BIN_NAME="Zcv"
 PACKAGE="Zcv"
 HELPER_PACKAGE="zcv-update"
 HELPER_BIN_NAME="zcv-update-helper"
-ICON_SOURCE="assets/branding/Zcv.icns"
+ICON_SOURCE="packaging/Zcv.icns"
 VERSION="$(grep '^version' Cargo.toml | head -n1 | cut -d'"' -f2)"
 EXTENSION_XML="$(while IFS= read -r extension; do
     [[ "$extension" =~ ^[a-z0-9]+$ ]] || { echo "无效的文件扩展名: $extension" >&2; exit 1; }
     printf '        <string>%s</string>\n' "$extension"
-done < assets/document-extensions.txt)"
+done < packaging/document-extensions.txt)"
 
 MAKE_DMG=1
 APP_ONLY=0
@@ -100,6 +100,12 @@ fi
 
 # ---------- 2. 组装 .app ----------
 APP="$OUT_DIR/$APP_NAME.app"
+SYMBOLS_DIR="$OUT_DIR/symbols-macos"
+echo "==> 提取调试符号 $SYMBOLS_DIR/Zcv.dSYM"
+rm -rf "$SYMBOLS_DIR/Zcv.dSYM"
+mkdir -p "$SYMBOLS_DIR"
+xcrun dsymutil "$BIN" -o "$SYMBOLS_DIR/Zcv.dSYM"
+
 echo "==> 组装 $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
@@ -109,6 +115,11 @@ cp "$HELPER_BIN" "$APP/Contents/Helpers/$HELPER_BIN_NAME"
 cp "$ICON_SOURCE" "$APP/Contents/Resources/Zcv.icns"
 chmod +x "$APP/Contents/MacOS/$BIN_NAME"
 chmod +x "$APP/Contents/Helpers/$HELPER_BIN_NAME"
+
+# 已从原始构建产物提取 dSYM，剥离发布副本中的调试与局部符号以减小包体（不改变 Mach-O UUID）。
+echo "==> strip 发布二进制"
+xcrun strip "$APP/Contents/MacOS/$BIN_NAME"
+xcrun strip "$APP/Contents/Helpers/$HELPER_BIN_NAME"
 
 # ---------- 3. Info.plist ----------
 cat > "$APP/Contents/Info.plist" <<EOF
@@ -194,10 +205,7 @@ codesign --force --options runtime --sign - "$APP"
 
 codesign --verify --strict "$APP"
 
-# 签名后的实际发布二进制与 dSYM 一起归档；UUID 不匹配时阻止打包。
-SYMBOLS_DIR="$OUT_DIR/symbols-macos"
-mkdir -p "$SYMBOLS_DIR"
-xcrun dsymutil "$BIN" -o "$SYMBOLS_DIR/Zcv.dSYM"
+# 签名后的实际发布二进制与 dSYM 一起归档；UUID 不匹配或残留调试信息时阻止打包。
 cp "$APP/Contents/MacOS/$BIN_NAME" "$SYMBOLS_DIR/Zcv"
 python3 scripts/verify-debug-symbols "$SYMBOLS_DIR/Zcv" "$SYMBOLS_DIR/Zcv.dSYM" "$SYMBOLS_DIR/manifest.json"
 

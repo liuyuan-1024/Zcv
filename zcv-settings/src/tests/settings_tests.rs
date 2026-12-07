@@ -4,7 +4,7 @@ use std::{cell::Cell, fs, num::NonZeroU32, rc::Rc};
 
 use super::*;
 use crate::{
-    file::{ensure_settings_file, prepare_user_settings_file},
+    file::ensure_settings_file,
     schema::{TerminalShellSetting, parse_builtin_settings, parse_user_settings},
     store::update_user_settings_at,
 };
@@ -21,24 +21,6 @@ fn missing_user_settings_file_contains_only_overrides() {
         fs::read_to_string(path).expect("应读取新建的用户设置文件"),
         template
     );
-}
-
-#[test]
-fn legacy_user_settings_are_migrated_byte_for_byte() {
-    let directory = tempfile::tempdir().expect("应创建临时设置目录");
-    let legacy = directory.path().join("settings.json");
-    let path = directory.path().join("settings.jsonc");
-    let content = "// 用户注释\r\n{\"theme\": \"dark\",}\r\n";
-    fs::write(&legacy, content).unwrap();
-
-    prepare_user_settings_file(&path).expect("应迁移用户设置");
-    assert!(!legacy.exists());
-    assert_eq!(fs::read_to_string(&path).unwrap(), content);
-
-    fs::write(&legacy, "{}").unwrap();
-    prepare_user_settings_file(&path).expect("应优先使用现有 JSONC 设置");
-    assert_eq!(fs::read_to_string(&path).unwrap(), content);
-    assert_eq!(fs::read_to_string(&legacy).unwrap(), "{}");
 }
 
 #[test]

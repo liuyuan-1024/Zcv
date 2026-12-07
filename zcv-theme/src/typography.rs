@@ -164,17 +164,17 @@ fn ink_or_golden(ink: f32, size: f32) -> Pixels {
 
 // ── 字体栈 ─────────────────────────────────────────────────────────
 
-/// UI 字体：gpui 系统字体（比例，界面文案更圆润），非 ASCII 回退到项目字体资源。
+/// UI 字体：gpui 系统字体（比例，界面文案更圆润，由系统自带原生 CJK 回退）。
 pub fn ui_font() -> Font {
-    with_cjk_fallback(font(".SystemUIFont"))
+    font(".SystemUIFont")
 }
 
-/// 内容字体：等宽（代码缩进/列对齐依赖等宽），含 CJK 回退。
+/// 内容字体：等宽（代码缩进/列对齐依赖等宽），挂载等宽 CJK 回退。
 pub fn content_font() -> Font {
     with_cjk_fallback(font("JetBrains Mono"))
 }
 
-/// 给字体挂载 CJK 回退（Sarasa Mono SC）；回退表只构建一次，之后各次调用共享同一 Arc。
+/// 给等宽内容字体挂载 CJK 回退（Sarasa Mono SC）；回退表只构建一次，之后各次调用共享同一 Arc。
 fn with_cjk_fallback(mut font: Font) -> Font {
     static FALLBACKS: OnceLock<FontFallbacks> = OnceLock::new();
     font.fallbacks = Some(

@@ -4,9 +4,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SOURCE="$ROOT/assets/branding/Zcv.svg"
-MAC_ICON="$ROOT/assets/branding/Zcv.icns"
-WINDOWS_ICON="$ROOT/assets/branding/Zcv.ico"
+SOURCE="$ROOT/packaging/Zcv.svg"
+MAC_ICON="$ROOT/packaging/Zcv.icns"
+WINDOWS_ICON="$ROOT/packaging/Zcv.ico"
 
 for tool in rsvg-convert iconutil sips python3; do
     if ! command -v "$tool" >/dev/null 2>&1; then

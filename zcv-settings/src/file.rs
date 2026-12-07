@@ -1,4 +1,4 @@
-//! 用户设置文件的路径、迁移与写入。
+//! 用户设置文件的路径与写入。
 //!
 //! 路径从 `config_dir()` 派生；用户配置只保存覆盖值。
 
@@ -25,28 +25,8 @@ pub(crate) fn settings_file() -> &'static Path {
 /// 确保用户设置文件存在，返回用户设置文件路径。
 pub fn ensure_user_settings_file() -> Result<PathBuf> {
     let user = settings_file();
-    prepare_user_settings_file(user)?;
+    ensure_settings_file(user, &format!("{USER_SETTINGS_FILE_HEADER}\n{{}}\n"))?;
     Ok(user.to_path_buf())
-}
-
-pub(crate) fn prepare_user_settings_file(path: &Path) -> Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => return Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(error).with_context(|| format!("无法检查设置文件 {}", path.display()));
-        }
-    }
-    let legacy = path.with_file_name("settings.json");
-    match fs::rename(&legacy, path) {
-        Ok(()) => return Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("无法将 {} 迁移到 {}", legacy.display(), path.display()));
-        }
-    }
-    ensure_settings_file(path, &format!("{USER_SETTINGS_FILE_HEADER}\n{{}}\n"))
 }
 
 /// 读取指定用户设置文件；文件不存在时返回空文本，由解析层按“无覆盖”处理。

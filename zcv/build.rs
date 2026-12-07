@@ -2,8 +2,7 @@
 fn platform_resources() {
     use std::{env, fs, path::PathBuf};
 
-    let icon =
-        PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../assets/branding/Zcv.ico");
+    let icon = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../packaging/Zcv.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
 
     let icon = icon

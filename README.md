@@ -8,7 +8,7 @@ macOS 打包版可在 Finder 中作为本地文本文件的打开方式。文件
 
 Zcv 无法展示的本地文件会打开一个标签页，可点击「使用本机默认应用打开」交给系统处理。
 
-Windows 版启动时自动把当前 Zcv.exe 注册为本地文件的候选打开程序，无需运行任何脚本；之后可在 Windows“默认应用”设置中按扩展名选择 Zcv。注册的扩展名与 macOS 打包版共用 [`assets/document-extensions.txt`](assets/document-extensions.txt)；macOS 由系统的 LaunchServices 自动完成同等注册，还通过 `public.text` 内容类型支持其他文本文件。更换可执行文件位置后，直接启动新位置的 Zcv.exe 一次即可把注册指向新位置；取消注册需删除 `HKCU` 下的 `Software\Classes\Applications\Zcv.exe`、`Software\Classes\Zcv.Document`、`Software\Zcv`、各扩展名 `OpenWithProgids` 中的 `Zcv.Document` 值和 `Software\RegisteredApplications` 中的 `Zcv` 值。文件路径由启动参数传入；Windows 已有 Zcv 进程时，后续启动会把打开请求交给现有进程，并在当前工作区窗口打开文件。目录参数仍作为项目根目录打开。
+Windows 版启动时自动把当前 Zcv.exe 注册为本地文件的候选打开程序，无需运行任何脚本；之后可在 Windows“默认应用”设置中按扩展名选择 Zcv。注册的扩展名与 macOS 打包版共用 [`packaging/document-extensions.txt`](packaging/document-extensions.txt)；macOS 由系统的 LaunchServices 自动完成同等注册，还通过 `public.text` 内容类型支持其他文本文件。更换可执行文件位置后，直接启动新位置的 Zcv.exe 一次即可把注册指向新位置；取消注册需删除 `HKCU` 下的 `Software\Classes\Applications\Zcv.exe`、`Software\Classes\Zcv.Document`、`Software\Zcv`、各扩展名 `OpenWithProgids` 中的 `Zcv.Document` 值和 `Software\RegisteredApplications` 中的 `Zcv` 值。文件路径由启动参数传入；Windows 已有 Zcv 进程时，后续启动会把打开请求交给现有进程，并在当前工作区窗口打开文件。目录参数仍作为项目根目录打开。
 
 项目处于快速演进阶段，编辑器核心以既定目标架构为准，优先建立清晰的模块边界、状态所有权和单一数据源，不为错误的历史设计保留兼容层。
 
@@ -53,7 +53,7 @@ Windows 版启动时自动把当前 Zcv.exe 注册为本地文件的候选打开
 
 平台构建与打包配置见 [发布流程](.github/workflows/release.yml)、[macOS 打包脚本](scripts/bundle-mac) 与 [Windows 打包脚本](scripts/bundle-windows.ps1)。
 
-应用图标以 [`assets/branding/Zcv.svg`](assets/branding/Zcv.svg) 为原稿。修改原稿后，在 macOS 上运行 `scripts/generate-app-icons`，重新生成提交到仓库的 `Zcv.icns` 和 `Zcv.ico`。该脚本需要 `rsvg-convert`、`iconutil`、`sips` 和 `python3`。两个平台使用相同的紧凑取景范围；16～64 像素的图片先以四倍尺寸渲染再缩小，减少细节在小尺寸下的失真。macOS 打包时将 `Zcv.icns` 放入 `.app`；Windows 构建时将 `Zcv.ico` 嵌入 `Zcv.exe` 的图标资源 ID 1，打包脚本直接收集该 exe。
+应用图标以 [`packaging/Zcv.svg`](packaging/Zcv.svg) 为原稿。修改原稿后，在 macOS 上运行 `scripts/generate-app-icons`，重新生成提交到仓库的 `Zcv.icns` 和 `Zcv.ico`。该脚本需要 `rsvg-convert`、`iconutil`、`sips` 和 `python3`。两个平台使用相同的紧凑取景范围；16～64 像素的图片先以四倍尺寸渲染再缩小，减少细节在小尺寸下的失真。macOS 打包时将 `Zcv.icns` 放入 `.app`；Windows 构建时将 `Zcv.ico` 嵌入 `Zcv.exe` 的图标资源 ID 1，打包脚本直接收集该 exe。
 
 ### 启动应用
 

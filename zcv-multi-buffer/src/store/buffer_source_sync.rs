@@ -12,7 +12,7 @@ impl MultiBuffer {
     ///
     /// `LanguageBufferEvent` 只是唤醒信号；
     /// 直接编辑、外部编辑和历史回放都经过此入口，因而同一源只有一个增量游标，不会重放已消费的旧事件。
-    pub(crate) fn synchronize_source_change(
+    pub(super) fn synchronize_source_change(
         &mut self,
         source_id: EntityId,
         expanded_excerpts: Option<&HashSet<usize>>,
@@ -101,7 +101,7 @@ impl MultiBuffer {
         self.install_source_snapshot(source_id, snapshot);
     }
 
-    pub(crate) fn install_source_snapshot(
+    pub(super) fn install_source_snapshot(
         &mut self,
         source_id: EntityId,
         snapshot: LanguageBufferSnapshot,

@@ -11,7 +11,7 @@ impl MultiBuffer {
     /// 整篇重建组合文档的内部入口；只供 diff 投影重建与 clear 使用。
     ///
     /// 顺序权威归 MultiBuffer：内部按 PathKey 稳定排序后建树，调用方传入顺序不进入文档语义。
-    pub(crate) fn replace_all_excerpts(
+    pub(super) fn replace_all_excerpts(
         &mut self,
         excerpts: Vec<ExcerptRange>,
         cx: &mut Context<Self>,
@@ -262,7 +262,7 @@ impl MultiBuffer {
 
     /// 源编辑只推进逻辑 excerpt 的 Anchor、内容摘要与匹配范围。
     /// 分隔换行的生命周期由 excerpt 插入、移除维护。
-    pub(crate) fn splice_source_path(
+    pub(super) fn splice_source_path(
         &mut self,
         source_id: EntityId,
         source_position_map: &PositionMap,
@@ -418,7 +418,7 @@ impl MultiBuffer {
     /// 从当前映射树派生组合坐标下的搜索匹配范围。
     ///
     /// excerpt 的 match_ranges 是权威数据；文档级列表按需派生，不另存可写副本。
-    pub(crate) fn match_ranges_from_tree(&self) -> Vec<MultiBufferRange> {
+    pub(super) fn match_ranges_from_tree(&self) -> Vec<MultiBufferRange> {
         self.project_match_ranges(None)
     }
 
@@ -497,7 +497,7 @@ impl MultiBuffer {
     }
 
     /// 注册尚未跟踪的源：文本/语法快照、变更订阅与捕获表；返回新增源的起始索引。
-    pub(crate) fn register_sources(
+    pub(super) fn register_sources(
         &mut self,
         new_sources: Vec<SourceRegistration>,
         subscribe_ids: &HashSet<EntityId>,

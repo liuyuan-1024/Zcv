@@ -3,13 +3,19 @@
 //! commit_job 按 job 类型比对旧快照，仅在真实变化时发出事件；
 //! 增量刷新经 merge_refresh 合并进旧快照，不整体重建。
 
-use std::{collections::HashMap, mem, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    mem,
+    path::Path,
+    sync::Arc,
+};
 
 use gpui::Context;
-use zcv_git::{GitRepository, GitRevision};
+use zcv_git::{FileStatus, GitRepository, GitRevision};
+use zcv_path::{AbsolutePathBuf, RelativePathBuf};
 
 use super::{
-    GitScanState, GitStore, GitStoreEvent, Repository,
+    GitScanState, GitStore, GitStoreEvent, Repository, StatusEntry,
     background::{JobResult, merge_refresh},
     jobs::GitJob,
     repository_working_directory,
@@ -323,5 +329,106 @@ impl GitStore {
             }
             self.last_scan_error = error;
         }
+    }
+}
+
+/// 可脱离 GPUI 的 Git 状态只读快照，供项目树后台计算可见行状态。
+///
+/// GitStore 仍是唯一状态所有者；该类型只是一次不可变的派生视图，不参与写回。
+#[derive(Clone, Default)]
+pub struct GitStatusSnapshot {
+    pub(super) repositories: Vec<GitRepositoryStatusSnapshot>,
+}
+
+#[derive(Clone)]
+pub(super) struct GitRepositoryStatusSnapshot {
+    pub(super) working_directory: AbsolutePathBuf,
+    pub(super) statuses_by_path: BTreeMap<RelativePathBuf, StatusEntry>,
+    pub(super) directory_statuses: BTreeMap<RelativePathBuf, FileStatus>,
+}
+
+pub(super) fn directory_statuses(
+    statuses: &BTreeMap<RelativePathBuf, StatusEntry>,
+) -> BTreeMap<RelativePathBuf, FileStatus> {
+    let mut directories = BTreeMap::new();
+    for (path, entry) in statuses {
+        if entry.status.is_ignored() {
+            continue;
+        }
+        let mut parent = path
+            .as_path()
+            .parent()
+            .map(|parent| RelativePathBuf::from_path(parent).expect("Git 相对路径必须有效"));
+        while let Some(directory) = parent.as_ref().filter(|directory| !directory.is_empty()) {
+            let directory = directory.clone();
+            directories
+                .entry(directory.clone())
+                .and_modify(|current: &mut FileStatus| {
+                    if entry.status.priority() > current.priority() {
+                        *current = entry.status;
+                    }
+                })
+                .or_insert(entry.status);
+            parent = directory
+                .as_path()
+                .parent()
+                .map(|parent| RelativePathBuf::from_path(parent).expect("Git 相对路径必须有效"));
+        }
+    }
+    directories
+}
+
+impl GitStatusSnapshot {
+    pub fn statuses_for_rows(
+        &self,
+        rows: &[(AbsolutePathBuf, bool)],
+    ) -> HashMap<AbsolutePathBuf, FileStatus> {
+        rows.iter()
+            .filter_map(|(path, is_dir)| {
+                // 项目树传入的路径已经由 Worktree 统一规范化；这里直接以语义路径查询快照。
+                let canonical_path = path;
+                let status = if *is_dir {
+                    self.status_for_directory(canonical_path.as_path())
+                } else {
+                    self.status_for_path(canonical_path.as_path())
+                        .map(|entry| entry.status)
+                };
+                status.map(|status| (path.clone(), status))
+            })
+            .collect()
+    }
+
+    pub(super) fn repository_for_path(&self, path: &Path) -> Option<&GitRepositoryStatusSnapshot> {
+        self.repositories
+            .iter()
+            .filter(|repository| path.starts_with(&repository.working_directory))
+            .max_by_key(|repository| repository.working_directory.components().count())
+    }
+
+    pub(super) fn status_for_path(&self, path: &Path) -> Option<&StatusEntry> {
+        let repository = self.repository_for_path(path)?;
+        let relative = repository.working_directory.relative_path(path)?;
+        repository
+            .statuses_by_path
+            .get(&relative)
+            .or_else(|| GitStore::ignored_ancestor_entry(&repository.statuses_by_path, &relative))
+    }
+
+    pub(super) fn status_for_directory(&self, path: &Path) -> Option<FileStatus> {
+        let repository = self.repository_for_path(path)?;
+        let relative = repository.working_directory.relative_path(path)?;
+        let statuses = &repository.statuses_by_path;
+        if let Some(entry) = statuses.get(&relative)
+            && entry.status.is_ignored()
+        {
+            return Some(FileStatus::Ignored);
+        }
+        repository
+            .directory_statuses
+            .get(&relative)
+            .copied()
+            .or_else(|| {
+                GitStore::ignored_ancestor_entry(statuses, &relative).map(|entry| entry.status)
+            })
     }
 }

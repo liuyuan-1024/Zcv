@@ -9,7 +9,7 @@ impl MultiBuffer {
     ///
     /// 同一个文档模型根据源数量选择历史协调者：
     /// 单源文档复用共享源历史，多源文档由自身协调多个源的历史。
-    pub(crate) fn history_owner(&self) -> HistoryOwner {
+    pub(super) fn history_owner(&self) -> HistoryOwner {
         if self.singleton_source.is_some() {
             HistoryOwner::SourceBuffer
         } else {

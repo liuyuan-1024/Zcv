@@ -2,7 +2,7 @@ use std::{fs, slice};
 
 use gpui::{AppContext, TestAppContext};
 
-use zcv_buffer_diff::BufferDiffInput;
+use zcv_buffer_diff::{BufferDiff, BufferDiffInput};
 use zcv_git::RealGitRepository;
 use zcv_language::{FileDiskState, FileHandle};
 use zcv_settings::{SettingsStore, UserSettings};

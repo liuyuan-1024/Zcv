@@ -1,5 +1,7 @@
 //! 逻辑 excerpt 编辑到组合输出编辑的前向同步。
 
+use sum_tree::Dimension;
+
 use super::*;
 
 #[derive(Clone, Debug)]
@@ -9,7 +11,7 @@ pub(super) struct InputEdit {
 }
 
 impl InputEdit {
-    pub(crate) fn new(old: Range<usize>, new: Range<usize>) -> Self {
+    pub(super) fn new(old: Range<usize>, new: Range<usize>) -> Self {
         Self {
             old: ExcerptOffset::new(old.start)..ExcerptOffset::new(old.end),
             new: ExcerptOffset::new(new.start)..ExcerptOffset::new(new.end),

@@ -20,14 +20,15 @@ use gpui::{App, Context, Entity, EntityId, Subscription};
 use sum_tree::{Bias, ContextLessSummary, Dimension, Item, KeyedItem, SumTree};
 use zcv_text::{Anchor, BufferId, ByteOffset, Line, Snapshot, TextRange};
 
-use crate::{
+use super::{
     DeletedHunkRegion, DiffTransform, DiffTransformHunkInfo, DiffTransformHunkSide, Excerpt,
     ExcerptContext, ExcerptDiffKind, ExcerptOffset, ExcerptRange, ExcerptSummary, MBTextSummary,
     MappingPosition, MultiBuffer, MultiBufferCursor, MultiBufferEvent, MultiBufferSnapshot,
-    OutputRegion, PathKey, SourceRegistration, Sources,
+    OutputRegion, SourceRegistration, Sources,
     diff_transform_sync::{DiffChangeKind, InputEdit, TransformBuilder},
     path_key_for_source, snapshot_range_summary,
 };
+use crate::PathKey;
 use zcv_buffer_diff::{
     BufferDiff, BufferDiffEvent, BufferDiffSnapshot, DiffHunk, DiffHunkKind, DiffHunkStaging,
     diff_line_boundary,
@@ -739,9 +740,9 @@ impl MultiBuffer {
             return true;
         }
         let source_key =
-            crate::path_key_for_source(file.diff.read(cx).working().read(cx), self.path_order);
+            path_key_for_source(file.diff.read(cx).working().read(cx), self.path_order);
         let insert_at = self.diffs.partition_point(|current| {
-            crate::path_key_for_source(current.diff.read(cx).working().read(cx), self.path_order)
+            path_key_for_source(current.diff.read(cx).working().read(cx), self.path_order)
                 < source_key
         });
         self.insert_diff_file(insert_at, file, cx);
@@ -877,11 +878,8 @@ impl MultiBuffer {
     pub fn set_diff_files(&mut self, mut inputs: Vec<DiffFile>, cx: &mut Context<Self>) -> bool {
         self.sync_pending_sources(cx);
         inputs.sort_by(|left, right| {
-            crate::path_key_for_source(left.diff.read(cx).working().read(cx), self.path_order).cmp(
-                &crate::path_key_for_source(
-                    right.diff.read(cx).working().read(cx),
-                    self.path_order,
-                ),
+            path_key_for_source(left.diff.read(cx).working().read(cx), self.path_order).cmp(
+                &path_key_for_source(right.diff.read(cx).working().read(cx), self.path_order),
             )
         });
         if inputs.is_empty()
@@ -971,7 +969,7 @@ impl MultiBuffer {
                 .iter()
                 .map(|file| {
                     let working = file.diff.read(cx).working().read(cx);
-                    crate::path_key_for_source(working, self.path_order)
+                    path_key_for_source(working, self.path_order)
                 })
                 .collect::<HashSet<_>>();
             let removed_paths = self
@@ -1163,7 +1161,7 @@ impl MultiBuffer {
         })
     }
 
-    pub(crate) fn diff_source_sync_ready(&self, source_id: EntityId, cx: &App) -> bool {
+    pub(super) fn diff_source_sync_ready(&self, source_id: EntityId, cx: &App) -> bool {
         let Some(diff) = self.diff_source(source_id, cx) else {
             return true;
         };
@@ -1275,7 +1273,7 @@ impl MultiBuffer {
         // 缺少范围仍安装同版本的修订源与显示输入；输出变换保持不变。
         if changed_range.is_none() {
             let working = self.diffs[index].diff.read(cx).working().clone();
-            let path = crate::path_key_for_source(working.read(cx), self.path_order);
+            let path = path_key_for_source(working.read(cx), self.path_order);
             self.refresh_diff_display_for_path(&path, cx);
         }
         true
@@ -1286,7 +1284,7 @@ impl MultiBuffer {
         let mut excerpts = Vec::new();
         materialize_file(&self.diffs[file_index], cx, &mut excerpts);
         let working = self.diffs[file_index].diff.read(cx).working().clone();
-        let path = crate::path_key_for_source(working.read(cx), self.path_order);
+        let path = path_key_for_source(working.read(cx), self.path_order);
         self.sync_pending_sources(cx);
         if self.diffs[file_index]
             .diff
@@ -1322,7 +1320,7 @@ impl MultiBuffer {
             .end
             .resolve_in(text)
             .expect("diff 增量终点必须属于工作区版本链");
-        let path = crate::path_key_for_source(working.read(cx), self.path_order);
+        let path = path_key_for_source(working.read(cx), self.path_order);
         let mut cursor = self.state.excerpts.cursor::<ExcerptSummary>(());
         cursor.seek(&path, Bias::Left);
         let mut edits = Vec::new();
@@ -1546,7 +1544,7 @@ impl MultiBuffer {
     }
 
     /// 整体替换 diff 文件列表时重建窗口，再用同一同步器发布完整投影替换。
-    pub(crate) fn rebuild_diff_projection(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn rebuild_diff_projection(&mut self, cx: &mut Context<Self>) -> bool {
         self.assert_no_active_transaction("MultiBuffer::rebuild_diff_projection");
         if self.diff.is_none() {
             return false;
@@ -1639,7 +1637,7 @@ impl MultiBuffer {
     }
 
     /// 刷新已变化路径的 diff 显示输入；hunk 元数据变化也推进专属版本。
-    pub(crate) fn refresh_diff_display_for_path(&mut self, path: &PathKey, cx: &mut Context<Self>) {
+    pub(super) fn refresh_diff_display_for_path(&mut self, path: &PathKey, cx: &mut Context<Self>) {
         let Some(current) = self.diff.as_ref() else {
             return;
         };
@@ -1676,7 +1674,7 @@ impl MultiBuffer {
     /// 在低频 diff 拓扑变化后按当前组合映射重建 hunk 身份索引。
     ///
     /// 普通源编辑复用身份索引，不进入这里。
-    pub(crate) fn refresh_diff_display(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_diff_display(&mut self, cx: &mut Context<Self>) {
         self.refresh_diff_display_inner(false, cx);
     }
 

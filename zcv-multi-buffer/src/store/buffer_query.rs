@@ -17,7 +17,7 @@ impl MultiBuffer {
         self.snapshot.clone()
     }
 
-    pub(crate) fn sync_pending_sources(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_pending_sources(&mut self, cx: &mut Context<Self>) {
         if self.state.pending_source_syncs.is_empty() {
             return;
         }
@@ -156,13 +156,13 @@ impl MultiBuffer {
         };
     }
 
-    pub(crate) fn mark_snapshot_changed(&mut self) {
+    pub(super) fn mark_snapshot_changed(&mut self) {
         if matches!(self.snapshot_refresh, SnapshotRefresh::Clean) {
             self.snapshot_refresh = SnapshotRefresh::SourceUpdates(HashSet::new());
         }
     }
 
-    pub(crate) fn mark_source_topology_changed(&mut self) {
+    pub(super) fn mark_source_topology_changed(&mut self) {
         self.snapshot_refresh = SnapshotRefresh::SourceTopologyChanged;
     }
 

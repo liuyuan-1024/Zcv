@@ -5,7 +5,7 @@
 use super::*;
 
 impl MultiBufferSnapshot {
-    pub(crate) fn source_snapshot(&self, source_index: usize) -> Option<&ExcerptSourceSnapshot> {
+    pub(super) fn source_snapshot(&self, source_index: usize) -> Option<&ExcerptSourceSnapshot> {
         self.excerpt_sources.get(&source_index)
     }
 
@@ -208,7 +208,7 @@ impl MultiBufferSnapshot {
         self.byte_to_position_with_cursor(&mut cursor, offset)
     }
 
-    pub(crate) fn byte_to_position_with_cursor(
+    pub(super) fn byte_to_position_with_cursor(
         &self,
         cursor: &mut MultiBufferCursor<'_>,
         offset: MultiBufferOffset,
@@ -632,7 +632,7 @@ impl MultiBufferSnapshot {
         Ok((entry, at, source, source_offset))
     }
 
-    pub(crate) fn ensure_output_boundary(&self, offset: MultiBufferOffset) -> TextResult<()> {
+    pub(super) fn ensure_output_boundary(&self, offset: MultiBufferOffset) -> TextResult<()> {
         if offset > self.len_bytes() {
             return Err(CoordinateError::OutOfBounds(offset.into()).into());
         }
@@ -648,7 +648,7 @@ impl MultiBufferSnapshot {
         self.projection_version
     }
 
-    pub(crate) fn source_point(
+    pub(super) fn source_point(
         &self,
         offset: ByteOffset,
     ) -> Option<(ExcerptMapping, &ExcerptSourceSnapshot, ByteOffset)> {
@@ -663,7 +663,7 @@ impl MultiBufferSnapshot {
         Some((mapping, source, source_offset))
     }
 
-    pub(crate) fn source_range(
+    pub(super) fn source_range(
         &self,
         range: Range<usize>,
     ) -> Option<(ExcerptMapping, &ExcerptSourceSnapshot, Range<usize>)> {

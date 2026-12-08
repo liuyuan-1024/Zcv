@@ -9,7 +9,7 @@ use super::{
 
 impl MultiBuffer {
     /// 登记一段投影变化：同步帧内只累积净编辑，帧末一次性发布；帧外立即发布。
-    pub(crate) fn publish_projection_change(&mut self, incremental: SourceIncremental) {
+    pub(super) fn publish_projection_change(&mut self, incremental: SourceIncremental) {
         self.mark_snapshot_changed();
         if let Some(sync) = &mut self.projection_sync {
             // 累积精确输出增量，帧末统一重定基到投影版本；不以树比较粗范围替代。
@@ -33,7 +33,7 @@ impl MultiBuffer {
     }
 
     /// 开始一个把源快照和 diff 投影一起推进的同步帧。
-    pub(crate) fn begin_projection_sync(&mut self) {
+    pub(super) fn begin_projection_sync(&mut self) {
         if self.projection_sync.is_none() {
             self.projection_sync = Some(ProjectionSync {
                 changes: TextChangeBatch::default(),
@@ -46,7 +46,7 @@ impl MultiBuffer {
     }
 
     /// 提交同步帧，使源映射、diff transform 和投影版本同时对外可见。
-    pub(crate) fn finish_projection_sync(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn finish_projection_sync(&mut self, cx: &mut Context<Self>) {
         let Some(sync) = self.projection_sync.as_ref() else {
             return;
         };
@@ -74,21 +74,21 @@ impl MultiBuffer {
         }
     }
 
-    pub(crate) fn emit_text_changed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn emit_text_changed(&mut self, cx: &mut Context<Self>) {
         if self.projection_sync.is_none() {
             cx.emit(MultiBufferEvent::TextChanged);
             cx.notify();
         }
     }
 
-    pub(crate) fn emit_projection_changed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn emit_projection_changed(&mut self, cx: &mut Context<Self>) {
         if self.projection_sync.is_none() {
             cx.emit(MultiBufferEvent::ProjectionChanged);
             cx.notify();
         }
     }
 
-    pub(crate) fn notify_if_not_syncing(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn notify_if_not_syncing(&mut self, cx: &mut Context<Self>) {
         if let Some(sync) = &mut self.projection_sync {
             sync.snapshot_changed = true;
         } else {
@@ -105,7 +105,7 @@ impl MultiBuffer {
     }
 
     /// 把源版本化编辑投影到稳定逻辑 excerpts 的输入坐标。
-    pub(crate) fn source_input_edits(
+    pub(super) fn source_input_edits(
         &self,
         source_change: &TextChangeBatch,
         records: &SourceEditRecords,
@@ -142,14 +142,14 @@ impl MultiBuffer {
     ///
     /// 事务期间改变拓扑会让组合事务身份与坐标基准错配；
     /// 这里显式失败，而不是让 end_transaction 在已变化的拓扑上静默收尾。
-    pub(crate) fn assert_no_active_transaction(&self, entry: &'static str) {
+    pub(super) fn assert_no_active_transaction(&self, entry: &'static str) {
         assert!(
             self.state.active_transaction.is_none(),
             "{entry} 必须在文本事务之外调用"
         );
     }
 
-    pub(crate) fn subscribe_source(
+    pub(super) fn subscribe_source(
         source: Entity<LanguageBuffer>,
         track_text: bool,
         cx: &mut Context<Self>,

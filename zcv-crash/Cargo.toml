@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 description = "本地崩溃采集：panic 记录、独立采集进程与事故报告"
 
+[lib]
+path = "src/crash.rs"
+
 [dependencies]
 anyhow.workspace = true
 zcv-log.workspace = true

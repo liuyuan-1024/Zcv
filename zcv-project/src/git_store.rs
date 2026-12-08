@@ -2184,5 +2184,5 @@ struct JobPreparation {
 }
 
 #[cfg(test)]
-#[path = "tests/store/mod.rs"]
+#[path = "git_store/tests/store/mod.rs"]
 mod tests;

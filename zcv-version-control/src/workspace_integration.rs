@@ -11,8 +11,8 @@ use zcv_workspace::{OpenOptions, Workspace};
 use crate::{
     branch_picker::GitBranchAction,
     git_graph::{self, GitGraphToolbar},
+    panel::{VersionControlEvent, VersionControlPanel},
     project_diff::{self, ProjectDiffToolbar},
-    version_control::{VersionControlEvent, VersionControlPanel},
 };
 
 /// 安装完整的版本控制工作区能力；应用只决定面板的布局位置。

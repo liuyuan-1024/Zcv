@@ -328,5 +328,5 @@ fn excerpt_matches(snapshot: &Snapshot, matches: &[TextRange]) -> Vec<ExcerptMat
 }
 
 #[cfg(test)]
-#[path = "tests/search_tests.rs"]
+#[path = "search/tests/search_tests.rs"]
 mod tests;

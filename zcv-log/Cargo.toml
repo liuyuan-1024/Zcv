@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 description = "本地日志运行时：过滤、同步写入、轮转、保留与会话保护"
 
+[lib]
+path = "src/log.rs"
+
 [dependencies]
 log.workspace = true
 serde.workspace = true

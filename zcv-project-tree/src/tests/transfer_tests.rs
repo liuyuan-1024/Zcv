@@ -74,6 +74,30 @@ fn sanitize_selection_keeps_paths_under_any_root() {
 }
 
 #[test]
+fn copyable_path_selection_keeps_roots_and_ancestors_and_excludes_outside() {
+    let root_a = abs("/proj-a");
+    let root_b = abs("/proj-b");
+    let dir = abs(root_a.join("src"));
+    let file = abs(dir.join("main.rs"));
+    let outside = abs("/other/file.txt");
+    // 路径文本复制保留项目根、保留互为祖先的目录与子文件，只剔除工作区外路径并去重排序。
+    assert_eq!(
+        copyable_path_selection(
+            [
+                file.clone(),
+                root_b.clone(),
+                outside,
+                root_a.clone(),
+                dir.clone(),
+                root_a.clone(),
+            ],
+            &[root_a.clone(), root_b.clone()]
+        ),
+        vec![root_a, dir, file, root_b]
+    );
+}
+
+#[test]
 fn cut_clipboard_degrades_to_copied_after_paste() {
     let paths = vec![abs("/proj/a.txt")];
     let clipboard = TreeClipboard::Cut(paths.clone()).into_copied();

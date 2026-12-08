@@ -16,7 +16,7 @@ use super::{
     drag::{TreeDrag, resolve_internal_drop},
     transfer::{
         ConflictDecision, ConflictSession, TransferMode, TransferOrigin, TransferRequest,
-        TreeClipboard, paste_target_dir, sanitize_selection,
+        TreeClipboard, copyable_path_selection, paste_target_dir, sanitize_selection,
     },
 };
 
@@ -36,7 +36,7 @@ impl ProjectTreePanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.copy_paths_as_text(|path, _| path.to_string_lossy().into_owned(), cx);
+        self.copy_paths_as_text(|path, _| Some(path.to_string_lossy().into_owned()), cx);
     }
 
     pub(super) fn handle_tree_copy_relative_path(
@@ -47,48 +47,42 @@ impl ProjectTreePanel {
     ) {
         self.copy_paths_as_text(
             |path, root| {
-                path.strip_prefix(root)
-                    .expect("净化后的选中路径必在其所属根下")
-                    .to_string_lossy()
-                    .into_owned()
+                let relative = path
+                    .strip_prefix(root)
+                    .expect("工作区内的选中路径必在其所属根下");
+                // 项目根相对自身没有子路径，显式跳过以免向剪贴板写入空行。
+                (!relative.as_os_str().is_empty()).then(|| relative.to_string_lossy().into_owned())
             },
             cx,
         );
     }
 
-    /// 把净化选中集的路径文本写入系统剪贴板，每行一条。
+    /// 把选中路径文本写入系统剪贴板，每行一条；无有效输出时不改动系统剪贴板。
     ///
     /// 只写文本，不进入文件复制/剪切会话（面板剪贴板状态不变）。
     fn copy_paths_as_text(
         &mut self,
-        render: impl Fn(&Path, &Path) -> String,
+        render: impl Fn(&Path, &Path) -> Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.edit_state.is_some() || self.conflict.is_some() {
+        if self.edit_state.is_some() || self.conflict.is_some() || self.roots.is_empty() {
             return;
         }
-        if self.roots.is_empty() {
-            return;
-        }
-        let paths = self.sanitized_selection();
-        if paths.is_empty() {
-            return;
-        }
-        let text = paths
+        let paths = copyable_path_selection(self.state.borrow().effective_selection(), &self.roots);
+        let lines: Vec<String> = paths
             .iter()
-            .map(|path| {
+            .filter_map(|path| {
                 // 相对化基准 = 路径所属的根（嵌套根取最内层）。
                 let root = self
                     .owning_root(path)
-                    .expect("净化后的选中路径必在某个工作区根下");
+                    .expect("工作区内的选中路径必在某个工作区根下");
                 render(path.as_path(), root.as_path())
             })
-            .collect::<Vec<_>>()
-            .join(
-                "
-",
-            );
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+            .collect();
+        if lines.is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
     }
 
     pub(super) fn handle_tree_cut(&mut self, _: &TreeCut, _: &mut Window, cx: &mut Context<Self>) {

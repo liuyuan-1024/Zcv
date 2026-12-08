@@ -55,7 +55,7 @@ pub(crate) struct DockStructure {
 
 /// 未恢复持久化状态时采用的 Dock 默认尺寸：侧向按宽度、底部按高度。
 const DEFAULT_SIDE_SIZE: Pixels = px(245.0);
-const DEFAULT_BOTTOM_SIZE: Pixels = px(260.0);
+const DEFAULT_BOTTOM_SIZE: Pixels = px(238.0);
 
 impl DockPosition {
     /// 未恢复持久化状态时采用的 Dock 单一默认尺寸。

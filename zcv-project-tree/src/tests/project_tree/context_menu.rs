@@ -2,7 +2,7 @@ use gpui::{
     AppContext, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
 };
 
-use zcv_actions::menu;
+use zcv_actions::{TreeCopyAbsolutePath, TreeCopyRelativePath, menu};
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_ui::tree_row_height;
@@ -232,11 +232,13 @@ fn context_menu_root_row_disables_entry_actions(cx: &mut TestAppContext) {
             .clone()
     });
 
-    // 根目录也可以在系统文件管理器中打开；路径复制和删除仍禁用。
+    // 根目录支持复制绝对路径与在系统文件管理器中打开；重命名、传输、复制相对路径和删除仍禁用。
     menu.update_in(&mut *cx, |menu, window, cx| {
         menu.select_first(&menu::SelectFirst, window, cx);
         assert_eq!(menu.selected_index(), Some(0), "首个可用项应为新建");
-        // 重命名、传输和路径复制均禁用，系统文件管理器入口仍可用。
+        menu.select_next(&menu::SelectNext, window, cx);
+        assert_eq!(menu.selected_index(), Some(7), "根目录应可复制绝对路径");
+        // 复制相对路径对根行仍禁用，跳过后到达系统文件管理器入口。
         menu.select_next(&menu::SelectNext, window, cx);
         assert_eq!(
             menu.selected_index(),
@@ -365,5 +367,110 @@ fn context_menu_copy_paths_to_system_clipboard(cx: &mut TestAppContext) {
     // 复制路径只写系统剪贴板文本，不进入文件复制/剪切会话。
     cx.read_entity(&tree, |tree, _| {
         assert!(tree.clipboard.is_none(), "复制路径不应建立面板剪贴板会话");
+    });
+}
+
+/// 根行复制绝对路径：右键根行确认后将根的绝对路径写入系统剪贴板；单独对根触发相对路径复制不覆盖剪贴板。
+#[gpui::test]
+fn context_menu_root_row_copies_absolute_path(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (_temp, project, root, _file_a, _file_b, _file_c, _target) = drag_project(cx);
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
+    cx.run_until_parked();
+    focus_tree(&tree, cx);
+
+    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
+    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    cx.simulate_mouse_down(
+        point(px(10.), row_y(0)),
+        MouseButton::Right,
+        Modifiers::default(),
+    );
+    cx.run_until_parked();
+    let menu = cx.read_entity(&tree, |tree, _| {
+        tree.context_menu
+            .as_ref()
+            .expect("右键根行应部署菜单")
+            .menu
+            .clone()
+    });
+    menu.update_in(&mut *cx, |menu, window, cx| {
+        menu.select_first(&menu::SelectFirst, window, cx);
+        menu.select_next(&menu::SelectNext, window, cx);
+        assert_eq!(menu.selected_index(), Some(7), "应导航到复制绝对路径项");
+        menu.confirm(&menu::Confirm, window, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("确认后系统剪贴板应有根的绝对路径");
+        assert_eq!(text, root.to_string_lossy());
+    });
+
+    // 仅选中根时直接触发复制相对路径：不产生空串覆盖剪贴板。
+    tree.update_in(cx, |tree, window, cx| {
+        tree.handle_tree_copy_relative_path(&TreeCopyRelativePath, window, cx);
+    });
+    cx.update(|_, cx| {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("系统剪贴板应保留原内容");
+        assert_eq!(
+            text,
+            root.to_string_lossy(),
+            "根行复制相对路径无有效输出，不应覆盖剪贴板"
+        );
+    });
+    cx.read_entity(&tree, |tree, _| {
+        assert!(tree.clipboard.is_none(), "复制根路径不应建立面板剪贴板会话");
+    });
+}
+
+/// 多选同时包含根与子文件：绝对路径保留两行，相对路径仅输出子文件且不产生空行。
+#[gpui::test]
+fn copy_paths_mixed_root_and_child_selection(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (_temp, project, root, file_a, _file_b, _file_c, _target) = drag_project(cx);
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
+    cx.run_until_parked();
+    focus_tree(&tree, cx);
+
+    tree.update(cx, |tree, _| {
+        let mut state = tree.state.borrow_mut();
+        state.select(abs(root.clone()));
+        state.toggle_selection(&abs(root.clone()));
+        state.toggle_selection(&abs(file_a.clone()));
+    });
+
+    tree.update_in(cx, |tree, window, cx| {
+        tree.handle_tree_copy_absolute_path(&TreeCopyAbsolutePath, window, cx);
+    });
+    cx.update(|_, cx| {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("多选复制绝对路径应写入剪贴板");
+        assert_eq!(
+            text,
+            format!("{}\n{}", root.to_string_lossy(), file_a.to_string_lossy()),
+            "绝对路径应同时包含根与子文件，不做祖先剪枝"
+        );
+    });
+
+    tree.update_in(cx, |tree, window, cx| {
+        tree.handle_tree_copy_relative_path(&TreeCopyRelativePath, window, cx);
+    });
+    cx.update(|_, cx| {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("多选复制相对路径应写入剪贴板");
+        assert_eq!(
+            text, "a.txt",
+            "相对路径应跳过项目根，只输出根下子条目且不产生空行"
+        );
     });
 }

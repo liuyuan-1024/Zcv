@@ -121,7 +121,7 @@ impl ProjectTreePanel {
                 .entry(shortcut_entry("复制", TreeCopy, cx).disabled(is_root))
                 .entry(shortcut_entry("粘贴", TreePaste, cx).disabled(!can_paste))
                 .separator()
-                .entry(shortcut_entry("复制绝对路径", TreeCopyAbsolutePath, cx).disabled(is_root))
+                .entry(shortcut_entry("复制绝对路径", TreeCopyAbsolutePath, cx))
                 .entry(shortcut_entry("复制相对路径", TreeCopyRelativePath, cx).disabled(is_root))
                 .separator()
                 .entry(shortcut_entry(

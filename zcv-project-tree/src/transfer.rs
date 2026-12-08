@@ -1,32 +1,41 @@
 //! 文件操作规则：选择净化、移动合法性、目标路径计划与冲突决策会话。
 //! 拖拽和粘贴通过同一传输计划进入执行层；交互来源随冲突会话保留。
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use zcv_path::AbsolutePathBuf;
 
 /// 净化选中集：排除根行与所有根之外的路径、按路径排序、剔除互为祖先的后代项（目录与其子项同选时只留目录）。
 ///
-/// 路径排序后祖先必先于后代出现，逐项对照已保留前缀即可完成剪枝；
+/// 专供文件系统写操作（复制、剪切、删除、拖拽）使用；
+/// 路径有序后祖先必先于后代出现，逐项对照已保留前缀即可完成剪枝；
 /// `Path::starts_with` 按组件比较，同名前缀（如 `a` 与 `ab`）不会被误判为祖先。
 pub(crate) fn sanitize_selection(
     paths: impl IntoIterator<Item = AbsolutePathBuf>,
     roots: &[AbsolutePathBuf],
 ) -> Vec<AbsolutePathBuf> {
-    let mut sorted: Vec<AbsolutePathBuf> = paths
-        .into_iter()
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .filter(|path| !roots.contains(path) && roots.iter().any(|root| path.starts_with(root)))
-        .collect();
-    sorted.sort();
     let mut kept: Vec<AbsolutePathBuf> = Vec::new();
-    for path in sorted {
-        if kept.iter().any(|ancestor| path.starts_with(ancestor)) {
+    for path in copyable_path_selection(paths, roots) {
+        if roots.contains(&path) || kept.iter().any(|ancestor| path.starts_with(ancestor)) {
             continue;
         }
         kept.push(path);
     }
     kept
+}
+
+/// 派生可供路径文本复制的选中集：保留项目根与互为祖先的条目，只过滤工作区外路径并去重排序。
+///
+/// 路径文本复制是只读查询，不受“不可移动/删除项目根”和“避免递归重复写操作”的限制。
+pub(crate) fn copyable_path_selection(
+    paths: impl IntoIterator<Item = AbsolutePathBuf>,
+    roots: &[AbsolutePathBuf],
+) -> Vec<AbsolutePathBuf> {
+    paths
+        .into_iter()
+        .filter(|path| roots.iter().any(|root| path.starts_with(root)))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 /// 移动源过滤：拒绝移入自身子树、落回原位置，以及会覆盖源祖先的目标。

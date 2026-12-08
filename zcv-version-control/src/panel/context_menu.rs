@@ -1,6 +1,7 @@
 //! 变更树菜单：固定仓库、分组与文件清单；菜单状态由面板拥有。
 use super::*;
 use gpui::{ClipboardItem, DismissEvent, Focusable as _, Pixels, Point, PromptLevel};
+use zcv_keymap::display_shortcut;
 use zcv_ui::{ContextMenu, ContextMenuEntry};
 
 pub(super) struct DeployedMenu {

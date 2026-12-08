@@ -43,14 +43,15 @@ use std::{
 };
 
 use background::{JobResult, execute_job};
+#[cfg(test)]
 use futures::FutureExt as _;
 use gpui::{
     AppContext as _, AsyncApp, BackgroundExecutor, Context, Entity, EntityId, EventEmitter, Task,
     WeakEntity,
 };
-use zcv_git::{
-    Branch, DiffStat, FileStatus, GitCancellation, GitRepository, GitRevision, GraphCommit,
-};
+#[cfg(test)]
+use zcv_git::GitRevision;
+use zcv_git::{Branch, DiffStat, FileStatus, GitCancellation, GitRepository, GraphCommit};
 use zcv_path::{AbsolutePathBuf, RelativePathBuf, normalize_for_comparison};
 #[cfg(test)]
 use zcv_text::{Buffer, BufferConfig};

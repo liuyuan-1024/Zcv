@@ -235,7 +235,7 @@ fn revision_inputs_and_working_buffer_use_the_same_line_endings(cx: &mut TestApp
         assert_eq!(diff.snapshot().hunk_count(), 0);
         let base = diff.base_source().expect("应有 base 文档");
         assert_eq!(
-            super::full_text(&base.read(cx).text_snapshot()),
+            crate::snapshot::full_text(&base.read(cx).text_snapshot()),
             "a\nnew\nc\n"
         );
     });
@@ -265,7 +265,7 @@ fn latest_revision_text_supersedes_an_in_flight_change(cx: &mut TestAppContext) 
         diff.read_with(cx, |diff, cx| {
             let source = diff.base_source().unwrap();
             assert_eq!(
-                super::full_text(&source.read(cx).text_snapshot()),
+                crate::snapshot::full_text(&source.read(cx).text_snapshot()),
                 "原始\n",
                 "最新文本与当前相同时也必须淘汰旧安装任务"
             );
@@ -623,7 +623,9 @@ fn revision_inputs_and_hunks_are_published_together(cx: &mut TestAppContext) {
             observed.store(true, std::sync::atomic::Ordering::SeqCst);
             diff.read_with(cx, |diff, cx| {
                 assert_eq!(
-                    super::full_text(&diff.base_source().unwrap().read(cx).text_snapshot()),
+                    crate::snapshot::full_text(
+                        &diff.base_source().unwrap().read(cx).text_snapshot()
+                    ),
                     "新基线\n"
                 );
                 assert!(diff.is_current_version_calculated(cx));
@@ -640,7 +642,7 @@ fn revision_inputs_and_hunks_are_published_together(cx: &mut TestAppContext) {
     });
     diff.read_with(cx, |diff, cx| {
         assert_eq!(
-            super::full_text(&diff.base_source().unwrap().read(cx).text_snapshot()),
+            crate::snapshot::full_text(&diff.base_source().unwrap().read(cx).text_snapshot()),
             "旧基线\n",
             "在途计算保留上一批完整输入"
         );

@@ -1,2 +1,2 @@
-mod terminal;
+mod session;
 mod view;

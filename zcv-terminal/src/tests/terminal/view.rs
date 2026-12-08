@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use crate::*;
+use super::super::super::*;
 use crate::{
     TerminalView,
     tests::support::{display_only_terminal, write_output},

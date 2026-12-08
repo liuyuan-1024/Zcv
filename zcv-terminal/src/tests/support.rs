@@ -9,9 +9,12 @@ use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 use async_channel::unbounded;
 use gpui::{Context, Pixels};
 
-use crate::{
+use super::super::{
     PtyResources, Terminal, TerminalBounds, TerminalBuilder, TerminalLifecycle, TerminalSettings,
-    alacritty, configured_shell_name,
+    configured_shell_name,
+};
+use crate::{
+    alacritty,
     pty_info::{ProcessIdGetter, PtyProcessInfo},
 };
 

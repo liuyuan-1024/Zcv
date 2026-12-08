@@ -4,7 +4,7 @@ use alacritty_terminal::{
     term::{Term, test::mock_term},
 };
 
-use crate::*;
+use super::super::super::*;
 
 #[test]
 fn unbracketed_paste_sends_one_enter_per_line_break_in_order() {

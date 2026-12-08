@@ -2,7 +2,7 @@
 
 `zcv-project-tree` 实现项目文件树面板 `ProjectTreePanel`：行渲染、选择、拖拽移动、行内重命名与项目文件操作。
 
-公共入口是 [`src/project_tree.rs`](src/project_tree.rs)。模块按职责拆分：`render`（行渲染）、`drag`（拖拽）、`editing`（行内编辑）、`transfer`（文件移动/复制）、`execute`（动作执行）、`actions`（命令）、`undo`（文件操作撤销/重做）。
+公共入口是 [`src/project_tree.rs`](src/project_tree.rs)（导出 `install`），面板主体位于 `src/panel.rs` 及其同名子模块目录（`render`、`drag`、`editing`、`transfer`、`execute`、`actions`、`context_menu`、`undo`）。
 
 ## 职责
 

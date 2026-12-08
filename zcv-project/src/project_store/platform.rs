@@ -1,47 +1,123 @@
-use std::path::Path;
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
-use anyhow::{Context as _, Result};
+use anyhow::Context as _;
+use zcv_path::AbsolutePathBuf;
 
-/// 将文件或目录交给系统回收站。调用方只表达「移到回收站」，
-/// 是否真正回收、回收站已满时是否改为永久删除，均由系统（Shell）自行决定并提示用户。
-#[cfg(windows)]
-pub(super) fn recycle(path: &Path) -> Result<()> {
-    use std::{os::windows::ffi::OsStrExt as _, ptr};
+/// 本次会话内已移入系统回收站条目的不透明句柄。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TrashId(u64);
 
-    use windows_sys::Win32::UI::Shell::{
-        FO_DELETE, FOF_ALLOWUNDO, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW,
-    };
-
-    // `pFrom` 是单个 `NUL` 结尾的路径列表，整体再以一个额外 `NUL` 结束。
-    let mut from: Vec<u16> = path.as_os_str().encode_wide().collect();
-    from.extend_from_slice(&[0, 0]);
-
-    // 不设置 FOF_NO_UI / FOF_NOCONFIRMATION：保留系统自身的进度与确认交互，
-    // 由 Shell 决定回收还是（条目过大时）在用户确认后永久删除。
-    let mut op = SHFILEOPSTRUCTW {
-        hwnd: ptr::null_mut(),
-        wFunc: FO_DELETE,
-        pFrom: from.as_ptr(),
-        pTo: ptr::null(),
-        fFlags: (FOF_ALLOWUNDO | FOF_WANTNUKEWARNING) as u16,
-        fAnyOperationsAborted: 0,
-        hNameMappings: ptr::null_mut(),
-        lpszProgressTitle: ptr::null(),
-    };
-
-    let code = unsafe { SHFileOperationW(&mut op) };
-    if code != 0 {
-        anyhow::bail!("回收站操作失败（错误码 {code}）：{}", path.display());
-    }
-    if op.fAnyOperationsAborted != 0 {
-        anyhow::bail!("回收站操作已取消：{}", path.display());
-    }
-    Ok(())
+/// 从系统回收站恢复条目时的错误类型。
+#[derive(Debug, thiserror::Error)]
+pub enum TrashRestoreError {
+    #[error("恢复目标位置已存在条目：{}", path.display())]
+    Collision { path: PathBuf },
+    #[error("回收站条目已恢复或无效")]
+    AlreadyRestored,
+    #[error("从系统回收站恢复失败：{description}")]
+    Unknown { description: String },
 }
 
-#[cfg(not(windows))]
-pub(super) fn recycle(path: &Path) -> Result<()> {
-    trash::delete(path).map_err(|error| anyhow::anyhow!("{error}"))
+impl From<trash::Error> for TrashRestoreError {
+    fn from(error: trash::Error) -> Self {
+        match error {
+            trash::Error::RestoreCollision { path, .. } => Self::Collision { path },
+            trash::Error::Unknown { description } => Self::Unknown { description },
+            other => Self::Unknown {
+                description: other.to_string(),
+            },
+        }
+    }
+}
+
+/// 保留足以将条目从系统回收站还原回原位置的最小信息。
+#[derive(Clone, Debug)]
+pub(super) struct TrashedEntry {
+    id: OsString,
+    name: OsString,
+    original_parent: PathBuf,
+}
+
+impl From<trash::TrashItem> for TrashedEntry {
+    fn from(item: trash::TrashItem) -> Self {
+        Self {
+            id: item.id,
+            name: item.name,
+            original_parent: item.original_parent,
+        }
+    }
+}
+
+impl TrashedEntry {
+    fn original_path(&self) -> PathBuf {
+        self.original_parent.join(&self.name)
+    }
+
+    fn into_trash_item(self) -> trash::TrashItem {
+        trash::TrashItem {
+            id: self.id,
+            name: self.name,
+            original_parent: self.original_parent,
+            time_deleted: 0,
+        }
+    }
+}
+
+/// 由 `Project` 持有的会话级回收站条目映射表，不持久化到磁盘。
+#[derive(Default)]
+pub(super) struct TrashRegistry {
+    next_id: u64,
+    entries: HashMap<TrashId, TrashedEntry>,
+}
+
+impl TrashRegistry {
+    pub(super) fn insert(&mut self, entry: TrashedEntry) -> TrashId {
+        self.next_id += 1;
+        let id = TrashId(self.next_id);
+        self.entries.insert(id, entry);
+        id
+    }
+
+    pub(super) fn get(&self, id: TrashId) -> Option<&TrashedEntry> {
+        self.entries.get(&id)
+    }
+
+    pub(super) fn remove(&mut self, id: TrashId) -> Option<TrashedEntry> {
+        self.entries.remove(&id)
+    }
+
+    pub(super) fn original_path(&self, id: TrashId) -> Option<AbsolutePathBuf> {
+        self.entries
+            .get(&id)
+            .and_then(|entry| AbsolutePathBuf::new(entry.original_path()).ok())
+    }
+}
+
+/// 将文件或目录移入系统回收站并返回可还原的条目信息。
+///
+/// 使用 `std::path::absolute` 而非 `canonicalize`，避免解析符号链接导致误删链接目标。
+pub(super) fn recycle(path: &Path) -> anyhow::Result<TrashedEntry> {
+    let path =
+        std::path::absolute(path).with_context(|| format!("无法绝对化路径：{}", path.display()))?;
+    let item = trash::delete_with_info(&path)
+        .map_err(|error| anyhow::anyhow!("移入系统回收站失败（{}）：{error}", path.display()))?;
+    Ok(item.into())
+}
+
+/// 将系统回收站中的条目精确还原回原路径。
+pub(super) fn restore(entry: TrashedEntry) -> Result<PathBuf, TrashRestoreError> {
+    let original_path = entry.original_path();
+    if original_path.symlink_metadata().is_ok() {
+        return Err(TrashRestoreError::Collision {
+            path: original_path,
+        });
+    }
+    trash::restore_all([entry.into_trash_item()])?;
+    Ok(original_path)
 }
 
 pub(super) fn create_symlink(
@@ -49,7 +125,7 @@ pub(super) fn create_symlink(
     target: &Path,
     destination: &Path,
     file_type: std::fs::FileType,
-) -> Result<()> {
+) -> anyhow::Result<()> {
     #[cfg(unix)]
     {
         let _ = file_type;

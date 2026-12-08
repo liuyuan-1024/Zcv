@@ -181,7 +181,7 @@ impl ProjectTreePanel {
             let mut errors = Vec::new();
             for task in tasks {
                 let result = match task {
-                    Ok(task) => task.await,
+                    Ok(task) => task.await.map(|_| ()),
                     Err(error) => Err(error),
                 };
                 if let Err(error) = result {

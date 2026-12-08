@@ -11,7 +11,10 @@ use anyhow::Context as _;
 use gpui::{AsyncApp, Context, Task, WeakEntity};
 use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
 
-use super::{Project, ProjectEvent, platform};
+use super::{
+    Project, ProjectEvent,
+    platform::{self, TrashId, TrashRestoreError},
+};
 
 impl Project {
     /// 在同一父目录内重命名文件或目录，并迁移项目持有的路径状态。
@@ -74,13 +77,8 @@ impl Project {
         Ok(())
     }
 
-    /// 在项目内新建一个空文件或目录，并补齐缺失的父目录。
-    pub fn create_path(
-        &mut self,
-        path: &Path,
-        is_dir: bool,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
+    /// 校验路径位于某个工作区根内且相对路径不含父目录逃逸组件。
+    fn validate_worktree_entry_path(&self, path: &Path) -> anyhow::Result<AbsolutePathBuf> {
         let path = normalize_for_comparison(path)?;
         let root = self
             .root_for_path(&path)
@@ -95,6 +93,44 @@ impl Project {
             "条目路径不安全：{}",
             path.display()
         );
+        Ok(path)
+    }
+
+    /// 返回 `path` 在所属工作区内尚不存在的父目录列表，按从浅到深排序。
+    ///
+    /// 用于在新建或移动补齐多级目录前记录真正新创建的祖先目录，供撤销时仅清理空目录。
+    pub fn missing_parent_dirs(&self, path: &Path) -> Vec<AbsolutePathBuf> {
+        let Ok(path) = self.validate_worktree_entry_path(path) else {
+            return Vec::new();
+        };
+        let Some(root) = self.root_for_path(&path) else {
+            return Vec::new();
+        };
+        let mut missing = Vec::new();
+        let mut current = path.parent();
+        while let Some(dir) = current {
+            if dir == root || !dir.starts_with(root) {
+                break;
+            }
+            if dir.symlink_metadata().is_err()
+                && let Ok(abs_dir) = AbsolutePathBuf::new(dir.to_path_buf())
+            {
+                missing.push(abs_dir);
+            }
+            current = dir.parent();
+        }
+        missing.reverse();
+        missing
+    }
+
+    /// 在项目内新建一个空文件或目录，并补齐缺失的父目录。
+    pub fn create_path(
+        &mut self,
+        path: &Path,
+        is_dir: bool,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let path = self.validate_worktree_entry_path(path)?;
         let parent = path
             .parent()
             .ok_or_else(|| anyhow::anyhow!("条目没有父目录"))?;
@@ -113,16 +149,28 @@ impl Project {
         Ok(())
     }
 
-    /// 将文件或目录交给系统回收站。
-    ///
-    /// 同步完成路径校验后返回驱动任务：回收站调用在后台线程执行，避免 Shell 的模态消息循环
-    /// 在 UI 线程重入 gpui 导致崩溃（与 `copy_path` 的边界一致）。是否真正回收、回收站已满时
-    /// 如何处置，全部交给系统决定；成功后由 Worktree 核对受影响目录。
-    pub fn trash_path(
+    /// 幂等创建空目录：若目录已存在则静默成功；若同名位置存在非目录条目则返回错误。
+    pub fn create_dir_if_missing(
         &mut self,
         path: &Path,
         cx: &mut Context<Self>,
-    ) -> anyhow::Result<Task<anyhow::Result<()>>> {
+    ) -> anyhow::Result<()> {
+        let path = self.validate_worktree_entry_path(path)?;
+        if let Ok(metadata) = path.symlink_metadata() {
+            anyhow::ensure!(
+                metadata.is_dir(),
+                "目标位置已存在非目录条目：{}",
+                path.display()
+            );
+            return Ok(());
+        }
+        fs::create_dir_all(&path)?;
+        self.invalidate_worktree_paths(&[(&path, false)], cx);
+        Ok(())
+    }
+
+    /// 校验路径位于工作区内且不是项目根目录（允许移除或移入回收站）。
+    fn validate_removable_path(&self, path: &Path) -> anyhow::Result<AbsolutePathBuf> {
         let path = normalize_for_comparison(path)?;
         anyhow::ensure!(
             self.is_worktree_path(path.as_path()),
@@ -133,31 +181,96 @@ impl Project {
             !self.worktrees.contains_root(path.as_path()),
             "不能删除项目根目录"
         );
-        let path = path.as_path().to_path_buf();
+        Ok(path)
+    }
+
+    /// 仅在目录仍存在且为空时将其移除；不存在、非目录或目录非空时保持不动。
+    ///
+    /// 专供撤销自动补齐的中间目录使用，避免误删用户后续放入目录的文件，也不污染系统回收站。
+    pub fn remove_empty_dir(&mut self, path: &Path, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        let path = self.validate_removable_path(path)?;
+        let Ok(metadata) = path.symlink_metadata() else {
+            return Ok(());
+        };
+        if !metadata.is_dir() {
+            return Ok(());
+        }
+        if fs::read_dir(&path)?.next().is_some() {
+            return Ok(());
+        }
+        fs::remove_dir(&path)?;
+        self.invalidate_worktree_paths(&[(&path, true)], cx);
+        Ok(())
+    }
+
+    /// 将文件或目录移入系统回收站并登记可恢复的 `TrashId`。
+    ///
+    /// 同步完成路径校验后返回驱动任务：回收站调用在后台线程执行，避免阻塞 UI 线程；
+    /// 成功后登记句柄并由 Worktree 核对受影响目录、发出 `PathsDeleted`。
+    pub fn trash_path(
+        &mut self,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<Task<anyhow::Result<TrashId>>> {
+        let path = self.validate_removable_path(path)?.into_path_buf();
         Ok(
             cx.spawn(move |project: WeakEntity<Self>, asynccx: &mut AsyncApp| {
                 let mut cx = asynccx.clone();
                 async move {
                     let target = path.clone();
-                    let result = cx
+                    let entry = cx
                         .background_executor()
                         .spawn(async move { platform::recycle(&target) })
-                        .await;
-                    match result {
-                        Ok(()) => {
-                            let _ = project.update(&mut cx, |project, cx| {
-                                project.invalidate_worktree_paths(&[(&path, true)], cx);
-                                cx.emit(ProjectEvent::PathsDeleted {
-                                    paths: vec![path.clone()],
-                                });
-                            });
-                            Ok(())
-                        }
-                        Err(error) => Err(error),
-                    }
+                        .await?;
+                    project.update(&mut cx, |project, cx| {
+                        let trash_id = project.trash_registry.insert(entry);
+                        project.invalidate_worktree_paths(&[(&path, true)], cx);
+                        cx.emit(ProjectEvent::PathsDeleted {
+                            paths: vec![path.clone()],
+                        });
+                        trash_id
+                    })
                 }
             }),
         )
+    }
+
+    /// 查询本次会话已移入回收站条目的原始绝对路径（用于错误提示与撤销确认展示）。
+    pub fn original_path_for_trash_id(&self, trash_id: TrashId) -> Option<AbsolutePathBuf> {
+        self.trash_registry.original_path(trash_id)
+    }
+
+    /// 将指定 `TrashId` 对应的条目从系统回收站恢复回原路径。
+    ///
+    /// 恢复失败时保留句柄登记（例如原路径冲突时，用户清理冲突后仍可重试）；
+    /// 仅在恢复成功后移除登记并刷新 Worktree。
+    pub fn restore_trashed_entry(
+        &mut self,
+        trash_id: TrashId,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<AbsolutePathBuf, TrashRestoreError>> {
+        let Some(entry) = self.trash_registry.get(trash_id).cloned() else {
+            return Task::ready(Err(TrashRestoreError::AlreadyRestored));
+        };
+        cx.spawn(move |project: WeakEntity<Self>, asynccx: &mut AsyncApp| {
+            let mut cx = asynccx.clone();
+            async move {
+                let restored_path = cx
+                    .background_executor()
+                    .spawn(async move { platform::restore(entry) })
+                    .await?;
+                let restored = AbsolutePathBuf::new(restored_path).map_err(|error| {
+                    TrashRestoreError::Unknown {
+                        description: format!("恢复后的路径非法：{error}"),
+                    }
+                })?;
+                let _ = project.update(&mut cx, |project, cx| {
+                    project.trash_registry.remove(trash_id);
+                    project.invalidate_worktree_paths(&[(&restored, false)], cx);
+                });
+                Ok(restored)
+            }
+        })
     }
 
     /// 在工作区内移动文件或目录到新位置（可跨目录、跨项目根），并迁移项目持有的路径状态。

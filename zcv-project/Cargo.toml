@@ -27,9 +27,6 @@ zcv-language.workspace = true
 zcv-settings.workspace = true
 zcv-path.workspace = true
 
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_UI_Shell"] }
-
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

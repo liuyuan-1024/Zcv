@@ -158,19 +158,142 @@ fn trashing_path_rejects_project_root_and_outside_entries(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-async fn trashing_path_moves_file_to_system_trash(cx: &mut TestAppContext) {
+async fn trashing_path_moves_file_to_system_trash_and_restores(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let file = directory.path().join("to-trash.txt");
-    fs::write(&file, "content").expect("应创建测试文件");
+    let file = directory.path().join("to-trash-and-restore.txt");
+    fs::write(&file, "recoverable content").expect("应创建测试文件");
+    let expected_path = AbsolutePathBuf::canonicalize(&file).expect("测试文件路径应可规范化");
     let project = test_project(directory.path().to_path_buf(), cx);
 
     let task = project
         .update(cx, |project, cx| project.trash_path(&file, cx))
         .expect("校验应通过");
-    task.await.expect("应移到系统废纸篓");
+    let trash_id = task.await.expect("应移到系统废纸篓并返回 TrashId");
 
     assert!(!file.exists(), "被删除文件应不再位于原路径");
+    assert_eq!(
+        cx.read_entity(&project, |project, _| project
+            .original_path_for_trash_id(trash_id)),
+        Some(expected_path.clone()),
+        "应能按 TrashId 查询原路径"
+    );
+
+    // 原位置存在冲突时拒绝覆盖，并保留 TrashId 供后续重试。
+    fs::write(&file, "collision content").expect("应创建冲突文件");
+    let collision = project
+        .update(cx, |project, cx| {
+            project.restore_trashed_entry(trash_id, cx)
+        })
+        .await;
+    assert!(
+        matches!(collision, Err(TrashRestoreError::Collision { .. })),
+        "原位置被占用时应返回 Collision，实际：{collision:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&file).expect("应保留冲突文件"),
+        "collision content"
+    );
+
+    // 移除冲突文件后重试恢复应成功，并消费 TrashId。
+    fs::remove_file(&file).expect("应移除冲突文件");
+    let restored = project
+        .update(cx, |project, cx| {
+            project.restore_trashed_entry(trash_id, cx)
+        })
+        .await
+        .expect("移除冲突后应能从回收站恢复");
+    assert_eq!(restored, expected_path);
+    assert_eq!(
+        fs::read_to_string(&file).expect("应读取恢复后的文件"),
+        "recoverable content"
+    );
+    assert!(
+        cx.read_entity(&project, |project, _| project
+            .original_path_for_trash_id(trash_id))
+            .is_none(),
+        "恢复成功后应清除 TrashId 登记"
+    );
+
+    // 同一 TrashId 不可重复恢复。
+    let repeat = project
+        .update(cx, |project, cx| {
+            project.restore_trashed_entry(trash_id, cx)
+        })
+        .await;
+    assert!(
+        matches!(repeat, Err(TrashRestoreError::AlreadyRestored)),
+        "已消费的 TrashId 再次恢复应返回 AlreadyRestored，实际：{repeat:?}"
+    );
+}
+
+#[gpui::test]
+fn directory_primitives_support_idempotent_create_empty_remove_and_missing_parents(
+    cx: &mut TestAppContext,
+) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().expect("应创建临时项目目录");
+    let root = AbsolutePathBuf::canonicalize(directory.path())
+        .expect("根路径应可规范化")
+        .into_path_buf();
+    let existing = root.join("existing");
+    fs::create_dir(&existing).expect("应创建已有目录");
+    let project = test_project(root.clone(), cx);
+
+    // missing_parent_dirs 只返回尚不存在的祖先目录，按从浅到深排序。
+    let target_file = existing.join("a").join("b").join("c.rs");
+    let missing = cx.read_entity(&project, |project, _| {
+        project.missing_parent_dirs(&target_file)
+    });
+    assert_eq!(
+        missing,
+        vec![
+            AbsolutePathBuf::new(existing.join("a")).expect("绝对路径"),
+            AbsolutePathBuf::new(existing.join("a").join("b")).expect("绝对路径"),
+        ]
+    );
+
+    // create_dir_if_missing 幂等创建目录，遇到同名文件则报错。
+    let dir_a = existing.join("a");
+    let dir_b = dir_a.join("b");
+    project
+        .update(cx, |project, cx| project.create_dir_if_missing(&dir_b, cx))
+        .expect("应创建缺失目录");
+    project
+        .update(cx, |project, cx| project.create_dir_if_missing(&dir_b, cx))
+        .expect("目录已存在时应幂等成功");
+    let blocker = existing.join("blocker.txt");
+    fs::write(&blocker, "file").expect("应创建同名文件");
+    assert!(
+        project
+            .update(cx, |project, cx| {
+                project.create_dir_if_missing(&blocker, cx)
+            })
+            .is_err(),
+        "同名位置存在非目录条目时应拒绝"
+    );
+
+    // remove_empty_dir 仅在目录为空时删除；非空目录与不存在路径静默保留，根目录拒绝。
+    let keep = dir_a.join("keep.txt");
+    fs::write(&keep, "keep").expect("应创建保留文件");
+    project
+        .update(cx, |project, cx| project.remove_empty_dir(&dir_b, cx))
+        .expect("空目录应成功删除");
+    assert!(!dir_b.exists(), "空目录 b 应已删除");
+    project
+        .update(cx, |project, cx| project.remove_empty_dir(&dir_a, cx))
+        .expect("非空目录应静默保留");
+    assert!(dir_a.is_dir(), "非空目录 a 不应被删除");
+    assert!(keep.is_file(), "目录内的用户文件不应被误删");
+    project
+        .update(cx, |project, cx| project.remove_empty_dir(&dir_b, cx))
+        .expect("不存在路径应静默成功");
+    assert!(
+        project
+            .update(cx, |project, cx| project.remove_empty_dir(&root, cx))
+            .is_err(),
+        "不能删除项目根目录"
+    );
 }
 
 #[gpui::test]

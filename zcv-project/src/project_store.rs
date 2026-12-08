@@ -37,6 +37,8 @@ mod fs_ops;
 mod platform;
 mod worktrees;
 
+pub use platform::{TrashId, TrashRestoreError};
+
 use super::{
     buffer_store::{BufferStore, FileLoadLocation, load_buffer},
     git_store::GitStore,
@@ -137,6 +139,7 @@ pub struct Project {
     git_store: Entity<GitStore>,
     buffer_store: BufferStore,
     image_store: ImageStore,
+    trash_registry: platform::TrashRegistry,
     /// 应用装配层创建并注入的唯一语言注册表；项目内所有语言 Buffer 与 diff 源共享同一份，避免多处独立加载。
     language_registry: Arc<LanguageRegistry>,
     _settings_subscription: Subscription,
@@ -220,6 +223,7 @@ impl Project {
             git_store,
             buffer_store: BufferStore::new(Arc::clone(&languages)),
             image_store: ImageStore::new(),
+            trash_registry: platform::TrashRegistry::default(),
             language_registry: languages,
             _settings_subscription: settings_subscription,
         }

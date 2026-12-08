@@ -24,7 +24,8 @@ pub use git_store::{
 };
 pub use image_store::{ImageDocument, ImageDocumentEvent, image_format_for_path};
 pub use project_store::{
-    FileSaveConflictPolicy, FileWatcherError, FileWatcherOperation, Project, ProjectEvent,
+    FileSaveConflictPolicy, FileWatcherError, FileWatcherOperation, Project, ProjectEvent, TrashId,
+    TrashRestoreError,
 };
 pub use search::{
     RegexSearchResult, SearchQuery, SearchQueryResult, SearchResult, regex_replacement_for_match,

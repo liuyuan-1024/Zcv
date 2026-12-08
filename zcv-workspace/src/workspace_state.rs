@@ -751,7 +751,7 @@ impl Workspace {
         match created {
             Ok(task) => {
                 cx.spawn_in(window, async move |this, cx| match task.await {
-                    Ok(()) => {}
+                    Ok(_) => {}
                     Err(error) => {
                         let message = format!("删除失败：{error:#}");
                         let _ = this.update(cx, |workspace, cx| {

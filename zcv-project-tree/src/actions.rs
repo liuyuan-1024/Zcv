@@ -4,11 +4,11 @@ use gpui::{Context, Task, Window};
 use std::collections::HashSet;
 
 use zcv_actions::{
-    TreeCollapse, TreeExpand, TreeOpenInFileManager, TreeRemoveFromProject, TreeSelectNext,
-    TreeSelectNextExtend, TreeSelectPrev, TreeSelectPrevExtend, TreeTrash,
+    Redo, TreeCollapse, TreeExpand, TreeOpenInFileManager, TreeRemoveFromProject, TreeSelectNext,
+    TreeSelectNextExtend, TreeSelectPrev, TreeSelectPrevExtend, TreeTrash, Undo,
 };
 
-use super::{ProjectTreePanel, ProjectTreeRow};
+use super::{ProjectTreePanel, ProjectTreeRow, undo::Change};
 
 impl ProjectTreePanel {
     pub(super) fn handle_tree_open_in_file_manager(
@@ -122,6 +122,24 @@ impl ProjectTreePanel {
         }
     }
 
+    pub(super) fn handle_undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.edit_state.is_some() || self.conflict.is_some() || self.active_transfer.is_some() {
+            return;
+        }
+        if let Err(error) = self.undo_manager.undo() {
+            self.report_error(format!("项目树撤销失败：{error:#}"), cx);
+        }
+    }
+
+    pub(super) fn handle_redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.edit_state.is_some() || self.conflict.is_some() || self.active_transfer.is_some() {
+            return;
+        }
+        if let Err(error) = self.undo_manager.redo() {
+            self.report_error(format!("项目树重做失败：{error:#}"), cx);
+        }
+    }
+
     pub(super) fn handle_tree_trash(
         &mut self,
         _: &TreeTrash,
@@ -177,17 +195,22 @@ impl ProjectTreePanel {
             self.state.borrow_mut().move_cursor(neighbor);
         }
         self.rebuild_rows(cx);
-        cx.spawn(async move |_, _| {
+        cx.spawn(async move |this, cx| {
+            let mut trashed = Vec::new();
             let mut errors = Vec::new();
             for task in tasks {
                 let result = match task {
-                    Ok(task) => task.await.map(|_| ()),
+                    Ok(task) => task.await,
                     Err(error) => Err(error),
                 };
-                if let Err(error) = result {
-                    errors.push(format!("{error:#}"));
+                match result {
+                    Ok(trash_id) => trashed.push(Change::Trashed(trash_id)),
+                    Err(error) => errors.push(format!("{error:#}")),
                 }
             }
+            let _ = this.update(cx, |tree, _| {
+                tree.undo_manager.record(trashed);
+            });
             anyhow::ensure!(errors.is_empty(), "{}", errors.join("；"));
             Ok(())
         })

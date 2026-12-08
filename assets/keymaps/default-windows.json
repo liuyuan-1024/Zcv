@@ -176,7 +176,11 @@
       // 剪贴板
       "ctrl-c": "project_tree::TreeCopy",
       "ctrl-x": "project_tree::TreeCut",
-      "ctrl-v": "project_tree::TreePaste"
+      "ctrl-v": "project_tree::TreePaste",
+
+      // 撤销与重做
+      "ctrl-z": "editor::Undo",
+      "ctrl-shift-z": "editor::Redo"
     }
   },
 

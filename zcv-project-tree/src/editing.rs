@@ -8,7 +8,7 @@ use zcv_actions::{TreeCancelEdit, TreeConfirmEdit, TreeNewEntry, TreeRename};
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{new_entry_destination, rename_destination};
 
-use super::{ProjectTreePanel, RevealTarget};
+use super::{ProjectTreePanel, RevealTarget, undo::Change};
 
 #[derive(Clone, Debug)]
 pub(super) struct EditState {
@@ -189,17 +189,30 @@ impl ProjectTreePanel {
                 }) {
                     return self.set_edit_error(error, cx);
                 }
+                let destination =
+                    AbsolutePathBuf::new(destination).expect("重命名目标路径必须是绝对路径");
+                self.undo_manager.record([Change::Renamed {
+                    from: source,
+                    to: destination,
+                }]);
             }
             EditOperation::Create { parent } => {
                 let new_entry = match new_entry_destination(&parent, &name) {
                     Ok(destination) => destination,
                     Err(error) => return self.set_edit_error(error, cx),
                 };
+                let missing_dirs = self.project.read(cx).missing_parent_dirs(&new_entry.path);
                 if let Err(error) = self.project.update(cx, |project, cx| {
                     project.create_path(&new_entry.path, new_entry.is_dir, cx)
                 }) {
                     return self.set_edit_error(error, cx);
                 }
+                let created_path = AbsolutePathBuf::new(new_entry.path.clone())
+                    .expect("新建条目路径必须是绝对路径");
+                let mut changes: Vec<Change> =
+                    missing_dirs.into_iter().map(Change::DirCreated).collect();
+                changes.push(Change::Created(created_path.clone()));
+                self.undo_manager.record(changes);
                 let mut state = self.state.borrow_mut();
                 let mut ancestor = new_entry.path.parent();
                 while let Some(directory) = ancestor.filter(|path| path.starts_with(&parent)) {
@@ -214,10 +227,7 @@ impl ProjectTreePanel {
                 }
                 drop(state);
                 self.rebuild_rows(cx);
-                self.state.borrow_mut().move_cursor(
-                    AbsolutePathBuf::new(new_entry.path.clone())
-                        .expect("新建条目路径必须是绝对路径"),
-                );
+                self.state.borrow_mut().move_cursor(created_path);
                 if !new_entry.is_dir {
                     self.clear_edit_state(cx);
                     self.open_path(

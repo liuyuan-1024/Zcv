@@ -18,6 +18,7 @@ use super::{
         ConflictDecision, ConflictSession, TransferMode, TransferOrigin, TransferRequest,
         TreeClipboard, copyable_path_selection, paste_target_dir, sanitize_selection,
     },
+    undo::Change,
 };
 
 impl ProjectTreePanel {
@@ -352,7 +353,8 @@ impl ProjectTreePanel {
         overwrite_set: &HashSet<AbsolutePathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let mut moved: Vec<(AbsolutePathBuf, AbsolutePathBuf)> = Vec::new();
+        let mut moved_destinations: Vec<AbsolutePathBuf> = Vec::new();
+        let mut undo_changes: Vec<Change> = Vec::new();
         for (source, dest) in items {
             // 剪贴板过期（源已被移动/删除）或无操作项：静默跳过。
             if !source.exists() || source == dest {
@@ -362,25 +364,28 @@ impl ProjectTreePanel {
             match self.project.update(cx, |project, cx| {
                 project.move_path(source.as_path(), dest.as_path(), overwrite, cx)
             }) {
-                Ok(()) => moved.push((source, dest)),
+                Ok(()) => {
+                    // 覆盖移动已替换原目标，不录入可逆历史，避免撤销时误以为目标原本为空。
+                    if !overwrite {
+                        undo_changes.push(Change::Renamed {
+                            from: source,
+                            to: dest.clone(),
+                        });
+                    }
+                    moved_destinations.push(dest);
+                }
                 Err(error) => self.report_error(format!("项目树移动失败：{error:#}"), cx),
             }
         }
-        if !moved.is_empty() {
+        self.undo_manager.record(undo_changes);
+        if !moved_destinations.is_empty() {
             // 剪切降级为复制（首次粘贴后剪贴板项可再次粘贴）；
             // 全部失败时保持剪切可重试。
             if origin == TransferOrigin::Paste {
                 self.clipboard = self.clipboard.take().map(TreeClipboard::into_copied);
             }
         }
-        self.present_transfer_result(
-            origin,
-            moved
-                .into_iter()
-                .map(|(_, dest)| dest)
-                .collect::<Vec<_>>()
-                .as_slice(),
-        );
+        self.present_transfer_result(origin, &moved_destinations);
         cx.notify();
     }
 
@@ -433,6 +438,7 @@ impl ProjectTreePanel {
         let overwrite_set = overwrite_set.clone();
         cx.spawn(async move |this, cx| {
             let mut succeeded: Vec<AbsolutePathBuf> = Vec::new();
+            let mut undo_changes: Vec<Change> = Vec::new();
             for (done, (source, dest)) in items.into_iter().enumerate() {
                 let overwrite = overwrite_set.contains(&source);
                 // UI 线程创建复制任务（同步校验 + 后台复制），await 驱动完成。
@@ -449,7 +455,12 @@ impl ProjectTreePanel {
                     Ok(Ok(task)) => {
                         // 复制本体失败已在数据层记录：这里只收集成功项。
                         match task.await {
-                            Ok(()) => succeeded.push(dest),
+                            Ok(()) => {
+                                if !overwrite {
+                                    undo_changes.push(Change::Created(dest.clone()));
+                                }
+                                succeeded.push(dest);
+                            }
                             Err(error) => {
                                 let _ = this.update(cx, |tree, cx| {
                                     tree.report_error(format!("项目树复制失败：{error:#}"), cx);
@@ -478,9 +489,10 @@ impl ProjectTreePanel {
                     cx.notify();
                 });
             }
-            // 全部完成：清进度并选中首个成功目标（select 重置多选集合，回到单选态）。
+            // 全部完成：清进度、记录可逆副本并选中首个成功目标（select 重置多选集合，回到单选态）。
             let _ = this.update(cx, |tree, cx| {
                 tree.active_transfer = None;
+                tree.undo_manager.record(undo_changes);
                 tree.present_transfer_result(origin, &succeeded);
                 cx.notify();
             });

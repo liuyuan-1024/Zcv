@@ -40,6 +40,7 @@ mod execute;
 mod item;
 mod render;
 mod transfer;
+mod undo;
 
 use context_menu::DeployedContextMenu;
 use drag::{DragSession, TreeDrag};
@@ -47,6 +48,7 @@ use editing::EditState;
 use item::ProjectTreeRow;
 use render::{ProjectTreeRenderContext, render_blank_area, render_empty_state, render_list};
 use transfer::{ConflictSession, TreeClipboard};
+use undo::UndoManager;
 
 // ── Entity ──────────────────────────────────────────────────────────
 
@@ -125,6 +127,8 @@ struct ProjectTreePanel {
     drag_scroll_task: Option<Task<()>>,
     /// 当前指针位置决定的每帧滚动量；拖拽移动只更新此值，不重建任务。
     drag_scroll_step: Pixels,
+    /// 文件操作撤销／重做管理器，生命周期随面板结束。
+    undo_manager: UndoManager,
 }
 
 /// 安装项目树与活动文件跟随订阅，订阅随面板销毁结束。
@@ -197,6 +201,7 @@ impl ProjectTreePanel {
         .detach();
         let scroll_handle = UniformListScrollHandle::default();
         let scrollbar = Scrollbar::vertical(scroll_handle.clone());
+        let undo_manager = UndoManager::new(cx.weak_entity(), project.downgrade(), cx);
         let mut this = Self {
             focus,
             roots,
@@ -226,6 +231,7 @@ impl ProjectTreePanel {
             drag_session: None,
             drag_scroll_task: None,
             drag_scroll_step: Pixels::ZERO,
+            undo_manager,
         };
         this.rebuild_rows(cx);
         this
@@ -827,6 +833,8 @@ impl gpui::Render for ProjectTreePanel {
             .on_action(cx.listener(Self::handle_tree_cancel_conflict))
             .on_action(cx.listener(Self::handle_tree_confirm_edit))
             .on_action(cx.listener(Self::handle_tree_cancel_edit))
+            .on_action(cx.listener(Self::handle_undo))
+            .on_action(cx.listener(Self::handle_redo))
             // 内部条目和系统文件使用同一条持续边缘滚动管线。
             .on_drag_move(cx.listener(Self::handle_drag_scroll::<TreeDrag>))
             .on_drag_move(cx.listener(Self::handle_drag_scroll::<ExternalPaths>))

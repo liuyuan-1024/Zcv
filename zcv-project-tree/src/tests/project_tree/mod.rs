@@ -7,4 +7,5 @@ mod git_status;
 mod navigation;
 mod rendering;
 mod support;
+mod undo;
 mod workspace;

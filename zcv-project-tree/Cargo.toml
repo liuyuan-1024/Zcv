@@ -9,6 +9,7 @@ path = "src/project_tree.rs"
 
 [dependencies]
 anyhow.workspace = true
+futures.workspace = true
 gpui.workspace = true
 zcv-actions.workspace = true
 zcv-editor.workspace = true

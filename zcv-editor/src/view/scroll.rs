@@ -129,12 +129,13 @@ impl Editor {
     }
 
     pub(crate) fn request_autoscroll(&mut self, cx: &App) {
-        let head = self.resolved_selections(cx).primary().head();
+        let primary = *self.resolved_selections(cx).primary();
         let anchor = self
             .display_snapshot(cx)
             .buffer_snapshot()
-            .anchor_at(head, Affinity::After);
-        self.scroll_manager.request_autoscroll(anchor);
+            .anchor_at(primary.head(), Affinity::After);
+        self.scroll_manager
+            .request_autoscroll(anchor, primary.bias());
     }
 
     /// 导航跳转定位：把光标行固定在视口顶部下方指定行数。

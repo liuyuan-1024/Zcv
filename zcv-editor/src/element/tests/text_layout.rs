@@ -13,7 +13,7 @@ use zcv_theme::typography;
 use super::{super::*, support::*};
 use crate::{
     display_map::{
-        DisplayRowEvent, DisplaySnapshot, FoldBias, FoldPlaceholder,
+        DisplayBias, DisplayRowEvent, DisplaySnapshot, FoldPlaceholder,
         test_support::{
             WrapRowKind, new_display_map, project_display_snapshot, projected_line_text,
         },
@@ -576,7 +576,7 @@ fn folded_element_participates_in_cross_fragment_coordinates(cx: &mut TestAppCon
                     .display_snapshot
                     .display_point_to_offset_with_bias(
                         DisplayPoint::new(DisplayRow::ZERO, DisplayColumn::new(6)),
-                        FoldBias::Right,
+                        DisplayBias::Right,
                     )
                     .expect("占位符内点的右偏置应映射到折叠终点"),
                 MultiBufferOffset::new(17),

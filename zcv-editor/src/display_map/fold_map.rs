@@ -28,6 +28,7 @@ use zcv_multi_buffer::{
 use zcv_text::{Affinity, CoordinateError, Line, LineRange, LogicalColumn, Position};
 
 use super::{
+    DisplayBias,
     edit::ProjectionEdit,
     error::{DisplayMapResult, FoldError},
 };
@@ -298,13 +299,6 @@ fn range_anchors(
 fn fold_is_live(fold: &Fold, snapshot: &MultiBufferSnapshot) -> bool {
     fold.resolve(snapshot)
         .is_some_and(|fold| !fold.text_range.is_empty())
-}
-
-/// 隐藏点投影的 bias 约定：Left 吸附折叠起点列，Right 吸附折叠终点列。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FoldBias {
-    Left,
-    Right,
 }
 
 /// 默认折叠占位符文本。
@@ -806,7 +800,7 @@ impl FoldSnapshot {
     pub(super) fn logical_to_projected_point(
         &self,
         point: LogicalPoint,
-        bias: FoldBias,
+        bias: DisplayBias,
     ) -> DisplayMapResult<ProjectedPoint> {
         let input_offset = self.input.position_to_byte(point.into_position())?;
         if let Some((start, end, placeholder_chars)) = self.covering_fold(input_offset)
@@ -818,8 +812,8 @@ impl FoldSnapshot {
             let projected_row = ProjectedLineIndex::new(row);
             let base = self.char_column_in_row(projected_row, output_offset.get());
             let column = match bias {
-                FoldBias::Left => base,
-                FoldBias::Right => base + placeholder_chars,
+                DisplayBias::Left => base,
+                DisplayBias::Right => base + placeholder_chars,
             };
             return Ok(ProjectedPoint::new(
                 projected_row,
@@ -1078,7 +1072,7 @@ impl FoldPointCursor<'_> {
     pub(super) fn map(
         &mut self,
         point: LogicalPoint,
-        bias: FoldBias,
+        bias: DisplayBias,
     ) -> DisplayMapResult<ProjectedPoint> {
         let input_row = point.line.get();
         if self.cursor.did_seek() {

@@ -191,7 +191,7 @@ impl Editor {
                     let text: Arc<str> = if tab.insert_spaces {
                         let column = self
                             .display_snapshot(cx)
-                            .offset_to_display_point(selection.head())
+                            .selection_head_display_point(*selection)
                             .map_err(|error| TextError::InvariantViolation {
                                 location: "Editor::indent",
                                 detail: error.to_string(),

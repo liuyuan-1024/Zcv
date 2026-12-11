@@ -8,17 +8,21 @@ use zcv_multi_buffer::{
 };
 use zcv_text::{Affinity, TextResult};
 
+use crate::display_map::DisplayBias;
+
 /// 一个选区，使用有序端点 + 方向模型。
 ///
 /// start <= end 始终成立；reversed 表示活动端在 start 侧。
 /// 两端相等时表示 caret。
 /// 垂直移动时持久保留的目标像素横坐标：短行可钳制光标，但下一次垂直移动仍沿原横坐标定位。
+/// `bias` 记录活动端在零输入跨度视觉分裂点（如软换行断点）上的侧向意图，不保存显示坐标。
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Selection<T = MultiBufferOffset> {
     start: T,
     end: T,
     reversed: bool,
     goal: Option<f64>,
+    bias: DisplayBias,
 }
 
 impl<T: Copy> Selection<T> {
@@ -28,24 +32,31 @@ impl<T: Copy> Selection<T> {
         T: Ord,
     {
         if head < tail {
-            Self::from_parts(head, tail, true, None)
+            Self::from_parts(head, tail, true, None, DisplayBias::Right)
         } else {
-            Self::from_parts(tail, head, false, None)
+            Self::from_parts(tail, head, false, None, DisplayBias::Right)
         }
     }
 
     /// 零宽 caret。
     pub(crate) const fn caret(offset: T) -> Self {
-        Self::from_parts(offset, offset, false, None)
+        Self::from_parts(offset, offset, false, None, DisplayBias::Right)
     }
 
-    /// 由已排序端点与方向直接构造；跨坐标空间转换时保留方向语义。
-    pub(crate) const fn from_parts(start: T, end: T, reversed: bool, goal: Option<f64>) -> Self {
+    /// 由已排序端点与方向直接构造；跨坐标空间转换时保留方向与侧向语义。
+    pub(crate) const fn from_parts(
+        start: T,
+        end: T,
+        reversed: bool,
+        goal: Option<f64>,
+        bias: DisplayBias,
+    ) -> Self {
         Self {
             start,
             end,
             reversed,
             goal,
+            bias,
         }
     }
 
@@ -88,6 +99,17 @@ impl<T: Copy> Selection<T> {
     pub(crate) const fn goal(self) -> Option<f64> {
         self.goal
     }
+
+    /// 设置活动端在视觉分裂点上的侧向意图。
+    pub(crate) const fn with_bias(mut self, bias: DisplayBias) -> Self {
+        self.bias = bias;
+        self
+    }
+
+    /// 活动端在视觉分裂点上的侧向意图。
+    pub(crate) const fn bias(self) -> DisplayBias {
+        self.bias
+    }
 }
 
 impl<T: Copy + Ord> Selection<T> {
@@ -118,6 +140,7 @@ impl Selection<MultiBufferOffset> {
             snapshot.anchor_at(self.end, end_affinity),
             self.reversed,
             self.goal,
+            self.bias,
         )
     }
 }
@@ -133,6 +156,7 @@ impl Selection<MultiBufferAnchor> {
             snapshot.anchor_offset(&self.end)?,
             self.reversed,
             self.goal,
+            self.bias,
         ))
     }
 }

@@ -447,6 +447,7 @@ fn windowed_selection_geometry_matches_caret(cx: &mut TestAppContext) {
             assert_eq!(quads.len(), 2, "括号两端各生成一个背景矩形");
             let open_caret = layout_caret_at_buffer_offset(
                 MultiBufferOffset::new(150),
+                crate::display_map::DisplayBias::Right,
                 &layout,
                 cursor_params(CursorShape::Bar),
                 window,
@@ -461,6 +462,7 @@ fn windowed_selection_geometry_matches_caret(cx: &mut TestAppContext) {
             );
             let block_caret = layout_caret_at_buffer_offset(
                 MultiBufferOffset::new(150),
+                crate::display_map::DisplayBias::Right,
                 &layout,
                 cursor_params(CursorShape::Block),
                 window,

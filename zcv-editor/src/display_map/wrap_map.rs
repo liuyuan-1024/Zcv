@@ -40,13 +40,13 @@ async fn yield_now() {
 }
 
 use super::{
-    WrapPoint, WrapRange, WrapRow,
+    DisplayBias, WrapPoint, WrapRange, WrapRow,
     chunk::{Chunk, ChunkText, FoldChunks, HighlightStyles, StyledChunks},
     display_width::DisplayColumn,
     error::DisplayMapResult,
     fold_map::{
-        ChunkRendererId, FoldBias, FoldOffset, FoldRowSegment, FoldRowSegmentKind, FoldRows,
-        LogicalPoint, LogicalRange, ProjectedLineIndex, ProjectedPoint, StreamProjectedKind,
+        ChunkRendererId, FoldOffset, FoldRowSegment, FoldRowSegmentKind, FoldRows, LogicalPoint,
+        LogicalRange, ProjectedLineIndex, ProjectedPoint, StreamProjectedKind,
     },
     tab_map::{
         TabEdit, TabPoint, TabPointMapping, TabSnapshot, advance_display_column,
@@ -194,6 +194,8 @@ pub(super) struct WrapFragment {
     pub(super) indent: usize,
     /// 该显示行在所属逻辑行内的序号（0 = 逻辑行首显示行，gutter 行号在此）。
     pub(super) fragment_index: usize,
+    /// 该逻辑行在此片段之后是否还有软换行续行。
+    pub(super) has_next_fragment: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -487,6 +489,7 @@ impl WrapSnapshot {
     pub(super) fn offset_to_wrap_point(
         &self,
         offset: MultiBufferOffset,
+        bias: DisplayBias,
     ) -> DisplayMapResult<WrapPoint> {
         let position = self
             .tab_snapshot
@@ -494,21 +497,17 @@ impl WrapSnapshot {
             .byte_to_position(offset)?;
         // fold 拓扑的输入坐标是流行号。
         let stream_line = position.line();
-        self.logical_point_to_wrap_point(stream_line, position.column())
+        self.logical_point_to_wrap_point(stream_line, position.column(), bias)
     }
 
-    pub(super) fn wrap_point_to_offset(
+    /// 换行显示点 → (组合文档偏移, 视觉侧向)。
+    ///
+    /// 落在软换行前段末尾（存在后续续行）时返回 `DisplayBias::Left`，使后续正向映射能精准回到该段末尾而非漂移到下一续行行首。
+    pub(super) fn resolve_wrap_point(
         &self,
         point: WrapPoint,
-    ) -> DisplayMapResult<MultiBufferOffset> {
-        self.wrap_point_to_offset_with_bias(point, FoldBias::Left)
-    }
-
-    pub(super) fn wrap_point_to_offset_with_bias(
-        &self,
-        point: WrapPoint,
-        bias: FoldBias,
-    ) -> DisplayMapResult<MultiBufferOffset> {
+        fold_bias: DisplayBias,
+    ) -> DisplayMapResult<(MultiBufferOffset, DisplayBias)> {
         let fragment = self.wrap_row_to_fragment(point.row())?;
         match fragment.kind {
             WrapFragmentKind::Text(_source) => {
@@ -523,25 +522,6 @@ impl WrapSnapshot {
                     .tab_snapshot
                     .line_text(tab_row)
                     .ok_or(CoordinateError::LineOutOfBounds(tab_row))?;
-                // 折叠合并行：按段映射显示列 → buffer 字节。
-                let fold = self.tab_snapshot.fold_snapshot();
-                if let Some(segments) =
-                    fold.fold_row_segments(ProjectedLineIndex::new(fragment.tab_row))
-                {
-                    let content = line_content(text.as_ref());
-                    let local = byte_for_display_column(
-                        &content[fragment.byte_range.clone()],
-                        fragment.indent,
-                        point.column().get(),
-                        self.tab_snapshot().tab_width().get(),
-                    );
-                    return self.merged_byte_to_offset(
-                        fragment.tab_row,
-                        &segments,
-                        fragment.byte_range.start + local,
-                        bias,
-                    );
-                }
                 let content = line_content(text.as_ref());
                 let byte_range = fragment.byte_range;
                 let local = byte_for_display_column(
@@ -550,8 +530,26 @@ impl WrapSnapshot {
                     point.column().get(),
                     self.tab_snapshot().tab_width().get(),
                 );
-                let projected_byte = byte_range.start + local;
-                Ok(MultiBufferOffset::new(line_start + projected_byte))
+                let visual_bias = if fragment.has_next_fragment && local == byte_range.len() {
+                    DisplayBias::Left
+                } else {
+                    DisplayBias::Right
+                };
+                // 折叠合并行：按段映射显示列 → buffer 字节。
+                let fold = self.tab_snapshot.fold_snapshot();
+                let offset = if let Some(segments) =
+                    fold.fold_row_segments(ProjectedLineIndex::new(fragment.tab_row))
+                {
+                    self.merged_byte_to_offset(
+                        fragment.tab_row,
+                        &segments,
+                        byte_range.start + local,
+                        fold_bias,
+                    )?
+                } else {
+                    MultiBufferOffset::new(line_start + byte_range.start + local)
+                };
+                Ok((offset, visual_bias))
             }
         }
     }
@@ -565,7 +563,7 @@ impl WrapSnapshot {
         tab_row: usize,
         segments: &[FoldRowSegment],
         merged_byte: usize,
-        bias: FoldBias,
+        bias: DisplayBias,
     ) -> DisplayMapResult<MultiBufferOffset> {
         let fold = self.tab_snapshot.fold_snapshot();
         let row_start = fold
@@ -596,8 +594,8 @@ impl WrapSnapshot {
                         return Ok(end);
                     }
                     match bias {
-                        FoldBias::Left => Ok(start),
-                        FoldBias::Right => Ok(end),
+                        DisplayBias::Left => Ok(start),
+                        DisplayBias::Right => Ok(end),
                     }
                 }
             };
@@ -708,6 +706,7 @@ impl WrapSnapshot {
                     content_range,
                     indent: 0,
                     fragment_index: 0,
+                    has_next_fragment: false,
                 })
             }
             TransformKind::Wrap => {
@@ -731,6 +730,7 @@ impl WrapSnapshot {
                         .checked_sub(1)
                         .map_or(0, |index| transform.wrap_points[index].indent as usize),
                     fragment_index,
+                    has_next_fragment: fragment_index < transform.wrap_points.len(),
                 })
             }
         }
@@ -785,12 +785,15 @@ impl WrapSnapshot {
             return Ok(Vec::new());
         }
         let fold = self.tab_snapshot.fold_snapshot();
-        // 折叠内端点按 bias 投影：起点吸附折叠起点列，终点吸附折叠终点列。
+        // 折叠内端点按 bias 投影：起点吸附折叠起点列，终点吸附折叠终点列；
+        // 软换行边界上，范围起点归后段行首（Right），范围终点归前段行尾（Left）。
         let start = self.projected_point_to_range_point(
-            fold.logical_to_projected_point(logical.start(), FoldBias::Left)?,
+            fold.logical_to_projected_point(logical.start(), DisplayBias::Left)?,
+            DisplayBias::Right,
         )?;
         let end = self.projected_point_to_range_point(
-            fold.logical_to_projected_point(logical.end(), FoldBias::Right)?,
+            fold.logical_to_projected_point(logical.end(), DisplayBias::Right)?,
+            DisplayBias::Left,
         )?;
         if start.0 > end.0 || (start.0 == end.0 && start.1 > end.1) {
             return Ok(Vec::new());
@@ -810,22 +813,27 @@ impl WrapSnapshot {
             .collect())
     }
 
-    /// 光标所在的显示行行首（列 0）对应的字节偏移。
+    /// 指定换行行的行首（列 0）对应的字节偏移与视觉侧向。
     pub(super) fn beginning_of_row(
         &self,
-        offset: MultiBufferOffset,
-    ) -> DisplayMapResult<MultiBufferOffset> {
-        let point = self.offset_to_wrap_point(offset)?;
-        self.wrap_point_to_offset(WrapPoint::new(point.row(), DisplayColumn::ZERO))
+        row: WrapRow,
+    ) -> DisplayMapResult<(MultiBufferOffset, DisplayBias)> {
+        let (offset, _) =
+            self.resolve_wrap_point(WrapPoint::new(row, DisplayColumn::ZERO), DisplayBias::Left)?;
+        Ok((offset, DisplayBias::Right))
     }
 
-    /// 光标所在的显示行行尾（本段末尾，不含换行符）对应的字节偏移。
+    /// 指定换行行的行尾（本段末尾，不含换行符）对应的字节偏移与视觉侧向。
     pub(super) fn end_of_row(
         &self,
-        offset: MultiBufferOffset,
-    ) -> DisplayMapResult<MultiBufferOffset> {
-        let point = self.offset_to_wrap_point(offset)?;
-        let fragment = self.wrap_row_to_fragment(point.row())?;
+        row: WrapRow,
+    ) -> DisplayMapResult<(MultiBufferOffset, DisplayBias)> {
+        let fragment = self.wrap_row_to_fragment(row)?;
+        let bias = if fragment.has_next_fragment {
+            DisplayBias::Left
+        } else {
+            DisplayBias::Right
+        };
         match fragment.kind {
             WrapFragmentKind::Text(_source) => {
                 let tab_row = Line::new(fragment.tab_row);
@@ -840,14 +848,18 @@ impl WrapSnapshot {
                 if let Some(segments) =
                     fold.fold_row_segments(ProjectedLineIndex::new(fragment.tab_row))
                 {
-                    return self.merged_byte_to_offset(
+                    let offset = self.merged_byte_to_offset(
                         fragment.tab_row,
                         &segments,
                         fragment.byte_range.end,
-                        FoldBias::Left,
-                    );
+                        DisplayBias::Left,
+                    )?;
+                    return Ok((offset, bias));
                 }
-                Ok(MultiBufferOffset::new(line_start + fragment.byte_range.end))
+                Ok((
+                    MultiBufferOffset::new(line_start + fragment.byte_range.end),
+                    bias,
+                ))
             }
         }
     }
@@ -872,6 +884,7 @@ impl WrapSnapshot {
                     content_range,
                     indent: 0,
                     fragment_index: 0,
+                    has_next_fragment: false,
                 })
             }
             TransformKind::Wrap => {
@@ -891,6 +904,7 @@ impl WrapSnapshot {
                         .checked_sub(1)
                         .map_or(0, |i| transform.wrap_points[i].indent as usize),
                     fragment_index,
+                    has_next_fragment: fragment_index < transform.wrap_points.len(),
                 })
             }
         }
@@ -908,17 +922,22 @@ impl WrapSnapshot {
         &self,
         line: Line,
         column: LogicalColumn,
+        bias: DisplayBias,
     ) -> DisplayMapResult<WrapPoint> {
         let fold = self.tab_snapshot.fold_snapshot();
         // 隐藏点吸附折叠起点列（光标在折叠内的默认落点）。
         let point =
-            fold.logical_to_projected_point(LogicalPoint::new(line, column), FoldBias::Left)?;
-        self.projected_point_to_wrap_point(point)
+            fold.logical_to_projected_point(LogicalPoint::new(line, column), DisplayBias::Left)?;
+        self.projected_point_to_wrap_point(point, bias)
     }
 
-    fn projected_point_to_wrap_point(&self, point: ProjectedPoint) -> DisplayMapResult<WrapPoint> {
+    fn projected_point_to_wrap_point(
+        &self,
+        point: ProjectedPoint,
+        bias: DisplayBias,
+    ) -> DisplayMapResult<WrapPoint> {
         let tab_point = self.tab_snapshot.point_cursor().map(point);
-        self.point_cursor().map(tab_point)
+        self.point_cursor().map(tab_point, bias)
     }
 
     /// 选区起终点（投影点）→ (显示行, 显示行内显示列)。
@@ -928,8 +947,9 @@ impl WrapSnapshot {
     fn projected_point_to_range_point(
         &self,
         point: ProjectedPoint,
+        bias: DisplayBias,
     ) -> DisplayMapResult<(WrapRow, usize)> {
-        let point = self.projected_point_to_wrap_point(point)?;
+        let point = self.projected_point_to_wrap_point(point, bias)?;
         Ok((point.row(), point.column().get()))
     }
 }
@@ -1205,7 +1225,11 @@ impl WrapPointCursor<'_> {
         self.line_text = None;
     }
 
-    pub(super) fn map(&mut self, point: TabPointMapping) -> DisplayMapResult<WrapPoint> {
+    pub(super) fn map(
+        &mut self,
+        point: TabPointMapping,
+        bias: DisplayBias,
+    ) -> DisplayMapResult<WrapPoint> {
         let tab_point = point.point();
         if self.cursor.did_seek() && tab_point >= self.cursor.start().0 {
             self.cursor.seek_forward(&tab_point, Bias::Right);
@@ -1236,7 +1260,7 @@ impl WrapPointCursor<'_> {
             .ok_or(CoordinateError::LineOutOfBounds(Line::new(row)))?;
         let content = line_content(text);
         let target_byte = point.fold_byte_column();
-        let fragment_index = fragment_index_for_byte(&transform.wrap_points, target_byte);
+        let fragment_index = fragment_index_for_byte(&transform.wrap_points, target_byte, bias);
         let fragment_start = fragment_index
             .checked_sub(1)
             .map_or(0, |index| transform.wrap_points[index].byte_ix);
@@ -1937,13 +1961,22 @@ fn fragment_byte_range(points: &[WrapPointInfo], k: usize, content_len: usize) -
     start..end
 }
 
-/// 目标字节所在片段的下标。片段为前闭后开区间，`byte == points[i].byte_ix`
-/// 属于片段 i + 1。
-fn fragment_index_for_byte(points: &[WrapPointInfo], byte: usize) -> usize {
-    points
-        .iter()
-        .position(|point| point.byte_ix > byte)
-        .unwrap_or(points.len())
+/// 目标字节所在片段的下标。
+///
+/// 在软换行断点 `byte == points[i].byte_ix` 上：
+/// - `DisplayBias::Left` 停在前一段末尾（片段 `i`）；
+/// - `DisplayBias::Right` 落到后一段起点（片段 `i + 1`）。
+fn fragment_index_for_byte(points: &[WrapPointInfo], byte: usize, bias: DisplayBias) -> usize {
+    match bias {
+        DisplayBias::Left => points
+            .iter()
+            .position(|point| point.byte_ix >= byte)
+            .unwrap_or(points.len()),
+        DisplayBias::Right => points
+            .iter()
+            .position(|point| point.byte_ix > byte)
+            .unwrap_or(points.len()),
+    }
 }
 
 /// 追加以 `lines` 行为输入与输出的同构段；与树尾同构段合并，维持规范形。

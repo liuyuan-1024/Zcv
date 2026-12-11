@@ -20,9 +20,9 @@ use zcv_multi_buffer::{
 use zcv_text::{Affinity, CoordinateError, Line};
 
 use super::{
-    DisplayColumn, DisplayPoint, DisplayRange, DisplayRow, WrapPoint, WrapRow,
+    DisplayBias, DisplayColumn, DisplayPoint, DisplayRange, DisplayRow, WrapPoint, WrapRow,
     error::DisplayMapResult,
-    fold_map::{FoldBias, ProjectedLineIndex},
+    fold_map::ProjectedLineIndex,
     wrap_map::{WrapEdit, WrapRowKind, WrapRows, WrapSnapshot},
 };
 
@@ -391,7 +391,7 @@ enum RowMapping<'a> {
 /// 整文件折叠块延续到下一个块（或投影末尾），普通块不隐藏任何换行行。
 fn wrap_span(snapshot: &WrapSnapshot, range: MultiBufferRange) -> Range<usize> {
     let start = snapshot
-        .offset_to_wrap_point(range.start())
+        .offset_to_wrap_point(range.start(), DisplayBias::Right)
         .expect("窗口起点必须属于换行快照")
         .row()
         .get();
@@ -399,7 +399,7 @@ fn wrap_span(snapshot: &WrapSnapshot, range: MultiBufferRange) -> Range<usize> {
         snapshot.line_count()
     } else {
         snapshot
-            .offset_to_wrap_point(range.end())
+            .offset_to_wrap_point(range.end(), DisplayBias::Right)
             .expect("窗口终点必须属于换行快照")
             .row()
             .get()
@@ -414,21 +414,22 @@ fn compute_specs_in_range(
     rows: Range<usize>,
 ) -> Vec<BlockSpec> {
     let buffer = snapshot.buffer_snapshot();
-    let start = snapshot
-        .wrap_point_to_offset_with_bias(
+    let (start, _) = snapshot
+        .resolve_wrap_point(
             WrapPoint::new(WrapRow::new(rows.start), DisplayColumn::ZERO),
-            FoldBias::Left,
+            DisplayBias::Left,
         )
         .expect("块 patch 起点必须属于换行快照");
     let end = if rows.end == snapshot.line_count() {
         buffer.len_bytes()
     } else {
         snapshot
-            .wrap_point_to_offset_with_bias(
+            .resolve_wrap_point(
                 WrapPoint::new(WrapRow::new(rows.end), DisplayColumn::ZERO),
-                FoldBias::Left,
+                DisplayBias::Left,
             )
             .expect("块 patch 终点必须属于换行快照")
+            .0
     };
     let mut specs = Vec::new();
     let mut positions = MultiBufferCoordinateCursor::new(buffer);
@@ -442,10 +443,10 @@ fn compute_specs_in_range(
             .byte_to_position(excerpt.output_range().start())
             .expect("逻辑边界必须属于组合快照");
         let folded = fold_points
-            .map(position.into(), FoldBias::Left)
+            .map(position.into(), DisplayBias::Left)
             .expect("逻辑边界必须属于折叠快照");
         let row = wrap_points
-            .map(tab_points.map(folded))
+            .map(tab_points.map(folded), DisplayBias::Right)
             .expect("逻辑边界必须属于换行快照")
             .row()
             .get();
@@ -557,7 +558,7 @@ fn materialize_range(
             snapshot.line_count()
         } else {
             snapshot
-                .offset_to_wrap_point(offset)
+                .offset_to_wrap_point(offset, DisplayBias::Right)
                 .expect("文件块边界必须可投影")
                 .row()
                 .get()
@@ -711,7 +712,7 @@ fn file_block_patch(snapshot: &WrapSnapshot, file: &FileBlock) -> Range<usize> {
         .anchor_offset(&file.properties.anchor)
         .expect("文件块锚点必须可解析");
     let row = snapshot
-        .offset_to_wrap_point(offset)
+        .offset_to_wrap_point(offset, DisplayBias::Right)
         .expect("文件块锚点必须可投影")
         .row()
         .get();
@@ -1124,45 +1125,67 @@ impl BlockSnapshot {
     pub(super) fn offset_to_display_point(
         &self,
         offset: MultiBufferOffset,
+        bias: DisplayBias,
     ) -> DisplayMapResult<DisplayPoint> {
-        let point = self.wrap_snapshot.offset_to_wrap_point(offset)?;
+        let point = self.wrap_snapshot.offset_to_wrap_point(offset, bias)?;
         Ok(DisplayPoint::new(
             DisplayRow::new(self.wrap_row_to_display_row(point.row().get())),
             point.column(),
         ))
     }
 
-    pub(super) fn display_point_to_offset_with_bias(
+    pub(super) fn resolve_display_point(
         &self,
         point: DisplayPoint,
-        bias: FoldBias,
-    ) -> DisplayMapResult<MultiBufferOffset> {
+        fold_bias: DisplayBias,
+    ) -> DisplayMapResult<(MultiBufferOffset, DisplayBias)> {
         if point.row().get() >= self.line_count() {
             return Err(CoordinateError::LineOutOfBounds(Line::new(point.row().get())).into());
         }
         match self.display_row_mapping(point.row().get()) {
             RowMapping::Text(row) => self
                 .wrap_snapshot
-                .wrap_point_to_offset_with_bias(WrapPoint::new(row, point.column()), bias),
-            RowMapping::Block(placement) if placement.file.is_some() => Ok(self
-                .wrap_snapshot
-                .buffer_snapshot()
-                .anchor_offset(&placement.anchor)
-                .expect("文件块锚点必须可解析")),
+                .resolve_wrap_point(WrapPoint::new(row, point.column()), fold_bias),
+            RowMapping::Block(placement) if placement.file.is_some() => Ok((
+                self.wrap_snapshot
+                    .buffer_snapshot()
+                    .anchor_offset(&placement.anchor)
+                    .expect("文件块锚点必须可解析"),
+                DisplayBias::Right,
+            )),
             RowMapping::Block(placement) => self
                 .excerpt_for_placement(placement)
-                .map(|excerpt| excerpt.output_range().start())
+                .map(|excerpt| (excerpt.output_range().start(), DisplayBias::Right))
                 .ok_or_else(|| {
                     CoordinateError::LineOutOfBounds(Line::new(point.row().get())).into()
                 }),
         }
     }
 
-    pub(super) fn display_point_to_offset(
+    pub(super) fn beginning_of_row(
         &self,
         point: DisplayPoint,
-    ) -> DisplayMapResult<MultiBufferOffset> {
-        self.display_point_to_offset_with_bias(point, FoldBias::Left)
+    ) -> DisplayMapResult<(MultiBufferOffset, DisplayBias)> {
+        if point.row().get() >= self.line_count() {
+            return Err(CoordinateError::LineOutOfBounds(Line::new(point.row().get())).into());
+        }
+        match self.display_row_mapping(point.row().get()) {
+            RowMapping::Text(row) => self.wrap_snapshot.beginning_of_row(row),
+            RowMapping::Block(_) => self.resolve_display_point(point, DisplayBias::Left),
+        }
+    }
+
+    pub(super) fn end_of_row(
+        &self,
+        point: DisplayPoint,
+    ) -> DisplayMapResult<(MultiBufferOffset, DisplayBias)> {
+        if point.row().get() >= self.line_count() {
+            return Err(CoordinateError::LineOutOfBounds(Line::new(point.row().get())).into());
+        }
+        match self.display_row_mapping(point.row().get()) {
+            RowMapping::Text(row) => self.wrap_snapshot.end_of_row(row),
+            RowMapping::Block(_) => self.resolve_display_point(point, DisplayBias::Left),
+        }
     }
 
     pub(super) fn project_text_range(
@@ -1191,7 +1214,7 @@ impl BlockSnapshot {
     }
 
     pub(super) fn line_to_display_row(&self, offset: MultiBufferOffset) -> Option<DisplayRow> {
-        self.offset_to_display_point(offset)
+        self.offset_to_display_point(offset, DisplayBias::Right)
             .ok()
             .map(DisplayPoint::row)
     }

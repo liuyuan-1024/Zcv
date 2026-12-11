@@ -110,6 +110,246 @@ fn soft_wrap_renders_continuation_rows_and_click_hits_fragment(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn soft_wrap_caret_stays_at_wrapped_row_end_across_click_end_home_and_up(cx: &mut TestAppContext) {
+    use zcv_actions::{MoveToBeginningOfLine, MoveToEndOfLine, MoveUp};
+
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let buffer = test_buffer(cx, "中文软换行第一行末尾光标测试文本".repeat(30));
+    let (editor, cx) = cx.add_window_view({
+        let buffer = buffer.clone();
+        move |_, cx| Editor::for_language_buffer(buffer, cx)
+    });
+    editor.update(cx, |editor, cx| {
+        editor.set_soft_wrap_mode(Some(SoftWrap::EditorWidth), cx);
+    });
+    cx.run_until_parked();
+
+    let (row0_end_offset, row1_end_offset) = cx.read_entity(&editor, |editor, cx| {
+        let snapshot = editor.display_snapshot(cx);
+        assert!(snapshot.line_count() >= 3, "长行应拆成至少三个显示行");
+        let (row0_end, row0_bias) = snapshot
+            .end_of_row(DisplayPoint::ZERO)
+            .expect("第 1 行末尾应可定位");
+        assert_eq!(row0_bias, DisplayBias::Left);
+        let (row1_end, _) = snapshot
+            .end_of_row(DisplayPoint::new(DisplayRow::new(1), DisplayColumn::ZERO))
+            .expect("第 2 行末尾应可定位");
+        (row0_end, row1_end)
+    });
+
+    // 1. 点击第 1 行末尾空白区域，光标应停在第 1 行末尾（DisplayRow::ZERO），而不是第 2 行行首。
+    let right_x = cx.update(|window, _| window.viewport_size().width - px(24.));
+    cx.simulate_click(point(right_x, px(10.)), Modifiers::default());
+    cx.read_entity(&editor, |editor, cx| {
+        let primary = *editor.selections(cx).primary();
+        let point = editor
+            .display_snapshot(cx)
+            .selection_head_display_point(primary)
+            .expect("主光标显示点应可解析");
+        assert_eq!(primary.head(), row0_end_offset);
+        assert_eq!(primary.bias(), DisplayBias::Left);
+        assert_eq!(
+            point.row(),
+            DisplayRow::ZERO,
+            "点击第 1 行末尾应留在第 1 行"
+        );
+        assert!(point.column().get() > 0, "光标应停在第 1 行末尾列");
+    });
+
+    // 2. 在第 1 行末尾按 Home，应回到第 1 行行首（offset 0），而不是停在第 2 行行首。
+    editor.update_in(cx, |editor, window, cx| {
+        editor.handle_move_to_beginning_of_line(&MoveToBeginningOfLine, window, cx);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        let primary = *editor.selections(cx).primary();
+        assert_eq!(primary.head(), MultiBufferOffset::ZERO);
+        assert_eq!(primary.bias(), DisplayBias::Right);
+    });
+
+    // 3. 在第 1 行行首按 End，光标应停在第 1 行末尾。
+    editor.update_in(cx, |editor, window, cx| {
+        editor.handle_move_to_end_of_line(&MoveToEndOfLine, window, cx);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        let primary = *editor.selections(cx).primary();
+        let point = editor
+            .display_snapshot(cx)
+            .selection_head_display_point(primary)
+            .expect("End 后主光标显示点应可解析");
+        assert_eq!(primary.head(), row0_end_offset);
+        assert_eq!(primary.bias(), DisplayBias::Left);
+        assert_eq!(point.row(), DisplayRow::ZERO, "End 后应停在第 1 行末尾");
+    });
+
+    // 4. 在第 2 行末尾带大 goal_x 按 ↑，应上移到第 1 行末尾，而不是被弹回第 2 行行首卡死。
+    editor.update_in(cx, |editor, window, cx| {
+        editor.set_selections(
+            SelectionSet::new(vec![
+                Selection::caret(row1_end_offset)
+                    .with_bias(DisplayBias::Left)
+                    .with_goal(Some(10_000.0)),
+            ]),
+            cx,
+        );
+        editor.handle_move_up(&MoveUp, window, cx);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        let primary = *editor.selections(cx).primary();
+        let point = editor
+            .display_snapshot(cx)
+            .selection_head_display_point(primary)
+            .expect("上移后主光标显示点应可解析");
+        assert_eq!(primary.head(), row0_end_offset);
+        assert_eq!(primary.bias(), DisplayBias::Left);
+        assert_eq!(
+            point.row(),
+            DisplayRow::ZERO,
+            "大 goal_x 上移应停在第 1 行末尾"
+        );
+    });
+}
+
+#[gpui::test]
+fn soft_wrap_horizontal_arrows_and_selection_collapse_stop_at_wrapped_row_end(
+    cx: &mut TestAppContext,
+) {
+    use zcv_actions::{MoveLeft, MoveRight, SelectRight};
+
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let buffer = test_buffer(cx, "中文软换行第一行末尾光标测试文本".repeat(30));
+    let (editor, cx) = cx.add_window_view({
+        let buffer = buffer.clone();
+        move |_, cx| Editor::for_language_buffer(buffer, cx)
+    });
+    editor.update(cx, |editor, cx| {
+        editor.set_soft_wrap_mode(Some(SoftWrap::EditorWidth), cx);
+    });
+    cx.run_until_parked();
+
+    let (row0_end, prev_char_offset, next_char_offset) = cx.read_entity(&editor, |editor, cx| {
+        let snapshot = editor.display_snapshot(cx);
+        let (row0_end, _) = snapshot
+            .end_of_row(DisplayPoint::ZERO)
+            .expect("第 1 行末尾应可定位");
+        let prev = snapshot
+            .buffer_snapshot()
+            .byte_to_char(row0_end)
+            .expect("字符偏移应有效");
+        let prev_offset = snapshot
+            .buffer_snapshot()
+            .char_to_byte(zcv_text::CharOffset::new(prev.get() - 1))
+            .expect("前一字符字节偏移应有效");
+        let next_offset = snapshot
+            .buffer_snapshot()
+            .char_to_byte(zcv_text::CharOffset::new(prev.get() + 1))
+            .expect("后一字符字节偏移应有效");
+        (row0_end, prev_offset, next_offset)
+    });
+
+    // 从第 1 行最后一个字符之前按 →：先停在第 1 行末尾（Left）。
+    editor.update_in(cx, |editor, window, cx| {
+        editor.set_selections(SelectionSet::caret(prev_char_offset), cx);
+        editor.handle_move_right(&MoveRight, window, cx);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        let primary = *editor.selections(cx).primary();
+        let point = editor
+            .display_snapshot(cx)
+            .selection_head_display_point(primary)
+            .expect("第 1 行末尾显示点应可解析");
+        assert_eq!(primary.head(), row0_end);
+        assert_eq!(primary.bias(), DisplayBias::Left);
+        assert_eq!(point.row(), DisplayRow::ZERO);
+    });
+
+    // 再按一次 →：跨过软换行断点，停在第 2 行行首（Right）。
+    editor.update_in(cx, |editor, window, cx| {
+        editor.handle_move_right(&MoveRight, window, cx);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        let primary = *editor.selections(cx).primary();
+        let point = editor
+            .display_snapshot(cx)
+            .selection_head_display_point(primary)
+            .expect("第 2 行行首显示点应可解析");
+        assert_eq!(primary.head(), row0_end);
+        assert_eq!(primary.bias(), DisplayBias::Right);
+        assert_eq!(point.row(), DisplayRow::new(1));
+    });
+
+    // 再按一次 →：跨过第 2 行首字符。
+    editor.update_in(cx, |editor, window, cx| {
+        editor.handle_move_right(&MoveRight, window, cx);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        assert_eq!(editor.selections(cx).primary().head(), next_char_offset);
+    });
+
+    // 对称向左：← 回到第 2 行行首（Right）→ 再 ← 回到第 1 行末尾（Left）→ 再 ← 回到倒数第 1 字符前。
+    editor.update_in(cx, |editor, window, cx| {
+        editor.handle_move_left(&MoveLeft, window, cx);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        let primary = *editor.selections(cx).primary();
+        assert_eq!(primary.head(), row0_end);
+        assert_eq!(primary.bias(), DisplayBias::Right);
+    });
+
+    editor.update_in(cx, |editor, window, cx| {
+        editor.handle_move_left(&MoveLeft, window, cx);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        let primary = *editor.selections(cx).primary();
+        let point = editor
+            .display_snapshot(cx)
+            .selection_head_display_point(primary)
+            .expect("左移回第 1 行末尾应可解析");
+        assert_eq!(primary.head(), row0_end);
+        assert_eq!(primary.bias(), DisplayBias::Left);
+        assert_eq!(point.row(), DisplayRow::ZERO);
+    });
+
+    editor.update_in(cx, |editor, window, cx| {
+        editor.handle_move_left(&MoveLeft, window, cx);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        assert_eq!(editor.selections(cx).primary().head(), prev_char_offset);
+    });
+
+    // Shift+→ 选中第 1 行末字符：终点停在第 1 行末尾（Left）；再按 → 折叠选区仍停在第 1 行末尾；
+    // 在第 1 行末尾按 Shift+→ 直接选中第 2 行首字符，不产生空步。
+    editor.update_in(cx, |editor, window, cx| {
+        editor.handle_select_right(&SelectRight, window, cx);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        let primary = *editor.selections(cx).primary();
+        assert_eq!(primary.start(), prev_char_offset);
+        assert_eq!(primary.end(), row0_end);
+        assert_eq!(primary.bias(), DisplayBias::Left);
+    });
+
+    editor.update_in(cx, |editor, window, cx| {
+        editor.handle_move_right(&MoveRight, window, cx);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        let primary = *editor.selections(cx).primary();
+        assert!(primary.is_caret());
+        assert_eq!(primary.head(), row0_end);
+        assert_eq!(primary.bias(), DisplayBias::Left);
+    });
+
+    editor.update_in(cx, |editor, window, cx| {
+        editor.handle_select_right(&SelectRight, window, cx);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        let primary = *editor.selections(cx).primary();
+        assert_eq!(primary.start(), row0_end);
+        assert_eq!(primary.end(), next_char_offset);
+        assert_eq!(primary.bias(), DisplayBias::Right);
+    });
+}
+
+#[gpui::test]
 fn single_line_editor_never_wraps_and_follows_caret_horizontally(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));

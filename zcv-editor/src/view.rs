@@ -49,8 +49,8 @@ use crate::scrollbar::{ScrollbarMarker, ScrollbarMarkerState};
 use super::{
     cursor_animation::{CursorAnimation, CursorViewport},
     display_map::{
-        ChunkRendererId, DisplayMap, DisplayPoint, DisplayRow, DisplayRowEvent, DisplaySnapshot,
-        EditorHunk, FoldBias, FoldPlaceholder, HighlightStyles, HunkControlTarget,
+        ChunkRendererId, DisplayBias, DisplayMap, DisplayPoint, DisplayRow, DisplayRowEvent,
+        DisplaySnapshot, EditorHunk, FoldPlaceholder, HighlightStyles, HunkControlTarget,
     },
     element::{EditorElement, EditorInputLayout},
     file_display::FileDisplayLayout,

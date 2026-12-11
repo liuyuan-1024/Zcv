@@ -6,7 +6,7 @@ use zcv_multi_buffer::MultiBufferAnchor;
 use gpui::{OngoingScroll, Pixels, Point, TouchPhase, point, px};
 use zcv_text::Affinity;
 
-use super::display_map::{DisplayColumn, DisplayPoint, DisplayRow, DisplaySnapshot};
+use super::display_map::{DisplayBias, DisplayColumn, DisplayPoint, DisplayRow, DisplaySnapshot};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ScrollViewport {
@@ -57,7 +57,7 @@ impl ScrollAnchor {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum PendingAutoscroll {
     /// 最小滚动：目标行进出视口才滚动（正常编辑跟随）。
-    Fit(MultiBufferAnchor),
+    Fit(MultiBufferAnchor, DisplayBias),
     FileBlock(FileBlockId),
     /// 顶部相对定位：目标行固定在视口顶部下方指定行数（导航跳转）。
     TopRelative {
@@ -128,7 +128,9 @@ impl ScrollManager {
             }
             self.anchor.file_block = None;
         }
-        if let Some(point) = resolve_display_point(snapshot, &self.anchor.anchor) {
+        if let Some(point) =
+            resolve_display_point(snapshot, &self.anchor.anchor, DisplayBias::Right)
+        {
             self.display_point = point;
         }
     }
@@ -219,8 +221,8 @@ impl ScrollManager {
         self.ongoing_scroll.filter(delta, touch_phase);
     }
 
-    pub(super) fn request_autoscroll(&mut self, anchor: MultiBufferAnchor) {
-        self.pending_autoscroll = Some(PendingAutoscroll::Fit(anchor));
+    pub(super) fn request_autoscroll(&mut self, anchor: MultiBufferAnchor, bias: DisplayBias) {
+        self.pending_autoscroll = Some(PendingAutoscroll::Fit(anchor, bias));
     }
 
     /// 顶部相对定位：目标锚点固定在视口顶部下方指定行数。
@@ -245,8 +247,8 @@ impl ScrollManager {
                     self.set_scroll_top(viewport.line_height * row.get(), snapshot);
                 }
             }
-            PendingAutoscroll::Fit(anchor) => {
-                if let Some(point) = resolve_display_point(snapshot, &anchor) {
+            PendingAutoscroll::Fit(anchor, bias) => {
+                if let Some(point) = resolve_display_point(snapshot, &anchor, bias) {
                     self.ensure_visible(point, snapshot);
                 }
             }
@@ -257,7 +259,8 @@ impl ScrollManager {
                 let Some(viewport) = self.viewport else {
                     return;
                 };
-                let Some(point) = resolve_display_point(snapshot, &anchor) else {
+                let Some(point) = resolve_display_point(snapshot, &anchor, DisplayBias::Right)
+                else {
                     return;
                 };
                 let row_top = viewport.line_height * point.row().get();
@@ -467,11 +470,14 @@ impl Default for ScrollManager {
     }
 }
 
-/// 把组合锚点按当前快照解析为显示点。
+/// 把组合锚点按当前快照与侧向解析为显示点。
 fn resolve_display_point(
     snapshot: &DisplaySnapshot,
     anchor: &MultiBufferAnchor,
+    bias: DisplayBias,
 ) -> Option<DisplayPoint> {
     let offset = snapshot.buffer_snapshot().anchor_offset(anchor).ok()?;
-    snapshot.offset_to_display_point(offset).ok()
+    snapshot
+        .offset_to_display_point_with_bias(offset, bias)
+        .ok()
 }

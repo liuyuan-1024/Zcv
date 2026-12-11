@@ -10,11 +10,11 @@ use zcv_multi_buffer::MultiBufferSnapshot;
 use zcv_text::Line;
 
 use super::{
+    DisplayBias,
     display_width::char_width,
     edit::ProjectionEdit,
     fold_map::{
-        FoldBias, FoldEdit, FoldPoint, FoldSnapshot, ProjectedLineIndex, ProjectedPoint,
-        StreamProjectedKind,
+        FoldEdit, FoldPoint, FoldSnapshot, ProjectedLineIndex, ProjectedPoint, StreamProjectedKind,
     },
 };
 
@@ -186,7 +186,7 @@ impl TabSnapshot {
         );
         let tab_point = TabPoint::new(point.row(), column);
         debug_assert_eq!(
-            self.tab_point_to_fold_point(tab_point, FoldBias::Left)
+            self.tab_point_to_fold_point(tab_point, DisplayBias::Left)
                 .row(),
             point.row(),
             "Tab/Fold 点转换不得跨投影行"
@@ -195,7 +195,7 @@ impl TabSnapshot {
     }
 
     /// Tab 点反向转换成 Fold 点。落在 Tab 展开空格中的点按显式 Bias 吸附。
-    pub(crate) fn tab_point_to_fold_point(&self, point: TabPoint, bias: FoldBias) -> FoldPoint {
+    pub(crate) fn tab_point_to_fold_point(&self, point: TabPoint, bias: DisplayBias) -> FoldPoint {
         let line = Line::new(point.row());
         let Some(text) = self.line_text(line) else {
             return FoldPoint::new(point.row(), point.column());
@@ -393,7 +393,13 @@ pub(crate) fn byte_for_display_column(
     target_column: usize,
     tab_width: usize,
 ) -> usize {
-    byte_for_display_column_with_bias(text, start_column, target_column, tab_width, FoldBias::Left)
+    byte_for_display_column_with_bias(
+        text,
+        start_column,
+        target_column,
+        tab_width,
+        DisplayBias::Left,
+    )
 }
 
 fn byte_for_display_column_with_bias(
@@ -401,7 +407,7 @@ fn byte_for_display_column_with_bias(
     start_column: usize,
     target_column: usize,
     tab_width: usize,
-    bias: FoldBias,
+    bias: DisplayBias,
 ) -> usize {
     if target_column <= start_column {
         return 0;
@@ -419,8 +425,8 @@ fn byte_for_display_column_with_bias(
         }
         if target_column > display && target_column < next_display {
             return match bias {
-                FoldBias::Left => byte,
-                FoldBias::Right => next_byte,
+                DisplayBias::Left => byte,
+                DisplayBias::Right => next_byte,
             };
         }
         display = next_display;

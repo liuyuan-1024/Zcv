@@ -9,7 +9,7 @@ use zcv_theme::color;
 
 use super::{CARET_WIDTH, CursorLayoutParams, CursorPaint, EditorLayout, LayoutLine};
 use crate::{
-    display_map::{DisplayPoint, DisplaySnapshot, byte_for_display_column},
+    display_map::{DisplayBias, DisplayPoint, DisplaySnapshot, byte_for_display_column},
     selection::SelectionSet,
 };
 
@@ -18,8 +18,10 @@ pub(super) fn layout_primary_caret(
     layout: &EditorLayout,
     cursor: CursorLayoutParams,
 ) -> Option<Bounds<Pixels>> {
-    let head = selections.primary().head();
-    let display_point = layout.display_snapshot.offset_to_display_point(head).ok()?;
+    let display_point = layout
+        .display_snapshot
+        .selection_head_display_point(*selections.primary())
+        .ok()?;
     let line = layout
         .lines
         .iter()
@@ -40,6 +42,7 @@ pub(super) fn layout_primary_caret(
 
 pub(super) fn layout_caret_at_buffer_offset(
     offset: MultiBufferOffset,
+    bias: DisplayBias,
     layout: &EditorLayout,
     cursor: CursorLayoutParams,
     window: &mut Window,
@@ -47,7 +50,7 @@ pub(super) fn layout_caret_at_buffer_offset(
 ) -> Option<CursorPaint> {
     let display_point = layout
         .display_snapshot
-        .offset_to_display_point(offset)
+        .offset_to_display_point_with_bias(offset, bias)
         .ok()?;
     let line = layout
         .lines

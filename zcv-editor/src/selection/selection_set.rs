@@ -112,6 +112,7 @@ impl SelectionSet<MultiBufferOffset> {
                         ends[index],
                         selection.reversed(),
                         selection.goal(),
+                        selection.bias(),
                     )
                 })
                 .collect(),

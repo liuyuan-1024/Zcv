@@ -506,7 +506,7 @@ fn folded_points_map_through_anchor_in_both_directions() {
     let left = snapshot
         .logical_to_projected_point(
             LogicalPoint::new(Line::new(1), LogicalColumn::ZERO),
-            FoldBias::Left,
+            DisplayBias::Left,
         )
         .unwrap();
     assert_eq!(
@@ -516,7 +516,7 @@ fn folded_points_map_through_anchor_in_both_directions() {
     let right = snapshot
         .logical_to_projected_point(
             LogicalPoint::new(Line::new(1), LogicalColumn::ZERO),
-            FoldBias::Right,
+            DisplayBias::Right,
         )
         .unwrap();
     assert_eq!(

@@ -86,15 +86,23 @@ fn assert_current_projection(snapshot: &BlockSnapshot) {
     let buffer = snapshot.wrap_snapshot.buffer_snapshot();
     for row in 0..buffer.line_count() {
         let offset = buffer.line_start_byte(Line::new(row)).unwrap();
-        let point = snapshot.offset_to_display_point(offset).unwrap();
+        let point = snapshot
+            .offset_to_display_point(offset, DisplayBias::Right)
+            .unwrap();
         assert_eq!(
             point,
-            fresh.offset_to_display_point(offset).unwrap(),
+            fresh
+                .offset_to_display_point(offset, DisplayBias::Right)
+                .unwrap(),
             "源行到显示点的映射必须与当前快照一致"
         );
         assert_eq!(
-            snapshot.display_point_to_offset(point).unwrap(),
-            fresh.display_point_to_offset(point).unwrap(),
+            snapshot
+                .resolve_display_point(point, DisplayBias::Left)
+                .unwrap(),
+            fresh
+                .resolve_display_point(point, DisplayBias::Left)
+                .unwrap(),
             "显示点到源位置的映射必须与当前快照一致"
         );
     }

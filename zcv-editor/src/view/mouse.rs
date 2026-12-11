@@ -60,7 +60,7 @@ impl Editor {
     ) {
         let Ok(offset) = self
             .display_snapshot(cx)
-            .display_point_to_offset_with_bias(display_point, FoldBias::Left)
+            .display_point_to_offset_with_bias(display_point, DisplayBias::Left)
         else {
             return;
         };
@@ -73,6 +73,25 @@ impl Editor {
         if !inside_existing_selection {
             self.begin_selection(display_point, 1, false, cx);
         }
+    }
+
+    /// 按锚点方向解析鼠标命中的显示点：越过锚点向右拖时折叠占位符吸附右端，向左拖时吸附左端。
+    fn resolve_display_point_from_anchor(
+        &self,
+        display_point: DisplayPoint,
+        anchor: MultiBufferOffset,
+        cx: &App,
+    ) -> Option<(MultiBufferOffset, DisplayBias)> {
+        let display = self.display_snapshot(cx);
+        let left_offset = display
+            .display_point_to_offset_with_bias(display_point, DisplayBias::Left)
+            .ok()?;
+        let fold_bias = if left_offset >= anchor {
+            DisplayBias::Right
+        } else {
+            DisplayBias::Left
+        };
+        display.resolve_display_point(display_point, fold_bias).ok()
     }
 
     /// 鼠标左键按下：按点击次数开始选区手势，并记录拖拽起点。
@@ -91,34 +110,21 @@ impl Editor {
         self.drag_autoscroll_task = None;
         self.pending_drag_hit_test = None;
         let snapshot = self.display_snapshot(cx).buffer_snapshot().clone();
-        let offset = if extend {
+        let (offset, visual_bias) = if extend {
             let anchor = self.resolved_selections(cx).primary().tail();
-            let Ok(left_offset) = self
-                .display_snapshot(cx)
-                .display_point_to_offset_with_bias(display_point, FoldBias::Left)
+            let Some(resolved) = self.resolve_display_point_from_anchor(display_point, anchor, cx)
             else {
                 return;
             };
-            let bias = if left_offset >= anchor {
-                FoldBias::Right
-            } else {
-                FoldBias::Left
-            };
-            let Ok(offset) = self
-                .display_snapshot(cx)
-                .display_point_to_offset_with_bias(display_point, bias)
-            else {
-                return;
-            };
-            offset
+            resolved
         } else {
-            let Ok(offset) = self
+            let Ok(resolved) = self
                 .display_snapshot(cx)
-                .display_point_to_offset_with_bias(display_point, FoldBias::Left)
+                .resolve_display_point(display_point, DisplayBias::Left)
             else {
                 return;
             };
-            offset
+            resolved
         };
         let Ok(char_offset) = snapshot.byte_to_char(offset) else {
             return;
@@ -184,6 +190,12 @@ impl Editor {
             ),
         };
 
+        // 只有字符粒度单击/扩展直接落到点击的视觉位置，才保留软换行侧向。
+        let selection_bias = if matches!(mode, MouseSelectMode::Character) {
+            visual_bias
+        } else {
+            DisplayBias::Right
+        };
         // Shift+点击：以上次选区锚点为固定端，按点击位置向两侧扩展；点击范围覆盖锚点时整段纳入。
         let selection = if extend {
             let tail = self.resolved_selections(cx).primary().tail();
@@ -201,9 +213,10 @@ impl Editor {
                 if reversed { end } else { start },
                 if reversed { start } else { end },
             )
+            .with_bias(selection_bias)
         } else {
             self.mouse_select_mode = mode.clone();
-            Selection::new(start, end)
+            Selection::new(start, end).with_bias(selection_bias)
         };
 
         self.composition = None;
@@ -247,25 +260,18 @@ impl Editor {
                     .flatten()?,
             ))
         };
-        let Ok(left_offset) = self
-            .display_snapshot(cx)
-            .display_point_to_offset_with_bias(display_point, FoldBias::Left)
-        else {
-            return;
-        };
-        let fold_bias = if left_offset >= pending_anchor {
-            FoldBias::Right
-        } else {
-            FoldBias::Left
-        };
-        let Ok(offset) = self
-            .display_snapshot(cx)
-            .display_point_to_offset_with_bias(display_point, fold_bias)
+        let Some((offset, visual_bias)) =
+            self.resolve_display_point_from_anchor(display_point, pending_anchor, cx)
         else {
             return;
         };
         let Ok(char_offset) = snapshot.byte_to_char(offset) else {
             return;
+        };
+        let selection_bias = if matches!(pending.mode, MouseSelectMode::Character) {
+            visual_bias
+        } else {
+            DisplayBias::Right
         };
         let (head, tail) = match pending.mode {
             MouseSelectMode::Character => (offset, pending_anchor),
@@ -334,7 +340,9 @@ impl Editor {
         self.pending_selection
             .as_mut()
             .expect("拖拽选区必须存在进行中的手势")
-            .selection = SelectionSet::new(vec![Selection::new(tail, head)]).anchored(&snapshot);
+            .selection =
+            SelectionSet::new(vec![Selection::new(tail, head).with_bias(selection_bias)])
+                .anchored(&snapshot);
         self.invalidate_autoclose_regions(cx);
         self.selections_did_change(cx);
         self.input_layout = None;

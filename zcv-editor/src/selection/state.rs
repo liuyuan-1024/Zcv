@@ -343,6 +343,7 @@ impl TransactionSelections {
                     project(selection.end(), end),
                     selection.reversed(),
                     selection.goal(),
+                    selection.bias(),
                 )
             })
             .collect();

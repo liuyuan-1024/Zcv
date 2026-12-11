@@ -695,7 +695,7 @@ fn folded_bracket_projects_close_to_merged_row(cx: &mut TestAppContext) {
         snapshot
             .display_point_to_offset_with_bias(
                 DisplayPoint::new(DisplayRow::ZERO, DisplayColumn::new(11)),
-                FoldBias::Left,
+                DisplayBias::Left,
             )
             .expect("占位符左偏置应可映射"),
         MultiBufferOffset::new(11)
@@ -704,17 +704,20 @@ fn folded_bracket_projects_close_to_merged_row(cx: &mut TestAppContext) {
         snapshot
             .display_point_to_offset_with_bias(
                 DisplayPoint::new(DisplayRow::ZERO, DisplayColumn::new(11)),
-                FoldBias::Right,
+                DisplayBias::Right,
             )
             .expect("占位符右偏置应可映射到折叠终点"),
         MultiBufferOffset::new(27)
     );
     // 合并行行尾 = close 行内容末尾。
+    let fold_point = snapshot
+        .offset_to_display_point(MultiBufferOffset::new(11))
+        .expect("折叠起点应可映射");
     assert_eq!(
         display_snapshot(cx, &map)
-            .end_of_row(MultiBufferOffset::new(11))
+            .end_of_row(fold_point)
             .expect("行尾应可定位"),
-        MultiBufferOffset::new(28)
+        (MultiBufferOffset::new(28), DisplayBias::Right)
     );
     // 可见字节全偏移 roundtrip（26 是折叠内隐藏字节，投影不可逆）。
     for offset in [0usize, 11, 27, 28, 29, 57] {
@@ -822,8 +825,12 @@ fn point_converter_preserves_rows_across_wrapped_and_unwrapped_spans(cx: &mut Te
     for range in ranges {
         let start = MultiBufferOffset::new(range.start);
         let end = MultiBufferOffset::new(range.end);
-        let expected_start = snapshot.offset_to_display_point(start).unwrap();
-        let expected_end = snapshot.offset_to_display_point(end).unwrap();
+        let expected_start = snapshot
+            .offset_to_display_point_with_bias(start, DisplayBias::Right)
+            .unwrap();
+        let expected_end = snapshot
+            .offset_to_display_point_with_bias(end, DisplayBias::Left)
+            .unwrap();
         let projected = converter
             .map(MultiBufferRange::new(start, end).unwrap())
             .unwrap();
@@ -1514,42 +1521,119 @@ fn soft_wrap_row_boundaries_follow_fragments(cx: &mut TestAppContext) {
 
     let snapshot = display_snapshot(cx, &map);
     // 第二行（首个续行）行首 = 片段起点字节，行尾 = 片段终点字节。
-    let continuation_offset = snapshot
-        .display_point_to_offset(DisplayPoint::new(DisplayRow::new(1), DisplayColumn::ZERO))
+    let row1_start = DisplayPoint::new(DisplayRow::new(1), DisplayColumn::ZERO);
+    let (continuation_offset, start_bias) = snapshot
+        .resolve_display_point(row1_start, DisplayBias::Left)
         .expect("续行行首应可映射");
+    assert_eq!(start_bias, DisplayBias::Right);
     assert_eq!(
         display_snapshot(cx, &map)
-            .beginning_of_row(continuation_offset)
+            .beginning_of_row(row1_start)
             .expect("行首应可定位"),
-        continuation_offset
+        (continuation_offset, DisplayBias::Right)
     );
-    let end = display_snapshot(cx, &map)
-        .end_of_row(continuation_offset)
+    let (end, end_bias) = display_snapshot(cx, &map)
+        .end_of_row(row1_start)
         .expect("行尾应可定位");
     assert!(end.get() > continuation_offset.get(), "行尾应在片段终点");
+    assert_eq!(end_bias, DisplayBias::Left, "软换行前段末尾应携带左偏置");
     assert_eq!(
         snapshot
-            .display_point_to_offset(DisplayPoint::new(
-                DisplayRow::new(1),
-                DisplayColumn::new(200),
-            ))
+            .resolve_display_point(
+                DisplayPoint::new(DisplayRow::new(1), DisplayColumn::new(200)),
+                DisplayBias::Left,
+            )
             .expect("越界列应钳制到行尾"),
-        end
+        (end, DisplayBias::Left)
     );
-    // 片段终点即下一片段起点（前闭后开）：从终点再行首停在下一片段起点。
+    // 带左偏置的片段终点仍留在当前显示行末尾：再按行首回到本段起点，不再跳去下一段。
+    let end_point = snapshot
+        .offset_to_display_point_with_bias(end, end_bias)
+        .expect("带左偏置的行尾应可映射");
+    assert_eq!(end_point.row(), DisplayRow::new(1));
     assert_eq!(
         display_snapshot(cx, &map)
-            .beginning_of_row(end)
-            .expect("行尾再行首应回到片段起点"),
-        end
+            .beginning_of_row(end_point)
+            .expect("行尾再行首应回到本段起点"),
+        (continuation_offset, DisplayBias::Right)
     );
+    // 同一偏移带右偏置则落到下一续行行首。
+    let next_row_start = snapshot
+        .offset_to_display_point_with_bias(end, DisplayBias::Right)
+        .expect("带右偏置的断点应落到下一续行行首");
+    assert_eq!(next_row_start.row(), DisplayRow::new(2));
     // 片段中间的任意位置行首都回到片段起点。
     let middle = MultiBufferOffset::new((continuation_offset.get() + end.get()) / 2);
+    let middle_point = snapshot
+        .offset_to_display_point(middle)
+        .expect("片段中间应可映射");
     assert_eq!(
         display_snapshot(cx, &map)
-            .beginning_of_row(middle)
+            .beginning_of_row(middle_point)
             .expect("片段中间行首应回到片段起点"),
-        continuation_offset
+        (continuation_offset, DisplayBias::Right)
+    );
+}
+
+#[gpui::test]
+fn soft_wrap_bias_roundtrip_and_range_end_stay_on_wrapped_row(cx: &mut TestAppContext) {
+    let text = "中文软换行第一行末尾光标测试文本不会出现空格断行继续延伸到下一行";
+    let buffer =
+        Buffer::from_text(text.to_string(), BufferConfig::default()).expect("测试 Buffer 应能创建");
+    let map = cx.new(|cx| DisplayMap::new(buffer.snapshot(), cx));
+    set_wrap_width(cx, &map, Some(px(96.)), font("Helvetica"), px(16.));
+
+    let snapshot = display_snapshot(cx, &map);
+    assert!(snapshot.line_count() > 1, "窄宽度下应拆成多个显示行");
+
+    // 第 1 行末尾和第 2 行行首共享同一个文档偏移，但通过 DisplayBias 区分视觉位置并精确往返。
+    let (wrap_boundary, end_bias) = snapshot
+        .end_of_row(DisplayPoint::ZERO)
+        .expect("第 1 行末尾应可定位");
+    assert_eq!(end_bias, DisplayBias::Left);
+
+    let row0_end = snapshot
+        .offset_to_display_point_with_bias(wrap_boundary, DisplayBias::Left)
+        .expect("左偏置应停在第 1 行末尾");
+    let row1_start = snapshot
+        .offset_to_display_point_with_bias(wrap_boundary, DisplayBias::Right)
+        .expect("右偏置应落到第 2 行行首");
+    assert_eq!(row0_end.row(), DisplayRow::ZERO);
+    assert!(row0_end.column().get() > 0);
+    assert_eq!(row1_start.row(), DisplayRow::new(1));
+    assert_eq!(
+        snapshot
+            .resolve_display_point(row0_end, DisplayBias::Left)
+            .expect("第 1 行末尾应往返还原"),
+        (wrap_boundary, DisplayBias::Left)
+    );
+    assert_eq!(
+        snapshot
+            .resolve_display_point(row1_start, DisplayBias::Left)
+            .expect("第 2 行行首应往返还原"),
+        (wrap_boundary, DisplayBias::Right)
+    );
+
+    // 选区刚好覆盖第 1 行整行时，投影终点停在第 1 行末尾，不溢出到第 2 行行首。
+    let range =
+        MultiBufferRange::new(MultiBufferOffset::ZERO, wrap_boundary).expect("第 1 行范围应有效");
+    let projected = snapshot
+        .project_text_range(range)
+        .expect("第 1 行范围应可投影");
+    assert_eq!(projected.len(), 1);
+    assert_eq!(projected[0].start(), DisplayPoint::ZERO);
+    assert_eq!(projected[0].end(), row0_end);
+
+    // 取消软换行后，左右偏置在非分裂点上自动收敛到同一显示点。
+    set_wrap_width(cx, &map, None, font("Helvetica"), px(16.));
+    let unwrapped = display_snapshot(cx, &map);
+    assert_eq!(
+        unwrapped
+            .offset_to_display_point_with_bias(wrap_boundary, DisplayBias::Left)
+            .expect("取消换行后左偏置应有效"),
+        unwrapped
+            .offset_to_display_point_with_bias(wrap_boundary, DisplayBias::Right)
+            .expect("取消换行后右偏置应有效"),
     );
 }
 

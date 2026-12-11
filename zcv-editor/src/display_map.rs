@@ -51,9 +51,6 @@ pub(crate) use decorations::{
 pub(crate) use display_width::DisplayColumn;
 use edit::ProjectionEdit;
 use error::DisplayMapResult;
-pub(crate) use fold_map::{
-    ChunkRenderer, ChunkRendererId, FoldBias, FoldPlaceholder, ProjectedLineIndex,
-};
 use fold_map::{FoldMap, FoldPointCursor, FoldSnapshot};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, HighlightStyle, Pixels, ShapedLine, TextRun,
@@ -73,6 +70,19 @@ use zcv_text::{
     TextChangeBatch, TextResult,
 };
 use zcv_theme::syntax;
+
+pub(crate) use fold_map::{ChunkRenderer, ChunkRendererId, FoldPlaceholder, ProjectedLineIndex};
+
+/// 跨显示投影层转换时的边界归属（Bias）。
+///
+/// - 正向投影（文档位置 → 显示位置）在零输入跨度的视觉分裂点（如软换行断点）上：`Left` 停在前一段末尾，`Right` 落到后一段起点。
+/// - 反向投影（显示位置 → 文档位置）在多对一区域（如折叠占位符、Tab 展开空格）内：`Left` 吸附输入起点，`Right` 吸附输入终点。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(crate) enum DisplayBias {
+    Left,
+    #[default]
+    Right,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub(crate) struct DisplayRow(usize);
@@ -661,7 +671,7 @@ impl DisplaySnapshot {
         let logical_line_at = |row| {
             let point = DisplayPoint::new(DisplayRow::new(row), DisplayColumn::ZERO);
             let offset = self
-                .display_point_to_offset_with_bias(point, FoldBias::Left)
+                .display_point_to_offset_with_bias(point, DisplayBias::Left)
                 .ok()?;
             buffer.byte_to_line(offset).ok().map(Line::get)
         };
@@ -832,23 +842,48 @@ impl DisplaySnapshot {
         &self,
         offset: MultiBufferOffset,
     ) -> DisplayMapResult<DisplayPoint> {
-        self.block_snapshot.offset_to_display_point(offset)
+        self.offset_to_display_point_with_bias(offset, DisplayBias::Right)
+    }
+
+    pub(super) fn offset_to_display_point_with_bias(
+        &self,
+        offset: MultiBufferOffset,
+        bias: DisplayBias,
+    ) -> DisplayMapResult<DisplayPoint> {
+        self.block_snapshot.offset_to_display_point(offset, bias)
+    }
+
+    /// 把选区活动端按其视觉侧向投影到唯一一致的显示坐标。
+    pub(super) fn selection_head_display_point(
+        &self,
+        selection: crate::selection::Selection<MultiBufferOffset>,
+    ) -> DisplayMapResult<DisplayPoint> {
+        self.offset_to_display_point_with_bias(selection.head(), selection.bias())
     }
 
     pub(super) fn display_point_to_offset(
         &self,
         point: DisplayPoint,
     ) -> DisplayMapResult<MultiBufferOffset> {
-        self.block_snapshot.display_point_to_offset(point)
+        self.display_point_to_offset_with_bias(point, DisplayBias::Left)
     }
 
     pub(super) fn display_point_to_offset_with_bias(
         &self,
         point: DisplayPoint,
-        bias: FoldBias,
+        bias: DisplayBias,
     ) -> DisplayMapResult<MultiBufferOffset> {
-        self.block_snapshot
-            .display_point_to_offset_with_bias(point, bias)
+        self.resolve_display_point(point, bias)
+            .map(|(offset, _)| offset)
+    }
+
+    /// 把显示坐标解析为文档偏移及视觉侧向（如软换行前段末尾为 `DisplayBias::Left`）。
+    pub(super) fn resolve_display_point(
+        &self,
+        point: DisplayPoint,
+        fold_bias: DisplayBias,
+    ) -> DisplayMapResult<(MultiBufferOffset, DisplayBias)> {
+        self.block_snapshot.resolve_display_point(point, fold_bias)
     }
 
     pub(super) fn sticky_buffer_header(
@@ -863,38 +898,80 @@ impl DisplaySnapshot {
         self.buffer_snapshot().expand_selection_range(range)
     }
 
-    /// 按文本移动粒度计算水平目标，并由显示层跨过占位符。
-    pub(super) fn move_offset(
+    /// 判断指定文档偏移在当前显示投影上是否为视觉分裂点（如软换行断点）。
+    pub(super) fn is_visual_split_boundary(&self, offset: MultiBufferOffset) -> bool {
+        if !self.is_wrapped() {
+            return false;
+        }
+        let wrap = self.wrap_snapshot();
+        matches!(
+            (
+                wrap.offset_to_wrap_point(offset, DisplayBias::Left),
+                wrap.offset_to_wrap_point(offset, DisplayBias::Right),
+            ),
+            (Ok(left), Ok(right)) if left != right
+        )
+    }
+
+    /// 按移动粒度计算水平目标 `(offset, DisplayBias)`，统一处理折叠占位符与软换行视觉分裂点。
+    ///
+    /// - 纯 caret 按字素移动（`!extend && unit == Grapheme`）：在软换行断点上，
+    ///   向右先停在前段末尾（`Left`），再按一次跨到后段行首（`Right`）；向左对称。
+    /// - 选区扩展（`extend`）或按词移动：始终推进文档偏移，不产生零字符步进；
+    ///   向右落到软换行断点时停在前段末尾（`Left`），向左落到断点时停在后段行首（`Right`）。
+    pub(super) fn move_position(
         &self,
         offset: MultiBufferOffset,
+        bias: DisplayBias,
         direction: MovementDirection,
         unit: MovementUnit,
-    ) -> TextResult<MultiBufferOffset> {
+        extend: bool,
+    ) -> TextResult<(MultiBufferOffset, DisplayBias)> {
+        if !extend && unit == MovementUnit::Grapheme && self.is_visual_split_boundary(offset) {
+            match (direction, bias) {
+                (MovementDirection::Next, DisplayBias::Left) => {
+                    return Ok((offset, DisplayBias::Right));
+                }
+                (MovementDirection::Previous, DisplayBias::Right) => {
+                    return Ok((offset, DisplayBias::Left));
+                }
+                _ => {}
+            }
+        }
         let snapshot = self.buffer_snapshot();
         let char_offset = snapshot.byte_to_char(offset)?;
         let target = snapshot.movement_boundary(char_offset, direction, unit)?;
         let target = snapshot.char_to_byte(target)?;
-        Ok(match self.fold_range_covering_offset(target) {
+        let target = match self.fold_range_covering_offset(target) {
             Some((start, end)) => match direction {
                 MovementDirection::Previous => start,
                 MovementDirection::Next => end,
             },
             None => target,
-        })
+        };
+        let target_bias = if direction == MovementDirection::Next
+            && target != offset
+            && self.is_visual_split_boundary(target)
+        {
+            DisplayBias::Left
+        } else {
+            DisplayBias::Right
+        };
+        Ok((target, target_bias))
     }
 
     pub(super) fn beginning_of_row(
         &self,
-        offset: MultiBufferOffset,
-    ) -> DisplayMapResult<MultiBufferOffset> {
-        self.wrap_snapshot().beginning_of_row(offset)
+        point: DisplayPoint,
+    ) -> DisplayMapResult<(MultiBufferOffset, DisplayBias)> {
+        self.block_snapshot.beginning_of_row(point)
     }
 
     pub(super) fn end_of_row(
         &self,
-        offset: MultiBufferOffset,
-    ) -> DisplayMapResult<MultiBufferOffset> {
-        self.wrap_snapshot().end_of_row(offset)
+        point: DisplayPoint,
+    ) -> DisplayMapResult<(MultiBufferOffset, DisplayBias)> {
+        self.block_snapshot.end_of_row(point)
     }
 }
 
@@ -950,12 +1027,12 @@ impl<'a> DisplayPointConverter<'a> {
 
         let start_position = self.buffer.byte_to_position(range.start())?;
         let end_position = self.buffer.byte_to_position(range.end())?;
-        let start_fold = self.fold.map(start_position.into(), FoldBias::Left)?;
-        let end_fold = self.fold.map(end_position.into(), FoldBias::Right)?;
+        let start_fold = self.fold.map(start_position.into(), DisplayBias::Left)?;
+        let end_fold = self.fold.map(end_position.into(), DisplayBias::Right)?;
         let start_tab = self.tab.map(start_fold);
         let end_tab = self.tab.map(end_fold);
-        let start_wrap = self.wrap.map(start_tab)?;
-        let end_wrap = self.wrap.map(end_tab)?;
+        let start_wrap = self.wrap.map(start_tab, DisplayBias::Right)?;
+        let end_wrap = self.wrap.map(end_tab, DisplayBias::Left)?;
         let start = self.block.map(start_wrap);
         let end = self.block.map(end_wrap);
         let ordered =

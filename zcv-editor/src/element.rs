@@ -906,7 +906,7 @@ impl Element for EditorElement {
             line_height,
         );
         let primary_caret_column = layout_snapshot
-            .offset_to_display_point(selections.primary().head())
+            .selection_head_display_point(*selections.primary())
             .ok()
             .map(|point| point.column().get());
         let visible_source_ranges = layout_snapshot
@@ -1216,7 +1216,7 @@ impl Element for EditorElement {
                 .filter_map(|selection| {
                     layout
                         .display_snapshot
-                        .offset_to_display_point(selection.head())
+                        .selection_head_display_point(selection)
                         .ok()
                         .map(|point| point.row().get())
                 });

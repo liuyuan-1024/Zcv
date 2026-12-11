@@ -72,33 +72,49 @@ impl Editor {
                 };
                 // 垂直移动本次使用的目标像素横坐标；移动后持久化到选区。
                 let mut vertical_goal: Option<f64> = None;
+                let mut new_bias = DisplayBias::Right;
                 let new_head = match motion {
                     Motion::ByUnit(unit) => {
-                        // 左右方向键（grapheme 级）移动非空选区：折叠到选区端，不移动。
+                        // 左右方向键（grapheme 级）移动非空选区：折叠到选区端，不移动；
+                        // 折叠到右端时保留视觉分裂点的左偏置，使选区终点在第 1 行末尾时不会跳行。
                         if !extend && !selection.is_caret() && unit == MovementUnit::Grapheme {
-                            return Ok(Selection::caret(base).with_goal(None));
+                            let collapse_bias = match direction {
+                                MovementDirection::Previous => DisplayBias::Right,
+                                MovementDirection::Next => {
+                                    if display_snapshot.is_visual_split_boundary(base) {
+                                        DisplayBias::Left
+                                    } else {
+                                        DisplayBias::Right
+                                    }
+                                }
+                            };
+                            return Ok(Selection::caret(base)
+                                .with_goal(None)
+                                .with_bias(collapse_bias));
                         }
-                        // 软换行模式下行首/行尾按显示行边界移动，其余单位走文本边界。
-                        if unit == MovementUnit::LineEdge && self.display_snapshot(cx).is_wrapped()
-                        {
-                            let head = selection.head();
+                        // 软换行模式下行首/行尾按当前视觉显示行边界移动，其余单位走统一水平移动协议。
+                        if unit == MovementUnit::LineEdge && display_snapshot.is_wrapped() {
+                            let point = display_snapshot
+                                .selection_head_display_point(selection)
+                                .map_err(|error| TextError::InvariantViolation {
+                                    location: "Editor::move_selections",
+                                    detail: error.to_string(),
+                                })?;
                             return match direction {
-                                MovementDirection::Previous => self
-                                    .display_snapshot(cx)
-                                    .beginning_of_row(head)
+                                MovementDirection::Previous => display_snapshot
+                                    .beginning_of_row(point)
                                     .map_err(|error| TextError::InvariantViolation {
                                         location: "Editor::move_selections",
                                         detail: error.to_string(),
                                     }),
-                                MovementDirection::Next => self
-                                    .display_snapshot(cx)
-                                    .end_of_row(head)
+                                MovementDirection::Next => display_snapshot
+                                    .end_of_row(point)
                                     .map_err(|error| TextError::InvariantViolation {
                                         location: "Editor::move_selections",
                                         detail: error.to_string(),
                                     }),
                             }
-                            .map(|new_head| {
+                            .map(|(new_head, row_bias)| {
                                 // 行内水平移动清除垂直移动遗留的像素目标。
                                 (if extend {
                                     selection.with_head(new_head)
@@ -106,23 +122,35 @@ impl Editor {
                                     Selection::caret(new_head)
                                 })
                                 .with_goal(None)
+                                .with_bias(row_bias)
                             });
                         }
-                        self.display_snapshot(cx)
-                            .move_offset(base, direction, unit)?
+                        let (offset, visual_bias) = display_snapshot.move_position(
+                            base,
+                            selection.bias(),
+                            direction,
+                            unit,
+                            extend,
+                        )?;
+                        new_bias = visual_bias;
+                        offset
                     }
                     Motion::LineStep | Motion::PageStep(_) => {
                         let row_step = match motion {
                             Motion::PageStep(row_step) => row_step,
                             _ => 1,
                         };
-                        let point =
-                            display_snapshot
-                                .offset_to_display_point(base)
-                                .map_err(|error| TextError::InvariantViolation {
-                                    location: "Editor::move_selections",
-                                    detail: error.to_string(),
-                                })?;
+                        let base_bias = if extend || selection.is_caret() {
+                            selection.bias()
+                        } else {
+                            DisplayBias::Right
+                        };
+                        let point = display_snapshot
+                            .offset_to_display_point_with_bias(base, base_bias)
+                            .map_err(|error| TextError::InvariantViolation {
+                                location: "Editor::move_selections",
+                                detail: error.to_string(),
+                            })?;
                         // 持久目标是塑形后的像素 x，而非显示列。
                         let goal_x = match selection.goal() {
                             Some(x) => px(x as f32),
@@ -154,7 +182,7 @@ impl Editor {
                             });
                         }
                         if direction == MovementDirection::Next && point.row().get() >= last_row {
-                            let new_head = self.display_snapshot(cx).buffer_snapshot().len_bytes();
+                            let new_head = display_snapshot.buffer_snapshot().len_bytes();
                             return Ok(if extend {
                                 selection.with_head(new_head).with_goal(Some(goal))
                             } else {
@@ -170,8 +198,8 @@ impl Editor {
                             }
                         };
                         let fold_bias = match direction {
-                            MovementDirection::Previous => FoldBias::Left,
-                            MovementDirection::Next => FoldBias::Right,
+                            MovementDirection::Previous => DisplayBias::Left,
+                            MovementDirection::Next => DisplayBias::Right,
                         };
                         let target_row = DisplayRow::new(target_row);
                         let target_column = display_snapshot
@@ -187,21 +215,21 @@ impl Editor {
                                 location: "Editor::move_selections",
                                 detail: "无法测量目标显示行".into(),
                             })?;
-                        display_snapshot
-                            .display_point_to_offset_with_bias(
+                        let (offset, visual_bias) = display_snapshot
+                            .resolve_display_point(
                                 DisplayPoint::new(target_row, target_column),
                                 fold_bias,
                             )
                             .map_err(|error| TextError::InvariantViolation {
                                 location: "Editor::move_selections",
                                 detail: error.to_string(),
-                            })?
+                            })?;
+                        new_bias = visual_bias;
+                        offset
                     }
                     Motion::DocumentEdge => match direction {
                         MovementDirection::Previous => MultiBufferOffset::ZERO,
-                        MovementDirection::Next => {
-                            self.display_snapshot(cx).buffer_snapshot().len_bytes()
-                        }
+                        MovementDirection::Next => display_snapshot.buffer_snapshot().len_bytes(),
                     },
                 };
                 // 垂直移动保留目标像素 x（即使被行尾钳制）；其余移动清除 goal。
@@ -210,7 +238,8 @@ impl Editor {
                 } else {
                     Selection::caret(new_head)
                 })
-                .with_goal(vertical_goal))
+                .with_goal(vertical_goal)
+                .with_bias(new_bias))
             })
             .collect::<TextResult<Vec<_>>>()
             .map(|selections| SelectionSet::new_with_primary(selections, primary_index));
@@ -680,7 +709,9 @@ impl Editor {
         let primary = current.primary();
         if current.len() > 1 || !primary.is_caret() {
             self.change_selections(
-                SelectionSet::new(vec![Selection::caret(primary.head())]),
+                SelectionSet::new(vec![
+                    Selection::caret(primary.head()).with_bias(primary.bias()),
+                ]),
                 cx,
             );
             return;

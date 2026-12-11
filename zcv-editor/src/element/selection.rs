@@ -37,7 +37,14 @@ pub(super) fn layout_selections(
 
     for selection in selections.as_slice().iter().copied() {
         // 选区存在时也在 head（活动端）绘制光标，表示输入插入点。
-        let caret = layout_caret_at_buffer_offset(selection.head(), layout, cursor, window, cx);
+        let caret = layout_caret_at_buffer_offset(
+            selection.head(),
+            selection.bias(),
+            layout,
+            cursor,
+            window,
+            cx,
+        );
         if selection.is_caret() {
             if let Some(caret) = caret {
                 caret_quads.push(caret);

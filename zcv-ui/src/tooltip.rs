@@ -7,6 +7,8 @@
 use gpui::{Action, AnyView, App, Context, Render, Window, div, prelude::*, px};
 use zcv_theme::{color, scale, typography};
 
+use crate::Shortcut;
+
 /// 把 action 解析为快捷键显示文本；由拥有 keymap 的调用方注入。
 ///
 /// 设计系统组件只消费已解析文本，因此不依赖快捷键注册表。
@@ -110,11 +112,7 @@ impl Render for TooltipView {
             popup = popup.child(content);
         }
         if let Some(shortcut) = &self.shortcut {
-            popup = popup.child(
-                div()
-                    .text_color(color::current(cx).text_placeholder)
-                    .child(shortcut.clone()),
-            );
+            popup = popup.child(Shortcut::new(shortcut.clone()));
         }
 
         // 外层 div(.p) 提供与光标之间的间距，防止气泡被鼠标遮挡。

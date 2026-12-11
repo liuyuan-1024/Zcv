@@ -551,6 +551,7 @@ fn prefixes_only_filter_the_default_mixed_results() {
         action_name: "workspace::Save",
         title: "保存",
         description: "保存当前文档",
+        action: || Box::new(zcv_actions::Save),
     }];
     let mixed = ranked_results(&files, &commands, "save");
     assert!(mixed.contains(&SearchResult::File(files[0].clone())));
@@ -615,11 +616,13 @@ fn numeric_query_only_offers_matching_files_and_commands() {
             action_name: "workspace::Save",
             title: "保存",
             description: "保存当前文档",
+            action: || Box::new(zcv_actions::Save),
         },
         CommandCandidate {
             action_name: "editor::SelectAll",
             title: "全选",
             description: "选中当前文档的全部内容",
+            action: || Box::new(zcv_actions::SelectAll),
         },
     ];
     let files = [Arc::new(FileCandidate::new(
@@ -798,4 +801,54 @@ fn ranked_file_result_survives_file_cache_replacement() {
     assert_eq!(file.path, Path::new("/project/src/main.rs"));
     assert_eq!(file.name, "main.rs");
     assert_eq!(file.relative, "src/main.rs");
+}
+
+#[gpui::test]
+fn command_match_renders_shortcut_only_when_bound(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let languages = Arc::new(LanguageRegistry::new());
+    cx.update(|cx| {
+        zcv_editor::init(cx, languages.clone());
+        zcv_keymap::init(cx).expect("内置快捷键应加载成功");
+    });
+    let (host, visual) = cx.add_window_view(|window, cx| {
+        let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
+        let project = workspace.read(cx).project().clone();
+        OffsetQuickAccessHost {
+            search: cx.new(|cx| {
+                QuickAccess::new(
+                    project,
+                    workspace.downgrade(),
+                    PopoverLayer::default(),
+                    window,
+                    cx,
+                )
+            }),
+            _workspace: workspace,
+            previous: cx.focus_handle(),
+        }
+    });
+    let search = visual.read_entity(&host, |host, _| host.search.clone());
+    search.update_in(visual, |search, window, cx| {
+        search.focus_commands(window, cx);
+        search
+            .picker
+            .update(cx, |picker, cx| picker.set_query("> workspace::Save", cx));
+    });
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("quick-access-shortcut-0").is_some(),
+        "绑定了快捷键的命令应在右侧展示快捷键"
+    );
+
+    search.update_in(visual, |search, _, cx| {
+        search
+            .picker
+            .update(cx, |picker, cx| picker.set_query("> app::About", cx));
+    });
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("quick-access-shortcut-0").is_none(),
+        "未绑定快捷键的命令不应展示空的快捷键槽"
+    );
 }

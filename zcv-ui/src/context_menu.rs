@@ -13,7 +13,7 @@ use gpui::{
 use zcv_actions::menu::{Cancel, Confirm, SelectFirst, SelectLast, SelectNext, SelectPrevious};
 use zcv_theme::{color, scale};
 
-use crate::{ListItem, SvgIcon};
+use crate::{ListItem, Shortcut, SvgIcon};
 
 /// 菜单项确认回调；参数为菜单打开时的焦点上下文。
 type EntryHandler = Rc<dyn Fn(Option<&FocusHandle>, &mut Window, &mut App)>;
@@ -310,14 +310,9 @@ impl ContextMenu {
             )
             .when_some(end_slot_text.clone(), |row, text| {
                 row.end_slot(
-                    div()
-                        .debug_selector(move || format!("context-menu-shortcut-{ix}"))
-                        .text_color(if *disabled {
-                            colors.text_disabled
-                        } else {
-                            colors.text_placeholder
-                        })
-                        .child(text),
+                    Shortcut::new(text)
+                        .disabled(*disabled)
+                        .debug_selector(format!("context-menu-shortcut-{ix}")),
                 )
             });
 

@@ -20,18 +20,18 @@ use zcv_actions::{
     ToggleRecentProjects,
 };
 use zcv_fuzzy::Matcher;
-use zcv_keymap::{KeyBindings, display_shortcut};
+use zcv_keymap::display_shortcut;
 use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, picker_divider, toggle_picker};
 use zcv_project::{GitStoreEvent, Project, ProjectEvent};
 use zcv_theme::{color, scale, typography};
 use zcv_ui::{
-    Button, ButtonLike, ListItem, PopoverHost, PopoverLayer, SvgIcon, ToastKind, TooltipSpec,
+    Button, ButtonLike, ListItem, PopoverHost, PopoverLayer, Shortcut, SvgIcon, ToastKind,
+    TooltipSpec,
 };
 
 use crate::{
     Workspace,
     recent_projects::{self, ProjectEntry},
-    typography_for_window,
 };
 
 // ═══ 回调 ════════════════════════════════════════════════════════
@@ -321,20 +321,12 @@ impl PickerDelegate for RecentProjectsDelegate {
     fn placeholder_text(&self) -> &str {
         "搜索..."
     }
-    fn render_footer(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-        let typography = typography_for_window(window, cx);
+    fn render_footer(&self, _window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let hover_background = color::current(cx).element_highlight;
-        let shortcut = cx
-            .try_global::<KeyBindings>()
-            .and_then(|kb| kb.display_shortcut_named(OpenLocalDirectory.name()));
+        let shortcut = display_shortcut(&OpenLocalDirectory, cx);
         let directory_item = ListItem::new("open-local-directory").child("打开本地目录");
         let directory_item = if let Some(s) = shortcut {
-            directory_item.end_slot(
-                div()
-                    .text_color(color::current(cx).text_placeholder)
-                    .text_size(typography.ui_size())
-                    .child(s),
-            )
+            directory_item.end_slot(Shortcut::new(s))
         } else {
             directory_item
         };

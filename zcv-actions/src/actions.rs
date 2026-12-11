@@ -13,6 +13,7 @@ pub struct CommandMetadata {
     pub action_name: &'static str,
     pub title: &'static str,
     pub description: &'static str,
+    pub action: fn() -> Box<dyn Action>,
 }
 
 macro_rules! described_actions {
@@ -24,6 +25,7 @@ macro_rules! described_actions {
                     action_name: concat!(stringify!($namespace), "::", stringify!($action)),
                     title: $title,
                     description: $description,
+                    action: || Box::new($action),
                 },)?
             )*
         ];

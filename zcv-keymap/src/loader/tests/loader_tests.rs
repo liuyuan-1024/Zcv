@@ -166,12 +166,12 @@ fn init_registers_bindings_and_shortcut_queries(cx: &mut TestAppContext) {
         let keybindings = cx.global::<KeyBindings>();
         #[cfg(target_os = "macos")]
         assert_eq!(
-            keybindings.display_shortcut_named("workspace::Save"),
+            keybindings.display_shortcut(&zcv_actions::Save),
             Some("⌘S".to_string())
         );
         #[cfg(not(target_os = "macos"))]
         assert_eq!(
-            keybindings.display_shortcut_named("workspace::Save"),
+            keybindings.display_shortcut(&zcv_actions::Save),
             Some("Ctrl+S".to_string())
         );
     });

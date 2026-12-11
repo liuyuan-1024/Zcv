@@ -15,7 +15,7 @@ use zcv_picker::{Picker, PickerDelegate};
 use zcv_project::{Project, ProjectEvent, owning_workspace_root};
 use zcv_theme::{FileIcons, color, fixed, scale};
 use zcv_ui::{
-    ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, SvgIcon, overlay,
+    ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Shortcut, SvgIcon, overlay,
 };
 
 use crate::{ItemHandle, OpenOptions, Workspace, typography_for_window};
@@ -62,6 +62,7 @@ struct CommandCandidate {
     action_name: &'static str,
     title: &'static str,
     description: &'static str,
+    action: fn() -> Box<dyn gpui::Action>,
 }
 
 impl CommandCandidate {
@@ -260,6 +261,7 @@ impl QuickAccessDelegate {
                     action_name: metadata.action_name,
                     title: metadata.title,
                     description: metadata.description,
+                    action: metadata.action,
                 })
                 .collect(),
             results: Vec::new(),
@@ -356,9 +358,7 @@ impl PickerDelegate for QuickAccessDelegate {
                 });
             }
             SearchResult::Command(index) => {
-                let Ok(action) = cx.build_action(self.commands[index].action_name, None) else {
-                    return;
-                };
+                let action = (self.commands[index].action)();
                 // 先结束选择会话并归还焦点，再把命令分发给其实际目标。
                 cx.emit(DismissEvent);
                 window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
@@ -403,14 +403,25 @@ impl PickerDelegate for QuickAccessDelegate {
         &self,
         index: usize,
         selected: bool,
-        _: &mut Context<Picker<Self>>,
+        cx: &mut Context<Picker<Self>>,
     ) -> AnyElement {
         let item = match &self.results[index] {
-            SearchResult::Command(command) => ListItem::new(("quick-access-command", index))
-                .toggle_state(selected)
-                .start_slot(SvgIcon::new("icons/chevron_right.svg"))
-                .child(self.commands[*command].title)
-                .subtitle(self.commands[*command].description),
+            SearchResult::Command(command) => {
+                let command = &self.commands[*command];
+                let mut item = ListItem::new(("quick-access-command", index))
+                    .toggle_state(selected)
+                    .start_slot(SvgIcon::new("icons/chevron_right.svg"))
+                    .child(command.title)
+                    .subtitle(command.description);
+                let action = (command.action)();
+                if let Some(shortcut) = zcv_keymap::display_shortcut(action.as_ref(), cx) {
+                    item = item.end_slot(
+                        Shortcut::new(shortcut)
+                            .debug_selector(format!("quick-access-shortcut-{index}")),
+                    );
+                }
+                item
+            }
             SearchResult::File(file) => ListItem::new(("quick-access-file", index))
                 .toggle_state(selected)
                 .start_slot(SvgIcon::new(FileIcons::get_icon(&file.path)))

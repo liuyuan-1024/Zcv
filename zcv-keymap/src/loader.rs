@@ -34,14 +34,6 @@ impl KeyBindings {
             .find(|(candidate, _)| candidate.partial_eq(action))
             .map(|(_, keys)| platform::display_format(keys))
     }
-
-    /// 仅在调用方没有 Action 实例时按名称查询。
-    pub fn display_shortcut_named(&self, action_name: &str) -> Option<String> {
-        self.shortcuts
-            .iter()
-            .find(|(action, _)| action.name() == action_name)
-            .map(|(_, keys)| platform::display_format(keys))
-    }
 }
 
 /// 从 App 的 [`KeyBindings`] 全局解析 action 的显示快捷键文本。

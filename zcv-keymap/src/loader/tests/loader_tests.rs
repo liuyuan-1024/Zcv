@@ -72,8 +72,8 @@ fn parameterized_actions_have_distinct_shortcuts(cx: &mut TestAppContext) {
 }
 
 #[test]
-fn recent_projects_shortcut_is_preserved() {
-    for (source, search_keys, project_keys) in [
+fn quick_access_and_commands_shortcuts_are_bound() {
+    for (source, search_keys, command_keys) in [
         ("default-macos.json", "cmd-p", "cmd-shift-p"),
         ("default-linux.json", "ctrl-p", "ctrl-shift-p"),
         ("default-windows.json", "ctrl-p", "ctrl-shift-p"),
@@ -89,8 +89,8 @@ fn recent_projects_shortcut_is_preserved() {
             Some("workspace::FocusQuickAccess")
         );
         assert_eq!(
-            global.bindings.get(project_keys).map(RawAction::name),
-            Some("recent_projects::ToggleRecentProjects")
+            global.bindings.get(command_keys).map(RawAction::name),
+            Some("workspace::FocusCommands")
         );
     }
 }
@@ -437,9 +437,9 @@ fn terminal_ctrl_c_prefers_copy_when_selection_exists(cx: &mut TestAppContext) {
 #[test]
 fn zoom_keymaps_keep_content_ui_and_terminal_scopes_distinct() {
     for (source, content_keys, ui_keys, terminal_keys) in [
-        ("default-macos.json", "cmd-=", "cmd-+", "cmd-="),
-        ("default-linux.json", "ctrl-=", "ctrl-+", "ctrl-="),
-        ("default-windows.json", "ctrl-=", "ctrl-+", "ctrl-="),
+        ("default-macos.json", "cmd-=", "alt-cmd-=", "cmd-="),
+        ("default-linux.json", "ctrl-=", "ctrl-alt-=", "ctrl-="),
+        ("default-windows.json", "ctrl-=", "ctrl-alt-=", "ctrl-="),
     ] {
         let groups = parse_builtin_keymap(source);
         let global = groups
@@ -537,4 +537,55 @@ fn macos_discard_changes_keymap_is_scoped_to_changes_tree() {
         bindings[0].context.as_deref(),
         Some("GitPanel && ChangesList")
     );
+}
+
+#[test]
+fn project_tree_and_open_directory_shortcuts_are_consistent_across_platforms() {
+    for (source, open_keys, replace_all_keys) in [
+        ("default-macos.json", "cmd-o", "cmd-enter"),
+        ("default-linux.json", "ctrl-o", "ctrl-enter"),
+        ("default-windows.json", "ctrl-o", "ctrl-enter"),
+    ] {
+        let groups = parse_builtin_keymap(source);
+        let global = groups
+            .iter()
+            .find(|group| group.context.is_none())
+            .unwrap_or_else(|| panic!("{source} 缺少全局绑定"));
+        assert_eq!(
+            global.bindings.get(open_keys).map(RawAction::name),
+            Some("workspace::OpenLocalDirectory")
+        );
+
+        let tree = groups
+            .iter()
+            .find(|group| group.context.as_deref() == Some("ProjectTree && not_editing"))
+            .unwrap_or_else(|| panic!("{source} 缺少项目树绑定"));
+        assert_eq!(
+            tree.bindings.get("enter").map(RawAction::name),
+            Some("project_tree::TreeActivate")
+        );
+        assert_eq!(
+            tree.bindings.get("f2").map(RawAction::name),
+            Some("project_tree::TreeRename")
+        );
+        assert!(!tree.bindings.contains_key("space"));
+
+        let replace = groups
+            .iter()
+            .find(|group| {
+                group
+                    .context
+                    .as_deref()
+                    .is_some_and(|ctx| ctx.contains("in_replace > Editor"))
+            })
+            .unwrap_or_else(|| panic!("{source} 缺少替换框绑定"));
+        assert_eq!(
+            replace.bindings.get("enter").map(RawAction::name),
+            Some("search::ReplaceNext")
+        );
+        assert_eq!(
+            replace.bindings.get(replace_all_keys).map(RawAction::name),
+            Some("search::ReplaceAll")
+        );
+    }
 }

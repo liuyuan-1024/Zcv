@@ -147,6 +147,11 @@ fn ranked_results(
     let mode = input_mode(input);
     let query = match mode {
         InputMode::Empty => return Vec::new(),
+        InputMode::Commands("") => {
+            return (0..commands.len().min(MAX_RESULTS))
+                .map(SearchResult::Command)
+                .collect();
+        }
         InputMode::Mixed(query) | InputMode::Commands(query) => query,
     };
     let Some(mut matcher) = Matcher::new(query) else {
@@ -488,6 +493,15 @@ impl QuickAccess {
                 picker.delegate_mut().mode = AccessMode::Mixed;
                 picker.set_query("", cx);
             }
+        });
+        self.host.activate(window, cx);
+        window.focus(&self.picker.read(cx).search_input().focus_handle(cx), cx);
+    }
+
+    pub(crate) fn focus_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.picker.update(cx, |picker, cx| {
+            picker.delegate_mut().mode = AccessMode::Mixed;
+            picker.set_query("> ", cx);
         });
         self.host.activate(window, cx);
         window.focus(&self.picker.read(cx).search_input().focus_handle(cx), cx);

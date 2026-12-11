@@ -100,13 +100,7 @@
 
       // 结构化选择：选择更大的或更小的语法节点。
       "alt-cmd-right": "editor::SelectLargerSyntaxNode",
-      "alt-cmd-left": "editor::SelectSmallerSyntaxNode",
-
-      // =========================
-      // 折叠
-      // =========================
-
-      "alt-cmd-]": "editor::UnfoldAll"
+      "alt-cmd-left": "editor::SelectSmallerSyntaxNode"
     }
   },
 
@@ -157,11 +151,9 @@
       // 操作
       // =========================
 
-      // 高频操作使用 Space
-      "space": "project_tree::TreeActivate",
-
-      // Enter 用于编辑当前名称
-      "enter": "project_tree::TreeRename",
+      // 统一使用 Enter 打开/激活，F2 重命名
+      "enter": "project_tree::TreeActivate",
+      "f2": "project_tree::TreeRename",
 
       // Escape 清除 Tree 内部的剪贴板状态
       "escape": "project_tree::TreeClearClipboard",
@@ -325,12 +317,11 @@
 
 
   {
-    // 焦点在替换框：Enter 替换当前匹配。
+    // 焦点在替换框：Enter 替换当前匹配，Cmd+Enter 替换全部。
     "context": "(BufferSearchBar || ProjectSearchBar || ProjectDiffSearchBar || GitGraphSearchBar) && in_replace > Editor",
     "bindings": {
       "enter": "search::ReplaceNext",
-      "cmd-enter": "search::ReplaceNext",
-      "cmd-shift-enter": "search::ReplaceAll"
+      "cmd-enter": "search::ReplaceAll"
     }
   },
 
@@ -360,6 +351,7 @@
 
       // 终端字号
       "cmd-=": "terminal::IncreaseFontSize",
+      "cmd-+": "terminal::IncreaseFontSize",
       "cmd--": "terminal::DecreaseFontSize",
       "cmd-0": "terminal::ResetFontSize"
     }
@@ -371,20 +363,11 @@
       // 文件
       // =========================
 
-      "cmd-l": "workspace::OpenLocalDirectory",
+      "cmd-o": "workspace::OpenLocalDirectory",
       "cmd-s": "workspace::Save",
       "cmd-p": "workspace::FocusQuickAccess",
+      "cmd-shift-p": "workspace::FocusCommands",
       "cmd-g": "workspace::FocusLineColumn",
-
-      // =========================
-      // Picker
-      // =========================
-
-      // 最近项目
-      "cmd-shift-p": "recent_projects::ToggleRecentProjects",
-
-      // Git 分支
-      "cmd-shift-b": "branch_picker::SelectGitBranch",
 
       // =========================
       // 面板
@@ -406,27 +389,13 @@
         }
       ],
 
-      // O = Outline
-      "cmd-shift-o": [
-        "dock::FocusOrHidePanel",
-        {
-          "panel": "outline"
-        }
-      ],
-
-      // T = Terminal
+      // Terminal
       "cmd-`": [
         "dock::FocusOrHidePanel",
         {
           "panel": "terminal"
         }
       ],
-
-      // =========================
-      // Harness
-      // =========================
-
-      "ctrl-shift-h": "harness::ToggleHarnessMode",
 
       // =========================
       // 搜索
@@ -456,13 +425,14 @@
 
       // 当前窗口内容缩放
       "cmd-=": "workspace::IncreaseContentZoom",
+      "cmd-+": "workspace::IncreaseContentZoom",
       "cmd--": "workspace::DecreaseContentZoom",
       "cmd-0": "workspace::ResetContentZoom",
 
       // 当前窗口界面缩放
-      "cmd-+": "workspace::IncreaseUiZoom",
-      "cmd-_": "workspace::DecreaseUiZoom",
-      "cmd-)": "workspace::ResetUiZoom"
+      "alt-cmd-=": "workspace::IncreaseUiZoom",
+      "alt-cmd--": "workspace::DecreaseUiZoom",
+      "alt-cmd-0": "workspace::ResetUiZoom"
     }
   }
 ]

@@ -4,7 +4,8 @@ use std::{sync::Arc, time::Duration};
 
 use gpui::{Context, PromptLevel, Window, prelude::*};
 use zcv_actions::{
-    About, FocusLineColumn, FocusQuickAccess, ToggleHarnessMode, ToggleRecentProjects,
+    About, FocusCommands, FocusLineColumn, FocusQuickAccess, ToggleHarnessMode,
+    ToggleRecentProjects,
 };
 use zcv_activity::ActivitySource;
 use zcv_language::LanguageRegistry;
@@ -49,6 +50,10 @@ pub(super) fn assemble_workspace(
     let quick_access_bar = top_bar.clone();
     workspace.register_action(move |_workspace, _: &FocusQuickAccess, window, cx| {
         quick_access_bar.update(cx, |bar, cx| bar.focus_quick_access(window, cx));
+    });
+    let commands_bar = top_bar.clone();
+    workspace.register_action(move |_workspace, _: &FocusCommands, window, cx| {
+        commands_bar.update(cx, |bar, cx| bar.focus_commands(window, cx));
     });
     let line_column_bar = top_bar.clone();
     workspace.register_action(move |workspace, _: &FocusLineColumn, window, cx| {

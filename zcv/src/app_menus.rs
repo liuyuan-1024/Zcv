@@ -3,9 +3,9 @@
 use gpui::{App, Menu, MenuItem, OsAction};
 use zcv_actions::{
     About, CheckForUpdates, CloseTab, Copy, Cut, DeployFind, DeployProjectSearch, DeployReplace,
-    FocusLineColumn, FocusQuickAccess, MinimizeWindow, OpenLocalDirectory, OpenLocalFile,
-    OpenLogsDirectory, OpenSettings, OpenSettingsFile, Paste, QuitWindow, Redo, Save, SelectAll,
-    ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow, Undo,
+    FocusCommands, FocusLineColumn, FocusQuickAccess, MinimizeWindow, OpenLocalDirectory,
+    OpenLocalFile, OpenLogsDirectory, OpenSettings, OpenSettingsFile, Paste, QuitWindow, Redo,
+    Save, SelectAll, ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow, Undo,
 };
 
 pub(crate) fn install(cx: &App) {
@@ -43,6 +43,7 @@ pub(crate) fn install(cx: &App) {
         ]),
         Menu::new("转到").items([
             MenuItem::action("快速打开…", FocusQuickAccess),
+            MenuItem::action("命令面板…", FocusCommands),
             MenuItem::action("跳转到行列…", FocusLineColumn),
             MenuItem::separator(),
             MenuItem::action("在文件中查找", DeployFind),

@@ -64,6 +64,11 @@ impl TopBar {
             .update(cx, |search, cx| search.focus(window, cx));
     }
 
+    pub fn focus_commands(&self, window: &mut Window, cx: &mut App) {
+        self.quick_access
+            .update(cx, |search, cx| search.focus_commands(window, cx));
+    }
+
     pub fn focus_line_column(
         &self,
         target: Box<dyn crate::ItemHandle>,

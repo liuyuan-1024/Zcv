@@ -560,6 +560,10 @@ fn prefixes_only_filter_the_default_mixed_results() {
         vec![SearchResult::Command(0)]
     );
     assert_eq!(
+        ranked_results(&files, &commands, "> "),
+        vec![SearchResult::Command(0)]
+    );
+    assert_eq!(
         ranked_results(&files, &commands, "保存"),
         vec![SearchResult::Command(0)]
     );

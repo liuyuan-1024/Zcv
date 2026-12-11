@@ -72,6 +72,7 @@ fn application_menus_expose_existing_editor_commands(cx: &mut TestAppContext) {
             action_names(4),
             [
                 "workspace::FocusQuickAccess",
+                "workspace::FocusCommands",
                 "workspace::FocusLineColumn",
                 "search::DeployFind",
                 "search::DeployReplace",

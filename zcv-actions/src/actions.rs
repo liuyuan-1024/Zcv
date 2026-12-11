@@ -123,6 +123,7 @@ described_actions!(
         OpenLocalDirectory => ("打开本地目录", "从本地目录选择并切换项目"),
         AddDirectoryToProject => ("添加目录到项目", "选择目录并加入当前项目"),
         FocusQuickAccess,
+        FocusCommands,
         FocusLineColumn => ("跳转到行列", "跳转到当前文档的指定行和列"),
         GitFetch => ("获取远程更新", "从远程仓库获取最新提交"),
         GitPull => ("拉取远程更新", "将远程更新合入当前分支"),

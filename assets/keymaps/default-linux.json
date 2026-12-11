@@ -100,13 +100,7 @@
 
       // 结构化选择：选择更大的或更小的语法节点。
       "alt-ctrl-right": "editor::SelectLargerSyntaxNode",
-      "alt-ctrl-left": "editor::SelectSmallerSyntaxNode",
-
-      // =========================
-      // 折叠
-      // =========================
-
-      "alt-ctrl-]": "editor::UnfoldAll"
+      "alt-ctrl-left": "editor::SelectSmallerSyntaxNode"
     }
   },
 
@@ -157,11 +151,9 @@
       // 操作
       // =========================
 
-      // 高频操作使用 Space
-      "space": "project_tree::TreeActivate",
-
-      // Enter 用于编辑当前名称
-      "enter": "project_tree::TreeRename",
+      // 统一使用 Enter 打开/激活，F2 重命名
+      "enter": "project_tree::TreeActivate",
+      "f2": "project_tree::TreeRename",
 
       // Escape 清除 Tree 内部的剪贴板状态
       "escape": "project_tree::TreeClearClipboard",
@@ -324,12 +316,11 @@
 
 
   {
-    // 焦点在替换框：Enter 替换当前匹配。
+    // 焦点在替换框：Enter 替换当前匹配，Ctrl+Enter 替换全部。
     "context": "(BufferSearchBar || ProjectSearchBar || ProjectDiffSearchBar || GitGraphSearchBar) && in_replace > Editor",
     "bindings": {
       "enter": "search::ReplaceNext",
-      "ctrl-enter": "search::ReplaceNext",
-      "ctrl-shift-enter": "search::ReplaceAll"
+      "ctrl-enter": "search::ReplaceAll"
     }
   },
 
@@ -360,6 +351,7 @@
 
       // 终端字号
       "ctrl-=": "terminal::IncreaseFontSize",
+      "ctrl-+": "terminal::IncreaseFontSize",
       "ctrl--": "terminal::DecreaseFontSize",
       "ctrl-0": "terminal::ResetFontSize"
     }
@@ -379,20 +371,11 @@
       // 文件
       // =========================
 
-      "ctrl-l": "workspace::OpenLocalDirectory",
+      "ctrl-o": "workspace::OpenLocalDirectory",
       "ctrl-s": "workspace::Save",
       "ctrl-p": "workspace::FocusQuickAccess",
+      "ctrl-shift-p": "workspace::FocusCommands",
       "ctrl-g": "workspace::FocusLineColumn",
-
-      // =========================
-      // Picker
-      // =========================
-
-      // 最近项目
-      "ctrl-shift-p": "recent_projects::ToggleRecentProjects",
-
-      // Git 分支
-      "ctrl-shift-b": "branch_picker::SelectGitBranch",
 
       // =========================
       // 面板
@@ -414,27 +397,13 @@
         }
       ],
 
-      // O = Outline
-      "ctrl-shift-o": [
-        "dock::FocusOrHidePanel",
-        {
-          "panel": "outline"
-        }
-      ],
-
-      // T = Terminal
+      // Terminal
       "ctrl-`": [
         "dock::FocusOrHidePanel",
         {
           "panel": "terminal"
         }
       ],
-
-      // =========================
-      // Harness
-      // =========================
-
-      "ctrl-shift-h": "harness::ToggleHarnessMode",
 
       // =========================
       // 搜索
@@ -455,7 +424,6 @@
       // =========================
 
       "ctrl-q": "window_controls::QuitWindow",
-      "ctrl-m": "window_controls::MinimizeWindow",
       "f11": "window_controls::ToggleMaximizeWindow",
 
       // =========================
@@ -464,13 +432,14 @@
 
       // 当前窗口内容缩放
       "ctrl-=": "workspace::IncreaseContentZoom",
+      "ctrl-+": "workspace::IncreaseContentZoom",
       "ctrl--": "workspace::DecreaseContentZoom",
       "ctrl-0": "workspace::ResetContentZoom",
 
       // 当前窗口界面缩放
-      "ctrl-+": "workspace::IncreaseUiZoom",
-      "ctrl-_": "workspace::DecreaseUiZoom",
-      "ctrl-)": "workspace::ResetUiZoom"
+      "ctrl-alt-=": "workspace::IncreaseUiZoom",
+      "ctrl-alt--": "workspace::DecreaseUiZoom",
+      "ctrl-alt-0": "workspace::ResetUiZoom"
     }
   }
 ]

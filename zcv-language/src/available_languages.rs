@@ -372,7 +372,7 @@ const MARKDOWN_INPUT: LanguageInputConfig = LanguageInputConfig {
     task_list: Some(MARKDOWN_TASK_LIST),
     ..LanguageInputConfig::empty()
 };
-const SHELL_INPUT: LanguageInputConfig = LanguageInputConfig {
+const HASH_INPUT: LanguageInputConfig = LanguageInputConfig {
     line_comments: HASH_LINE_COMMENTS,
     ..LanguageInputConfig::empty()
 };
@@ -392,10 +392,6 @@ const BATCH_INPUT: LanguageInputConfig = LanguageInputConfig {
 };
 const JSON_INPUT: LanguageInputConfig = LanguageInputConfig {
     line_comments: JSON_LINE_COMMENTS,
-    ..LanguageInputConfig::empty()
-};
-const YAML_INPUT: LanguageInputConfig = LanguageInputConfig {
-    line_comments: HASH_LINE_COMMENTS,
     ..LanguageInputConfig::empty()
 };
 const PYTHON_INPUT: LanguageInputConfig = LanguageInputConfig {
@@ -1577,7 +1573,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
             SHELL_PAIRS,
             SHELL_INPUT_FOLLOWERS,
         )
-        .with_input(SHELL_INPUT),
+        .with_input(HASH_INPUT),
         LanguageSpec::tree_sitter(
             "PowerShell",
             LanguageMatcher {
@@ -1646,7 +1642,8 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
             None,
             COMMON_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
-        ),
+        )
+        .with_input(HASH_INPUT),
         LanguageSpec::tree_sitter(
             "JSON",
             LanguageMatcher {
@@ -1676,7 +1673,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
             YAML_PAIRS,
             JSON_INPUT_FOLLOWERS,
         )
-        .with_input(YAML_INPUT),
+        .with_input(HASH_INPUT),
         LanguageSpec::tree_sitter(
             "LaTeX",
             LanguageMatcher {

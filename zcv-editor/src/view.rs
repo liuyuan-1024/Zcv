@@ -17,7 +17,7 @@ use gpui::{
 use zcv_actions::{
     Backspace, Copy, Cut, Delete, DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd,
     DeleteToPreviousWordStart, DeployFind, Indent, MoveLineDown, MoveLineUp, Newline, OpenExcerpts,
-    Outdent, Paste, Redo, SelectAll, Undo, UnfoldAll,
+    Outdent, Paste, Redo, SelectAll, ToggleComments, Undo, UnfoldAll,
 };
 #[cfg(test)]
 use zcv_actions::{
@@ -60,6 +60,7 @@ use super::{
     },
 };
 
+mod comments;
 mod editing;
 mod file_blocks;
 mod file_display;
@@ -1928,6 +1929,7 @@ impl Editor {
             let copy_weak = weak.clone();
             let paste_weak = weak.clone();
             let select_all_weak = weak.clone();
+            let toggle_comments_weak = weak.clone();
             let toggle_fold_weak = weak.clone();
             let unfold_weak = weak.clone();
 
@@ -1976,6 +1978,15 @@ impl Editor {
                 };
                 menu = menu
                     .separator()
+                    .entry(
+                        shortcut_label_entry("切换行注释", &ToggleComments, cx)
+                            .disabled(read_only)
+                            .handler(move |_, window, cx| {
+                                let _ = toggle_comments_weak.update(cx, |editor, cx| {
+                                    editor.handle_toggle_comments(&ToggleComments, window, cx)
+                                });
+                            }),
+                    )
                     .entry(shortcut_menu_entry("查找", DeployFind, cx))
                     .separator()
                     .entry(

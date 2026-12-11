@@ -25,7 +25,7 @@ pub use language_buffer::{
     EditedLanguageBufferSnapshot, LanguageBuffer, LanguageBufferEvent, LanguageBufferSnapshot,
 };
 pub use language_settings::LanguageSettings;
-pub use registry::{InputScope, Language, LanguageRegistry};
+pub use registry::{CommentTogglePolicy, InputScope, Language, LanguageRegistry};
 pub use snippet::{
     SnippetHighlightCancellation, SnippetHighlights, highlight_snippet_with_cancellation,
 };

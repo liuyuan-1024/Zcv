@@ -5,6 +5,7 @@ pub(super) mod test_support;
 
 mod actions_tests;
 mod auto_pair_tests;
+mod comments_tests;
 mod conflict_hunk_tests;
 mod cursor_activation_tests;
 #[path = "display/mod.rs"]

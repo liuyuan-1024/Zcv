@@ -95,6 +95,7 @@ described_actions!(
         Paste => ("粘贴", "在光标处粘贴剪贴板内容"),
         Indent => ("增加缩进", "增加选中行的缩进"),
         Outdent => ("减少缩进", "减少选中行的缩进"),
+        ToggleComments => ("切换行注释", "注释或取消注释当前行或选区"),
         ToggleIndentGuides => ("切换缩进参考线", "显示或隐藏编辑器中的缩进参考线"),
         UnfoldAll => ("展开全部折叠", "展开当前文档中折叠的内容"),
         OpenExcerpts,

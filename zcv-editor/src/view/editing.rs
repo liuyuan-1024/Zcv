@@ -1015,7 +1015,10 @@ fn line_block_end(snapshot: &MultiBufferSnapshot, end: usize) -> TextResult<Mult
 }
 
 /// 行内容末尾的字节偏移（不含换行符）。
-fn line_content_end(snapshot: &MultiBufferSnapshot, line: usize) -> TextResult<MultiBufferOffset> {
+pub(super) fn line_content_end(
+    snapshot: &MultiBufferSnapshot,
+    line: usize,
+) -> TextResult<MultiBufferOffset> {
     let end = line_block_end(snapshot, line)?;
     if line + 1 < snapshot.line_count() {
         Ok(MultiBufferOffset::new(end.get().saturating_sub(1)))

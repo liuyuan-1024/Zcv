@@ -52,6 +52,23 @@ struct CompiledLanguageQueries {
     overrides: Option<Arc<Query>>,
 }
 
+/// 切换注释命令在当前语言作用域下使用的注释策略。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommentTogglePolicy {
+    /// 行注释：`prefix` 为切换时插入的默认前缀（如 `"// "`、`"# "`）；
+    /// `protected_prefixes` 为该语言定义的多余行注释前缀（如 Rust/C++ 的 `"/// "`、`"//! "`），
+    /// 若其中某前缀扩展了默认标记（如 `"///"` 扩展 `"//"`），命中它的行视为内容而不拆掉文档注释。
+    Line {
+        prefix: &'static str,
+        protected_prefixes: &'static [&'static str],
+    },
+    /// 无行注释配置时回退到块注释（如 HTML、CSS、Markdown、JSX/TSX 元素）。
+    Block {
+        start: &'static str,
+        end: &'static str,
+    },
+}
+
 /// 同一文本／语法快照在输入位置解析出的只读政策。
 #[derive(Clone, Copy, Debug)]
 pub struct InputScope<'a> {
@@ -136,6 +153,35 @@ impl InputScope<'_> {
             Some("string") | Some("element") => None,
             _ => self.language.input.documentation_comment,
         }
+    }
+
+    /// 切换注释命令（`Cmd+/`）使用的注释策略。
+    ///
+    /// 与回车续写不同，光标落在 `string` 内部时仍应允许按外层语言切换整行注释；
+    /// 只有 `element`（JSX/TSX 标签内）需要切到元素专用块注释。
+    pub fn comment_toggle_policy(&self) -> Option<CommentTogglePolicy> {
+        if self.override_name == Some("element") {
+            return self.language.input.element_block_comment.map(|block| {
+                CommentTogglePolicy::Block {
+                    start: block.start,
+                    end: block.end,
+                }
+            });
+        }
+        if let Some((&prefix, protected_prefixes)) = self.language.input.line_comments.split_first()
+        {
+            return Some(CommentTogglePolicy::Line {
+                prefix,
+                protected_prefixes,
+            });
+        }
+        self.language
+            .input
+            .block_comment
+            .map(|block| CommentTogglePolicy::Block {
+                start: block.start,
+                end: block.end,
+            })
     }
 
     pub fn unordered_list(&self) -> &'static [&'static str] {

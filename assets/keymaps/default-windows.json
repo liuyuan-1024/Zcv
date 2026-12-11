@@ -124,6 +124,7 @@
       "enter": "editor::Newline",
       "tab": "editor::Indent",
       "shift-tab": "editor::Outdent",
+      "ctrl-/": "editor::ToggleComments",
 
       // 打开摘录
       "alt-enter": "editor::OpenExcerpts"

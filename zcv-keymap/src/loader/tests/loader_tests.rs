@@ -600,3 +600,53 @@ fn project_tree_and_open_directory_shortcuts_are_consistent_across_platforms() {
         );
     }
 }
+
+#[gpui::test]
+fn escape_bindings_layer_by_context_without_capturing_terminal(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let escape = [Keystroke::parse("escape").expect("escape 应合法")];
+        for source in [
+            "default-macos.json",
+            "default-linux.json",
+            "default-windows.json",
+        ] {
+            let json = zcv_assets::text(&format!("keymaps/{source}"))
+                .unwrap_or_else(|_| panic!("缺少内置快捷键 {source}"));
+            let keybindings = load_json(source, &json, cx)
+                .unwrap_or_else(|error| panic!("{source} 应能加载：{error}"));
+            let keymap = Keymap::new(keybindings.bindings);
+
+            let resolve = |contexts: &[&str]| {
+                let parsed: Vec<_> = contexts
+                    .iter()
+                    .map(|ctx| KeyContext::parse(ctx).expect("测试上下文应合法"))
+                    .collect();
+                let (bindings, _) = keymap.bindings_for_input(&escape, &parsed);
+                bindings.first().map(|binding| binding.action().name())
+            };
+
+            assert_eq!(resolve(&["Workspace", "Editor"]), Some("workspace::Cancel"));
+            assert_eq!(
+                resolve(&["Workspace", "ProjectTree not_editing"]),
+                Some("workspace::Cancel")
+            );
+            assert_eq!(
+                resolve(&["Workspace", "GitPanel"]),
+                Some("workspace::Cancel")
+            );
+            assert_eq!(
+                resolve(&["Workspace", "outline"]),
+                Some("workspace::Cancel")
+            );
+            assert_eq!(
+                resolve(&["Workspace", "Picker", "Editor"]),
+                Some("picker::PickerCancel")
+            );
+            assert_eq!(
+                resolve(&["Workspace", "BufferSearchBar", "Editor"]),
+                Some("search::ClearSearch")
+            );
+            assert_eq!(resolve(&["Workspace", "Terminal"]), None);
+        }
+    });
+}

@@ -64,6 +64,15 @@ impl DocumentSearchButton {
         self.search_bar
             .update(cx, |bar, cx| bar.deploy_replace(window, cx));
     }
+
+    /// 活动文档搜索栏可见时关闭并清除高亮，供编辑器无选区按 Esc 冒泡后调用。
+    pub(super) fn dismiss_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_bar.update(cx, |bar, cx| {
+            if bar.visible() {
+                bar.clear(window, cx);
+            }
+        });
+    }
 }
 
 impl EventEmitter<ToolbarItemEvent> for DocumentSearchButton {}

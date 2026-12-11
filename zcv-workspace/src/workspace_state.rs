@@ -19,7 +19,7 @@ use gpui::{
     Render, SharedString, Stateful, Subscription, Task, Window, div, prelude::*,
 };
 use zcv_actions::{
-    CopyPath, CopyRelativePath, DecreaseContentZoom, DecreaseUiZoom, FocusOrHidePanel,
+    Cancel, CopyPath, CopyRelativePath, DecreaseContentZoom, DecreaseUiZoom, FocusOrHidePanel,
     IncreaseContentZoom, IncreaseUiZoom, MinimizeWindow, QuitWindow, ResetContentZoom, ResetUiZoom,
     ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow,
 };
@@ -999,6 +999,18 @@ impl Render for Workspace {
             this.toggle_dock(DockPosition::Bottom, window, cx)
         }))
         .on_action(cx.listener(Self::handle_panel_keyboard_action))
+        .on_action(cx.listener(|this, _: &Cancel, window, cx| {
+            if this
+                .dock(DockPosition::Left)
+                .read(cx)
+                .focus_handle(cx)
+                .contains_focused(window, cx)
+            {
+                this.focus_center_pane(window, cx);
+            } else {
+                cx.propagate();
+            }
+        }))
         .on_drag_move(move |event: &DragMoveEvent<DraggedDock>, window, cx| {
             let area = event.drag(cx).0;
             let dock = match area {

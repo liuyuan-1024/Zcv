@@ -2,7 +2,7 @@ use std::{collections::HashSet, fs};
 
 use gpui::{AppContext, ClipboardEntry, ClipboardItem, ExternalPaths, KeyBinding, TestAppContext};
 
-use zcv_actions::{TreeCancelConflict, TreeClearClipboard, TreeCopy, TreeCut, TreePaste};
+use zcv_actions::{Cancel, TreeCancelConflict, TreeCopy, TreeCut, TreePaste};
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_ui::ConfirmAnswer;
@@ -624,7 +624,7 @@ fn escape_clears_cut_clipboard_and_dimming(cx: &mut TestAppContext) {
     let (tree, cx) = cx.add_window_view(|_window, cx| {
         cx.bind_keys([KeyBinding::new(
             "escape",
-            TreeClearClipboard,
+            Cancel,
             Some("ProjectTree && not_editing"),
         )]);
         let tree = test_tree(project, cx);
@@ -656,7 +656,7 @@ fn escape_clears_copied_clipboard(cx: &mut TestAppContext) {
     let (tree, cx) = cx.add_window_view(|_window, cx| {
         cx.bind_keys([KeyBinding::new(
             "escape",
-            TreeClearClipboard,
+            Cancel,
             Some("ProjectTree && not_editing"),
         )]);
         let tree = test_tree(project, cx);
@@ -687,7 +687,7 @@ fn escape_without_clipboard_is_noop(cx: &mut TestAppContext) {
     let (tree, cx) = cx.add_window_view(|_window, cx| {
         cx.bind_keys([KeyBinding::new(
             "escape",
-            TreeClearClipboard,
+            Cancel,
             Some("ProjectTree && not_editing"),
         )]);
         let tree = test_tree(project, cx);
@@ -720,11 +720,7 @@ fn escape_during_conflict_cancels_conflict_and_keeps_clipboard(cx: &mut TestAppC
     // 同深度命中时后注册者优先——冲突态下 escape 仍取消冲突而非清空剪贴板。
     let (tree, cx) = cx.add_window_view(|_window, cx| {
         cx.bind_keys([
-            KeyBinding::new(
-                "escape",
-                TreeClearClipboard,
-                Some("ProjectTree && not_editing"),
-            ),
+            KeyBinding::new("escape", Cancel, Some("ProjectTree && not_editing")),
             KeyBinding::new(
                 "escape",
                 TreeCancelConflict,

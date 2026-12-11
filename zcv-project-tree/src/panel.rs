@@ -829,7 +829,7 @@ impl gpui::Render for ProjectTreePanel {
             .on_action(cx.listener(Self::handle_tree_open_in_file_manager))
             .on_action(cx.listener(Self::handle_tree_cut))
             .on_action(cx.listener(Self::handle_tree_paste))
-            .on_action(cx.listener(Self::handle_tree_clear_clipboard))
+            .on_action(cx.listener(Self::handle_cancel))
             .on_action(cx.listener(Self::handle_tree_cancel_conflict))
             .on_action(cx.listener(Self::handle_tree_confirm_edit))
             .on_action(cx.listener(Self::handle_tree_cancel_edit))

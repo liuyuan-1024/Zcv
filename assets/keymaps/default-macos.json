@@ -155,9 +155,6 @@
       "enter": "project_tree::TreeActivate",
       "f2": "project_tree::TreeRename",
 
-      // Escape 清除 Tree 内部的剪贴板状态
-      "escape": "project_tree::TreeClearClipboard",
-
       // 新建条目
       "cmd-n": "project_tree::TreeNewEntry",
 
@@ -353,6 +350,14 @@
       "cmd-=": "terminal::IncreaseFontSize",
       "cmd--": "terminal::DecreaseFontSize",
       "cmd-0": "terminal::ResetFontSize"
+    }
+  },
+
+  {
+    // 除终端外统一由 Workspace 承接 Escape 逐层取消；终端保留 Esc 透传给 PTY。
+    "context": "Workspace && !Terminal",
+    "bindings": {
+      "escape": "workspace::Cancel"
     }
   },
 

@@ -1,7 +1,7 @@
 //! 编辑器光标导航与选区扩展动作。
 
 use zcv_actions::{
-    MoveDown, MoveLeft, MovePageDown, MovePageUp, MoveRight, MoveToBeginning,
+    Cancel, MoveDown, MoveLeft, MovePageDown, MovePageUp, MoveRight, MoveToBeginning,
     MoveToBeginningOfLine, MoveToEnd, MoveToEndOfLine, MoveToNextWord, MoveToPreviousWord, MoveUp,
     SelectAll, SelectDown, SelectLargerSyntaxNode, SelectLeft, SelectPageDown, SelectPageUp,
     SelectRight, SelectSmallerSyntaxNode, SelectToBeginning, SelectToBeginningOfLine, SelectToEnd,
@@ -664,5 +664,27 @@ impl Editor {
             return;
         };
         self.restore_anchored_selections(previous, cx);
+    }
+
+    pub(crate) fn handle_cancel(
+        &mut self,
+        _: &Cancel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.context_menu.is_some() {
+            self.dismiss_context_menu(window, cx);
+            return;
+        }
+        let current = self.resolved_selections(cx);
+        let primary = current.primary();
+        if current.len() > 1 || !primary.is_caret() {
+            self.change_selections(
+                SelectionSet::new(vec![Selection::caret(primary.head())]),
+                cx,
+            );
+            return;
+        }
+        cx.propagate();
     }
 }

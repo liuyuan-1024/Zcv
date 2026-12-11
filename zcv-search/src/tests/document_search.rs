@@ -215,3 +215,80 @@ fn document_toolbar_deploys_search_on_the_active_item(cx: &mut TestAppContext) {
         TestView
     });
 }
+
+#[gpui::test]
+fn editor_cancel_collapses_selection_first_then_dismisses_document_search(cx: &mut TestAppContext) {
+    use gpui::{Context, Entity, Render, Window, div, prelude::*};
+    use zcv_actions::{Cancel, SelectAll};
+    use zcv_workspace::SearchableItem;
+
+    struct Host {
+        editor: Entity<Editor>,
+        bar: Entity<DocumentSearchButton>,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let bar = self.bar.clone();
+            div()
+                .size_full()
+                .on_action(move |_: &Cancel, window, cx| {
+                    bar.update(cx, |bar, cx| bar.dismiss_if_visible(window, cx));
+                })
+                .child(self.editor.clone())
+        }
+    }
+
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let languages = Arc::new(LanguageRegistry::new());
+    cx.update(|cx| zcv_editor::init(cx, languages.clone()));
+    let bar = document_search_button(cx);
+    let (host, visual) = cx.add_window_view(|window, cx| {
+        let editor = cx.new(|cx| Editor::single_line(languages, cx));
+        editor.update(cx, |editor, cx| editor.set_text("needle text", cx));
+        bar.update(cx, |bar, cx| {
+            bar.set_active_pane_item(Some(&editor as &dyn ItemHandle), window, cx);
+            bar.deploy(Some("needle".into()), window, cx);
+        });
+        Host {
+            editor,
+            bar: bar.clone(),
+        }
+    });
+    let editor = visual.read_entity(&host, |host, _| host.editor.clone());
+    editor.update_in(visual, |editor, window, cx| {
+        window.focus(&editor.focus_handle(), cx);
+    });
+    visual.run_until_parked();
+
+    visual.dispatch_action(SelectAll);
+    visual.run_until_parked();
+    assert_eq!(
+        editor.read_with(visual, |e, cx| e.query_suggestion(cx)),
+        Some("needle text".to_string())
+    );
+    assert_eq!(
+        editor.read_with(visual, |e, cx| e.search_count(cx)),
+        (1, Some(0))
+    );
+
+    // 第 1 次 Cancel：先收敛选区，搜索栏和高亮保持不变。
+    visual.dispatch_action(Cancel);
+    visual.run_until_parked();
+    assert_eq!(
+        editor.read_with(visual, |e, cx| e.query_suggestion(cx)),
+        None
+    );
+    assert_eq!(
+        editor.read_with(visual, |e, cx| e.search_count(cx)),
+        (1, Some(0))
+    );
+
+    // 第 2 次 Cancel：无选区后冒泡到宿主，关闭文档搜索栏并清除高亮。
+    visual.dispatch_action(Cancel);
+    visual.run_until_parked();
+    assert_eq!(
+        editor.read_with(visual, |e, cx| e.search_count(cx)),
+        (0, None)
+    );
+}

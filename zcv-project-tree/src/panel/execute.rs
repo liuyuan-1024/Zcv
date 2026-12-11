@@ -5,8 +5,7 @@ use std::{collections::HashSet, path::Path};
 use gpui::{ClipboardEntry, ClipboardItem, Context, ExternalPaths, Window};
 
 use zcv_actions::{
-    CopyPath, CopyRelativePath, TreeCancelConflict, TreeClearClipboard, TreeCopy, TreeCut,
-    TreePaste,
+    Cancel, CopyPath, CopyRelativePath, TreeCancelConflict, TreeCopy, TreeCut, TreePaste,
 };
 use zcv_path::AbsolutePathBuf;
 use zcv_ui::ConfirmAnswer;
@@ -114,18 +113,30 @@ impl ProjectTreePanel {
         cx.notify();
     }
 
-    pub(super) fn handle_tree_clear_clipboard(
-        &mut self,
-        _: &TreeClearClipboard,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn handle_cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
         if self.edit_state.is_some() || self.conflict.is_some() {
             return;
         }
         if self.clipboard.take().is_some() {
             cx.notify();
+            return;
         }
+        let collapsed = {
+            let mut state = self.state.borrow_mut();
+            if state.selected_set().len() > 1
+                && let Some(active) = state.selected().cloned()
+            {
+                state.select(active);
+                true
+            } else {
+                false
+            }
+        };
+        if collapsed {
+            cx.notify();
+            return;
+        }
+        cx.propagate();
     }
 
     pub(super) fn handle_tree_paste(

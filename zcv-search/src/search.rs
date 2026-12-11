@@ -15,7 +15,7 @@ pub use search_bar::{SearchBar, SearchBarConfig, SearchBarPresentation};
 pub use search_bar_binding::SearchBarBinding;
 
 use gpui::{App, AppContext, Context, Window};
-use zcv_actions::{DeployFind, DeployProjectSearch, DeployReplace};
+use zcv_actions::{Cancel, DeployFind, DeployProjectSearch, DeployReplace};
 use zcv_workspace::Workspace;
 
 use project_search::{
@@ -80,6 +80,13 @@ pub fn install(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<
     workspace.register_action(move |_workspace, _: &DeployReplace, window, cx| {
         document_search_for_replace.update(cx, |toolbar, cx| {
             toolbar.deploy_replace(window, cx);
+        });
+    });
+
+    let document_search_for_cancel = document_search_button.clone();
+    workspace.register_action(move |_workspace, _: &Cancel, window, cx| {
+        document_search_for_cancel.update(cx, |toolbar, cx| {
+            toolbar.dismiss_if_visible(window, cx);
         });
     });
 

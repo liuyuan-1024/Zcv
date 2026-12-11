@@ -63,11 +63,11 @@ fn parameterized_actions_have_distinct_shortcuts(cx: &mut TestAppContext) {
 
     assert_eq!(
         keybindings.display_shortcut(&FocusOrHidePanel::new("project-tree")),
-        Some(platform::display_format("cmd-shift-e"))
+        Some(display_for_test("cmd-shift-e"))
     );
     assert_eq!(
         keybindings.display_shortcut(&FocusOrHidePanel::new("version-control")),
-        Some(platform::display_format("cmd-shift-g"))
+        Some(display_for_test("cmd-shift-g"))
     );
 }
 
@@ -296,20 +296,31 @@ fn version_control_tree_keymap_is_scoped_on_every_platform() {
 }
 
 /// macOS 显示格式：修饰键与功能键都使用键帽符号。
+fn display_for_test(raw: &'static str) -> String {
+    let keystrokes: Vec<_> = raw
+        .split_whitespace()
+        .map(|chord| gpui::KeybindingKeystroke::from_keystroke(Keystroke::parse(chord).unwrap()))
+        .collect();
+    platform::display_keystrokes(&keystrokes)
+}
+
+/// macOS 显示格式：修饰键与功能键都使用键帽符号。
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_display_uses_key_cap_symbols() {
-    assert_eq!(platform::display_format("cmd-backspace"), "⌘⌫");
-    assert_eq!(platform::display_format("cmd-shift-e"), "⌘⇧E");
-    assert_eq!(platform::display_format("ctrl-alt-delete"), "⌃⌥⌦");
-    assert_eq!(platform::display_format("shift-pageup"), "⇧⇞");
-    assert_eq!(platform::display_format("cmd-enter"), "⌘↩");
-    assert_eq!(platform::display_format("alt-left"), "⌥←");
-    assert_eq!(platform::display_format("shift-tab"), "⇧⇥");
-    assert_eq!(platform::display_format("cmd-space"), "⌘␣");
-    assert_eq!(platform::display_format("cmd-a"), "⌘A");
+    assert_eq!(display_for_test("cmd-backspace"), "⌘⌫");
+    assert_eq!(display_for_test("cmd-shift-e"), "⌘⇧E");
+    assert_eq!(display_for_test("cmd--"), "⌘-");
+    assert_eq!(display_for_test("alt-cmd--"), "⌥⌘-");
+    assert_eq!(display_for_test("ctrl-alt-delete"), "⌃⌥⌦");
+    assert_eq!(display_for_test("shift-pageup"), "⇧⇞");
+    assert_eq!(display_for_test("cmd-enter"), "⌘↩");
+    assert_eq!(display_for_test("alt-left"), "⌥←");
+    assert_eq!(display_for_test("shift-tab"), "⇧⇥");
+    assert_eq!(display_for_test("cmd-space"), "⌘␣");
+    assert_eq!(display_for_test("cmd-a"), "⌘A");
     // chord 段用空格分隔，不粘连
-    assert_eq!(platform::display_format("ctrl-k ctrl-s"), "⌃K ⌃S");
+    assert_eq!(display_for_test("ctrl-k ctrl-s"), "⌃K ⌃S");
 }
 
 /// Editor 上下文必须始终覆盖行首尾选择绑定，防止 keymap 编辑时被意外删除。

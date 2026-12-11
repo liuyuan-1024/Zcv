@@ -1,30 +1,29 @@
 use std::borrow::Cow;
 
 use anyhow::{Context as _, Result};
+use gpui::{KeybindingKeystroke, Modifiers};
 
-pub(super) fn display_format(raw: &str) -> String {
+pub(super) fn display_keystrokes(keystrokes: &[KeybindingKeystroke]) -> String {
+    keystrokes
+        .iter()
+        .map(|keystroke| display_keystroke(keystroke.modifiers(), keystroke.key()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn display_keystroke(modifiers: &Modifiers, key: &str) -> String {
     #[cfg(target_os = "macos")]
     {
-        macos_display(raw)
+        macos_display(modifiers, key)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        text_display(raw)
+        text_display(modifiers, key)
     }
 }
 
 #[cfg(target_os = "macos")]
-fn macos_display(raw: &str) -> String {
-    fn modifier(key: &str) -> Option<&'static str> {
-        match key {
-            "ctrl" | "control" => Some("⌃"),
-            "shift" => Some("⇧"),
-            "option" | "alt" => Some("⌥"),
-            "cmd" | "command" => Some("⌘"),
-            _ => None,
-        }
-    }
-
+fn macos_display(modifiers: &Modifiers, key: &str) -> String {
     fn key_symbol(key: &str) -> Option<&'static str> {
         match key {
             "backspace" => Some("⌫"),
@@ -46,63 +45,53 @@ fn macos_display(raw: &str) -> String {
         }
     }
 
-    raw.split_whitespace()
-        .map(|chord| {
-            chord
-                .split('-')
-                .map(|part| {
-                    modifier(part)
-                        .map(str::to_owned)
-                        .or_else(|| key_symbol(part).map(str::to_owned))
-                        .unwrap_or_else(|| {
-                            if part.len() == 1 {
-                                part.to_uppercase()
-                            } else {
-                                part.to_owned()
-                            }
-                        })
-                })
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut out = String::new();
+    if modifiers.control {
+        out.push('⌃');
+    }
+    if modifiers.alt {
+        out.push('⌥');
+    }
+    if modifiers.platform {
+        out.push('⌘');
+    }
+    if modifiers.shift {
+        out.push('⇧');
+    }
+    if let Some(symbol) = key_symbol(key) {
+        out.push_str(symbol);
+    } else if key.len() == 1 {
+        out.push_str(&key.to_uppercase());
+    } else {
+        out.push_str(key);
+    }
+    out
 }
 
 #[cfg(not(target_os = "macos"))]
-fn text_display(raw: &str) -> String {
-    fn modifier(key: &str) -> Option<&'static str> {
-        match key {
-            "cmd" | "ctrl" => Some("Ctrl"),
-            "shift" => Some("Shift"),
-            "alt" | "option" => Some("Alt"),
-            "super" => Some("Super"),
-            "win" => Some("Win"),
-            _ => None,
-        }
+fn text_display(modifiers: &Modifiers, key: &str) -> String {
+    let mut parts: Vec<Cow<'_, str>> = Vec::new();
+    if modifiers.control {
+        parts.push(Cow::Borrowed("Ctrl"));
     }
-
-    raw.split_whitespace()
-        .map(|chord| {
-            chord
-                .split('-')
-                .map(|part| {
-                    if part == "," {
-                        return ",".to_owned();
-                    }
-                    modifier(part).map(str::to_owned).unwrap_or_else(|| {
-                        if part.len() == 1 {
-                            part.to_uppercase()
-                        } else {
-                            part.to_owned()
-                        }
-                    })
-                })
-                .collect::<Vec<_>>()
-                .join("+")
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    if modifiers.alt {
+        parts.push(Cow::Borrowed("Alt"));
+    }
+    if modifiers.platform {
+        #[cfg(target_os = "windows")]
+        parts.push(Cow::Borrowed("Win"));
+        #[cfg(not(target_os = "windows"))]
+        parts.push(Cow::Borrowed("Super"));
+    }
+    if modifiers.shift {
+        parts.push(Cow::Borrowed("Shift"));
+    }
+    if key.len() == 1 {
+        parts.push(Cow::Owned(key.to_uppercase()));
+    } else {
+        parts.push(Cow::Borrowed(key));
+    }
+    parts.join("+")
 }
 
 pub(super) fn keymap() -> Result<(&'static str, Cow<'static, str>)> {

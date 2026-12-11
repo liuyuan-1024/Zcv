@@ -351,7 +351,6 @@
 
       // 终端字号
       "ctrl-=": "terminal::IncreaseFontSize",
-      "ctrl-+": "terminal::IncreaseFontSize",
       "ctrl--": "terminal::DecreaseFontSize",
       "ctrl-0": "terminal::ResetFontSize"
     }
@@ -432,7 +431,6 @@
 
       // 当前窗口内容缩放
       "ctrl-=": "workspace::IncreaseContentZoom",
-      "ctrl-+": "workspace::IncreaseContentZoom",
       "ctrl--": "workspace::DecreaseContentZoom",
       "ctrl-0": "workspace::ResetContentZoom",
 

@@ -351,7 +351,6 @@
 
       // 终端字号
       "cmd-=": "terminal::IncreaseFontSize",
-      "cmd-+": "terminal::IncreaseFontSize",
       "cmd--": "terminal::DecreaseFontSize",
       "cmd-0": "terminal::ResetFontSize"
     }
@@ -425,7 +424,6 @@
 
       // 当前窗口内容缩放
       "cmd-=": "workspace::IncreaseContentZoom",
-      "cmd-+": "workspace::IncreaseContentZoom",
       "cmd--": "workspace::DecreaseContentZoom",
       "cmd-0": "workspace::ResetContentZoom",
 

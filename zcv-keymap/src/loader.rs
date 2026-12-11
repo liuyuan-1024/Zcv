@@ -17,10 +17,9 @@ mod platform;
 
 // ── 公开类型 ─────────────────────────────────────────────────────────
 
-/// 快捷键绑定集合：正向（注册） + 反向（查询）。
+/// 快捷键绑定集合：GPUI 注册与 UI 反向查询共用同一数据源。
 pub struct KeyBindings {
     bindings: Vec<KeyBinding>,
-    shortcuts: Vec<(Box<dyn Action>, String)>,
 }
 
 impl KeyBindings {
@@ -29,10 +28,10 @@ impl KeyBindings {
     /// - macOS：修饰键显示为符号（`cmd-shift-e` → `⌘⇧E`）
     /// - Linux / Windows：修饰键显示为文本（`ctrl-shift-e` → `Ctrl+Shift+E`）
     pub fn display_shortcut(&self, action: &dyn Action) -> Option<String> {
-        self.shortcuts
+        self.bindings
             .iter()
-            .find(|(candidate, _)| candidate.partial_eq(action))
-            .map(|(_, keys)| platform::display_format(keys))
+            .find(|binding| binding.action().partial_eq(action))
+            .map(|binding| platform::display_keystrokes(binding.keystrokes()))
     }
 }
 
@@ -73,7 +72,6 @@ pub(crate) fn load_json(source: &str, json: &str, cx: &App) -> Result<KeyBinding
     detect_conflicts(&groups);
 
     let mut bindings = Vec::new();
-    let mut shortcuts: Vec<(Box<dyn Action>, String)> = Vec::new();
 
     for group in groups {
         // 无上下文的默认组挂在 Workspace 根上下文：它在焦点链中最浅，因而任何面板或内容的专属上下文都会优先于默认快捷键。
@@ -90,7 +88,6 @@ pub(crate) fn load_json(source: &str, json: &str, cx: &App) -> Result<KeyBinding
                 .with_context(|| {
                     format!("{source} 的快捷键 {keys:?} 引用了未知或无效 action {action_name:?}")
                 })?;
-            let shortcut_action = action.boxed_clone();
             let binding = KeyBinding::load(keys, action, Some(context.clone()), false, None, cx)
                 .map_err(|error| {
                     anyhow!(
@@ -100,19 +97,10 @@ pub(crate) fn load_json(source: &str, json: &str, cx: &App) -> Result<KeyBinding
                 })?;
 
             bindings.push(binding);
-            if !shortcuts
-                .iter()
-                .any(|(candidate, _)| candidate.partial_eq(shortcut_action.as_ref()))
-            {
-                shortcuts.push((shortcut_action, keys.clone()));
-            }
         }
     }
 
-    Ok(KeyBindings {
-        bindings,
-        shortcuts,
-    })
+    Ok(KeyBindings { bindings })
 }
 
 // ── 私有辅助函数 ─────────────────────────────────────────────────────

@@ -1,4 +1,4 @@
-//! `ButtonLike` —— 为自定义内容提供统一鼠标交互的轻量容器。
+//! `Clickable` —— 为自定义内容和交互控件提供统一鼠标交互、热区与遮蔽的轻量容器。
 //!
 //! 适用于内容布局不属于标准图文按钮、但仍需要悬停提示或鼠标操作的场景。
 
@@ -9,7 +9,7 @@ use gpui::{
     IntoElement, MouseButton, MouseUpEvent, ParentElement, Pixels, RenderOnce, Rgba, Stateful,
     ViewElement, Window, div, prelude::*, px,
 };
-use zcv_theme::{color, scale};
+use zcv_theme::{color, scale, typography};
 
 use crate::TooltipSpec;
 
@@ -34,10 +34,46 @@ pub enum ButtonStyle {
     Solid,
 }
 
+/// 按钮尺寸：内边距与圆角随尺寸档位缩放，高度 = UI 行高 + 上下内边距。
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum ButtonSize {
+    /// 紧凑：小内边距、小圆角，用于工具栏/状态栏等高频轻量操作（默认）。
+    #[default]
+    Compact,
+    /// 中等：中等内边距，用于编辑器内容上的悬浮操作。
+    Medium,
+    /// 宽松：大内边距、大圆角，用于主操作按钮。
+    Loose,
+}
+
+impl ButtonSize {
+    /// 内边距：紧凑 scale::S2，中等 scale::S4，宽松 scale::S6。
+    pub(crate) fn padding(self) -> DefiniteLength {
+        match self {
+            ButtonSize::Compact => scale::S2,
+            ButtonSize::Medium => scale::S4,
+            ButtonSize::Loose => scale::S6,
+        }
+    }
+
+    /// 按当前窗口的 UI 行高计算整体按钮高度。
+    pub(crate) fn height_at(self, ui_line: Pixels, window: &Window) -> Pixels {
+        ui_line + scale::to_pixels(self.padding(), window) * 2.0
+    }
+
+    /// 按尺寸档位设置圆角。
+    pub(crate) fn round<D: Styled>(self, element: D) -> D {
+        match self {
+            ButtonSize::Compact | ButtonSize::Medium => element.rounded_sm(),
+            ButtonSize::Loose => element.rounded_md(),
+        }
+    }
+}
+
 type RightClickHandler = Rc<dyn Fn(&MouseUpEvent, &mut Window, &mut App)>;
 
 /// 自定义内容的鼠标交互容器。
-pub struct ButtonLike {
+pub struct Clickable {
     id: ElementId,
     flex_grow: bool,
     padding: DefiniteLength,
@@ -50,7 +86,7 @@ pub struct ButtonLike {
     children: Vec<AnyElement>,
 }
 
-impl ButtonLike {
+impl Clickable {
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
@@ -127,13 +163,13 @@ impl ButtonLike {
     }
 }
 
-impl ParentElement for ButtonLike {
+impl ParentElement for Clickable {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
         self.children.extend(elements);
     }
 }
 
-impl IntoElement for ButtonLike {
+impl IntoElement for Clickable {
     type Element = ViewElement<Self>;
 
     fn into_element(self) -> Self::Element {
@@ -141,7 +177,20 @@ impl IntoElement for ButtonLike {
     }
 }
 
-impl ButtonLike {
+impl Clickable {
+    /// 渲染正方形紧凑交互热区：外层按 [`compact_hit_size`] 布局并居中承载内层视觉图形，
+    /// 实现视觉尺寸与交互热区的解耦。
+    pub(crate) fn render_compact_target(self, window: &Window, cx: &App) -> Stateful<Div> {
+        let hit_size = compact_hit_size(window, cx);
+        self.padding(Pixels::ZERO)
+            .occlude(true)
+            .render_root(cx)
+            .size(hit_size)
+            .flex()
+            .items_center()
+            .justify_center()
+    }
+
     pub(crate) fn render_root(self, cx: &App) -> Stateful<Div> {
         let interactive = self.on_click.is_some() || self.on_right_click.is_some();
         let colors = color::current(cx);
@@ -178,6 +227,9 @@ impl ButtonLike {
                     cx.stop_propagation();
                 })
                 .on_click(move |event, window, cx| {
+                    if event.is_right_click() {
+                        return;
+                    }
                     on_click(event, window, cx);
                     cx.stop_propagation();
                 });
@@ -203,10 +255,18 @@ impl ButtonLike {
     }
 }
 
-impl RenderOnce for ButtonLike {
+impl RenderOnce for Clickable {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         self.render_root(cx)
     }
+}
+
+/// 图标级紧凑交互控件的统一正方形热区尺寸（与 `ButtonSize::Compact` 一致）。
+///
+/// 视觉图形保持 `window.rem_size()`，外层交互热区按本尺寸提供点击容错，且始终小于树行行高（`ui_line + scale::S6`），不会撑破紧凑列表行。
+pub(crate) fn compact_hit_size(window: &Window, cx: &App) -> Pixels {
+    let ui_line = typography::ui_line_at(window.rem_size(), cx);
+    ButtonSize::Compact.height_at(ui_line, window)
 }
 
 pub(crate) fn keyboard_focus(element: Stateful<Div>, ring: Rgba) -> Stateful<Div> {
@@ -220,5 +280,5 @@ pub(crate) fn keyboard_focus(element: Stateful<Div>, ring: Rgba) -> Stateful<Div
 }
 
 #[cfg(test)]
-#[path = "tests/button_like_tests.rs"]
+#[path = "tests/clickable_tests.rs"]
 mod tests;

@@ -25,7 +25,7 @@ use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, picker_divider, toggle_pi
 use zcv_project::{GitStoreEvent, Project, ProjectEvent};
 use zcv_theme::{color, scale, typography};
 use zcv_ui::{
-    Button, ButtonLike, ListItem, PopoverHost, PopoverLayer, Shortcut, SvgIcon, ToastKind,
+    Button, Clickable, ListItem, PopoverHost, PopoverLayer, Shortcut, SvgIcon, ToastKind,
     TooltipSpec,
 };
 
@@ -493,7 +493,7 @@ impl Render for RecentProjects {
             tooltip = tooltip.shortcut(shortcut);
         }
 
-        let button = ButtonLike::new("recent-projects")
+        let button = Clickable::new("recent-projects")
             .padding(scale::S2)
             .tooltip(tooltip)
             .on_click(cx.listener(|picker, _, window, cx| picker.toggle(window, cx)))

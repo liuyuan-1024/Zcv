@@ -1,7 +1,7 @@
 use gpui::{App, ElementId, Window, div, prelude::*};
 use zcv_theme::{color, scale};
 
-use crate::{ButtonLike, button_like::keyboard_focus};
+use crate::{Clickable, clickable::keyboard_focus};
 
 /// 用于即时生效的布尔设置，通过滑块位置和主题色显示开关状态。
 ///
@@ -9,7 +9,7 @@ use crate::{ButtonLike, button_like::keyboard_focus};
 /// 当前状态由调用方持有，状态变更或保存成功后由调用方传入新的值重新渲染。
 #[derive(IntoElement)]
 pub struct Switch {
-    base: ButtonLike,
+    base: Clickable,
     checked: bool,
 }
 
@@ -23,7 +23,7 @@ impl Switch {
         on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
-            base: ButtonLike::new(id)
+            base: Clickable::new(id)
                 .padding(scale::S2)
                 .occlude(true)
                 .on_click(move |_, window, cx| on_change(!checked, window, cx)),

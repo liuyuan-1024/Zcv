@@ -17,11 +17,18 @@ impl Render for TreeRowHost {
             .child(
                 TreeRowFrame::default()
                     .tree_depth(0, window, cx)
-                    .leading(div().debug_selector(|| "disclosure".into()).child(
-                        crate::TreeDisclosure::new("tree-disclosure", true, move |_| {
-                            toggles.set(toggles.get() + 1);
-                        }),
-                    ))
+                    .leading(
+                        div()
+                            .flex_none()
+                            .debug_selector(|| "disclosure".into())
+                            .child(crate::TreeDisclosure::new(
+                                "tree-disclosure",
+                                true,
+                                move |_| {
+                                    toggles.set(toggles.get() + 1);
+                                },
+                            )),
+                    )
                     .content(tree_row_label(
                         div()
                             .debug_selector(|| "branch-label".into())
@@ -73,6 +80,14 @@ fn tree_rows_align_labels_and_isolate_disclosure_clicks(cx: &mut TestAppContext)
     assert!(child.left() > branch.left(), "子节点标题应进一步缩进");
 
     let disclosure = cx.debug_bounds("disclosure").expect("折叠控件应参与布局");
+    let expected_hit = cx.update(|window, cx| crate::clickable::compact_hit_size(window, cx));
+    assert!(
+        (f32::from(disclosure.size.width) - f32::from(expected_hit)).abs() <= 1.0
+            && (f32::from(disclosure.size.height) - f32::from(expected_hit)).abs() <= 1.0,
+        "折叠控件热区应与紧凑热区一致：实际 {:?}，期望 {:?}",
+        disclosure.size,
+        expected_hit,
+    );
     cx.simulate_click(disclosure.center(), Modifiers::default());
     assert_eq!(toggles.get(), 1);
     assert_eq!(row_clicks.get(), 0, "点击折叠控件不能触发行导航");

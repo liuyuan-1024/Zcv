@@ -1,17 +1,15 @@
 //! 树行的折叠控件；展开状态由所在面板提供。
+//!
+//! 构建在 [`Clickable`] 之上：外层使用紧凑热区提供点击容错与下层遮蔽，内层折叠图标保持 `window.rem_size()`，与树形图标体系对齐。
 
-use gpui::{
-    App, ElementId, IntoElement, MouseButton, RenderOnce, Role, ViewElement, Window, div,
-    prelude::*,
-};
+use gpui::{App, ElementId, IntoElement, RenderOnce, Role, ViewElement, Window, prelude::*};
 use zcv_theme::color;
 
-use crate::{SvgIcon, TooltipSpec};
+use crate::{Clickable, SvgIcon, TooltipSpec};
 
 pub struct TreeDisclosure {
-    id: ElementId,
+    base: Clickable,
     expanded: bool,
-    on_toggle: Box<dyn Fn(&mut App)>,
 }
 
 impl TreeDisclosure {
@@ -21,9 +19,8 @@ impl TreeDisclosure {
         on_toggle: impl Fn(&mut App) + 'static,
     ) -> Self {
         Self {
-            id: id.into(),
+            base: Clickable::new(id).on_click(move |_, _, cx| on_toggle(cx)),
             expanded,
-            on_toggle: Box::new(on_toggle),
         }
     }
 }
@@ -38,43 +35,19 @@ impl IntoElement for TreeDisclosure {
 
 impl RenderOnce for TreeDisclosure {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let label = if self.expanded { "折叠" } else { "展开" };
-        let icon = if self.expanded {
-            "icons/chevron_down.svg"
+        let (label, icon) = if self.expanded {
+            ("折叠", "icons/chevron_down.svg")
         } else {
-            "icons/chevron_right.svg"
+            ("展开", "icons/chevron_right.svg")
         };
         let colors = *color::current(cx);
-        let on_toggle = self.on_toggle;
 
-        div()
-            .id(self.id)
+        self.base
+            .tooltip(TooltipSpec::from_lines([label]))
+            .render_compact_target(window, cx)
             .role(Role::Button)
             .aria_label(label)
             .aria_expanded(self.expanded)
-            .size(window.rem_size())
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_sm()
-            .cursor_pointer()
-            .hover(move |style| style.bg(colors.element_highlight))
-            .when_some(TooltipSpec::from_lines([label]).build(), |el, build| {
-                el.tooltip(build)
-            })
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |event, _, cx| {
-                if event.is_right_click() {
-                    return;
-                }
-                on_toggle(cx);
-                cx.stop_propagation();
-            })
-            .child(
-                SvgIcon::new(icon)
-                    .size(window.rem_size())
-                    .color(colors.icon_muted),
-            )
+            .child(SvgIcon::new(icon).color(colors.icon_muted))
     }
 }

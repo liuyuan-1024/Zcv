@@ -1,51 +1,14 @@
 //! `Button` —— 通用交互原语：图标 / 文字 / 图标+文字按钮。
 //!
-//! 按钮交互和背景由 ButtonLike 提供。
+//! 按钮交互和背景由 Clickable 提供。
 //! 图标部分委托 `SvgIcon` 渲染。
 
 use gpui::{
-    App, ClickEvent, DefiniteLength, ElementId, IntoElement, Pixels, RenderOnce, Rgba, ViewElement,
-    Window, div, prelude::*,
+    App, ClickEvent, ElementId, IntoElement, RenderOnce, Rgba, ViewElement, Window, div, prelude::*,
 };
 use zcv_theme::{color, scale, typography};
 
-use crate::{ButtonLike, ButtonStyle, SvgIcon, TooltipSpec, button_like::keyboard_focus};
-
-/// 按钮尺寸：内边距与圆角随尺寸档位缩放，高度 = UI 字号 + 上下内边距。
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub enum ButtonSize {
-    /// 紧凑：小内边距、小圆角，用于工具栏/状态栏等高频轻量操作（默认）。
-    #[default]
-    Compact,
-    /// 中等：中等内边距，用于编辑器内容上的悬浮操作。
-    Medium,
-    /// 宽松：大内边距、大圆角，用于主操作按钮。
-    Loose,
-}
-
-impl ButtonSize {
-    /// 内边距：紧凑 scale::S2，中等 scale::S4，宽松 scale::S6。
-    fn padding(self) -> DefiniteLength {
-        match self {
-            ButtonSize::Compact => scale::S2,
-            ButtonSize::Medium => scale::S4,
-            ButtonSize::Loose => scale::S6,
-        }
-    }
-
-    /// 按当前窗口的 UI 行高计算整体按钮高度。
-    fn height_at(self, ui_line: Pixels, window: &Window) -> Pixels {
-        ui_line + scale::to_pixels(self.padding(), window) * 2.0
-    }
-
-    /// 按尺寸档位设置圆角。
-    fn round<D: Styled>(self, element: D) -> D {
-        match self {
-            ButtonSize::Compact | ButtonSize::Medium => element.rounded_sm(),
-            ButtonSize::Loose => element.rounded_md(),
-        }
-    }
-}
+use crate::{ButtonSize, ButtonStyle, Clickable, SvgIcon, TooltipSpec, clickable::keyboard_focus};
 
 #[derive(Clone)]
 enum ButtonContent {
@@ -56,7 +19,7 @@ enum ButtonContent {
 
 /// 可交互的 UI 原语。
 pub struct Button {
-    base: ButtonLike,
+    base: Clickable,
     content: ButtonContent,
     size: ButtonSize,
     color: Option<Rgba>,
@@ -89,7 +52,7 @@ impl Button {
 
     fn new(id: impl Into<ElementId>, content: ButtonContent) -> Self {
         Self {
-            base: ButtonLike::new(id).occlude(true),
+            base: Clickable::new(id).occlude(true),
             content,
             size: ButtonSize::Compact,
             color: None,

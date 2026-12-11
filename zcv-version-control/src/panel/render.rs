@@ -15,7 +15,7 @@ use zcv_path::AbsolutePathBuf;
 use zcv_project::{GitOperationKind, GitScanState, RemoteOperationState};
 use zcv_theme::{color, scale, typography};
 use zcv_ui::{
-    Button, ButtonLike, ButtonSize, ButtonStyle, Checkbox, RowClickAction, Scrollbar, SvgIcon,
+    Button, ButtonSize, ButtonStyle, Checkbox, Clickable, RowClickAction, Scrollbar, SvgIcon,
     TooltipSpec, TreeDisclosure, TreeNodeRow, TreeRowFrame, TreeState, row_click_action,
     selection_border, tree_row_label,
 };
@@ -704,7 +704,7 @@ fn render_commit_footer(
                 .items_center()
                 .gap(scale::S6)
                 .child(
-                    ButtonLike::new("version-control-last-commit")
+                    Clickable::new("version-control-last-commit")
                         .flex_grow()
                         .tooltip(if has_last_commit {
                             TooltipSpec::from_lines([format!("最近提交：{last_commit_text}")])

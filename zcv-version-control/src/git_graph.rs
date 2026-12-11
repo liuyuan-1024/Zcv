@@ -27,7 +27,7 @@ use zcv_theme::{
     color::{self, ThemeColors},
     fixed, scale, typography,
 };
-use zcv_ui::{ButtonLike, ContextMenu, ContextMenuEntry, ContextMenuHost, Scrollbar, TooltipSpec};
+use zcv_ui::{Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Scrollbar, TooltipSpec};
 use zcv_workspace::{
     Direction, Item, ItemHandle, SearchEvent, SearchableItem, SearchableItemHandle,
     SerializedItemProvider, SerializedPaneItem, ToolbarItemEvent, ToolbarItemLocation,
@@ -1306,7 +1306,7 @@ fn render_commit_column(
     }
 
     column.child(
-        ButtonLike::new(format!("git-graph-subject-{}", commit.oid))
+        Clickable::new(format!("git-graph-subject-{}", commit.oid))
             .flex_grow()
             .padding(scale::S2)
             .tooltip(TooltipSpec::from_lines([&commit.subject]))
@@ -1327,7 +1327,7 @@ fn render_muted_column(id: String, text: String, colors: &ThemeColors, width: Pi
         .min_w_0()
         .overflow_hidden()
         .child(
-            ButtonLike::new(id)
+            Clickable::new(id)
                 .padding(scale::S2)
                 .tooltip(TooltipSpec::from_lines([&text]))
                 .child(
@@ -1347,7 +1347,7 @@ fn render_sha_column(oid: &str, colors: &ThemeColors, width: Pixels) -> Div {
         .min_w_0()
         .overflow_hidden()
         .child(
-            ButtonLike::new(format!("git-graph-sha-{oid}"))
+            Clickable::new(format!("git-graph-sha-{oid}"))
                 .padding(scale::S2)
                 .tooltip(TooltipSpec::from_lines([oid]))
                 .child(

@@ -1,4 +1,6 @@
-use gpui::{Context, Render, ScrollDelta, ScrollEvent, ScrollHandle, TestAppContext, point, px};
+use gpui::{
+    Context, Pixels, Render, ScrollDelta, ScrollEvent, ScrollHandle, TestAppContext, point, px,
+};
 use std::{cell::Cell, rc::Rc};
 
 use super::*;

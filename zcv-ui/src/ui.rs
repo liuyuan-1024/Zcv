@@ -4,9 +4,9 @@
 mod autoscroll;
 mod blink;
 mod button;
-mod button_like;
 mod canvas_viewport;
 mod checkbox;
+mod clickable;
 mod confirm;
 mod context_menu;
 mod contrast;
@@ -36,10 +36,10 @@ mod tree_state;
 
 pub use autoscroll::{AUTOSCROLL_INTERVAL, DragAutoscroll};
 pub use blink::BlinkManager;
-pub use button::{Button, ButtonSize};
-pub use button_like::{ButtonLike, ButtonStyle};
+pub use button::Button;
 pub use canvas_viewport::{CanvasViewport, CanvasViewportOptions};
 pub use checkbox::Checkbox;
+pub use clickable::{ButtonSize, ButtonStyle, Clickable};
 pub use confirm::{ConfirmAnswer, ConfirmOverlay};
 pub use context_menu::{ContextMenu, ContextMenuEntry, ContextMenuHost};
 pub use contrast::ensure_minimum_contrast;

@@ -5,7 +5,7 @@ use gpui::{
 use zcv_theme::{color, scale};
 
 use crate::{
-    ButtonLike, ButtonStyle, ContextMenu, ContextMenuEntry, OverlayAnchor, OverlayOutside,
+    ButtonStyle, Clickable, ContextMenu, ContextMenuEntry, OverlayAnchor, OverlayOutside,
     PopoverHost, PopoverLayer, SvgIcon, overlay,
 };
 
@@ -96,7 +96,7 @@ impl RenderOnce for DropdownMenu {
             .map(|open| open.menu.clone());
         let colors = *color::current(cx);
         let click = session.downgrade();
-        let trigger = ButtonLike::new("trigger")
+        let trigger = Clickable::new("trigger")
             .style(ButtonStyle::Solid)
             .padding(scale::S6)
             .on_click(move |_, window, cx| {

@@ -1311,10 +1311,31 @@ impl Element for EditorElement {
             }
         });
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if phase != DispatchPhase::Bubble
-                || event.button != MouseButton::Left
-                || !hitbox.is_hovered(window)
-            {
+            if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
+                return;
+            }
+            if event.button == MouseButton::Right {
+                if event_layout
+                    .gutter
+                    .as_ref()
+                    .is_some_and(|gutter| gutter.bounds.contains(&event.position))
+                {
+                    return;
+                }
+                if let Some(display_point) = event_layout.display_point_for_position(event.position)
+                {
+                    editor.update(cx, |editor, cx| {
+                        editor.prepare_selection_for_context_menu(display_point, cx);
+                    });
+                }
+                window.focus(&mouse_focus, cx);
+                editor.update(cx, |editor, cx| {
+                    editor.deploy_text_context_menu(event.position, window, cx);
+                });
+                cx.stop_propagation();
+                return;
+            }
+            if event.button != MouseButton::Left {
                 return;
             }
             // hunk 色带点击：切换折叠/展开（先于 gutter 行号选行命中）。

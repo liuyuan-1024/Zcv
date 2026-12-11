@@ -24,10 +24,7 @@ use zcv_git::FileStatus;
 use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
 use zcv_project::{GitStoreEvent, Project, ProjectEvent, WorktreeEntry, translate_path};
 use zcv_theme::{color, fixed, scale};
-use zcv_ui::{
-    ConfirmOverlay, ContextMenu, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer,
-    RowClickAction, Scrollbar, ToastKind, TreeState, overlay,
-};
+use zcv_ui::{ConfirmOverlay, ContextMenuHost, RowClickAction, Scrollbar, ToastKind, TreeState};
 use zcv_workspace::{
     DockPosition, OpenOptions, PaneEvent, Panel, PanelEvent, Workspace, typography_for_window,
 };
@@ -42,7 +39,6 @@ mod render;
 mod transfer;
 mod undo;
 
-use context_menu::DeployedContextMenu;
 use drag::{DragSession, TreeDrag};
 use editing::EditState;
 use item::ProjectTreeRow;
@@ -102,11 +98,8 @@ struct ProjectTreePanel {
     pending_click_intent: Option<(AbsolutePathBuf, RowClickAction)>,
     /// 复制进度（已完成数, 总数)：进度条数据源，None 时不渲染。
     active_transfer: Option<(usize, usize)>,
-    /// 当前打开的右键菜单会话；右键部署时创建，
-    /// 确认、取消或点击外部关闭后清除（未打开时为 None）。
-    context_menu: Option<DeployedContextMenu>,
-    /// 右键菜单的浮层会话：互斥与焦点归还。
-    menu_host: PopoverHost,
+    /// 右键菜单的浮层宿主：统一管理菜单实例、坐标、互斥与焦点归还。
+    context_menu: ContextMenuHost,
     /// 行重建代次：每次派发自增，apply_rebuild 校验一致才应用（过期结果丢弃）。
     rebuild_generation: u64,
     /// 进行中的行重建任务：新派发覆盖旧任务（Task drop 即取消）。
@@ -164,7 +157,7 @@ impl ProjectTreePanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        let menu_host = PopoverHost::new(focus.clone(), PopoverLayer::default());
+        let context_menu = ContextMenuHost::new(focus.clone());
         // 复用 Project 持有的唯一语言注册表，编辑内嵌输入框不自建。
         let language_registry = project.read(cx).language_registry();
         let entry_name_editor = cx.new(move |cx| Editor::single_line(language_registry, cx));
@@ -218,8 +211,7 @@ impl ProjectTreePanel {
             conflict: None,
             pending_click_intent: None,
             active_transfer: None,
-            context_menu: None,
-            menu_host,
+            context_menu,
             rebuild_generation: 0,
             pending_rebuild: None,
             awaiting_scan: false,
@@ -864,19 +856,10 @@ impl gpui::Render for ProjectTreePanel {
             .children(progress)
             .children(conflict_overlay)
             // 右键菜单：光标位置锚定；点击浮层外关闭（事件穿透，下层行同时响应）。
-            .children(self.context_menu.as_ref().map(|deployed| {
-                let weak = cx.weak_entity();
-                let on_outside = OverlayOutside::Passthrough(Box::new(move |_, window, cx| {
-                    if let Some(tree) = weak.upgrade() {
-                        tree.update(cx, |tree, cx| tree.dismiss_context_menu(window, cx));
-                    }
-                }));
-                overlay(window)
-                    .anchor(OverlayAnchor::AtPosition(deployed.position))
-                    .min_width(ContextMenu::SUGGESTED_WIDTH)
-                    .outside(on_outside)
-                    .child(deployed.menu.clone())
-            }))
+            .children(
+                self.context_menu
+                    .render_overlay(Self::dismiss_context_menu, window, cx),
+            )
     }
 }
 

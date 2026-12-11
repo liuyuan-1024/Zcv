@@ -2,9 +2,7 @@
 //!
 //! 菜单确认经 `ContextMenu` 的焦点上下文回到面板后派发 Action，与键盘快捷键共用面板的既有处理器；关闭路径统一汇聚在部署状态清除。
 
-use gpui::{
-    ClipboardEntry, Context, DismissEvent, Entity, Focusable, Pixels, Point, Subscription, Window,
-};
+use gpui::{ClipboardEntry, Context, Entity, Pixels, Point, Window};
 use zcv_actions::{
     CopyPath, CopyRelativePath, TreeCollapse, TreeCopy, TreeCut, TreeExpand, TreeNewEntry,
     TreeOpenInFileManager, TreePaste, TreeRemoveFromProject, TreeRename, TreeTrash,
@@ -14,13 +12,6 @@ use zcv_ui::ContextMenu;
 use zcv_workspace::shortcut_menu_entry;
 
 use super::ProjectTreePanel;
-
-/// 已部署的右键菜单；DismissEvent 或点击浮层外部后由面板清除。
-pub(super) struct DeployedContextMenu {
-    pub(super) menu: Entity<ContextMenu>,
-    pub(super) position: Point<Pixels>,
-    pub(super) _subscription: Subscription,
-}
 
 impl ProjectTreePanel {
     /// 在行上部署右键菜单。
@@ -47,26 +38,8 @@ impl ProjectTreePanel {
             }
         }
         let menu = self.build_context_menu(window, cx);
-        let menu_focus = menu.focus_handle(cx);
-        // 先替换面板与订阅，再转移焦点：旧面板失焦时发出的关闭事件因此无人接收，不会误关整个浮层会话。
-        let _subscription =
-            cx.subscribe_in(&menu, window, |tree, _, _: &DismissEvent, window, cx| {
-                tree.dismiss_context_menu(window, cx);
-            });
-        self.context_menu = Some(DeployedContextMenu {
-            menu,
-            position,
-            _subscription,
-        });
-        // 菜单开着时右键另一行：会话内换面（焦点域转移，归还目标保持首次打开时的面板）。
-        if self.menu_host.is_open() {
-            self.menu_host
-                .refocus(menu_focus.clone(), menu_focus, window, cx);
-        } else {
-            let focus_scope = menu_focus.clone();
-            self.menu_host.toggle(focus_scope, menu_focus, window, cx);
-        }
-        cx.notify();
+        self.context_menu
+            .deploy(menu, position, Self::dismiss_context_menu, window, cx);
     }
 
     /// 按选中行状态构建菜单项。
@@ -140,9 +113,6 @@ impl ProjectTreePanel {
     /// 焦点归还由浮层会话承担：焦点仍在菜单域时还给打开时记录的面板；
     /// 确认菜单项后焦点已在面板，会话不再抢焦点。
     pub(super) fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.context_menu.take().is_some() {
-            self.menu_host.dismiss(window, cx);
-            cx.notify();
-        }
+        self.context_menu.dismiss(window, cx);
     }
 }

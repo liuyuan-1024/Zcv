@@ -1268,3 +1268,113 @@ fn removed_item_stops_reporting_errors_and_reopen_subscribes_once(cx: &mut TestA
     cx.run_until_parked();
     assert_eq!(*errors.borrow(), vec!["标签订阅诊断"]);
 }
+
+#[gpui::test]
+fn tab_right_click_context_menu_supports_path_copy_and_batch_close(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (pane, cx) = cx.add_window_view(|_, cx| test_pane(cx));
+
+    let open_path = |cx: &mut gpui::VisualTestContext, name: &str| {
+        let buffer = cx.update(|_, cx| {
+            let text = Buffer::from_text("content".to_owned(), BufferConfig::default())
+                .expect("应创建 Buffer");
+            let lang =
+                cx.new(|cx| LanguageBuffer::new(text, None, Arc::new(LanguageRegistry::new()), cx));
+            cx.new(|cx| MultiBuffer::singleton(lang, cx))
+        });
+        let path = PathBuf::from(format!("/workspace/{name}"));
+        let item = cx.new(|cx| TestSourceItem::new(buffer, path, cx));
+        let item_id = item.entity_id();
+        cx.update(|window, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.open_item(Box::new(item), false, window, cx);
+            });
+        });
+        item_id
+    };
+
+    let a_id = open_path(cx, "a.rs");
+    let b_id = open_path(cx, "b.rs");
+    let c_id = open_path(cx, "c.rs");
+    cx.run_until_parked();
+    assert_eq!(
+        pane.read_with(cx, |pane, _| pane.active_item().map(|item| item.item_id())),
+        Some(c_id)
+    );
+
+    // 对非活动标签 a.rs 打开右键菜单：不应切换当前活动标签，且可复制其绝对路径。
+    cx.update(|window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.deploy_tab_context_menu(a_id, gpui::point(px(20.0), px(12.0)), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(pane.read_with(cx, |pane, _| pane.context_menu.is_open()));
+    assert_eq!(
+        pane.read_with(cx, |pane, _| pane.active_item().map(|item| item.item_id())),
+        Some(c_id),
+        "右键非活动标签不应切换当前活动标签"
+    );
+
+    // 对 a.rs：启用项顺序为 0=关闭当前标签，1=关闭其他标签，2=关闭右侧所有标签（左侧禁用），3=复制绝对路径...
+    cx.dispatch_action(zcv_actions::menu::SelectNext);
+    cx.dispatch_action(zcv_actions::menu::SelectNext);
+    cx.dispatch_action(zcv_actions::menu::SelectNext);
+    cx.dispatch_action(zcv_actions::menu::SelectNext);
+    cx.dispatch_action(zcv_actions::menu::Confirm);
+    cx.run_until_parked();
+    assert!(!pane.read_with(cx, |pane, _| pane.context_menu.is_open()));
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("/workspace/a.rs".to_owned())
+    );
+
+    // 对 b.rs 选“关闭右侧所有标签”：启用项 0=关闭当前标签，1=关闭其他标签，2=关闭左侧所有标签，3=关闭右侧所有标签。
+    cx.update(|window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.deploy_tab_context_menu(b_id, gpui::point(px(80.0), px(12.0)), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    for _ in 0..4 {
+        cx.dispatch_action(zcv_actions::menu::SelectNext);
+    }
+    cx.dispatch_action(zcv_actions::menu::Confirm);
+    cx.run_until_parked();
+    let remaining: Vec<_> =
+        pane.read_with(cx, |pane, _| pane.tabs().map(|tab| tab.item_id()).collect());
+    assert_eq!(remaining, vec![a_id, b_id]);
+
+    // 再开 d.rs，对 b.rs 选“关闭左侧所有标签”：仅关闭 a.rs，保留 b.rs 和 d.rs。
+    let d_id = open_path(cx, "d.rs");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.deploy_tab_context_menu(b_id, gpui::point(px(80.0), px(12.0)), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    for _ in 0..3 {
+        cx.dispatch_action(zcv_actions::menu::SelectNext);
+    }
+    cx.dispatch_action(zcv_actions::menu::Confirm);
+    cx.run_until_parked();
+    let remaining: Vec<_> =
+        pane.read_with(cx, |pane, _| pane.tabs().map(|tab| tab.item_id()).collect());
+    assert_eq!(remaining, vec![b_id, d_id]);
+
+    // 对 b.rs 选“关闭其他标签”：只剩 b.rs。
+    cx.update(|window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.deploy_tab_context_menu(b_id, gpui::point(px(80.0), px(12.0)), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.dispatch_action(zcv_actions::menu::SelectNext);
+    cx.dispatch_action(zcv_actions::menu::SelectNext);
+    cx.dispatch_action(zcv_actions::menu::Confirm);
+    cx.run_until_parked();
+    let remaining: Vec<_> =
+        pane.read_with(cx, |pane, _| pane.tabs().map(|tab| tab.item_id()).collect());
+    assert_eq!(remaining, vec![b_id]);
+}

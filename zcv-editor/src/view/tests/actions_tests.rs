@@ -1300,6 +1300,120 @@ fn clipboard_actions_edit_selected_text_through_transactions(cx: &mut TestAppCon
     assert_eq!(buffer_text(&buffer, cx), "helloell");
     assert!(cx.read_entity(&buffer, |buffer, _| buffer.can_undo()));
 }
+
+#[gpui::test]
+fn copy_and_cut_without_selection_operate_on_whole_lines_and_paste_above(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let buffer = test_buffer(cx, "alpha\nbeta\ngamma");
+    let (editor, cx) = cx.add_window_view({
+        let buffer = buffer.clone();
+        move |_, cx| Editor::for_language_buffer(buffer, cx)
+    });
+
+    focus_editor(&editor, cx);
+
+    // 无选区复制第二行：复制含换行的整行，并在无选区粘贴时插入到当前行上方且保持光标列位
+    cx.update_entity(&editor, |editor, cx| {
+        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(8)), cx);
+    });
+    cx.dispatch_action(Copy);
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("beta\n".to_owned())
+        );
+    });
+    cx.dispatch_action(Paste);
+    assert_eq!(buffer_text(&buffer, cx), "alpha\nbeta\nbeta\ngamma");
+    cx.read_entity(&editor, |editor, cx| {
+        assert_eq!(
+            editor.selections(cx).as_slice()[0].head(),
+            MultiBufferOffset::new(13)
+        );
+    });
+
+    // 无选区剪切中间行：删掉该行及行尾换行符，支持一次撤销还原
+    cx.dispatch_action(Cut);
+    assert_eq!(buffer_text(&buffer, cx), "alpha\nbeta\ngamma");
+    cx.dispatch_action(Undo);
+    assert_eq!(buffer_text(&buffer, cx), "alpha\nbeta\nbeta\ngamma");
+    cx.dispatch_action(Redo);
+    assert_eq!(buffer_text(&buffer, cx), "alpha\nbeta\ngamma");
+
+    // 无选区剪切末行：连同前置换行一并删除，不残留多余空行
+    cx.update_entity(&editor, |editor, cx| {
+        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(13)), cx);
+    });
+    cx.dispatch_action(Cut);
+    assert_eq!(buffer_text(&buffer, cx), "alpha\nbeta");
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("gamma\n".to_owned())
+        );
+    });
+
+    // 多光标落在同一行时复制去重，仅输出一次整行
+    cx.update_entity(&editor, |editor, cx| {
+        editor.set_selections(
+            SelectionSet::new(vec![
+                Selection::caret(MultiBufferOffset::new(1)),
+                Selection::caret(MultiBufferOffset::new(3)),
+            ]),
+            cx,
+        );
+    });
+    cx.dispatch_action(Copy);
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("alpha\n".to_owned())
+        );
+    });
+
+    // 存在非空选区时粘贴整行剪贴板内容仍走普通替换，而不是整行前插
+    cx.update_entity(&editor, |editor, cx| {
+        editor.set_selections(
+            SelectionSet::new(vec![Selection::new(
+                MultiBufferOffset::new(6),
+                MultiBufferOffset::new(10),
+            )]),
+            cx,
+        );
+    });
+    cx.dispatch_action(Paste);
+    assert_eq!(buffer_text(&buffer, cx), "alpha\nalpha\n");
+}
+
+#[gpui::test]
+fn single_line_editor_ignores_whole_line_copy_and_cut_without_selection(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (editor, cx) = cx.add_window_view(|_, cx| {
+        let mut editor = Editor::single_line(Arc::new(zcv_language::LanguageRegistry::new()), cx);
+        editor.set_text("hello", cx);
+        editor
+    });
+
+    focus_editor(&editor, cx);
+    cx.update(|_, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("kept".to_owned()));
+    });
+    cx.update_entity(&editor, |editor, cx| {
+        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(2)), cx);
+    });
+    cx.dispatch_action(Copy);
+    cx.dispatch_action(Cut);
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("kept".to_owned())
+        );
+    });
+    assert_eq!(
+        cx.read_entity(&editor, |editor, cx| editor.text(cx)),
+        "hello"
+    );
+}
 #[gpui::test]
 fn move_line_up_and_down_reorders_lines_and_follows_selection(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));

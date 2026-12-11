@@ -905,3 +905,135 @@ fn dragging_outside_editor_does_not_scroll_editor(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui::test]
+fn text_right_click_opens_context_menu_and_preserves_existing_selection(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let buffer = test_buffer(cx, "alpha beta\ngamma delta");
+    let (editor, cx) = cx.add_window_view({
+        let buffer = buffer.clone();
+        move |_, cx| Editor::for_language_buffer(buffer, cx)
+    });
+    cx.run_until_parked();
+    cx.refresh().expect("测试窗口应可刷新");
+
+    // 先选中第一行全部内容，再在第一行上右键：应保留原选区并部署菜单。
+    cx.update_entity(&editor, |editor, cx| {
+        editor.set_selections(SelectionSet::new(vec![Selection::new(b(0), b(10))]), cx);
+    });
+    let line0_click = point(px(90.), px(4.));
+    cx.simulate_mouse_down(line0_click, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+
+    assert!(cx.read_entity(&editor, |editor, _| editor.context_menu.is_open()));
+    cx.read_entity(&editor, |editor, cx| {
+        assert_eq!(
+            editor.selections(cx).primary().range(),
+            MultiBufferRange::new(b(0), b(10)).unwrap(),
+            "在已有选区内部右键应保留选区"
+        );
+    });
+
+    // 菜单顺序：0=剪切，1=复制，2=粘贴...；选择复制后应把选区文本写入剪贴板并关闭菜单。
+    cx.dispatch_action(zcv_actions::menu::SelectNext);
+    cx.dispatch_action(zcv_actions::menu::SelectNext);
+    cx.dispatch_action(zcv_actions::menu::Confirm);
+    cx.run_until_parked();
+    assert!(!cx.read_entity(&editor, |editor, _| editor.context_menu.is_open()));
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("alpha beta".to_owned())
+    );
+
+    // 在第二行（选区外）右键：应将光标移到第二行并弹出菜单，Esc 关闭并归还焦点。
+    let line_height = cx.read_entity(&editor, |editor, _| {
+        editor.last_line_height.expect("渲染后应有行高")
+    });
+    let line1_click = point(px(90.), px(4.) + line_height);
+    cx.simulate_mouse_down(line1_click, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.read_entity(&editor, |editor, _| editor.context_menu.is_open()));
+    cx.read_entity(&editor, |editor, cx| {
+        let selections = editor.selections(cx);
+        let primary = selections.primary();
+        assert!(primary.is_caret(), "选区外右键应将选区折叠为点击处光标");
+        assert!(primary.head() >= b(11), "选区外右键光标应落到第二行");
+    });
+
+    cx.dispatch_action(zcv_actions::menu::Cancel);
+    cx.run_until_parked();
+    assert!(!cx.read_entity(&editor, |editor, _| editor.context_menu.is_open()));
+    let editor_focus = cx.read_entity(&editor, |editor, _| editor.focus_handle());
+    assert!(
+        cx.update(|window, _| editor_focus.is_focused(window)),
+        "关闭正文右键菜单后焦点应归还给编辑器"
+    );
+}
+
+#[gpui::test]
+fn text_context_menu_folds_and_unfolds_current_region_from_inside_block(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let text = "fn main() {\n    let x = 1;\n    let y = 2;\n}\nfn tail() {}\n";
+    let raw = Buffer::from_text(text.to_owned(), BufferConfig::default()).expect("应创建 Buffer");
+    let buffer = cx.new(|cx| {
+        LanguageBuffer::new(
+            raw,
+            Some(zcv_language::FileHandle::new(
+                PathBuf::from("main.rs"),
+                zcv_language::FileDiskState::Historic,
+            )),
+            Arc::new(zcv_language::LanguageRegistry::new()),
+            cx,
+        )
+    });
+    let (editor, cx) = cx.add_window_view({
+        let buffer = buffer.clone();
+        move |_, cx| Editor::for_language_buffer(buffer, cx)
+    });
+    cx.run_until_parked();
+    cx.refresh().expect("测试窗口应可刷新");
+
+    let initial_lines = cx.read_entity(&editor, |editor, cx| {
+        editor.display_snapshot(cx).line_count()
+    });
+    let line_height = cx.read_entity(&editor, |editor, _| {
+        editor.last_line_height.expect("渲染后应有行高")
+    });
+
+    // 在函数体内部（第 2 行 "    let x = 1;"）右键并选择“折叠当前区域”。
+    // 菜单启用项（剪贴板为空，粘贴禁用）：0=剪切，1=复制，2=全选，3=查找，4=折叠当前区域，5=展开全部折叠。
+    let inside_block = point(px(90.), px(4.) + line_height);
+    cx.simulate_mouse_down(inside_block, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    for _ in 0..5 {
+        cx.dispatch_action(zcv_actions::menu::SelectNext);
+    }
+    cx.dispatch_action(zcv_actions::menu::Confirm);
+    cx.run_until_parked();
+
+    let folded_lines = cx.read_entity(&editor, |editor, cx| {
+        editor.display_snapshot(cx).line_count()
+    });
+    assert!(
+        folded_lines < initial_lines,
+        "从函数体内部触发“折叠当前区域”应折叠包含它的代码块"
+    );
+
+    // 折叠后光标位于折叠入口行；再次右键选择“展开当前区域”应恢复全部显示行。
+    let header_line = point(px(90.), px(4.));
+    cx.simulate_mouse_down(header_line, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    for _ in 0..5 {
+        cx.dispatch_action(zcv_actions::menu::SelectNext);
+    }
+    cx.dispatch_action(zcv_actions::menu::Confirm);
+    cx.run_until_parked();
+
+    let unfolded_lines = cx.read_entity(&editor, |editor, cx| {
+        editor.display_snapshot(cx).line_count()
+    });
+    assert_eq!(
+        unfolded_lines, initial_lines,
+        "触发“展开当前区域”应恢复折叠前的行数"
+    );
+}

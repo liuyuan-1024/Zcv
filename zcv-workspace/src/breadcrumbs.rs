@@ -1,11 +1,11 @@
 use gpui::{
-    AnyElement, Context, DismissEvent, Entity, EventEmitter, Focusable as _, MouseButton, Pixels,
-    Point, Render, SharedString, Subscription, Window, div, prelude::*,
+    AnyElement, Context, Entity, EventEmitter, MouseButton, Pixels, Point, Render, SharedString,
+    Subscription, Window, div, prelude::*,
 };
 use zcv_path::DisplayPath;
 use zcv_project::{Project, ProjectEvent};
 use zcv_theme::{color, scale};
-use zcv_ui::{ContextMenu, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, overlay};
+use zcv_ui::{ContextMenu, ContextMenuHost};
 
 use crate::{
     ItemEvent, ItemHandle, ResolvedFilePath, ToolbarItemEvent, ToolbarItemLocation,
@@ -14,12 +14,6 @@ use crate::{
 
 const MAX_SEGMENTS: usize = 12;
 
-struct DeployedContextMenu {
-    menu: Entity<ContextMenu>,
-    position: Point<Pixels>,
-    _subscription: Subscription,
-}
-
 /// 文档视图顶部的路径导航。
 ///
 /// Breadcrumbs 是根段的唯一所有者：
@@ -27,8 +21,7 @@ struct DeployedContextMenu {
 pub struct Breadcrumbs {
     project: Entity<Project>,
     item: Option<Box<dyn ItemHandle>>,
-    menu_host: PopoverHost,
-    context_menu: Option<DeployedContextMenu>,
+    context_menu: ContextMenuHost,
     _project_subscription: Subscription,
     _item_subscription: Option<Subscription>,
 }
@@ -48,8 +41,7 @@ impl Breadcrumbs {
         Self {
             project,
             item: None,
-            menu_host: PopoverHost::new(cx.focus_handle(), PopoverLayer::default()),
-            context_menu: None,
+            context_menu: ContextMenuHost::new(cx.focus_handle()),
             _project_subscription,
             _item_subscription: None,
         }
@@ -87,31 +79,12 @@ impl Breadcrumbs {
         let menu = ContextMenu::build(window, cx, move |menu, _, cx| {
             append_path_menu_entries(menu, target, cx)
         });
-        let menu_focus = menu.focus_handle(cx);
-        let _subscription =
-            cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, window, cx| {
-                this.dismiss_context_menu(window, cx);
-            });
-        self.context_menu = Some(DeployedContextMenu {
-            menu,
-            position,
-            _subscription,
-        });
-        if self.menu_host.is_open() {
-            self.menu_host
-                .refocus(menu_focus.clone(), menu_focus, window, cx);
-        } else {
-            self.menu_host
-                .toggle(menu_focus.clone(), menu_focus, window, cx);
-        }
-        cx.notify();
+        self.context_menu
+            .deploy(menu, position, Self::dismiss_context_menu, window, cx);
     }
 
     fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.context_menu.take().is_some() {
-            self.menu_host.dismiss(window, cx);
-            cx.notify();
-        }
+        self.context_menu.dismiss(window, cx);
     }
 }
 
@@ -220,21 +193,10 @@ impl Render for Breadcrumbs {
                     .debug_selector(|| "breadcrumbs-button".into())
                     .child(content),
             )
-            .children(self.context_menu.as_ref().map(|deployed| {
-                let weak = cx.weak_entity();
-                let on_outside = OverlayOutside::Passthrough(Box::new(move |_, window, cx| {
-                    if let Some(breadcrumbs) = weak.upgrade() {
-                        breadcrumbs.update(cx, |breadcrumbs, cx| {
-                            breadcrumbs.dismiss_context_menu(window, cx)
-                        });
-                    }
-                }));
-                overlay(window)
-                    .anchor(OverlayAnchor::AtPosition(deployed.position))
-                    .min_width(ContextMenu::SUGGESTED_WIDTH)
-                    .outside(on_outside)
-                    .child(deployed.menu.clone())
-            }))
+            .children(
+                self.context_menu
+                    .render_overlay(Self::dismiss_context_menu, window, cx),
+            )
     }
 }
 

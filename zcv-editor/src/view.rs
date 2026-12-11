@@ -10,14 +10,14 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, DismissEvent, Entity, EventEmitter, FocusHandle,
-    Focusable as _, Font, IntoElement, KeyContext, Pixels, Point, Render, Styled, Subscription,
-    Task, TextRun, TouchPhase, Window, div, point, prelude::*, px,
+    AnyElement, App, Bounds, Context, CursorStyle, Entity, EventEmitter, FocusHandle, Font,
+    IntoElement, KeyContext, Pixels, Point, Render, Styled, Subscription, Task, TextRun,
+    TouchPhase, Window, div, point, prelude::*, px,
 };
 use zcv_actions::{
     Backspace, Copy, Cut, Delete, DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd,
-    DeleteToPreviousWordStart, Indent, MoveLineDown, MoveLineUp, Newline, OpenExcerpts, Outdent,
-    Paste, Redo, Undo, UnfoldAll,
+    DeleteToPreviousWordStart, DeployFind, Indent, MoveLineDown, MoveLineUp, Newline, OpenExcerpts,
+    Outdent, Paste, Redo, SelectAll, Undo, UnfoldAll,
 };
 #[cfg(test)]
 use zcv_actions::{
@@ -38,12 +38,10 @@ use zcv_text::{
     TransactionSource,
 };
 use zcv_theme::{color, typography};
-use zcv_ui::{
-    BlinkManager, ContextMenu, DragAutoscroll, OverlayAnchor, OverlayOutside, PopoverHost,
-    PopoverLayer, overlay,
-};
+use zcv_ui::{BlinkManager, ContextMenu, ContextMenuEntry, ContextMenuHost, DragAutoscroll};
 use zcv_workspace::{
-    ResolvedFilePath, append_path_menu_entries, shortcut_label_entry, typography_for_window,
+    ResolvedFilePath, append_path_menu_entries, shortcut_label_entry, shortcut_menu_entry,
+    typography_for_window,
 };
 
 use crate::scrollbar::{ScrollbarMarker, ScrollbarMarkerState};
@@ -265,12 +263,6 @@ impl From<SoftWrapMode> for SoftWrap {
     }
 }
 
-struct DeployedContextMenu {
-    menu: Entity<ContextMenu>,
-    position: Point<Pixels>,
-    _subscription: Subscription,
-}
-
 pub struct Editor {
     pub(super) active_file_block: Option<crate::FileBlockId>,
     next_file_block_id: u64,
@@ -339,9 +331,8 @@ pub struct Editor {
     line_width_cache: Option<LineWidthCache>,
     /// 滚动条慢标记缓存；由显示版本失效、后台计算（对齐 ScrollbarMarkerState）。
     scrollbar_marker_state: ScrollbarMarkerState,
-    /// 文件头等右键菜单的浮层会话；菜单状态归 Editor 所有。
-    menu_host: PopoverHost,
-    context_menu: Option<DeployedContextMenu>,
+    /// 正文与文件头右键菜单的浮层宿主；菜单状态归 Editor 所有。
+    context_menu: ContextMenuHost,
 }
 
 impl Editor {
@@ -1392,7 +1383,7 @@ impl Editor {
         // 换行模式默认来自全局设置，与编辑器模式无关。
         let show_indent_guides = (mode == EditorMode::SingleLine).then_some(false);
         let focus = cx.focus_handle();
-        let menu_host = PopoverHost::new(focus.clone(), PopoverLayer::default());
+        let context_menu = ContextMenuHost::new(focus.clone());
         let this = Self {
             multi_buffer,
             last_dirty,
@@ -1439,8 +1430,7 @@ impl Editor {
             autoclose_regions: Vec::new(),
             line_width_cache: None,
             scrollbar_marker_state: ScrollbarMarkerState::default(),
-            menu_host,
-            context_menu: None,
+            context_menu,
         };
         // DisplayMap 是显示投影的唯一权威：它变化后经唯一读取入口推进并刷新滚动模型。
         cx.observe(&this.display_map, |editor, _, cx| {
@@ -1890,6 +1880,161 @@ impl gpui::Focusable for Editor {
 }
 
 impl Editor {
+    fn deploy_context_menu(
+        &mut self,
+        menu: Entity<ContextMenu>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu
+            .deploy(menu, position, Self::dismiss_context_menu, window, cx);
+    }
+
+    pub(crate) fn deploy_text_context_menu(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let read_only = self.is_read_only(cx);
+        let is_empty = self.text_snapshot(cx).len_bytes().get() == 0;
+        let has_selection = self
+            .resolved_selections(cx)
+            .as_slice()
+            .iter()
+            .any(|selection| !selection.is_caret());
+        let can_copy = if self.mode == EditorMode::SingleLine {
+            has_selection
+        } else {
+            !is_empty
+        };
+        let can_cut = !read_only && can_copy;
+        let can_paste = !read_only
+            && cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .is_some_and(|text| !text.is_empty());
+        let can_select_all = !is_empty;
+        let is_full_mode = self.mode == EditorMode::Full;
+        let fold_target = is_full_mode
+            .then(|| self.context_menu_fold_target(cx))
+            .flatten();
+        let editor_focus = self.focus.clone();
+        let weak = cx.weak_entity();
+
+        let menu = ContextMenu::build(window, cx, move |menu, _, cx| {
+            let cut_weak = weak.clone();
+            let copy_weak = weak.clone();
+            let paste_weak = weak.clone();
+            let select_all_weak = weak.clone();
+            let toggle_fold_weak = weak.clone();
+            let unfold_weak = weak.clone();
+
+            let mut menu = menu
+                .context(editor_focus)
+                .entry(
+                    shortcut_label_entry("剪切", &Cut, cx)
+                        .disabled(!can_cut)
+                        .handler(move |_, window, cx| {
+                            let _ = cut_weak
+                                .update(cx, |editor, cx| editor.handle_cut(&Cut, window, cx));
+                        }),
+                )
+                .entry(
+                    shortcut_label_entry("复制", &Copy, cx)
+                        .disabled(!can_copy)
+                        .handler(move |_, window, cx| {
+                            let _ = copy_weak
+                                .update(cx, |editor, cx| editor.handle_copy(&Copy, window, cx));
+                        }),
+                )
+                .entry(
+                    shortcut_label_entry("粘贴", &Paste, cx)
+                        .disabled(!can_paste)
+                        .handler(move |_, window, cx| {
+                            let _ = paste_weak
+                                .update(cx, |editor, cx| editor.handle_paste(&Paste, window, cx));
+                        }),
+                )
+                .separator()
+                .entry(
+                    shortcut_label_entry("全选", &SelectAll, cx)
+                        .disabled(!can_select_all)
+                        .handler(move |_, window, cx| {
+                            let _ = select_all_weak.update(cx, |editor, cx| {
+                                editor.handle_select_all(&SelectAll, window, cx)
+                            });
+                        }),
+                );
+
+            if is_full_mode {
+                let (fold_label, fold_line) = match fold_target {
+                    Some((line, true)) => ("展开当前区域", Some(line)),
+                    Some((line, false)) => ("折叠当前区域", Some(line)),
+                    None => ("折叠当前区域", None),
+                };
+                menu = menu
+                    .separator()
+                    .entry(shortcut_menu_entry("查找", DeployFind, cx))
+                    .separator()
+                    .entry(
+                        ContextMenuEntry::new(fold_label)
+                            .disabled(fold_line.is_none())
+                            .handler(move |_, _, cx| {
+                                if let Some(line) = fold_line {
+                                    let _ = toggle_fold_weak.update(cx, |editor, cx| {
+                                        editor.toggle_fold_at_line(line, cx);
+                                    });
+                                }
+                            }),
+                    )
+                    .entry(
+                        shortcut_label_entry("展开全部折叠", &UnfoldAll, cx).handler(
+                            move |_, window, cx| {
+                                let _ = unfold_weak.update(cx, |editor, cx| {
+                                    editor.handle_unfold_all(&UnfoldAll, window, cx)
+                                });
+                            },
+                        ),
+                    );
+            }
+            menu
+        });
+
+        self.deploy_context_menu(menu, position, window, cx);
+    }
+
+    /// 查找主光标所在位置对应的可折叠/可展开入口行，返回 `(入口行, 当前是否已折叠)`。
+    fn context_menu_fold_target(&self, cx: &App) -> Option<(Line, bool)> {
+        let display_snapshot = self.display_snapshot(cx);
+        let buffer_snapshot = display_snapshot.buffer_snapshot();
+        let cursor_offset = self.resolved_selections(cx).primary().head();
+        let cursor_line = buffer_snapshot.byte_to_line(cursor_offset).ok()?;
+        if display_snapshot.is_fold_anchor_line(cursor_line) {
+            return Some((cursor_line, true));
+        }
+        if display_snapshot.crease_at_line(cursor_line).is_some() {
+            return Some((cursor_line, false));
+        }
+        // 光标落在代码块内部时，向上查找包含当前光标的最内层可折叠入口行。
+        for row in (0..cursor_line.get()).rev() {
+            let line = Line::new(row);
+            if let Some(crease) = display_snapshot.crease_at_line(line) {
+                let range = crease.range();
+                if let (Ok(Some(start)), Ok(Some(end))) = (
+                    buffer_snapshot.projected_anchor_offset(&range.start),
+                    buffer_snapshot.projected_anchor_offset(&range.end),
+                ) && start <= cursor_offset
+                    && cursor_offset <= end
+                {
+                    return Some((line, false));
+                }
+            }
+        }
+        None
+    }
+
     pub(crate) fn deploy_file_header_context_menu(
         &mut self,
         path: &Path,
@@ -1921,31 +2066,11 @@ impl Editor {
             let menu = menu.entry(open_entry).separator();
             append_path_menu_entries(menu, target, cx)
         });
-        let menu_focus = menu.focus_handle(cx);
-        let _subscription =
-            cx.subscribe_in(&menu, window, |editor, _, _: &DismissEvent, window, cx| {
-                editor.dismiss_context_menu(window, cx);
-            });
-        self.context_menu = Some(DeployedContextMenu {
-            menu,
-            position,
-            _subscription,
-        });
-        if self.menu_host.is_open() {
-            self.menu_host
-                .refocus(menu_focus.clone(), menu_focus, window, cx);
-        } else {
-            self.menu_host
-                .toggle(menu_focus.clone(), menu_focus, window, cx);
-        }
-        cx.notify();
+        self.deploy_context_menu(menu, position, window, cx);
     }
 
     pub(crate) fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.context_menu.take().is_some() {
-            self.menu_host.dismiss(window, cx);
-            cx.notify();
-        }
+        self.context_menu.dismiss(window, cx);
     }
 }
 
@@ -2019,19 +2144,10 @@ impl Render for Editor {
             cx,
         )
         .child(EditorElement::new(cx.entity()))
-        .children(self.context_menu.as_ref().map(|deployed| {
-            let weak = cx.weak_entity();
-            let on_outside = OverlayOutside::Passthrough(Box::new(move |_, window, cx| {
-                if let Some(editor) = weak.upgrade() {
-                    editor.update(cx, |editor, cx| editor.dismiss_context_menu(window, cx));
-                }
-            }));
-            overlay(window)
-                .anchor(OverlayAnchor::AtPosition(deployed.position))
-                .min_width(ContextMenu::SUGGESTED_WIDTH)
-                .outside(on_outside)
-                .child(deployed.menu.clone())
-        }))
+        .children(
+            self.context_menu
+                .render_overlay(Self::dismiss_context_menu, window, cx),
+        )
         .into_any_element()
     }
 }

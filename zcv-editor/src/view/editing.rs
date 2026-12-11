@@ -13,6 +13,8 @@ use zcv_text::{Line, MovementDirection, MovementUnit, TextError, TextResult};
 use super::*;
 use crate::selection::{Selection, SelectionSet, apply_targeted_edits, replace_selections};
 
+const WHOLE_LINE_CLIPBOARD_METADATA: &str = "zcv:whole-line";
+
 impl Editor {
     fn delete(
         &mut self,
@@ -508,12 +510,30 @@ impl Editor {
         self.redo(cx);
     }
 
+    fn whole_line_clipboard_item(&self, cx: &App) -> Option<ClipboardItem> {
+        if self.mode == EditorMode::SingleLine {
+            return None;
+        }
+        let snapshot = self.text_snapshot(cx);
+        if snapshot.len_bytes().get() == 0 {
+            return None;
+        }
+        let selections = self.resolved_selections(cx);
+        let text = whole_lines_text(&snapshot, &selections).ok()?;
+        Some(ClipboardItem::new_string_with_metadata(
+            text,
+            WHOLE_LINE_CLIPBOARD_METADATA.to_owned(),
+        ))
+    }
+
     pub(crate) fn handle_copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if self.active_file_block.is_some() {
             return;
         }
         if let Some(text) = self.selected_text(cx) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+        } else if let Some(item) = self.whole_line_clipboard_item(cx) {
+            cx.write_to_clipboard(item);
         }
     }
 
@@ -521,16 +541,37 @@ impl Editor {
         if self.is_read_only(cx) {
             return;
         }
-        let Some(text) = self.selected_text(cx) else {
+        if let Some(text) = self.selected_text(cx) {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            self.composition = None;
+            let before_selections = self.resolved_selections(cx);
+            let metadata = edit_metadata("剪切");
+            let _ = self.change_with_after(before_selections.clone(), metadata, cx, |buffer| {
+                replace_selections(buffer, &before_selections, "")
+            });
+            return;
+        }
+        let Some(item) = self.whole_line_clipboard_item(cx) else {
             return;
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.composition = None;
+        let snapshot = self.text_snapshot(cx);
         let before_selections = self.resolved_selections(cx);
-        let metadata = edit_metadata("剪切");
-        let _ = self.change_with_after(before_selections.clone(), metadata.clone(), cx, |buffer| {
-            replace_selections(buffer, &before_selections, "")
-        });
+        let Ok(blocks) = line_blocks(&snapshot, &before_selections) else {
+            return;
+        };
+        let Ok((targets, after_selections)) = whole_line_cut_plan(&snapshot, &blocks) else {
+            return;
+        };
+        cx.write_to_clipboard(item);
+        self.composition = None;
+        let metadata = edit_metadata("剪切整行");
+        let _ = self.change_with_after_post(
+            before_selections,
+            metadata,
+            cx,
+            |buffer| Ok((apply_targeted_edits(buffer, targets)?, after_selections)),
+            |after, _| Ok(after),
+        );
     }
 
     pub(crate) fn handle_paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
@@ -540,9 +581,46 @@ impl Editor {
         let Some(text) = item.text() else {
             return;
         };
-        if !text.is_empty() {
+        if text.is_empty() {
+            return;
+        }
+        let is_whole_line = self.mode != EditorMode::SingleLine
+            && item.metadata().map(String::as_str) == Some(WHOLE_LINE_CLIPBOARD_METADATA);
+        if is_whole_line
+            && self
+                .resolved_selections(cx)
+                .as_slice()
+                .iter()
+                .all(|selection| selection.is_caret())
+        {
+            self.paste_whole_lines(&text, cx);
+        } else {
             self.replace_pasted_text(&text, cx);
         }
+    }
+
+    fn paste_whole_lines(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.is_read_only(cx) {
+            return;
+        }
+        self.break_undo_group();
+        self.composition = None;
+        let before_selections = self.resolved_selections(cx);
+        let snapshot = self.text_snapshot(cx);
+        let Ok((targets, after_selections)) =
+            whole_line_paste_plan(&snapshot, &before_selections, text)
+        else {
+            return;
+        };
+        let metadata = edit_metadata("粘贴整行");
+        let _ = self.change_with_after_post(
+            before_selections,
+            metadata,
+            cx,
+            |buffer| Ok((apply_targeted_edits(buffer, targets)?, after_selections)),
+            |after, _| Ok(after),
+        );
+        self.break_undo_group();
     }
 
     pub(crate) fn handle_indent(&mut self, _: &Indent, _: &mut Window, cx: &mut Context<Self>) {
@@ -1109,4 +1187,89 @@ fn leading_indent_range(
     Ok(end
         .filter(|end| *end > start)
         .map(|end| Selection::new(start, end)))
+}
+
+fn whole_lines_text(
+    snapshot: &MultiBufferSnapshot,
+    selections: &SelectionSet,
+) -> TextResult<String> {
+    let mut text = String::new();
+    for line in touched_lines(snapshot, selections)? {
+        let start = snapshot.line_start_byte(line)?;
+        let end = line_content_end(snapshot, line.get())?;
+        let content = snapshot
+            .text_for_range(MultiBufferRange::new(start, end).expect("逻辑行范围必须合法"))?;
+        text.push_str(&content);
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+fn whole_line_cut_plan(
+    snapshot: &MultiBufferSnapshot,
+    blocks: &[(usize, usize)],
+) -> TextResult<(Vec<(Selection, Arc<str>)>, SelectionSet)> {
+    let line_count = snapshot.line_count();
+    let doc_end = MultiBufferOffset::new(snapshot.len_bytes().get());
+    let empty: Arc<str> = Arc::from("");
+    let mut targets = Vec::with_capacity(blocks.len());
+    let mut carets = Vec::with_capacity(blocks.len());
+    let mut removed_bytes = 0usize;
+    for &(start, end) in blocks {
+        let range = if end + 1 < line_count {
+            let from = snapshot.line_start_byte(Line::new(start))?;
+            let to = snapshot.line_start_byte(Line::new(end + 1))?;
+            Selection::new(from, to)
+        } else if start > 0 {
+            let from = line_content_end(snapshot, start - 1)?;
+            Selection::new(from, doc_end)
+        } else {
+            Selection::new(MultiBufferOffset::new(0), doc_end)
+        };
+        let r = range.range();
+        carets.push(Selection::caret(MultiBufferOffset::new(
+            r.start().get() - removed_bytes,
+        )));
+        removed_bytes += r.end().get() - r.start().get();
+        targets.push((range, Arc::clone(&empty)));
+    }
+    Ok((targets, SelectionSet::new(carets)))
+}
+
+fn whole_line_paste_plan(
+    snapshot: &MultiBufferSnapshot,
+    selections: &SelectionSet,
+    text: &str,
+) -> TextResult<(Vec<(Selection, Arc<str>)>, SelectionSet)> {
+    let line_text: Arc<str> = if text.ends_with('\n') {
+        Arc::from(text)
+    } else {
+        let mut owned = String::with_capacity(text.len() + 1);
+        owned.push_str(text);
+        owned.push('\n');
+        Arc::from(owned)
+    };
+    let mut insertion_offsets = Vec::new();
+    let mut targets = Vec::new();
+    for line in touched_lines(snapshot, selections)? {
+        let start = snapshot.line_start_byte(line)?;
+        insertion_offsets.push(start);
+        targets.push((Selection::caret(start), Arc::clone(&line_text)));
+    }
+    let inserted_len = line_text.len();
+    let after_selections = selections
+        .as_slice()
+        .iter()
+        .map(|selection| {
+            let head = selection.head();
+            let preceding = insertion_offsets
+                .iter()
+                .take_while(|offset| **offset <= head)
+                .count();
+            Selection::caret(MultiBufferOffset::new(
+                head.get() + preceding * inserted_len,
+            ))
+        })
+        .collect();
+    Ok((targets, SelectionSet::new(after_selections)))
 }

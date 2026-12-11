@@ -672,7 +672,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.context_menu.is_some() {
+        if self.context_menu.is_open() {
             self.dismiss_context_menu(window, cx);
             return;
         }

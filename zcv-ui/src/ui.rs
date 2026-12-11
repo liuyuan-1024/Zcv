@@ -41,7 +41,7 @@ pub use button_like::{ButtonLike, ButtonStyle};
 pub use canvas_viewport::{CanvasViewport, CanvasViewportOptions};
 pub use checkbox::Checkbox;
 pub use confirm::{ConfirmAnswer, ConfirmOverlay};
-pub use context_menu::{ContextMenu, ContextMenuEntry};
+pub use context_menu::{ContextMenu, ContextMenuEntry, ContextMenuHost};
 pub use contrast::ensure_minimum_contrast;
 pub use dropdown_menu::DropdownMenu;
 pub use file_header::FileHeader;

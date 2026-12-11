@@ -16,17 +16,18 @@ use anyhow::Context as _;
 
 use gpui::{
     AnyElement, App, Context, Entity, EntityId, EventEmitter, Fill, FocusHandle, IntoElement,
-    Pixels, PromptLevel, Render, ScrollHandle, StyleRefinement, Subscription, Task, Window, div,
-    prelude::*, px,
+    Pixels, Point, PromptLevel, Render, ScrollHandle, StyleRefinement, Subscription, Task, Window,
+    div, prelude::*, px,
 };
 use zcv_actions::{CloseTab, NextTab, PrevTab};
 use zcv_project::Project;
 use zcv_theme::{FileIcons, color};
-use zcv_ui::{Button, SvgIcon, Tab, TabBar};
+use zcv_ui::{Button, ContextMenu, ContextMenuEntry, ContextMenuHost, SvgIcon, Tab, TabBar};
 
 use crate::{
-    DefaultPage, ItemEvent, ItemHandle, Toolbar,
+    DefaultPage, ItemEvent, ItemHandle, ResolvedFilePath, Toolbar, append_path_menu_entries,
     layout_state::SerializedPane,
+    shortcut_label_entry,
     workspace_state::saving::{SaveIntent, SaveOutcome, save_item},
 };
 
@@ -133,13 +134,17 @@ pub struct Pane {
     tab_bar_trailing: Option<TabBarTrailing>,
     /// 顶部工具区；工具项由装配层注册，Pane 只负责随活动项同步。
     toolbar: Entity<Toolbar>,
+    /// 标签页右键菜单宿主。
+    context_menu: ContextMenuHost,
 }
 
 impl Pane {
     pub fn new(project: Entity<Project>, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
         Self {
             project,
-            focus: cx.focus_handle(),
+            context_menu: ContextMenuHost::new(focus.clone()),
+            focus,
             tabs: Vec::new(),
             active: None,
             activation_history: Vec::new(),
@@ -409,17 +414,161 @@ impl Pane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let close = self.close_tab(item_id, window, cx);
-        cx.spawn(async move |pane, cx| {
-            if let Err(error) = close.await {
-                let _ = pane.update(cx, |_, cx| {
-                    cx.emit(PaneEvent::ItemError {
-                        message: format!("关闭标签失败：{error:#}"),
-                    })
-                });
+        self.request_close_tabs(vec![item_id], window, cx);
+    }
+
+    /// 依次关闭除目标标签外的其余标签页。
+    fn request_close_other_tabs(
+        &mut self,
+        keep_id: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let targets = self
+            .tabs
+            .iter()
+            .map(|tab| tab.item_id())
+            .filter(|id| *id != keep_id)
+            .collect();
+        self.request_close_tabs(targets, window, cx);
+    }
+
+    /// 依次关闭目标标签左侧的全部标签页。
+    fn request_close_tabs_to_left(
+        &mut self,
+        item_id: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ix) = self.index_for_item(item_id) else {
+            return;
+        };
+        let targets = self.tabs.iter().take(ix).map(|tab| tab.item_id()).collect();
+        self.request_close_tabs(targets, window, cx);
+    }
+
+    /// 依次关闭目标标签右侧的全部标签页。
+    fn request_close_tabs_to_right(
+        &mut self,
+        item_id: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ix) = self.index_for_item(item_id) else {
+            return;
+        };
+        let targets = self
+            .tabs
+            .iter()
+            .skip(ix + 1)
+            .map(|tab| tab.item_id())
+            .collect();
+        self.request_close_tabs(targets, window, cx);
+    }
+
+    /// 按顺序关闭一组标签页，保证自动保存确认弹窗逐一呈现而不会并发重叠。
+    fn request_close_tabs(
+        &mut self,
+        item_ids: Vec<EntityId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if item_ids.is_empty() {
+            return;
+        }
+        cx.spawn_in(window, async move |pane, cx| {
+            for item_id in item_ids {
+                let close = match pane
+                    .update_in(cx, |pane, window, cx| pane.close_tab(item_id, window, cx))
+                {
+                    Ok(task) => task,
+                    Err(_) => break,
+                };
+                if let Err(error) = close.await {
+                    let _ = pane.update(cx, |_, cx| {
+                        cx.emit(PaneEvent::ItemError {
+                            message: format!("关闭标签失败：{error:#}"),
+                        })
+                    });
+                }
             }
         })
         .detach();
+    }
+
+    fn deploy_tab_context_menu(
+        &mut self,
+        item_id: EntityId,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ix) = self.index_for_item(item_id) else {
+            return;
+        };
+        let tab_count = self.tabs.len();
+        let has_others = tab_count > 1;
+        let has_left = ix > 0;
+        let has_right = ix + 1 < tab_count;
+        let path_target = self.tabs[ix]
+            .item_path(cx)
+            .and_then(|path| ResolvedFilePath::from_project(&path, self.project.read(cx)));
+        let weak = cx.weak_entity();
+
+        let menu = ContextMenu::build(window, cx, move |menu, _, cx| {
+            let close_weak = weak.clone();
+            let close_others_weak = weak.clone();
+            let close_left_weak = weak.clone();
+            let close_right_weak = weak.clone();
+
+            let mut menu = menu
+                .entry(shortcut_label_entry("关闭当前标签", &CloseTab, cx).handler(
+                    move |_, window, cx| {
+                        let _ = close_weak.update(cx, |pane, cx| {
+                            pane.request_close_tab(item_id, window, cx);
+                        });
+                    },
+                ))
+                .entry(
+                    ContextMenuEntry::new("关闭其他标签")
+                        .disabled(!has_others)
+                        .handler(move |_, window, cx| {
+                            let _ = close_others_weak.update(cx, |pane, cx| {
+                                pane.request_close_other_tabs(item_id, window, cx);
+                            });
+                        }),
+                )
+                .entry(
+                    ContextMenuEntry::new("关闭左侧所有标签")
+                        .disabled(!has_left)
+                        .handler(move |_, window, cx| {
+                            let _ = close_left_weak.update(cx, |pane, cx| {
+                                pane.request_close_tabs_to_left(item_id, window, cx);
+                            });
+                        }),
+                )
+                .entry(
+                    ContextMenuEntry::new("关闭右侧所有标签")
+                        .disabled(!has_right)
+                        .handler(move |_, window, cx| {
+                            let _ = close_right_weak.update(cx, |pane, cx| {
+                                pane.request_close_tabs_to_right(item_id, window, cx);
+                            });
+                        }),
+                );
+
+            if let Some(target) = path_target {
+                menu = append_path_menu_entries(menu.separator(), target, cx);
+            }
+            menu
+        });
+
+        self.context_menu
+            .deploy(menu, position, Self::dismiss_context_menu, window, cx);
+    }
+
+    fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.context_menu.dismiss(window, cx);
     }
 
     /// 按自动保存策略关闭标签；窗口或实体生命周期失效时返回错误。
@@ -691,6 +840,10 @@ impl Render for Pane {
             })
             .child(self.toolbar.clone())
             .child(render_content(active_item_id, active_item, cx))
+            .children(
+                self.context_menu
+                    .render_overlay(Self::dismiss_context_menu, window, cx),
+            )
     }
 }
 
@@ -777,6 +930,7 @@ fn render_tab(
 ) -> impl IntoElement {
     let item_id = item.item_id();
     let activate_entity = pane_entity.clone();
+    let context_menu_entity = pane_entity.clone();
     let close_entity = pane_entity.clone();
 
     Tab::new(("tab", item_id))
@@ -805,6 +959,12 @@ fn render_tab(
                 window.focus(&focus, cx);
             }
             window.refresh();
+            cx.stop_propagation();
+        })
+        .on_mouse_down(gpui::MouseButton::Right, move |event, window, cx| {
+            context_menu_entity.update(cx, |pane, cx| {
+                pane.deploy_tab_context_menu(item_id, event.position, window, cx);
+            });
             cx.stop_propagation();
         })
         .on_drag(

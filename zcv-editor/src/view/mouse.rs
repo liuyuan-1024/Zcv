@@ -52,6 +52,29 @@ impl Editor {
         self.request_autoscroll(cx);
     }
 
+    /// 右键点击正文区时准备选区：命中已有非空选区内部则保留，否则将光标定位到点击处。
+    pub(crate) fn prepare_selection_for_context_menu(
+        &mut self,
+        display_point: DisplayPoint,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(offset) = self
+            .display_snapshot(cx)
+            .display_point_to_offset_with_bias(display_point, FoldBias::Left)
+        else {
+            return;
+        };
+        let inside_existing_selection = self.resolved_selections(cx).as_slice().iter().any(|s| {
+            !s.is_caret() && {
+                let range = s.range();
+                range.start() <= offset && offset <= range.end()
+            }
+        });
+        if !inside_existing_selection {
+            self.begin_selection(display_point, 1, false, cx);
+        }
+    }
+
     /// 鼠标左键按下：按点击次数开始选区手势，并记录拖拽起点。
     ///
     /// 单击定位光标、双击选中词、三击选中整行、四击及以上全选；

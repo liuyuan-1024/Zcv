@@ -34,13 +34,13 @@ fn context_menu_opens_at_blank_area_as_root(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     let menu = cx.read_entity(&tree, |tree, _| {
-        let deployed = tree.context_menu.as_ref().expect("右键空白应部署菜单");
+        let menu = tree.context_menu.menu().expect("右键空白应部署菜单");
         assert_eq!(
             tree.state.borrow().selected().map(AbsolutePathBuf::as_path),
             Some(abs(root.clone()).as_path()),
             "右键空白应把选中收拢为项目根"
         );
-        deployed.menu.clone()
+        menu.clone()
     });
     cx.update(|window, cx| {
         assert!(
@@ -74,13 +74,13 @@ fn context_menu_opens_at_right_clicked_row(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     let menu = cx.read_entity(&tree, |tree, _| {
-        let deployed = tree.context_menu.as_ref().expect("右键应部署菜单");
+        let menu = tree.context_menu.menu().expect("右键应部署菜单");
         assert_eq!(
             tree.state.borrow().selected().cloned(),
             Some(abs(file_b.clone())),
             "右键行不在选中集时应收拢为单选"
         );
-        deployed.menu.clone()
+        menu.clone()
     });
     cx.update(|window, cx| {
         assert!(
@@ -113,9 +113,8 @@ fn context_menu_redeploy_switches_face_in_session(cx: &mut TestAppContext) {
     right_click(cx, 2);
     let first_menu = cx.read_entity(&tree, |tree, _| {
         tree.context_menu
-            .as_ref()
+            .menu()
             .expect("右键 a.txt 应部署菜单")
-            .menu
             .clone()
     });
 
@@ -123,9 +122,8 @@ fn context_menu_redeploy_switches_face_in_session(cx: &mut TestAppContext) {
     right_click(cx, 1);
     let second_menu = cx.read_entity(&tree, |tree, _| {
         tree.context_menu
-            .as_ref()
+            .menu()
             .expect("再次右键应部署新菜单")
-            .menu
             .clone()
     });
     assert_ne!(
@@ -134,7 +132,7 @@ fn context_menu_redeploy_switches_face_in_session(cx: &mut TestAppContext) {
         "会话内换面应替换菜单面板实体"
     );
     cx.read_entity(&tree, |tree, _| {
-        assert!(tree.menu_host.is_open(), "换面应保持浮层会话打开");
+        assert!(tree.context_menu.is_open(), "换面应保持浮层会话打开");
     });
     cx.update(|window, cx| {
         assert!(
@@ -147,8 +145,7 @@ fn context_menu_redeploy_switches_face_in_session(cx: &mut TestAppContext) {
     cx.dispatch_action(menu::Cancel);
     cx.run_until_parked();
     cx.read_entity(&tree, |tree, _| {
-        assert!(tree.context_menu.is_none(), "取消后菜单应清除");
-        assert!(!tree.menu_host.is_open(), "取消后浮层会话应关闭");
+        assert!(!tree.context_menu.is_open(), "取消后菜单与浮层会话应关闭");
     });
     cx.update(|window, cx| {
         assert!(
@@ -176,11 +173,7 @@ fn context_menu_confirm_runs_action_on_panel(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     let menu = cx.read_entity(&tree, |tree, _| {
-        tree.context_menu
-            .as_ref()
-            .expect("右键应部署菜单")
-            .menu
-            .clone()
+        tree.context_menu.menu().expect("右键应部署菜单").clone()
     });
 
     // 文件行菜单项序：新建(0) | 重命名(2) 剪切(3) 复制(4) 粘贴(5) | 删除(7)。
@@ -195,7 +188,7 @@ fn context_menu_confirm_runs_action_on_panel(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     cx.read_entity(&tree, |tree, _| {
-        assert!(tree.context_menu.is_none(), "确认后菜单应关闭");
+        assert!(!tree.context_menu.is_open(), "确认后菜单应关闭");
         assert!(
             matches!(tree.clipboard, Some(TreeClipboard::Copied(_))),
             "确认复制应更新面板剪贴板"
@@ -226,9 +219,8 @@ fn context_menu_root_row_disables_entry_actions(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let menu = cx.read_entity(&tree, |tree, _| {
         tree.context_menu
-            .as_ref()
+            .menu()
             .expect("右键根行应部署菜单")
-            .menu
             .clone()
     });
 
@@ -309,11 +301,7 @@ fn context_menu_copy_paths_to_system_clipboard(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     let menu = cx.read_entity(&tree, |tree, _| {
-        tree.context_menu
-            .as_ref()
-            .expect("右键应部署菜单")
-            .menu
-            .clone()
+        tree.context_menu.menu().expect("右键应部署菜单").clone()
     });
     menu.update_in(&mut *cx, |menu, window, cx| {
         menu.select_first(&menu::SelectFirst, window, cx);
@@ -342,9 +330,8 @@ fn context_menu_copy_paths_to_system_clipboard(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let menu = cx.read_entity(&tree, |tree, _| {
         tree.context_menu
-            .as_ref()
+            .menu()
             .expect("再次右键应重新部署菜单")
-            .menu
             .clone()
     });
     menu.update_in(&mut *cx, |menu, window, cx| {
@@ -389,9 +376,8 @@ fn context_menu_root_row_copies_absolute_path(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let menu = cx.read_entity(&tree, |tree, _| {
         tree.context_menu
-            .as_ref()
+            .menu()
             .expect("右键根行应部署菜单")
-            .menu
             .clone()
     });
     menu.update_in(&mut *cx, |menu, window, cx| {

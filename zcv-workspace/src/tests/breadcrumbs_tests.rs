@@ -174,7 +174,7 @@ fn breadcrumbs_right_click_opens_context_menu_and_copies_paths(cx: &mut TestAppC
         "右键面包屑不应直接写入剪贴板"
     );
     assert!(
-        breadcrumbs.read_with(visual, |view, _| view.context_menu.is_some()),
+        breadcrumbs.read_with(visual, |view, _| view.context_menu.is_open()),
         "右键面包屑应部署上下文菜单"
     );
 
@@ -185,7 +185,7 @@ fn breadcrumbs_right_click_opens_context_menu_and_copies_paths(cx: &mut TestAppC
     let copied_abs = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(copied_abs.as_deref(), Some(file.to_string_lossy().as_ref()));
     assert!(
-        breadcrumbs.read_with(visual, |view, _| view.context_menu.is_none()),
+        !breadcrumbs.read_with(visual, |view, _| view.context_menu.is_open()),
         "确认后上下文菜单应关闭"
     );
 
@@ -202,12 +202,12 @@ fn breadcrumbs_right_click_opens_context_menu_and_copies_paths(cx: &mut TestAppC
     // 再次右键后切换活动项：旧菜单应自动关闭。
     visual.simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::default());
     visual.run_until_parked();
-    assert!(breadcrumbs.read_with(visual, |view, _| view.context_menu.is_some()));
+    assert!(breadcrumbs.read_with(visual, |view, _| view.context_menu.is_open()));
     breadcrumbs.update_in(visual, |view, window, cx| {
         view.set_active_pane_item(None, window, cx);
     });
     assert!(
-        breadcrumbs.read_with(visual, |view, _| view.context_menu.is_none()),
+        !breadcrumbs.read_with(visual, |view, _| view.context_menu.is_open()),
         "切换活动项后应关闭已打开的上下文菜单"
     );
 }

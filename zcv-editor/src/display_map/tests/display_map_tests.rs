@@ -479,7 +479,7 @@ fn projection_map_roundtrips_unicode_buffer_points_and_byte_offsets(cx: &mut Tes
 
     for offset in cases {
         let display_point = display_snapshot(cx, &map)
-            .offset_to_display_point(offset)
+            .offset_to_display_point_with_bias(offset, DisplayBias::Right)
             .expect("合法字节偏移应能映射");
         assert_eq!(
             display_snapshot(cx, &map)
@@ -497,7 +497,7 @@ fn projection_map_roundtrips_unicode_buffer_points_and_byte_offsets(cx: &mut Tes
         );
         assert_eq!(
             display_snapshot(cx, &map)
-                .offset_to_display_point(offset)
+                .offset_to_display_point_with_bias(offset, DisplayBias::Right)
                 .expect("合法字节偏移应能映射"),
             display_point
         );
@@ -517,7 +517,7 @@ fn projection_map_uses_display_columns_for_tabs(cx: &mut TestAppContext) {
     let map = cx.new(|cx| DisplayMap::new(buffer.snapshot(), cx));
 
     let after_tab = display_snapshot(cx, &map)
-        .offset_to_display_point(MultiBufferOffset::new(1))
+        .offset_to_display_point_with_bias(MultiBufferOffset::new(1), DisplayBias::Right)
         .expect("tab 后的偏移应能映射");
     assert_eq!(after_tab.column(), DisplayColumn::new(4));
     assert_eq!(
@@ -549,7 +549,7 @@ fn projection_map_rejects_out_of_bounds_points_and_invalid_byte_boundaries(
     );
     assert!(
         display_snapshot(cx, &map)
-            .offset_to_display_point(MultiBufferOffset::new(1))
+            .offset_to_display_point_with_bias(MultiBufferOffset::new(1), DisplayBias::Right)
             .is_err()
     );
 }
@@ -579,7 +579,7 @@ fn projection_map_keeps_its_snapshot_version_after_buffer_changes(cx: &mut TestA
     );
     assert!(
         display_snapshot(cx, &map)
-            .offset_to_display_point(MultiBufferOffset::new(2))
+            .offset_to_display_point_with_bias(MultiBufferOffset::new(2), DisplayBias::Right)
             .is_err()
     );
 }
@@ -598,7 +598,10 @@ fn folding_changes_display_rows_and_viewport_contents(cx: &mut TestAppContext) {
     assert_eq!(display_snapshot(cx, &map).line_count(), 2);
     assert_eq!(
         display_snapshot(cx, &map)
-            .offset_to_display_point(MultiBufferOffset::new("anchor\nhidden ".len()))
+            .offset_to_display_point_with_bias(
+                MultiBufferOffset::new("anchor\nhidden ".len()),
+                DisplayBias::Right,
+            )
             .expect("隐藏位置应能投影")
             .row(),
         DisplayRow::ZERO
@@ -711,7 +714,7 @@ fn folded_bracket_projects_close_to_merged_row(cx: &mut TestAppContext) {
     );
     // 合并行行尾 = close 行内容末尾。
     let fold_point = snapshot
-        .offset_to_display_point(MultiBufferOffset::new(11))
+        .offset_to_display_point_with_bias(MultiBufferOffset::new(11), DisplayBias::Right)
         .expect("折叠起点应可映射");
     assert_eq!(
         display_snapshot(cx, &map)
@@ -722,7 +725,7 @@ fn folded_bracket_projects_close_to_merged_row(cx: &mut TestAppContext) {
     // 可见字节全偏移 roundtrip（26 是折叠内隐藏字节，投影不可逆）。
     for offset in [0usize, 11, 27, 28, 29, 57] {
         let point = snapshot
-            .offset_to_display_point(MultiBufferOffset::new(offset))
+            .offset_to_display_point_with_bias(MultiBufferOffset::new(offset), DisplayBias::Right)
             .expect("可见偏移应能映射");
         assert_eq!(
             snapshot
@@ -740,7 +743,7 @@ fn tab_width_change_updates_tab_point_without_a_line_width_cache(cx: &mut TestAp
     let map = cx.new(|cx| DisplayMap::new(buffer.snapshot(), cx));
     let before = display_snapshot(cx, &map);
     let before_point = before
-        .offset_to_display_point(MultiBufferOffset::new(1))
+        .offset_to_display_point_with_bias(MultiBufferOffset::new(1), DisplayBias::Right)
         .expect("Tab 后的文本必须可映射");
     assert_eq!(before_point.column().get(), 4);
     set_tab_width(
@@ -753,7 +756,7 @@ fn tab_width_change_updates_tab_point_without_a_line_width_cache(cx: &mut TestAp
     assert_ne!(before.version(), after.version());
     assert_eq!(
         after
-            .offset_to_display_point(MultiBufferOffset::new(1))
+            .offset_to_display_point_with_bias(MultiBufferOffset::new(1), DisplayBias::Right)
             .expect("配置变化后的 Tab 后文本必须可映射")
             .column()
             .get(),
@@ -1152,7 +1155,7 @@ fn assert_offset_roundtrip(map: &DisplayMap) {
     let mut offset = 0;
     while offset < len {
         let point = snapshot
-            .offset_to_display_point(MultiBufferOffset::new(offset))
+            .offset_to_display_point_with_bias(MultiBufferOffset::new(offset), DisplayBias::Right)
             .expect("合法偏移应能映射");
         assert_eq!(
             snapshot
@@ -1497,7 +1500,7 @@ fn soft_wrap_with_fold_collapses_hidden_rows(cx: &mut TestAppContext) {
         "anchor\nhidden one\nhidden two\nafter".len() - 1,
     ] {
         let point = snapshot
-            .offset_to_display_point(MultiBufferOffset::new(offset))
+            .offset_to_display_point_with_bias(MultiBufferOffset::new(offset), DisplayBias::Right)
             .expect("可见偏移应能映射");
         assert_eq!(
             snapshot
@@ -1565,7 +1568,7 @@ fn soft_wrap_row_boundaries_follow_fragments(cx: &mut TestAppContext) {
     // 片段中间的任意位置行首都回到片段起点。
     let middle = MultiBufferOffset::new((continuation_offset.get() + end.get()) / 2);
     let middle_point = snapshot
-        .offset_to_display_point(middle)
+        .offset_to_display_point_with_bias(middle, DisplayBias::Right)
         .expect("片段中间应可映射");
     assert_eq!(
         display_snapshot(cx, &map)

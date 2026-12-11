@@ -474,7 +474,7 @@ fn navigation_before_wrap_layout_lands_on_target_row(cx: &mut TestAppContext) {
         let head = editor.selections(cx).primary().head();
         let point = editor
             .display_snapshot(cx)
-            .offset_to_display_point(head)
+            .offset_to_display_point_with_bias(head, crate::display_map::DisplayBias::Right)
             .expect("目标显示点应可映射");
         let viewport_top = editor.scroll_anchor().row().get();
         // 导航语义：目标行固定在视口顶部下方 4 行（NAVIGATION_TOP_OFFSET）。

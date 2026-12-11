@@ -506,7 +506,10 @@ fn background_content_changes_do_not_scroll_back_to_the_selected_file(cx: &mut T
             .find(|excerpt| excerpt.path() == Path::new("c.txt"))
             .unwrap();
         let row = snapshot
-            .offset_to_display_point(c.output_range().start())
+            .offset_to_display_point_with_bias(
+                c.output_range().start(),
+                crate::display_map::DisplayBias::Right,
+            )
             .unwrap()
             .row();
         editor

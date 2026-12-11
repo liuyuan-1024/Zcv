@@ -32,7 +32,7 @@ fn begin_selection_at_offset(
     editor.update(cx, |editor, cx| {
         let display_point = editor
             .display_snapshot(cx)
-            .offset_to_display_point(offset)
+            .offset_to_display_point_with_bias(offset, crate::display_map::DisplayBias::Right)
             .expect("测试选区偏移应能映射到显示点");
         editor.begin_selection(display_point, click_count, extend, cx);
     });
@@ -46,7 +46,7 @@ fn update_selection_at_offset(
     editor.update(cx, |editor, cx| {
         let display_point = editor
             .display_snapshot(cx)
-            .offset_to_display_point(offset)
+            .offset_to_display_point_with_bias(offset, crate::display_map::DisplayBias::Right)
             .expect("测试选区偏移应能映射到显示点");
         editor.update_selection(display_point, cx);
     });

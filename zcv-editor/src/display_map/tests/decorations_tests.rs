@@ -1,5 +1,8 @@
 use super::*;
-use crate::display_map::test_support::{new_display_map, project_display_snapshot, resolved_hunks};
+use crate::display_map::{
+    DisplayBias,
+    test_support::{new_display_map, project_display_snapshot, resolved_hunks},
+};
 use gpui::{AppContext, Empty, TestAppContext, px};
 use std::slice;
 use zcv_multi_buffer::DisplayHunk;
@@ -371,10 +374,16 @@ fn word_diff_highlights_stay_on_their_side_across_soft_wraps(cx: &mut TestAppCon
                 *kind,
                 DisplayRange::new(
                     snapshot
-                        .offset_to_display_point(MultiBufferOffset::new(range.start))
+                        .offset_to_display_point_with_bias(
+                            MultiBufferOffset::new(range.start),
+                            DisplayBias::Right,
+                        )
                         .unwrap(),
                     snapshot
-                        .offset_to_display_point(MultiBufferOffset::new(range.end))
+                        .offset_to_display_point_with_bias(
+                            MultiBufferOffset::new(range.end),
+                            DisplayBias::Right,
+                        )
                         .unwrap(),
                 ),
             )

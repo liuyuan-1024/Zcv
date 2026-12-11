@@ -76,7 +76,7 @@ fn clicking_deep_after_fold_preserves_the_visual_column(cx: &mut TestAppContext)
     let target_top = cx.read_entity(&editor, |editor, cx| {
         let row = editor
             .display_snapshot(cx)
-            .offset_to_display_point(target_end)
+            .offset_to_display_point_with_bias(target_end, crate::display_map::DisplayBias::Right)
             .expect("目标文本应有显示位置")
             .row()
             .get();

@@ -141,7 +141,10 @@ fn plain_editor_batched_edits_and_reload_keep_display_aligned(cx: &mut TestAppCo
                 for (offset, character) in expected.char_indices() {
                     assert_eq!(
                         display
-                            .offset_to_display_point(MultiBufferOffset::new(offset))
+                            .offset_to_display_point_with_bias(
+                                MultiBufferOffset::new(offset),
+                                crate::display_map::DisplayBias::Right,
+                            )
                             .expect("字符边界应能映射到显示坐标")
                             .row()
                             .get(),
@@ -151,7 +154,10 @@ fn plain_editor_batched_edits_and_reload_keep_display_aligned(cx: &mut TestAppCo
                 }
                 assert_eq!(
                     display
-                        .offset_to_display_point(MultiBufferOffset::new(expected.len()))
+                        .offset_to_display_point_with_bias(
+                            MultiBufferOffset::new(expected.len()),
+                            crate::display_map::DisplayBias::Right,
+                        )
                         .expect("文末应能映射到显示坐标")
                         .row()
                         .get(),

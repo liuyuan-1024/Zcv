@@ -1,4 +1,7 @@
-use super::{super::DisplayMap, MultiBufferOffset, WrapEdit, WrapMap, WrapPatch};
+use super::{
+    super::{DisplayBias, DisplayMap},
+    MultiBufferOffset, WrapEdit, WrapMap, WrapPatch,
+};
 use std::{ops::Range, sync::Arc};
 
 use gpui::{AppContext as _, Entity, TestAppContext, font, px};
@@ -44,7 +47,7 @@ fn async_rewrap_empty_composite_keeps_one_text_row(cx: &mut TestAppContext) {
     let snapshot = cx.update_entity(&display, |map, cx| map.snapshot(cx));
     assert_eq!(snapshot.line_count(), 1);
     let point = snapshot
-        .offset_to_display_point(MultiBufferOffset::ZERO)
+        .offset_to_display_point_with_bias(MultiBufferOffset::ZERO, DisplayBias::Right)
         .unwrap();
     assert_eq!(
         snapshot.display_point_to_offset(point).unwrap(),
@@ -134,7 +137,9 @@ fn async_rewrap_startup_loads_multibyte_excerpts_before_empty_task_finishes(
             .buffer_snapshot()
             .line_start_byte(Line::new(row))
             .unwrap();
-        let point = snapshot.offset_to_display_point(offset).unwrap();
+        let point = snapshot
+            .offset_to_display_point_with_bias(offset, DisplayBias::Right)
+            .unwrap();
         assert_eq!(snapshot.display_point_to_offset(point).unwrap(), offset);
     }
 }
@@ -162,9 +167,10 @@ fn async_rewrap_preserves_edits_and_anchors_through_width_replacement(cx: &mut T
     let before = cx.read_entity(&wrap, |map, _| map.snapshot.version);
     let old_display = cx.update_entity(&display, |map, cx| map.snapshot(cx));
     let old_point = old_display
-        .offset_to_display_point(MultiBufferOffset::new(
-            anchor.resolve_in(&buffer.snapshot()).unwrap().get(),
-        ))
+        .offset_to_display_point_with_bias(
+            MultiBufferOffset::new(anchor.resolve_in(&buffer.snapshot()).unwrap().get()),
+            DisplayBias::Right,
+        )
         .unwrap();
     assert_eq!(
         old_display
@@ -202,12 +208,18 @@ fn async_rewrap_preserves_edits_and_anchors_through_width_replacement(cx: &mut T
             .line_start_byte(Line::new(row))
             .unwrap();
         assert_eq!(
-            after.offset_to_display_point(offset).unwrap(),
-            expected.offset_to_display_point(offset).unwrap()
+            after
+                .offset_to_display_point_with_bias(offset, DisplayBias::Right)
+                .unwrap(),
+            expected
+                .offset_to_display_point_with_bias(offset, DisplayBias::Right)
+                .unwrap()
         );
     }
     let offset = MultiBufferOffset::new(anchor.resolve_in(&buffer.snapshot()).unwrap().get());
-    let point = after.offset_to_display_point(offset).unwrap();
+    let point = after
+        .offset_to_display_point_with_bias(offset, DisplayBias::Right)
+        .unwrap();
     assert_eq!(after.display_point_to_offset(point).unwrap(), offset);
 }
 

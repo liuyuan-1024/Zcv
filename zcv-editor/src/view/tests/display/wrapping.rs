@@ -742,7 +742,10 @@ fn soft_wrap_cjk_normalized_input_stays_inside_line_content(cx: &mut TestAppCont
         let display = editor.display_snapshot(cx);
         let len = display.buffer_snapshot().len_bytes().get();
         for offset in 0..len {
-            let _ = display.offset_to_display_point(MultiBufferOffset::new(offset));
+            let _ = display.offset_to_display_point_with_bias(
+                MultiBufferOffset::new(offset),
+                DisplayBias::Right,
+            );
             if let Ok(range) = MultiBufferRange::new(
                 MultiBufferOffset::new(offset),
                 MultiBufferOffset::new((offset + 1).min(len)),

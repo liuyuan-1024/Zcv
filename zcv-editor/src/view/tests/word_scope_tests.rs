@@ -53,7 +53,10 @@ fn double_click(editor: &Entity<Editor>, cx: &mut VisualTestContext, at: usize) 
     editor.update(cx, |editor, cx| {
         let display = editor.display_snapshot(cx);
         let point = display
-            .offset_to_display_point(MultiBufferOffset::new(at))
+            .offset_to_display_point_with_bias(
+                MultiBufferOffset::new(at),
+                crate::display_map::DisplayBias::Right,
+            )
             .unwrap();
         editor.begin_selection(point, 2, false, cx);
     });

@@ -24,7 +24,7 @@ impl EditorInputLayout {
         let display_point = self
             .layout
             .display_snapshot
-            .offset_to_display_point(offset)
+            .offset_to_display_point_with_bias(offset, crate::display_map::DisplayBias::Right)
             .ok()?;
         let line = self
             .layout

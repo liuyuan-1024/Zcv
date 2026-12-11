@@ -653,7 +653,7 @@ impl DisplaySnapshot {
 
     /// 逻辑行 → 该行首个显示行（wrap 下行首）；行号越界返回 None。
     ///
-    /// 组合 position_to_byte + offset_to_display_point（滚动轴 diff marker 用）。
+    /// 组合 position_to_byte + offset_to_display_point_with_bias（滚动轴 diff marker 用）。
     pub(super) fn line_to_display_row(&self, line: Line) -> Option<DisplayRow> {
         let offset = self
             .buffer_snapshot()
@@ -836,13 +836,6 @@ impl DisplaySnapshot {
 
     pub(crate) fn display_point_converter(&self) -> DisplayPointConverter<'_> {
         DisplayPointConverter::new(self)
-    }
-
-    pub(super) fn offset_to_display_point(
-        &self,
-        offset: MultiBufferOffset,
-    ) -> DisplayMapResult<DisplayPoint> {
-        self.offset_to_display_point_with_bias(offset, DisplayBias::Right)
     }
 
     pub(super) fn offset_to_display_point_with_bias(

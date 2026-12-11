@@ -227,3 +227,80 @@ fn next_file_header_pushes_sticky_header_out() {
         px(100.)
     );
 }
+
+#[gpui::test]
+fn file_header_right_click_opens_context_menu_and_copies_paths(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let abs_path = PathBuf::from("/workspace/src/main.rs");
+    let rel_path = PathBuf::from("src/main.rs");
+    let source_text = Buffer::from_text("fn main() {}\n".to_owned(), BufferConfig::default())
+        .expect("应创建源 Buffer");
+    let source = cx.new({
+        let abs_path = abs_path.clone();
+        move |cx| {
+            LanguageBuffer::new(
+                source_text,
+                Some(FileHandle::new(abs_path, FileDiskState::Historic)),
+                Arc::new(LanguageRegistry::new()),
+                cx,
+            )
+        }
+    });
+    let combined = cx.new(MultiBuffer::empty);
+    cx.update_entity(&combined, |combined, cx| {
+        combined.set_excerpts_for_path(
+            vec![
+                ExcerptRange::new(
+                    source,
+                    MultiBufferRange::new(MultiBufferOffset::ZERO, MultiBufferOffset::new(13))
+                        .expect("片段范围应有效")
+                        .into(),
+                    Vec::new(),
+                )
+                .with_display_path(rel_path.clone()),
+            ],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    let (_editor, cx) = cx.add_window_view(|_, cx| Editor::for_multi_buffer(combined, cx));
+    cx.run_until_parked();
+
+    let header_bounds = cx
+        .debug_bounds("file-header")
+        .expect("组合文档文件头应已布局");
+    cx.simulate_mouse_down(
+        header_bounds.center(),
+        MouseButton::Right,
+        gpui::Modifiers::default(),
+    );
+    cx.run_until_parked();
+
+    assert!(
+        cx.update(|_, cx| cx.read_from_clipboard()).is_none(),
+        "右键文件头只应部署菜单，不应直接写入剪贴板"
+    );
+
+    // 菜单顺序：0=打开文件，1=复制绝对路径，2=复制相对路径，3=在系统文件管理器中打开。
+    cx.dispatch_action(zcv_actions::menu::SelectNext);
+    cx.dispatch_action(zcv_actions::menu::SelectNext);
+    cx.dispatch_action(zcv_actions::menu::Confirm);
+    cx.run_until_parked();
+    let copied_abs = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied_abs.as_deref(), Some("/workspace/src/main.rs"));
+
+    cx.simulate_mouse_down(
+        header_bounds.center(),
+        MouseButton::Right,
+        gpui::Modifiers::default(),
+    );
+    cx.run_until_parked();
+    cx.dispatch_action(zcv_actions::menu::SelectNext);
+    cx.dispatch_action(zcv_actions::menu::SelectNext);
+    cx.dispatch_action(zcv_actions::menu::SelectNext);
+    cx.dispatch_action(zcv_actions::menu::Confirm);
+    cx.run_until_parked();
+    let copied_rel = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied_rel.as_deref(), Some("src/main.rs"));
+}

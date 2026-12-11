@@ -2,7 +2,7 @@ use gpui::{
     AppContext, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
 };
 
-use zcv_actions::{TreeCopyAbsolutePath, TreeCopyRelativePath, menu};
+use zcv_actions::{CopyPath, CopyRelativePath, menu};
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_ui::tree_row_height;
@@ -411,7 +411,7 @@ fn context_menu_root_row_copies_absolute_path(cx: &mut TestAppContext) {
 
     // 仅选中根时直接触发复制相对路径：不产生空串覆盖剪贴板。
     tree.update_in(cx, |tree, window, cx| {
-        tree.handle_tree_copy_relative_path(&TreeCopyRelativePath, window, cx);
+        tree.handle_tree_copy_relative_path(&CopyRelativePath, window, cx);
     });
     cx.update(|_, cx| {
         let text = cx
@@ -446,7 +446,7 @@ fn copy_paths_mixed_root_and_child_selection(cx: &mut TestAppContext) {
     });
 
     tree.update_in(cx, |tree, window, cx| {
-        tree.handle_tree_copy_absolute_path(&TreeCopyAbsolutePath, window, cx);
+        tree.handle_tree_copy_absolute_path(&CopyPath, window, cx);
     });
     cx.update(|_, cx| {
         let text = cx
@@ -461,7 +461,7 @@ fn copy_paths_mixed_root_and_child_selection(cx: &mut TestAppContext) {
     });
 
     tree.update_in(cx, |tree, window, cx| {
-        tree.handle_tree_copy_relative_path(&TreeCopyRelativePath, window, cx);
+        tree.handle_tree_copy_relative_path(&CopyRelativePath, window, cx);
     });
     cx.update(|_, cx| {
         let text = cx

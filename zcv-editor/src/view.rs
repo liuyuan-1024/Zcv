@@ -10,9 +10,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, Entity, EventEmitter, FocusHandle, Font,
-    IntoElement, KeyContext, Pixels, Point, Render, Styled, Subscription, Task, TextRun,
-    TouchPhase, Window, div, point, prelude::*, px,
+    AnyElement, App, Bounds, Context, CursorStyle, DismissEvent, Entity, EventEmitter, FocusHandle,
+    Focusable as _, Font, IntoElement, KeyContext, Pixels, Point, Render, Styled, Subscription,
+    Task, TextRun, TouchPhase, Window, div, point, prelude::*, px,
 };
 use zcv_actions::{
     Backspace, Copy, Cut, Delete, DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd,
@@ -38,8 +38,13 @@ use zcv_text::{
     TransactionSource,
 };
 use zcv_theme::{color, typography};
-use zcv_ui::{BlinkManager, DragAutoscroll};
-use zcv_workspace::typography_for_window;
+use zcv_ui::{
+    BlinkManager, ContextMenu, DragAutoscroll, OverlayAnchor, OverlayOutside, PopoverHost,
+    PopoverLayer, overlay,
+};
+use zcv_workspace::{
+    ResolvedFilePath, append_path_menu_entries, shortcut_label_entry, typography_for_window,
+};
 
 use crate::scrollbar::{ScrollbarMarker, ScrollbarMarkerState};
 
@@ -260,6 +265,12 @@ impl From<SoftWrapMode> for SoftWrap {
     }
 }
 
+struct DeployedContextMenu {
+    menu: Entity<ContextMenu>,
+    position: Point<Pixels>,
+    _subscription: Subscription,
+}
+
 pub struct Editor {
     pub(super) active_file_block: Option<crate::FileBlockId>,
     next_file_block_id: u64,
@@ -328,6 +339,9 @@ pub struct Editor {
     line_width_cache: Option<LineWidthCache>,
     /// 滚动条慢标记缓存；由显示版本失效、后台计算（对齐 ScrollbarMarkerState）。
     scrollbar_marker_state: ScrollbarMarkerState,
+    /// 文件头等右键菜单的浮层会话；菜单状态归 Editor 所有。
+    menu_host: PopoverHost,
+    context_menu: Option<DeployedContextMenu>,
 }
 
 impl Editor {
@@ -1377,6 +1391,8 @@ impl Editor {
 
         // 换行模式默认来自全局设置，与编辑器模式无关。
         let show_indent_guides = (mode == EditorMode::SingleLine).then_some(false);
+        let focus = cx.focus_handle();
+        let menu_host = PopoverHost::new(focus.clone(), PopoverLayer::default());
         let this = Self {
             multi_buffer,
             last_dirty,
@@ -1408,7 +1424,7 @@ impl Editor {
             pixel_position_of_newest_cursor: None,
             last_bounds: None,
             last_line_height: None,
-            focus: cx.focus_handle(),
+            focus,
             blink_manager,
             blink_manager_initialized: false,
             cursor_animation: CursorAnimation::default(),
@@ -1423,6 +1439,8 @@ impl Editor {
             autoclose_regions: Vec::new(),
             line_width_cache: None,
             scrollbar_marker_state: ScrollbarMarkerState::default(),
+            menu_host,
+            context_menu: None,
         };
         // DisplayMap 是显示投影的唯一权威：它变化后经唯一读取入口推进并刷新滚动模型。
         cx.observe(&this.display_map, |editor, _, cx| {
@@ -1871,6 +1889,66 @@ impl gpui::Focusable for Editor {
     }
 }
 
+impl Editor {
+    pub(crate) fn deploy_file_header_context_menu(
+        &mut self,
+        path: &Path,
+        display_path: &Path,
+        start: zcv_text::ByteOffset,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target) = ResolvedFilePath::from_parts(path, display_path) else {
+            return;
+        };
+        let open_path = path.to_path_buf();
+        let weak = cx.weak_entity();
+        let menu = ContextMenu::build(window, cx, move |menu, _, cx| {
+            let open_entry =
+                shortcut_label_entry("打开文件", &OpenExcerpts, cx).handler(move |_, _, cx| {
+                    let _ = weak.update(cx, |_, cx| {
+                        cx.emit(EditorEvent::OpenExcerptsRequested {
+                            locations: vec![ExcerptLocation {
+                                path: open_path.clone(),
+                                source_range: zcv_text::TextRange::new(start, start)
+                                    .expect("同点源范围必须有效"),
+                            }],
+                            split: false,
+                        });
+                    });
+                });
+            let menu = menu.entry(open_entry).separator();
+            append_path_menu_entries(menu, target, cx)
+        });
+        let menu_focus = menu.focus_handle(cx);
+        let _subscription =
+            cx.subscribe_in(&menu, window, |editor, _, _: &DismissEvent, window, cx| {
+                editor.dismiss_context_menu(window, cx);
+            });
+        self.context_menu = Some(DeployedContextMenu {
+            menu,
+            position,
+            _subscription,
+        });
+        if self.menu_host.is_open() {
+            self.menu_host
+                .refocus(menu_focus.clone(), menu_focus, window, cx);
+        } else {
+            self.menu_host
+                .toggle(menu_focus.clone(), menu_focus, window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.context_menu.take().is_some() {
+            self.menu_host.dismiss(window, cx);
+            cx.notify();
+        }
+    }
+}
+
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 首次渲染时注册焦点事件（构造函数中没有 Window）
@@ -1941,6 +2019,19 @@ impl Render for Editor {
             cx,
         )
         .child(EditorElement::new(cx.entity()))
+        .children(self.context_menu.as_ref().map(|deployed| {
+            let weak = cx.weak_entity();
+            let on_outside = OverlayOutside::Passthrough(Box::new(move |_, window, cx| {
+                if let Some(editor) = weak.upgrade() {
+                    editor.update(cx, |editor, cx| editor.dismiss_context_menu(window, cx));
+                }
+            }));
+            overlay(window)
+                .anchor(OverlayAnchor::AtPosition(deployed.position))
+                .min_width(ContextMenu::SUGGESTED_WIDTH)
+                .outside(on_outside)
+                .child(deployed.menu.clone())
+        }))
         .into_any_element()
     }
 }

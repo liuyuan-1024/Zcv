@@ -1,20 +1,24 @@
-use std::path::PathBuf;
-
 use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, EventEmitter, Render, SharedString, Subscription,
-    Window, div, prelude::*,
+    AnyElement, Context, DismissEvent, Entity, EventEmitter, Focusable as _, MouseButton, Pixels,
+    Point, Render, SharedString, Subscription, Window, div, prelude::*,
 };
 use zcv_path::DisplayPath;
 use zcv_project::{Project, ProjectEvent};
-use zcv_theme::color;
-use zcv_ui::{ButtonLike, TooltipSpec};
+use zcv_theme::{color, scale};
+use zcv_ui::{ContextMenu, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, overlay};
 
 use crate::{
-    ItemEvent, ItemHandle, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView,
-    typography_for_window,
+    ItemEvent, ItemHandle, ResolvedFilePath, ToolbarItemEvent, ToolbarItemLocation,
+    ToolbarItemView, append_path_menu_entries, typography_for_window,
 };
 
 const MAX_SEGMENTS: usize = 12;
+
+struct DeployedContextMenu {
+    menu: Entity<ContextMenu>,
+    position: Point<Pixels>,
+    _subscription: Subscription,
+}
 
 /// 文档视图顶部的路径导航。
 ///
@@ -23,6 +27,8 @@ const MAX_SEGMENTS: usize = 12;
 pub struct Breadcrumbs {
     project: Entity<Project>,
     item: Option<Box<dyn ItemHandle>>,
+    menu_host: PopoverHost,
+    context_menu: Option<DeployedContextMenu>,
     _project_subscription: Subscription,
     _item_subscription: Option<Subscription>,
 }
@@ -42,6 +48,8 @@ impl Breadcrumbs {
         Self {
             project,
             item: None,
+            menu_host: PopoverHost::new(cx.focus_handle(), PopoverLayer::default()),
+            context_menu: None,
             _project_subscription,
             _item_subscription: None,
         }
@@ -68,6 +76,43 @@ impl Breadcrumbs {
         }
         cx.notify();
     }
+
+    fn deploy_context_menu(
+        &mut self,
+        target: ResolvedFilePath,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let menu = ContextMenu::build(window, cx, move |menu, _, cx| {
+            append_path_menu_entries(menu, target, cx)
+        });
+        let menu_focus = menu.focus_handle(cx);
+        let _subscription =
+            cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, window, cx| {
+                this.dismiss_context_menu(window, cx);
+            });
+        self.context_menu = Some(DeployedContextMenu {
+            menu,
+            position,
+            _subscription,
+        });
+        if self.menu_host.is_open() {
+            self.menu_host
+                .refocus(menu_focus.clone(), menu_focus, window, cx);
+        } else {
+            self.menu_host
+                .toggle(menu_focus.clone(), menu_focus, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.context_menu.take().is_some() {
+            self.menu_host.dismiss(window, cx);
+            cx.notify();
+        }
+    }
 }
 
 impl EventEmitter<ToolbarItemEvent> for Breadcrumbs {}
@@ -76,9 +121,10 @@ impl ToolbarItemView for Breadcrumbs {
     fn set_active_pane_item(
         &mut self,
         item: Option<&dyn ItemHandle>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> ToolbarItemLocation {
+        self.dismiss_context_menu(window, cx);
         let source = item
             .and_then(|item| item.as_preview_item(cx))
             .map(|preview| preview.source_item(cx));
@@ -96,14 +142,18 @@ impl ToolbarItemView for Breadcrumbs {
 
 impl Render for Breadcrumbs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = *color::current(cx);
         let typography = typography_for_window(window, cx);
         let active_path = self.item.as_ref().and_then(|item| item.active_path(cx));
-        let (display_path, show_root) = {
+        let (display_path, show_root, resolved_path) = {
             let project = self.project.read(cx);
             let display_path = active_path
                 .as_deref()
                 .and_then(|path| project.display_path_for_path(path));
-            (display_path, project.has_multiple_roots())
+            let resolved_path = active_path
+                .as_deref()
+                .and_then(|path| ResolvedFilePath::from_project(path, project));
+            (display_path, project.has_multiple_roots(), resolved_path)
         };
         // Item 只负责根内相对路径；根段由 Breadcrumbs 统一添加。
         let item_path = display_path
@@ -114,7 +164,6 @@ impl Render for Breadcrumbs {
             .item
             .as_ref()
             .and_then(|item| item.breadcrumbs(item_path, cx));
-        let copy_path = active_path.and_then(|path| absolute_path(path, display_path.as_ref()));
         let mut children: Vec<AnyElement> = Vec::new();
 
         if let Some((segments, _font)) = segments {
@@ -123,40 +172,41 @@ impl Render for Breadcrumbs {
                 if index > 0 {
                     children.push(
                         div()
-                            .text_color(color::current(cx).text_disabled)
+                            .text_color(colors.text_disabled)
                             .child("›")
                             .into_any_element(),
                     );
                 }
                 children.push(
                     div()
-                        .text_color(color::current(cx).text_muted)
+                        .text_color(colors.text_muted)
                         .child(segment.replace('\n', " "))
                         .into_any_element(),
                 );
             }
         }
 
-        let button = ButtonLike::new("breadcrumbs").child(
-            div()
-                .id("breadcrumbs-content")
-                .flex()
-                .items_center()
-                .gap_1()
-                .text_size(typography.ui_size())
-                .children(children),
-        );
-        let button = if let Some(path) = copy_path {
-            button
-                .tooltip(TooltipSpec::from_lines(["右键复制绝对路径"]))
-                .on_right_click(move |_event, _window, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(
-                        path.to_string_lossy().into_owned(),
-                    ));
-                })
-        } else {
-            button
-        };
+        let content = div()
+            .id("breadcrumbs-content")
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
+            .rounded_sm()
+            .p(scale::S2)
+            .text_size(typography.ui_size())
+            .when_some(resolved_path, |element, target| {
+                let hover = colors.element_highlight;
+                element.hover(move |style| style.bg(hover)).on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        this.deploy_context_menu(target.clone(), event.position, window, cx);
+                    }),
+                )
+            })
+            .children(children);
 
         div()
             .id("breadcrumbs-viewport")
@@ -168,22 +218,23 @@ impl Render for Breadcrumbs {
             .child(
                 div()
                     .debug_selector(|| "breadcrumbs-button".into())
-                    .child(button),
+                    .child(content),
             )
-    }
-}
-
-fn absolute_path(path: PathBuf, display_path: Option<&DisplayPath>) -> Option<PathBuf> {
-    if path.is_absolute() {
-        Some(path)
-    } else {
-        display_path.map(|display_path| {
-            display_path
-                .root()
-                .full_path
-                .as_path()
-                .join(display_path.relative().as_path())
-        })
+            .children(self.context_menu.as_ref().map(|deployed| {
+                let weak = cx.weak_entity();
+                let on_outside = OverlayOutside::Passthrough(Box::new(move |_, window, cx| {
+                    if let Some(breadcrumbs) = weak.upgrade() {
+                        breadcrumbs.update(cx, |breadcrumbs, cx| {
+                            breadcrumbs.dismiss_context_menu(window, cx)
+                        });
+                    }
+                }));
+                overlay(window)
+                    .anchor(OverlayAnchor::AtPosition(deployed.position))
+                    .min_width(ContextMenu::SUGGESTED_WIDTH)
+                    .outside(on_outside)
+                    .child(deployed.menu.clone())
+            }))
     }
 }
 

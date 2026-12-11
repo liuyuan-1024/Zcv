@@ -1,6 +1,6 @@
 //! 变更树菜单：固定仓库、分组与文件清单；菜单状态由面板拥有。
 use super::*;
-use gpui::{ClipboardItem, DismissEvent, Focusable as _, Pixels, Point, PromptLevel};
+use gpui::{DismissEvent, Focusable as _, Pixels, Point, PromptLevel};
 use zcv_keymap::display_shortcut;
 use zcv_ui::{ContextMenu, ContextMenuEntry};
 
@@ -175,6 +175,49 @@ impl VersionControlPanel {
         }
     }
 
+    pub(super) fn handle_copy_path(
+        &mut self,
+        _: &CopyPath,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_selected_path(false, window, cx);
+    }
+
+    pub(super) fn handle_copy_relative_path(
+        &mut self,
+        _: &CopyRelativePath,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_selected_path(true, window, cx);
+    }
+
+    fn copy_selected_path(&mut self, relative: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.changes_tree_is_focused(window) {
+            cx.propagate();
+            return;
+        }
+        let row = {
+            let state = self.state.borrow();
+            state
+                .selected_idx()
+                .map(|index| state.rows()[index].clone())
+        };
+        let Some(target) = row.as_ref().and_then(|row| self.menu_target(row, cx)) else {
+            return;
+        };
+        if target.path.is_none() {
+            return;
+        }
+        let command = if relative {
+            MenuCommand::CopyRelative
+        } else {
+            MenuCommand::CopyAbsolute
+        };
+        self.run_context_command(target, command, window, cx);
+    }
+
     pub(super) fn deploy_context_menu(
         &mut self,
         row: &GitRow,
@@ -215,9 +258,15 @@ impl VersionControlPanel {
                 let target = target.clone();
                 let weak = weak.clone();
                 let mut entry = ContextMenuEntry::new(label).disabled(disabled);
-                if matches!(command, MenuCommand::Discard | MenuCommand::TrashNewFile)
-                    && let Some(shortcut) = display_shortcut(&DiscardChanges, cx)
-                {
+                let shortcut = match command {
+                    MenuCommand::Discard | MenuCommand::TrashNewFile => {
+                        display_shortcut(&DiscardChanges, cx)
+                    }
+                    MenuCommand::CopyAbsolute => display_shortcut(&CopyPath, cx),
+                    MenuCommand::CopyRelative => display_shortcut(&CopyRelativePath, cx),
+                    _ => None,
+                };
+                if let Some(shortcut) = shortcut {
                     entry = entry.end_slot_text(shortcut);
                 }
                 menu = menu.entry(entry.handler(move |_, window, cx| {
@@ -288,31 +337,22 @@ impl VersionControlPanel {
             }
             MenuCommand::CopyAbsolute | MenuCommand::CopyRelative => {
                 if let Some(path) = target.path {
-                    let text = if command == MenuCommand::CopyRelative {
+                    let target_path = if command == MenuCommand::CopyRelative {
                         path.as_path()
                             .strip_prefix(&target.workdir)
                             .expect("菜单路径属于仓库")
-                            .to_string_lossy()
-                            .into_owned()
                     } else {
-                        path.to_string()
+                        path.as_path()
                     };
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    zcv_workspace::copy_path_to_clipboard(target_path, cx);
                 }
             }
             MenuCommand::RevealSystem => {
-                if let Some(path) = target.path {
-                    let mut path = path.into_path_buf();
-                    while !path.exists() {
-                        let Some(parent) = path.parent() else {
-                            self.context_error("定位文件失败：没有可访问的父目录".into(), cx);
-                            return;
-                        };
-                        path = parent.to_path_buf();
-                    }
-                    if let Err(error) = zcv_workspace::open_in_file_manager(&path, cx) {
-                        self.context_error(format!("在系统文件管理器中打开失败：{error:#}"), cx);
-                    }
+                if let Some(path) = target.path
+                    && let Err(error) =
+                        zcv_workspace::reveal_existing_in_file_manager(path.as_path(), cx)
+                {
+                    self.context_error(format!("在系统文件管理器中打开失败：{error:#}"), cx);
                 }
             }
             MenuCommand::Discard | MenuCommand::TrashNewFile => {

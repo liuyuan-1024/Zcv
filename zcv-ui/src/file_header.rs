@@ -3,8 +3,8 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, IntoElement, RenderOnce, ViewElement, Window, div,
-    prelude::*,
+    AnyElement, App, ClickEvent, ElementId, IntoElement, MouseButton, MouseDownEvent, RenderOnce,
+    ViewElement, Window, div, prelude::*,
 };
 use zcv_theme::{
     color, scale,
@@ -14,6 +14,7 @@ use zcv_theme::{
 use crate::SvgIcon;
 
 type PathClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type RightClickHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 /// 文本组合文档与非文本说明页共享同一个文件头，不依赖 Buffer 或 Editor。
 pub struct FileHeader {
@@ -23,6 +24,7 @@ pub struct FileHeader {
     start_slots: Vec<AnyElement>,
     end_slot: Option<AnyElement>,
     on_path_click: Option<PathClickHandler>,
+    on_right_click: Option<RightClickHandler>,
 }
 
 impl FileHeader {
@@ -34,6 +36,7 @@ impl FileHeader {
             start_slots: Vec::new(),
             end_slot: None,
             on_path_click: None,
+            on_right_click: None,
         }
     }
 
@@ -52,6 +55,14 @@ impl FileHeader {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_path_click = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn on_right_click(
+        mut self,
+        handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_right_click = Some(Rc::new(handler));
         self
     }
 }
@@ -100,6 +111,13 @@ impl RenderOnce for FileHeader {
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.editor_subheader_background)
+                    .when_some(self.on_right_click, |header, handler| {
+                        header.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            handler(event, window, cx);
+                        })
+                    })
                     .children(self.start_slots)
                     .child(
                         div()

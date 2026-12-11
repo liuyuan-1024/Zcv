@@ -19,9 +19,9 @@ use gpui::{
     Render, SharedString, Stateful, Subscription, Task, Window, div, prelude::*,
 };
 use zcv_actions::{
-    DecreaseContentZoom, DecreaseUiZoom, FocusOrHidePanel, IncreaseContentZoom, IncreaseUiZoom,
-    MinimizeWindow, QuitWindow, ResetContentZoom, ResetUiZoom, ToggleBottomDock, ToggleLeftDock,
-    ToggleMaximizeWindow,
+    CopyPath, CopyRelativePath, DecreaseContentZoom, DecreaseUiZoom, FocusOrHidePanel,
+    IncreaseContentZoom, IncreaseUiZoom, MinimizeWindow, QuitWindow, ResetContentZoom, ResetUiZoom,
+    ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow,
 };
 use zcv_project::{
     FileSaveConflictPolicy, FileWatcherError, FileWatcherOperation, Project, ProjectEvent,
@@ -918,6 +918,32 @@ impl Workspace {
     ) {
         self.toggle_maximize(window, cx);
     }
+
+    fn handle_copy_path(&mut self, _: &CopyPath, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.pane.read(cx).active_path(cx) else {
+            return;
+        };
+        if let Some(resolved) = crate::ResolvedFilePath::from_project(&path, self.project.read(cx))
+        {
+            crate::copy_path_to_clipboard(&resolved.absolute, cx);
+        }
+    }
+
+    fn handle_copy_relative_path(
+        &mut self,
+        _: &CopyRelativePath,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.pane.read(cx).active_path(cx) else {
+            return;
+        };
+        if let Some(relative) = crate::ResolvedFilePath::from_project(&path, self.project.read(cx))
+            .and_then(|resolved| resolved.relative)
+        {
+            crate::copy_path_to_clipboard(&relative, cx);
+        }
+    }
 }
 
 // ═══ 渲染 ═════════════════════════════════════════════════════════
@@ -964,6 +990,8 @@ impl Render for Workspace {
         .on_action(|_: &MinimizeWindow, window, _| window.minimize_window())
         .on_action(cx.listener(Self::handle_toggle_maximize))
         .on_action(cx.listener(Self::handle_save))
+        .on_action(cx.listener(Self::handle_copy_path))
+        .on_action(cx.listener(Self::handle_copy_relative_path))
         .on_action(cx.listener(|this, _: &ToggleLeftDock, window, cx| {
             this.toggle_dock(DockPosition::Left, window, cx)
         }))

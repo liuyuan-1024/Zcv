@@ -36,7 +36,7 @@
 
 快速访问持有一个 `Picker<QuickAccessDelegate>`，把同一 Picker 的输入挂载在顶栏、结果挂载在锚定浮层。结果浮层以输入框本帧实际布局为锚点并使用相同外宽，结果外框采用大圆角，与输入框之间保留 `S2` 间距；Picker 的内容宽度扣除浮层边框，随顶栏收缩同步更新。`QuickAccessDelegate` 拥有文件缓存、扫描任务、命令匹配和行列模式；宿主不再持有独立输入、列表或键鼠选择流程。确认关闭通过 `DismissEvent` 交给宿主，焦点归还和浮层互斥仍由 `PopoverHost` 承担。
 
-文件管理器操作通过 `open_in_file_manager` 供项目树和变更树共用：目录直接打开，文件定位并选中。该入口不保存菜单或选择状态；菜单范围、相对路径基准、确认与错误反馈仍归各调用方。系统调用统一交给 GPUI。
+路径解析、复制路径、文件管理器定位与路径上下文菜单原语由 `file_actions` 统一提供，供工作区快捷键、面包屑、组合文档文件头、项目树与变更树共用：`open_in_file_manager` 与 `reveal_existing_in_file_manager` 统一调用 GPUI 系统能力，`append_path_menu_entries` 统一维护「复制绝对路径」「复制相对路径」「在系统文件管理器中打开」的顺序与快捷键提示。该模块不保存菜单或选择状态；部署时机、浮层生命周期与面板级选择语义仍归各调用方。
 
 默认正文统一由 `DefaultPage` 呈现。没有活动标签的 Pane 使用默认状态，复用现有打开本地文件、打开本地目录命令；不支持文件的 tab 与变更列表内的非文本条目直接使用同一个 `unsupported_file` 状态及系统打开按钮，删除文件不提供无效操作。组件不创建 Item、Editor 或 Buffer，也不拥有宿主的选择、滚动或标签状态。单文件与多文件由 `zcv-editor::FileDisplay` 统一描述，Workspace 只调度 Provider；文件加载能力判定与默认页面的选择归文件显示 Provider。
 
@@ -52,7 +52,7 @@
 
 Item 事件的订阅由消费方持有，通过 App 观察事件，不把源 Item 自身作为观察者更新；观察回调可以读取源 Item 的当前状态。源码派生预览共用源订阅入口，逐项转发路径、标题、面包屑和编辑事实，格式实现只处理资源更新。编辑事实或脏状态变化使临时成员整体固定，源码标签不在 Pane 中时也遵循同一规则。
 
-`Item` 不持有也不返回工具区视图：它只通过 `show_toolbar` 与面包屑数据参与 Pane 的工具区。工具项实现 `ToolbarItemView`，由装配层注册到 Pane 的 `Toolbar`；每个工具项依据当前活动 `Item` 返回自己的 `ToolbarItemLocation`，显隐与换位由工具区统一完成。`PrimaryLeft` 和 `PrimaryRight` 共用一行，各自按注册顺序排列多个工具项。普通文档的面包屑位于左侧，操作按钮位于右侧。展开的文件搜索栏使用 `Secondary` 独立行。`Item::breadcrumbs` 只提供根内相对路径片段；`Breadcrumbs` 拥有根段的消歧、显示与订阅，单根项目省略根段，多根项目统一显示 Project 派生的根标签。
+`Item` 不持有也不返回工具区视图：它只通过 `show_toolbar` 与面包屑数据参与 Pane 的工具区。工具项实现 `ToolbarItemView`，由装配层注册到 Pane 的 `Toolbar`；每个工具项依据当前活动 `Item` 返回自己的 `ToolbarItemLocation`，显隐与换位由工具区统一完成。`PrimaryLeft` 和 `PrimaryRight` 共用一行，各自按注册顺序排列多个工具项。普通文档的面包屑位于左侧，操作按钮位于右侧。展开的文件搜索栏使用 `Secondary` 独立行。`Item::breadcrumbs` 只提供根内相对路径片段；`Breadcrumbs` 拥有根段的消歧、显示、订阅与路径右键菜单，单根项目省略根段，多根项目统一显示 Project 派生的根标签。
 
 ### 后台任务
 

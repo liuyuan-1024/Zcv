@@ -28,8 +28,8 @@ use gpui::{
     UniformListScrollHandle, Window, prelude::*,
 };
 use zcv_actions::{
-    Activate, Collapse, Commit, DiscardChanges, Expand, InitRepository, SelectNext, SelectPrev,
-    ToggleStaged, Uncommit,
+    Activate, Collapse, Commit, CopyPath, CopyRelativePath, DiscardChanges, Expand, InitRepository,
+    SelectNext, SelectPrev, ToggleStaged, Uncommit,
 };
 use zcv_editor::Editor;
 use zcv_git::{DiffStat, FileStatus};

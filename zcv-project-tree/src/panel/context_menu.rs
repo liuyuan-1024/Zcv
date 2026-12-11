@@ -3,31 +3,17 @@
 //! 菜单确认经 `ContextMenu` 的焦点上下文回到面板后派发 Action，与键盘快捷键共用面板的既有处理器；关闭路径统一汇聚在部署状态清除。
 
 use gpui::{
-    Action, App, ClipboardEntry, Context, DismissEvent, Entity, Focusable, Pixels, Point,
-    Subscription, Window,
+    ClipboardEntry, Context, DismissEvent, Entity, Focusable, Pixels, Point, Subscription, Window,
 };
 use zcv_actions::{
-    TreeCollapse, TreeCopy, TreeCopyAbsolutePath, TreeCopyRelativePath, TreeCut, TreeExpand,
-    TreeNewEntry, TreeOpenInFileManager, TreePaste, TreeRemoveFromProject, TreeRename, TreeTrash,
+    CopyPath, CopyRelativePath, TreeCollapse, TreeCopy, TreeCut, TreeExpand, TreeNewEntry,
+    TreeOpenInFileManager, TreePaste, TreeRemoveFromProject, TreeRename, TreeTrash,
 };
 use zcv_path::AbsolutePathBuf;
-use zcv_ui::{ContextMenu, ContextMenuEntry};
+use zcv_ui::ContextMenu;
+use zcv_workspace::shortcut_menu_entry;
 
 use super::ProjectTreePanel;
-
-/// 构造带快捷键尾注的 action 条目；action 无键位绑定时省略尾注。
-fn shortcut_entry(
-    label: &str,
-    action: impl Action + Clone + 'static,
-    cx: &App,
-) -> ContextMenuEntry {
-    let shortcut = zcv_keymap::display_shortcut(&action, cx);
-    let entry = ContextMenuEntry::action(label, Box::new(action));
-    match shortcut {
-        Some(shortcut) => entry.end_slot_text(shortcut),
-        None => entry,
-    }
-}
 
 /// 已部署的右键菜单；DismissEvent 或点击浮层外部后由面板清除。
 pub(super) struct DeployedContextMenu {
@@ -114,35 +100,35 @@ impl ProjectTreePanel {
         ContextMenu::build(window, cx, move |menu, _, cx| {
             let menu = menu
                 .context(focus)
-                .entry(shortcut_entry("新建", TreeNewEntry, cx))
+                .entry(shortcut_menu_entry("新建", TreeNewEntry, cx))
                 .separator()
-                .entry(shortcut_entry("重命名", TreeRename, cx).disabled(is_root))
-                .entry(shortcut_entry("剪切", TreeCut, cx).disabled(is_root))
-                .entry(shortcut_entry("复制", TreeCopy, cx).disabled(is_root))
-                .entry(shortcut_entry("粘贴", TreePaste, cx).disabled(!can_paste))
+                .entry(shortcut_menu_entry("重命名", TreeRename, cx).disabled(is_root))
+                .entry(shortcut_menu_entry("剪切", TreeCut, cx).disabled(is_root))
+                .entry(shortcut_menu_entry("复制", TreeCopy, cx).disabled(is_root))
+                .entry(shortcut_menu_entry("粘贴", TreePaste, cx).disabled(!can_paste))
                 .separator()
-                .entry(shortcut_entry("复制绝对路径", TreeCopyAbsolutePath, cx))
-                .entry(shortcut_entry("复制相对路径", TreeCopyRelativePath, cx).disabled(is_root))
+                .entry(shortcut_menu_entry("复制绝对路径", CopyPath, cx))
+                .entry(shortcut_menu_entry("复制相对路径", CopyRelativePath, cx).disabled(is_root))
                 .separator()
-                .entry(shortcut_entry(
+                .entry(shortcut_menu_entry(
                     "在系统文件管理器中打开",
                     TreeOpenInFileManager,
                     cx,
                 ));
             let menu = if is_dir {
                 menu.separator()
-                    .entry(shortcut_entry("展开", TreeExpand, cx))
-                    .entry(shortcut_entry("折叠", TreeCollapse, cx))
+                    .entry(shortcut_menu_entry("展开", TreeExpand, cx))
+                    .entry(shortcut_menu_entry("折叠", TreeCollapse, cx))
             } else {
                 menu
             };
             let menu = menu
                 .separator()
-                .entry(shortcut_entry("删除", TreeTrash, cx).disabled(is_root));
+                .entry(shortcut_menu_entry("删除", TreeTrash, cx).disabled(is_root));
             // 移除只解除 worktree，文件保留在磁盘上；与删除（进回收站）语义不同，分隔呈现。
             if is_root {
                 menu.separator()
-                    .entry(shortcut_entry("从项目移除", TreeRemoveFromProject, cx))
+                    .entry(shortcut_menu_entry("从项目移除", TreeRemoveFromProject, cx))
             } else {
                 menu
             }

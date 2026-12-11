@@ -5,8 +5,8 @@ use std::{collections::HashSet, path::Path};
 use gpui::{ClipboardEntry, ClipboardItem, Context, ExternalPaths, Window};
 
 use zcv_actions::{
-    TreeCancelConflict, TreeClearClipboard, TreeCopy, TreeCopyAbsolutePath, TreeCopyRelativePath,
-    TreeCut, TreePaste,
+    CopyPath, CopyRelativePath, TreeCancelConflict, TreeClearClipboard, TreeCopy, TreeCut,
+    TreePaste,
 };
 use zcv_path::AbsolutePathBuf;
 use zcv_ui::ConfirmAnswer;
@@ -33,7 +33,7 @@ impl ProjectTreePanel {
 
     pub(super) fn handle_tree_copy_absolute_path(
         &mut self,
-        _: &TreeCopyAbsolutePath,
+        _: &CopyPath,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -42,7 +42,7 @@ impl ProjectTreePanel {
 
     pub(super) fn handle_tree_copy_relative_path(
         &mut self,
-        _: &TreeCopyRelativePath,
+        _: &CopyRelativePath,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {

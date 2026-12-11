@@ -135,6 +135,8 @@ impl Render for VersionControlPanel {
             .on_action(cx.listener(Self::handle_init_repository))
             .on_action(cx.listener(Self::handle_toggle_staged))
             .on_action(cx.listener(Self::handle_discard_changes))
+            .on_action(cx.listener(Self::handle_copy_path))
+            .on_action(cx.listener(Self::handle_copy_relative_path))
             .on_action(cx.listener(Self::handle_commit))
             .on_action(cx.listener(Self::handle_uncommit))
             .child(body)

@@ -114,6 +114,8 @@ described_actions!(
     WORKSPACE_COMMANDS,
     [
         Save => ("保存", "保存当前文档"),
+        CopyPath => ("复制绝对路径", "复制当前文件的绝对路径"),
+        CopyRelativePath => ("复制相对路径", "复制当前文件的相对路径"),
         OpenSettings => ("打开设置", "打开独立设置窗口"),
         OpenLogsDirectory => ("打开日志文件夹", "打开本机日志与事故材料目录"),
         OpenSettingsFile => ("打开设置文件", "在工作区编辑 settings.jsonc"),
@@ -296,9 +298,6 @@ actions!(
         TreeCopy,
         TreeCut,
         TreePaste,
-        // 把选中条目的路径文本写入系统剪贴板（不进入文件复制/剪切会话）。
-        TreeCopyAbsolutePath,
-        TreeCopyRelativePath,
         TreeOpenInFileManager,
         TreeCancelConflict,
         // 取消挂起的复制/剪切状态，清空面板剪贴板（非编辑态按 escape 触发）。

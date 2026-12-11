@@ -39,7 +39,10 @@ pub use activity_indicator::ActivityIndicator;
 pub use breadcrumbs::Breadcrumbs;
 pub use default_page::DefaultPage;
 pub use dock::{Dock, DockPosition};
-pub use file_actions::open_in_file_manager;
+pub use file_actions::{
+    ResolvedFilePath, append_path_menu_entries, copy_path_to_clipboard, open_in_file_manager,
+    reveal_existing_in_file_manager, shortcut_label_entry, shortcut_menu_entry,
+};
 pub use item::{Item, ItemEvent, ItemHandle};
 pub use item_provider::{
     ItemProvider, LoadedFile, SerializedItemProvider, register_item_provider,

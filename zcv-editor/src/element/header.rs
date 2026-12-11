@@ -85,7 +85,23 @@ fn buffer_header_element(
     };
     let path_editor = editor.clone();
     let open_path = open.clone();
-    header = header.on_path_click(move |_, _, cx| path_editor.update(cx, |_, cx| open_path(cx)));
+    let right_click_editor = editor.clone();
+    let right_click_path = block.source.path().to_path_buf();
+    let right_click_display_path = block.source.display_path().to_path_buf();
+    header = header
+        .on_path_click(move |_, _, cx| path_editor.update(cx, |_, cx| open_path(cx)))
+        .on_right_click(move |event, window, cx| {
+            right_click_editor.update(cx, |editor, cx| {
+                editor.deploy_file_header_context_menu(
+                    &right_click_path,
+                    &right_click_display_path,
+                    start,
+                    event.position,
+                    window,
+                    cx,
+                );
+            });
+        });
     let open_editor = editor.clone();
     header = header.end_slot(
         Button::text(

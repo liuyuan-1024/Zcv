@@ -76,6 +76,8 @@ if [[ ! "$ACTIVE_SDK" =~ ^[0-9]+(\.[0-9]+)*$ ]] || (( ${ACTIVE_SDK%%.*} < 26 ));
 fi
 
 export ZCV_BUILD_ID="${ZCV_BUILD_ID:-$(git rev-parse HEAD)-${TARGET}-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
+# dSYM 必须在 rustc 清理链接临时文件前生成，打包阶段只归档已有符号。
+export CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed
 
 echo "==> cargo build --release -p $PACKAGE --target $TARGET"
 cargo build --release -p "$PACKAGE" --target "$TARGET"
@@ -84,12 +86,18 @@ cargo build --release -p "$HELPER_PACKAGE" --bin "$HELPER_BIN_NAME" --target "$T
 BIN="target/$TARGET/release/$BIN_NAME"
 HELPER_BIN="target/$TARGET/release/$HELPER_BIN_NAME"
 OUT_DIR="target/$TARGET/release"
+BUILD_DSYM="$BIN.dSYM"
 
 for REQUIRED_BIN in "$BIN" "$HELPER_BIN"; do
     if [[ ! -f "$REQUIRED_BIN" ]]; then
         echo "构建产物不存在: $REQUIRED_BIN" >&2; exit 1
     fi
 done
+
+if [[ ! -d "$BUILD_DSYM" ]]; then
+    echo "构建产物缺少调试符号: ${BUILD_DSYM}；请检查 release 调试信息与 split-debuginfo 配置" >&2
+    exit 1
+fi
 
 # 产物链接的 SDK 必须与本机当前 SDK 一致，否则系统会按旧 SDK 渲染旧版窗口外观。
 LINKED_SDK="$(vtool -show-build "$BIN" | awk '$1 == "sdk" {print $2; exit}')"
@@ -101,10 +109,10 @@ fi
 # ---------- 2. 组装 .app ----------
 APP="$OUT_DIR/$APP_NAME.app"
 SYMBOLS_DIR="$OUT_DIR/symbols-macos"
-echo "==> 提取调试符号 $SYMBOLS_DIR/Zcv.dSYM"
+echo "==> 归档构建调试符号 $SYMBOLS_DIR/Zcv.dSYM"
 rm -rf "$SYMBOLS_DIR/Zcv.dSYM"
 mkdir -p "$SYMBOLS_DIR"
-xcrun dsymutil "$BIN" -o "$SYMBOLS_DIR/Zcv.dSYM"
+ditto "$BUILD_DSYM" "$SYMBOLS_DIR/Zcv.dSYM"
 
 echo "==> 组装 $APP"
 rm -rf "$APP"
@@ -116,7 +124,7 @@ cp "$ICON_SOURCE" "$APP/Contents/Resources/Zcv.icns"
 chmod +x "$APP/Contents/MacOS/$BIN_NAME"
 chmod +x "$APP/Contents/Helpers/$HELPER_BIN_NAME"
 
-# 已从原始构建产物提取 dSYM，剥离发布副本中的调试与局部符号以减小包体（不改变 Mach-O UUID）。
+# 已归档构建时生成的 dSYM，剥离发布副本中的调试与局部符号以减小包体（不改变 Mach-O UUID）。
 echo "==> strip 发布二进制"
 xcrun strip "$APP/Contents/MacOS/$BIN_NAME"
 xcrun strip "$APP/Contents/Helpers/$HELPER_BIN_NAME"

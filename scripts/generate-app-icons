@@ -73,9 +73,9 @@ cp "$TEMP_DIR/icon_512.png" "$ICONSET/icon_256x256@2x.png"
 cp "$TEMP_DIR/icon_512.png" "$ICONSET/icon_512x512.png"
 cp "$TEMP_DIR/icon_1024.png" "$ICONSET/icon_512x512@2x.png"
 
-iconutil --convert icns --output "$MAC_ICON" "$ICONSET"
+iconutil --convert icns --output "$TEMP_DIR/Zcv.icns" "$ICONSET"
 
-python3 - "$TEMP_DIR" "$WINDOWS_ICON" <<'PY'
+python3 - "$TEMP_DIR" "$TEMP_DIR/Zcv.ico" <<'PY'
 from pathlib import Path
 import struct
 import sys
@@ -95,6 +95,9 @@ for size, data in images:
 
 output.write_bytes(header + entries + b"".join(data for _, data in images))
 PY
+
+cp "$TEMP_DIR/Zcv.icns" "$MAC_ICON"
+cp "$TEMP_DIR/Zcv.ico" "$WINDOWS_ICON"
 
 echo "已生成 $MAC_ICON"
 echo "已生成 $WINDOWS_ICON"

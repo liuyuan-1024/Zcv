@@ -15,12 +15,13 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 # 模块入口统一为 platform.rs；检查工作树以包含尚未暂存的新文件。
+SOURCES="$(rg --files --glob '*.rs')"
 while IFS= read -r source_path; do
     if [[ "$source_path" == */platform/mod.rs ]]; then
         echo "平台模块入口应使用 platform.rs：$source_path" >&2
         exit 1
     fi
-done < <(rg --files --glob '*.rs')
+done <<<"$SOURCES"
 
 BASE=""
 while [[ $# -gt 0 ]]; do
@@ -57,7 +58,7 @@ PATTERN='#[[:space:]]*cfg|cfg![[:space:]]*\(|target_os|target_family|taskkill|ki
 
 is_backend_path() {
     case "$1" in
-        */platform.rs|*/platform/*|*/test/*|zcv-terminal/src/alacritty.rs|zcv-update/src/bin/zcv-update-helper.rs)
+        */platform.rs|*/platform/*|*/tests/*|zcv-terminal/src/alacritty.rs|zcv-update/src/bin/zcv-update-helper.rs)
             return 0
             ;;
         *)
@@ -68,6 +69,7 @@ is_backend_path() {
 
 violations=()
 current_path=""
+DIFF="$(git diff --no-ext-diff --unified=0 "${DIFF_ARGS[@]}" -- '*.rs')"
 while IFS= read -r line; do
     if [[ "$line" == +++\ b/* ]]; then
         current_path="${line#+++ b/}"
@@ -81,7 +83,7 @@ while IFS= read -r line; do
     if [[ "$current_path" == "zcv/src/main.rs" && "$added" == *"windows_subsystem"* ]]; then
         continue
     fi
-    # 测试模块声明不承载平台差异；原生测试本体仍必须放在 test 目录。
+    # 测试模块声明不承载平台差异；原生测试本体仍必须放在 tests 目录。
     if rg -q '^[[:space:]]*#\[cfg\(test\)\][[:space:]]*$' <<<"$added"; then
         continue
     fi
@@ -90,7 +92,7 @@ while IFS= read -r line; do
     if rg -q "$PATTERN" <<<"$added"; then
         violations+=("$current_path: $added")
     fi
-done < <(git diff --no-ext-diff --unified=0 "${DIFF_ARGS[@]}" -- '*.rs')
+done <<<"$DIFF"
 
 if ((${#violations[@]} > 0)); then
     echo "发现新增的平台实现离开能力域后端边界：" >&2

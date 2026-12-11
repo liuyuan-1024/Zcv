@@ -11,6 +11,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+INVOCATION_DIR="$PWD"
 cd "$ROOT"
 
 REPO="liuyuan-1024/Zcv"
@@ -54,6 +55,13 @@ if [[ -z "$KEY_PATH" ]]; then
     echo "用法: scripts/release-update <私钥路径> [--no-build]" >&2
     exit 1
 fi
+if [[ "$KEY_PATH" != /* ]]; then
+    KEY_PATH="$INVOCATION_DIR/$KEY_PATH"
+fi
+if [[ ! -f "$KEY_PATH" || ! -r "$KEY_PATH" ]]; then
+    echo "签名私钥不存在或不可读: $KEY_PATH" >&2
+    exit 1
+fi
 
 # ---------- 1. 打包 ----------
 if [[ "$BUILD" == "1" ]]; then
@@ -81,7 +89,16 @@ find_asset() {
         printf '%s\n' "$preferred"
         return
     fi
-    find "$directory" -type f -name "$pattern" -print -quit 2>/dev/null || true
+    if [[ ! -d "$directory" ]]; then
+        return 0
+    fi
+    local matches
+    matches="$(find "$directory" -type f -name "$pattern" -print)" || return 1
+    if [[ "$matches" == *$'\n'* ]]; then
+        echo "发现多个同名更新包，无法确定发布产物: $directory/$pattern" >&2
+        return 1
+    fi
+    printf '%s\n' "$matches"
 }
 
 MAC_ZIP="$(find_asset \

@@ -38,6 +38,7 @@ $appDirectory = Join-Path $outputDirectory $appName
 $zipPath = Join-Path $outputDirectory "$distributionName.zip"
 $binaryPath = Join-Path $outputDirectory "Zcv.exe"
 $helperPath = Join-Path $outputDirectory "zcv-update-helper.exe"
+$pdbPath = Join-Path $outputDirectory "Zcv.pdb"
 $iconPath = Join-Path $root "packaging\Zcv.ico"
 
 if (-not (Test-Path -LiteralPath $iconPath -PathType Leaf)) {
@@ -56,7 +57,7 @@ Invoke-Cargo -Arguments @(
     "build", "--release", "-p", "zcv-update", "--bin", "zcv-update-helper", "--target", $target
 )
 
-foreach ($requiredPath in @($binaryPath, $helperPath)) {
+foreach ($requiredPath in @($binaryPath, $helperPath, $pdbPath)) {
     if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) {
         throw "构建产物不存在: $requiredPath"
     }
@@ -73,7 +74,7 @@ Copy-Item -LiteralPath $helperPath -Destination (Join-Path $appDirectory "zcv-up
 $symbolsDirectory = Join-Path $outputDirectory "symbols-windows"
 New-Item -ItemType Directory -Force -Path $symbolsDirectory | Out-Null
 Copy-Item -LiteralPath $binaryPath -Destination (Join-Path $symbolsDirectory "Zcv.exe")
-Copy-Item -LiteralPath (Join-Path $outputDirectory "Zcv.pdb") -Destination (Join-Path $symbolsDirectory "Zcv.pdb")
+Copy-Item -LiteralPath $pdbPath -Destination (Join-Path $symbolsDirectory "Zcv.pdb")
 & python scripts/verify-debug-symbols (Join-Path $symbolsDirectory "Zcv.exe") (Join-Path $symbolsDirectory "Zcv.pdb") (Join-Path $symbolsDirectory "manifest.json")
 if ($LASTEXITCODE -ne 0) { throw "发布二进制与 PDB 不匹配" }
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)

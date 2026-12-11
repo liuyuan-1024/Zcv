@@ -15,6 +15,11 @@ use crate::selection::{Selection, SelectionSet, apply_targeted_edits, replace_se
 
 const WHOLE_LINE_CLIPBOARD_METADATA: &str = "zcv:whole-line";
 
+struct WholeLineEditPlan {
+    targets: Vec<(Selection, Arc<str>)>,
+    after_selections: SelectionSet,
+}
+
 impl Editor {
     fn delete(
         &mut self,
@@ -559,7 +564,11 @@ impl Editor {
         let Ok(blocks) = line_blocks(&snapshot, &before_selections) else {
             return;
         };
-        let Ok((targets, after_selections)) = whole_line_cut_plan(&snapshot, &blocks) else {
+        let Ok(WholeLineEditPlan {
+            targets,
+            after_selections,
+        }) = whole_line_cut_plan(&snapshot, &blocks)
+        else {
             return;
         };
         cx.write_to_clipboard(item);
@@ -607,8 +616,10 @@ impl Editor {
         self.composition = None;
         let before_selections = self.resolved_selections(cx);
         let snapshot = self.text_snapshot(cx);
-        let Ok((targets, after_selections)) =
-            whole_line_paste_plan(&snapshot, &before_selections, text)
+        let Ok(WholeLineEditPlan {
+            targets,
+            after_selections,
+        }) = whole_line_paste_plan(&snapshot, &before_selections, text)
         else {
             return;
         };
@@ -1211,7 +1222,7 @@ fn whole_lines_text(
 fn whole_line_cut_plan(
     snapshot: &MultiBufferSnapshot,
     blocks: &[(usize, usize)],
-) -> TextResult<(Vec<(Selection, Arc<str>)>, SelectionSet)> {
+) -> TextResult<WholeLineEditPlan> {
     let line_count = snapshot.line_count();
     let doc_end = MultiBufferOffset::new(snapshot.len_bytes().get());
     let empty: Arc<str> = Arc::from("");
@@ -1236,14 +1247,17 @@ fn whole_line_cut_plan(
         removed_bytes += r.end().get() - r.start().get();
         targets.push((range, Arc::clone(&empty)));
     }
-    Ok((targets, SelectionSet::new(carets)))
+    Ok(WholeLineEditPlan {
+        targets,
+        after_selections: SelectionSet::new(carets),
+    })
 }
 
 fn whole_line_paste_plan(
     snapshot: &MultiBufferSnapshot,
     selections: &SelectionSet,
     text: &str,
-) -> TextResult<(Vec<(Selection, Arc<str>)>, SelectionSet)> {
+) -> TextResult<WholeLineEditPlan> {
     let line_text: Arc<str> = if text.ends_with('\n') {
         Arc::from(text)
     } else {
@@ -1274,5 +1288,8 @@ fn whole_line_paste_plan(
             ))
         })
         .collect();
-    Ok((targets, SelectionSet::new(after_selections)))
+    Ok(WholeLineEditPlan {
+        targets,
+        after_selections: SelectionSet::new(after_selections),
+    })
 }

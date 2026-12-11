@@ -85,14 +85,14 @@ impl Matcher {
         for (query_index, &wanted) in query.iter().enumerate() {
             self.current.fill(None);
             let mut best_gap = None;
-            for position in 0..len {
+            for (position, &character) in normalized.iter().enumerate() {
                 if position >= 2
                     && let Some(previous) = self.previous[position - 2]
                 {
                     let gap_base = previous + (position - 2) as i64;
                     best_gap = Some(best_gap.map_or(gap_base, |best: i64| best.max(gap_base)));
                 }
-                if normalized[position] != wanted {
+                if character != wanted {
                     continue;
                 }
                 let bonus = char_bonus(&chars, position, self.raw_query[query_index]);

@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Font,
-    InteractiveElement, IntoElement, IsZero, MouseButton, PathBuilder, Pixels, Render, Rgba,
+    InteractiveElement, IntoElement, IsZero, MouseButton, PathBuilder, Pixels, Point, Render, Rgba,
     ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, Subscription,
     Task, TextRun, UniformListScrollHandle, WeakEntity, Window, canvas, div, point, prelude::*, px,
     uniform_list,
@@ -27,7 +27,7 @@ use zcv_theme::{
     color::{self, ThemeColors},
     fixed, scale, typography,
 };
-use zcv_ui::{ButtonLike, Scrollbar, TooltipSpec};
+use zcv_ui::{ButtonLike, ContextMenu, ContextMenuEntry, ContextMenuHost, Scrollbar, TooltipSpec};
 use zcv_workspace::{
     Direction, Item, ItemHandle, SearchEvent, SearchableItem, SearchableItemHandle,
     SerializedItemProvider, SerializedPaneItem, ToolbarItemEvent, ToolbarItemLocation,
@@ -120,6 +120,8 @@ pub(crate) struct GitGraphView {
     _git_subscription: Subscription,
     /// 共享搜索栏会话：查询、匹配选项、可见性与按键接线由它唯一持有。
     search_bar: Entity<SearchBar>,
+    /// 提交行右键菜单宿主。
+    context_menu: ContextMenuHost,
 }
 
 /// Git 提交图的搜索工具栏。
@@ -206,6 +208,7 @@ impl GitGraphView {
             }
         });
         let horizontal_scroll_handle = ScrollHandle::new();
+        let context_menu = ContextMenuHost::new(focus.clone());
         let mut view = Self {
             focus,
             project,
@@ -231,9 +234,57 @@ impl GitGraphView {
             column_resize: None,
             _git_subscription: git_subscription,
             search_bar,
+            context_menu,
         };
         view.load_more(cx);
         view
+    }
+
+    fn deploy_commit_context_menu(
+        &mut self,
+        index: usize,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(row) = self.rows.get(index) else {
+            return;
+        };
+        self.selected = Some(index);
+        let oid = row.commit.oid.clone();
+        let short_sha = oid.get(..7).unwrap_or(&oid).to_string();
+        let subject = row.commit.subject.clone();
+        let author = row.commit.author_name.clone();
+
+        let menu = ContextMenu::build(window, cx, move |menu, _, _| {
+            menu.entry(
+                ContextMenuEntry::new("复制提交信息").handler(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(subject.clone()));
+                }),
+            )
+            .entry(
+                ContextMenuEntry::new("复制提交作者").handler(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(author.clone()));
+                }),
+            )
+            .entry(
+                ContextMenuEntry::new("复制提交哈希").handler(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(oid.clone()));
+                }),
+            )
+            .entry(
+                ContextMenuEntry::new("复制提交短哈希").handler(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(short_sha.clone()));
+                }),
+            )
+        });
+
+        self.context_menu
+            .deploy(menu, position, Self::dismiss_context_menu, window, cx);
+    }
+
+    fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.context_menu.dismiss(window, cx);
     }
 
     fn begin_column_resize(&mut self, boundary: usize, x: Pixels, cx: &mut Context<Self>) {
@@ -589,6 +640,10 @@ impl Render for GitGraphView {
                         .inset_0()
                         .child(self.horizontal_scrollbar.clone()),
                 ),
+        )
+        .children(
+            self.context_menu
+                .render_overlay(Self::dismiss_context_menu, window, cx),
         )
     }
 }
@@ -979,6 +1034,7 @@ fn render_graph_row(
     let accent = palette[row.layout.dot_color % palette.len()];
     let layout = row.layout.clone();
     let click_weak = weak.clone();
+    let context_weak = weak.clone();
     div()
         .id(("git-graph-row", index))
         .h(row_height)
@@ -994,6 +1050,14 @@ fn render_graph_row(
                     cx.notify();
                 });
             }
+        })
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            if let Some(view) = context_weak.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.deploy_commit_context_menu(index, event.position, window, cx);
+                });
+            }
+            cx.stop_propagation();
         })
         .child(
             graph_column(column_widths[0], &colors, true)
@@ -1017,15 +1081,15 @@ fn render_graph_row(
             accent,
             column_widths[1],
         ))
-        .child(render_author_column(
-            &row.commit.author_name,
-            &row.commit.oid,
+        .child(render_muted_column(
+            format!("git-graph-author-{}", row.commit.oid),
+            row.commit.author_name.clone(),
             &colors,
             column_widths[2],
         ))
-        .child(render_time_column(
-            row.commit.timestamp,
-            &row.commit.oid,
+        .child(render_muted_column(
+            format!("git-graph-time-{}", row.commit.oid),
+            relative_time(row.commit.timestamp),
             &colors,
             column_widths[3],
         ))
@@ -1230,15 +1294,12 @@ fn render_commit_column(
     accent: Rgba,
     width: Pixels,
 ) -> Div {
-    let subject = commit.subject.clone();
     let mut column = graph_column(width, colors, true)
         .flex_1()
         .min_w_0()
         .gap(scale::S8)
         .pl(scale::S6)
-        .overflow_hidden()
-        .border_r_1()
-        .border_color(colors.border);
+        .overflow_hidden();
 
     for reference in parse_refs(&commit.refs) {
         column = column.child(render_ref_chip(&reference, accent));
@@ -1248,10 +1309,7 @@ fn render_commit_column(
         ButtonLike::new(format!("git-graph-subject-{}", commit.oid))
             .flex_grow()
             .padding(scale::S2)
-            .tooltip(column_tooltip(&subject))
-            .on_right_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(subject.clone()));
-            })
+            .tooltip(TooltipSpec::from_lines([&commit.subject]))
             .child(
                 div()
                     .min_w_0()
@@ -1263,79 +1321,35 @@ fn render_commit_column(
     )
 }
 
-/// 作者列：独立列宽，内容不足时通过 tooltip 查看完整值。
-fn render_author_column(author: &str, oid: &str, colors: &ThemeColors, width: Pixels) -> Div {
-    let author = author.to_string();
+/// 文本列（作者 / 相对时间）：独立列宽，内容截断时通过 tooltip 查看完整值。
+fn render_muted_column(id: String, text: String, colors: &ThemeColors, width: Pixels) -> Div {
     graph_column(width, colors, true)
         .min_w_0()
         .overflow_hidden()
-        .border_r_1()
-        .border_color(colors.border)
         .child(
-            ButtonLike::new(format!("git-graph-author-{oid}"))
+            ButtonLike::new(id)
                 .padding(scale::S2)
-                .tooltip(column_tooltip(&author))
-                .on_right_click({
-                    let author = author.clone();
-                    move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(author.clone()));
-                    }
-                })
+                .tooltip(TooltipSpec::from_lines([&text]))
                 .child(
                     div()
                         .overflow_hidden()
                         .truncate()
                         .text_color(colors.text_muted)
-                        .child(author.clone()),
-                ),
-        )
-}
-
-/// 相对时间列：独立列宽，并为完整显示值提供 tooltip。
-fn render_time_column(timestamp: i64, oid: &str, colors: &ThemeColors, width: Pixels) -> Div {
-    let time = relative_time(timestamp);
-    graph_column(width, colors, true)
-        .min_w_0()
-        .overflow_hidden()
-        .border_r_1()
-        .border_color(colors.border)
-        .child(
-            ButtonLike::new(format!("git-graph-time-{oid}"))
-                .padding(scale::S2)
-                .tooltip(column_tooltip(&time))
-                .on_right_click({
-                    let time = time.clone();
-                    move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(time.clone()));
-                    }
-                })
-                .child(
-                    div()
-                        .overflow_hidden()
-                        .truncate()
-                        .text_color(colors.text_muted)
-                        .child(time),
+                        .child(text),
                 ),
         )
 }
 
 /// 短哈希列：展示短值，tooltip 保留完整 OID。
 fn render_sha_column(oid: &str, colors: &ThemeColors, width: Pixels) -> Div {
-    let oid = oid.to_string();
-    let short_sha = oid.get(..7).unwrap_or(&oid).to_string();
+    let short_sha = oid.get(..7).unwrap_or(oid).to_string();
     graph_column(width, colors, false)
         .min_w_0()
         .overflow_hidden()
         .child(
             ButtonLike::new(format!("git-graph-sha-{oid}"))
                 .padding(scale::S2)
-                .tooltip(column_tooltip(&oid))
-                .on_right_click({
-                    let oid = oid.clone();
-                    move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(oid.clone()));
-                    }
-                })
+                .tooltip(TooltipSpec::from_lines([oid]))
                 .child(
                     div()
                         .overflow_hidden()
@@ -1345,11 +1359,6 @@ fn render_sha_column(oid: &str, colors: &ThemeColors, width: Pixels) -> Div {
                         .child(short_sha),
                 ),
         )
-}
-
-/// Git Graph 列单元格的通用提示：第一行是完整值，第二行说明右键复制行为。
-fn column_tooltip(value: &str) -> TooltipSpec {
-    TooltipSpec::from_lines([value.to_string(), "右键复制该列信息".to_string()])
 }
 
 /// 标签类型：决定 chip 的配色（当前分支高亮，tag 弱化，普通分支常规）。

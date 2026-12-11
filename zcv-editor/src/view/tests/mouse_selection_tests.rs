@@ -1001,11 +1001,11 @@ fn text_context_menu_folds_and_unfolds_current_region_from_inside_block(cx: &mut
     });
 
     // 在函数体内部（第 2 行 "    let x = 1;"）右键并选择“折叠当前区域”。
-    // 菜单启用项（剪贴板为空，粘贴禁用）：0=剪切，1=复制，2=全选，3=切换行注释，4=查找，5=折叠当前区域，6=展开全部折叠。
+    // 菜单启用项（剪贴板为空，粘贴禁用）：0=剪切，1=复制，2=全选，3=切换行注释，4=查找，5=替换，6=折叠当前区域，7=展开全部折叠。
     let inside_block = point(px(90.), px(4.) + line_height);
     cx.simulate_mouse_down(inside_block, MouseButton::Right, Modifiers::default());
     cx.run_until_parked();
-    for _ in 0..6 {
+    for _ in 0..7 {
         cx.dispatch_action(zcv_actions::menu::SelectNext);
     }
     cx.dispatch_action(zcv_actions::menu::Confirm);
@@ -1023,7 +1023,7 @@ fn text_context_menu_folds_and_unfolds_current_region_from_inside_block(cx: &mut
     let header_line = point(px(90.), px(4.));
     cx.simulate_mouse_down(header_line, MouseButton::Right, Modifiers::default());
     cx.run_until_parked();
-    for _ in 0..6 {
+    for _ in 0..7 {
         cx.dispatch_action(zcv_actions::menu::SelectNext);
     }
     cx.dispatch_action(zcv_actions::menu::Confirm);

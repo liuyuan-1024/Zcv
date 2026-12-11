@@ -246,3 +246,54 @@ fn git_graph_view_and_search_bar_release_together(cx: &mut TestAppContext) {
         "搜索栏应随视图一起释放"
     );
 }
+
+#[gpui::test]
+fn commit_context_menu_copies_oid_short_sha_subject_and_author(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().expect("应创建临时项目目录");
+    let project = test_project(directory.path().to_path_buf(), cx);
+    let (view, visual) = cx.add_window_view(|_, cx| {
+        let mut view = GitGraphView::new(project, cx);
+        let commit = GraphCommit {
+            oid: "1234567890abcdef".to_owned(),
+            parents: Vec::new(),
+            subject: "feat: unify context menu".to_owned(),
+            author_name: "Alice".to_owned(),
+            timestamp: 1_700_000_000,
+            refs: Vec::new(),
+        };
+        let layout = view.layout.push(&commit);
+        view.rows.push(GraphRow { commit, layout });
+        view
+    });
+    visual.run_until_parked();
+
+    let expected = [
+        "feat: unify context menu",
+        "Alice",
+        "1234567890abcdef",
+        "1234567",
+    ];
+    for (entry_index, want) in expected.iter().enumerate() {
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.deploy_commit_context_menu(0, gpui::point(px(24.0), px(24.0)), window, cx);
+            });
+        });
+        visual.run_until_parked();
+        assert_eq!(view.read_with(visual, |view, _| view.selected), Some(0));
+        assert!(view.read_with(visual, |view, _| view.context_menu.is_open()));
+
+        for _ in 0..=entry_index {
+            visual.dispatch_action(zcv_actions::menu::SelectNext);
+        }
+        visual.dispatch_action(zcv_actions::menu::Confirm);
+        visual.run_until_parked();
+
+        assert!(!view.read_with(visual, |view, _| view.context_menu.is_open()));
+        assert_eq!(
+            visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+            Some((*want).to_owned())
+        );
+    }
+}

@@ -237,7 +237,7 @@ fn plan_block_comment(
         let mut open_remove_end = first_start + open_marker.len();
         let mut close_remove_start = last_end - close_marker.len();
         if first_after_ws[open_marker.len()..].starts_with(' ')
-            && open_remove_end + 1 <= close_remove_start
+            && open_remove_end < close_remove_start
         {
             open_remove_end += 1;
         }

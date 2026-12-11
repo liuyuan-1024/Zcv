@@ -16,8 +16,8 @@ use gpui::{
 };
 use zcv_actions::{
     Backspace, Copy, Cut, Delete, DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd,
-    DeleteToPreviousWordStart, DeployFind, Indent, MoveLineDown, MoveLineUp, Newline, OpenExcerpts,
-    Outdent, Paste, Redo, SelectAll, ToggleComments, Undo, UnfoldAll,
+    DeleteToPreviousWordStart, DeployFind, DeployReplace, Indent, MoveLineDown, MoveLineUp,
+    Newline, OpenExcerpts, Outdent, Paste, Redo, SelectAll, ToggleComments, Undo, UnfoldAll,
 };
 #[cfg(test)]
 use zcv_actions::{
@@ -1988,6 +1988,7 @@ impl Editor {
                             }),
                     )
                     .entry(shortcut_menu_entry("查找", DeployFind, cx))
+                    .entry(shortcut_menu_entry("替换", DeployReplace, cx).disabled(read_only))
                     .separator()
                     .entry(
                         ContextMenuEntry::new(fold_label)

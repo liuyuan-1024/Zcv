@@ -95,11 +95,7 @@ impl Matcher {
                 if normalized[position] != wanted {
                     continue;
                 }
-                let boundary = position == 0
-                    || matches!(chars[position - 1], '/' | '\\' | '_' | '-' | '.' | ' ')
-                    || (chars[position].is_uppercase() && chars[position - 1].is_lowercase());
-                let case_bonus = i64::from(self.raw_query[query_index] == chars[position]);
-                let bonus = 10 + if boundary { 12 } else { 0 } + case_bonus;
+                let bonus = char_bonus(&chars, position, self.raw_query[query_index]);
                 let base = if query_index == 0 {
                     Some(-(position as i64) * 2)
                 } else {
@@ -135,6 +131,100 @@ impl Matcher {
         });
         primary.max(self.score(secondary))
     }
+
+    /// 返回最佳匹配的字符索引（按升序排列）；未命中时返回空向量。
+    ///
+    /// 仅在渲染可见候选项时按需调用，避免在全量排序路径中产生回溯分配。
+    pub fn match_positions(&self, candidate: &str) -> Vec<usize> {
+        let chars: Vec<char> = candidate.chars().collect();
+        let len = chars.len();
+        let query = &self.query;
+        if len < query.len() {
+            return Vec::new();
+        }
+        let normalized: Vec<char> = chars.iter().copied().map(lowercase).collect();
+        if normalized == *query || normalized.starts_with(query) {
+            return (0..query.len()).collect();
+        }
+        if let Some(position) = normalized
+            .windows(query.len())
+            .position(|part| part == query)
+        {
+            return (position..position + query.len()).collect();
+        }
+
+        let query_len = query.len();
+        let mut previous = vec![None::<i64>; len];
+        let mut current = vec![None::<i64>; len];
+        let mut parents = vec![vec![usize::MAX; len]; query_len];
+
+        for (query_index, &wanted) in query.iter().enumerate() {
+            current.fill(None);
+            let mut best_gap: Option<(i64, usize)> = None;
+            for position in 0..len {
+                if position >= 2
+                    && let Some(prev_score) = previous[position - 2]
+                {
+                    let gap_base = prev_score + (position - 2) as i64;
+                    if best_gap.is_none_or(|(best, _)| gap_base > best) {
+                        best_gap = Some((gap_base, position - 2));
+                    }
+                }
+                if normalized[position] != wanted {
+                    continue;
+                }
+                let bonus = char_bonus(&chars, position, self.raw_query[query_index]);
+                let choice = if query_index == 0 {
+                    Some((-(position as i64) * 2, usize::MAX))
+                } else {
+                    let adjacent = position
+                        .checked_sub(1)
+                        .and_then(|prev_pos| previous[prev_pos].map(|score| (score + 8, prev_pos)));
+                    let separated =
+                        best_gap.map(|(score, prev_pos)| (score - position as i64 + 1, prev_pos));
+                    match (adjacent, separated) {
+                        (Some(left), Some(right)) => {
+                            if left.0 >= right.0 {
+                                Some(left)
+                            } else {
+                                Some(right)
+                            }
+                        }
+                        (left, right) => left.or(right),
+                    }
+                };
+                if let Some((base, parent)) = choice {
+                    current[position] = Some(base + bonus);
+                    parents[query_index][position] = parent;
+                }
+            }
+            mem::swap(&mut previous, &mut current);
+        }
+
+        let Some((mut pos, _)) = previous
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, score)| score.map(|s| (pos, s)))
+            .max_by_key(|(_, score)| *score)
+        else {
+            return Vec::new();
+        };
+
+        let mut positions = vec![0usize; query_len];
+        for query_index in (0..query_len).rev() {
+            positions[query_index] = pos;
+            pos = parents[query_index][pos];
+        }
+        positions
+    }
+}
+
+fn char_bonus(chars: &[char], position: usize, raw_query_char: char) -> i64 {
+    let boundary = position == 0
+        || matches!(chars[position - 1], '/' | '\\' | '_' | '-' | '.' | ' ')
+        || (chars[position].is_uppercase() && chars[position - 1].is_lowercase());
+    let case_bonus = i64::from(raw_query_char == chars[position]);
+    10 + if boundary { 12 } else { 0 } + case_bonus
 }
 
 fn lowercase(character: char) -> char {

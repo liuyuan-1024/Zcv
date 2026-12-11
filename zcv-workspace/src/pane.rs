@@ -124,6 +124,8 @@ pub struct Pane {
     focus: FocusHandle,
     tabs: Vec<TabEntry>,
     active: Option<EntityId>,
+    /// 按激活时间从旧到新排列的标签历史（末尾为最近激活）。
+    activation_history: Vec<EntityId>,
     /// 同一打开操作关联的临时标签；编辑或显式固定时整体提升。
     transient_items: HashSet<EntityId>,
     scroll_handle: ScrollHandle,
@@ -140,6 +142,7 @@ impl Pane {
             focus: cx.focus_handle(),
             tabs: Vec::new(),
             active: None,
+            activation_history: Vec::new(),
             transient_items: HashSet::new(),
             scroll_handle: ScrollHandle::new(),
             tab_bar_trailing: None,
@@ -308,6 +311,8 @@ impl Pane {
         let item_id = self.tabs[index].item_id();
         let focus = self.tabs[index].item_focus_handle(cx);
         let previous_item_id = self.active.replace(item_id);
+        self.activation_history.retain(|&id| id != item_id);
+        self.activation_history.push(item_id);
         self.scroll_to_tab(index);
         self.update_toolbar(window, cx);
         if previous_item_id != Some(item_id) {
@@ -507,6 +512,7 @@ impl Pane {
         // 后台移除也会走这里，只有当前焦点属于该 Pane 才归还焦点。
         let had_focus = self.has_focus(window, cx);
         self.transient_items.remove(&item_id);
+        self.activation_history.retain(|&id| id != item_id);
         if let Err(error) = self.tabs[pos].close(cx) {
             cx.emit(PaneEvent::ItemError {
                 message: format!("{error:#}"),
@@ -553,6 +559,33 @@ impl Pane {
     /// 活动编辑器的路径（如果有）。
     pub fn active_path(&self, cx: &App) -> Option<PathBuf> {
         self.active_item()?.active_path(cx)
+    }
+
+    /// 按最近访问顺序返回已打开标签的文件路径。
+    ///
+    /// 当前活动文件排在末尾，使最近离开的文件位于首位，方便 `QuickAccess` 两键秒切。
+    pub(crate) fn recent_file_paths(&self, cx: &App) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        let mut active_path = None;
+        for &item_id in self.activation_history.iter().rev() {
+            let Some(tab) = self.tabs.iter().find(|tab| tab.item_id() == item_id) else {
+                continue;
+            };
+            let Some(path) = tab.active_path(cx) else {
+                continue;
+            };
+            if self.active == Some(item_id) {
+                active_path = Some(path);
+            } else if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        if let Some(path) = active_path
+            && !paths.contains(&path)
+        {
+            paths.push(path);
+        }
+        paths
     }
 
     fn focus_active_item(&self, window: &mut Window, cx: &mut Context<Self>) {

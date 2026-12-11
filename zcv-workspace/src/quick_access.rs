@@ -1,27 +1,33 @@
 //! 顶栏统一入口：普通访问聚合文件和命令，行列入口复用输入和结果面板。
 
 use std::{
+    cell::Cell,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
 };
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Context, DismissEvent, Entity, MouseButton, Pixels,
-    Render, Subscription, Task, WeakEntity, Window, canvas, div, point, prelude::*, size,
+    AnyElement, App, Bounds, Context, DismissEvent, Entity, FontWeight, HighlightStyle,
+    MouseButton, Pixels, Render, StyledText, Subscription, Task, WeakEntity, Window, canvas, div,
+    point, prelude::*,
 };
-use zcv_actions::commands;
+use zcv_actions::{CommandMetadata, FocusQuickAccess, commands};
 use zcv_fuzzy::{MatchScore, Matcher};
-use zcv_picker::{Picker, PickerDelegate};
+use zcv_picker::{Picker, PickerDelegate, picker_divider};
 use zcv_project::{Project, ProjectEvent, owning_workspace_root};
 use zcv_theme::{FileIcons, color, fixed, scale};
 use zcv_ui::{
     ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Shortcut, SvgIcon, overlay,
 };
 
-use crate::{ItemHandle, OpenOptions, Workspace, typography_for_window};
+use crate::{ItemHandle, OpenOptions, Pane, Workspace, typography_for_window};
 
 const SEARCH_WIDTH: gpui::DefiniteLength = scale::structural(420.0);
+const PALETTE_WIDTH: gpui::DefiniteLength = scale::structural(540.0);
 const MAX_RESULTS: usize = 100;
+const MIXED_PLACEHOLDER: &str = "搜索文件或命令（> 仅搜索命令）";
+const LINE_COLUMN_PLACEHOLDER: &str = "输入行号或行:列，例如 42:8";
 
 fn search_height(window: &Window, cx: &App) -> Pixels {
     typography_for_window(window, cx).ui_line() + scale::to_pixels(scale::S4, window) * 2.0
@@ -31,43 +37,36 @@ fn search_height(window: &Window, cx: &App) -> Pixels {
 struct FileCandidate {
     path: PathBuf,
     relative: String,
+    parent: String,
     name: String,
 }
 
 impl FileCandidate {
     fn new(path: PathBuf, roots: &[PathBuf]) -> Self {
-        // 嵌套根命中多个时取最长前缀，相对路径最短。
+        // 嵌套根命中多个时取最长前缀，相对路径最短；项目外单文件保留完整路径。
         let relative = owning_workspace_root(&path, roots)
             .and_then(|root| path.strip_prefix(root).ok())
-            .expect("项目候选文件必须位于某个工作区根下");
-        let relative = relative.to_string_lossy().replace('\\', "/");
+            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|| path.to_string_lossy().replace('\\', "/"));
         let name = path
             .file_name()
             .expect("项目候选文件必须有文件名")
             .to_string_lossy()
             .into_owned();
+        let parent = relative
+            .rsplit_once('/')
+            .map(|(dir, _)| dir.to_owned())
+            .unwrap_or_default();
         Self {
             path,
             relative,
+            parent,
             name,
         }
     }
 
     fn match_score(&self, matcher: &mut Matcher) -> Option<MatchScore> {
         matcher.score_fields(&self.name, &self.relative)
-    }
-}
-
-struct CommandCandidate {
-    action_name: &'static str,
-    title: &'static str,
-    description: &'static str,
-    action: fn() -> Box<dyn gpui::Action>,
-}
-
-impl CommandCandidate {
-    fn match_score(&self, matcher: &mut Matcher) -> Option<MatchScore> {
-        matcher.score_fields(self.title, self.action_name)
     }
 }
 
@@ -142,7 +141,7 @@ enum SearchResult {
 
 fn ranked_results(
     files: &[Arc<FileCandidate>],
-    commands: &[CommandCandidate],
+    commands: &[&'static CommandMetadata],
     input: &str,
 ) -> Vec<SearchResult> {
     let mode = input_mode(input);
@@ -171,8 +170,8 @@ fn ranked_results(
         }));
     }
     scored.extend(commands.iter().enumerate().filter_map(|(index, command)| {
-        command
-            .match_score(&mut matcher)
+        matcher
+            .score_fields(command.title, command.action_name)
             .map(|score| (score, command.action_name, SearchResult::Command(index)))
     }));
     let compare = |left: &(MatchScore, &str, SearchResult),
@@ -218,8 +217,11 @@ impl FileSearchState {
 struct QuickAccessDelegate {
     state: FileSearchState,
     workspace: WeakEntity<Workspace>,
-    commands: Vec<CommandCandidate>,
+    pane: Entity<Pane>,
+    commands: Vec<&'static CommandMetadata>,
+    recent_commands: Vec<&'static str>,
     results: Vec<SearchResult>,
+    last_query: String,
     selected_index: usize,
     mode: AccessMode,
     project: Entity<Project>,
@@ -230,6 +232,7 @@ struct QuickAccessDelegate {
 impl QuickAccessDelegate {
     fn new(
         project: Entity<Project>,
+        pane: Entity<Pane>,
         workspace: WeakEntity<Workspace>,
         window: &mut Window,
         cx: &mut Context<Picker<Self>>,
@@ -256,15 +259,11 @@ impl QuickAccessDelegate {
         Self {
             state: FileSearchState::new(),
             workspace,
-            commands: commands()
-                .map(|metadata| CommandCandidate {
-                    action_name: metadata.action_name,
-                    title: metadata.title,
-                    description: metadata.description,
-                    action: metadata.action,
-                })
-                .collect(),
+            pane,
+            commands: commands().collect(),
+            recent_commands: Vec::new(),
             results: Vec::new(),
+            last_query: String::new(),
             selected_index: 0,
             mode: AccessMode::Mixed,
             project,
@@ -314,7 +313,10 @@ impl PickerDelegate for QuickAccessDelegate {
         self.selected_index = index;
     }
     fn placeholder_text(&self) -> &str {
-        ""
+        match self.mode {
+            AccessMode::Mixed => MIXED_PLACEHOLDER,
+            AccessMode::LineColumn(_) => LINE_COLUMN_PLACEHOLDER,
+        }
     }
 
     fn update_matches(&mut self, query: String, cx: &mut Context<Picker<Self>>) {
@@ -324,8 +326,13 @@ impl PickerDelegate for QuickAccessDelegate {
         {
             self.start_scan(cx);
         }
+        self.last_query = query.clone();
         self.results = match &self.mode {
-            AccessMode::Mixed => ranked_results(&self.state.files, &self.commands, &query),
+            AccessMode::Mixed => match input_mode(&query) {
+                InputMode::Empty => self.recent_open_files(cx),
+                InputMode::Commands("") => self.ordered_commands(),
+                _ => ranked_results(&self.state.files, &self.commands, &query),
+            },
             AccessMode::LineColumn(_) => {
                 if !self.mode.line_column_supported(cx) {
                     Vec::new()
@@ -358,6 +365,9 @@ impl PickerDelegate for QuickAccessDelegate {
                 });
             }
             SearchResult::Command(index) => {
+                let action_name = self.commands[index].action_name;
+                self.recent_commands.retain(|&name| name != action_name);
+                self.recent_commands.insert(0, action_name);
                 let action = (self.commands[index].action)();
                 // 先结束选择会话并归还焦点，再把命令分发给其实际目标。
                 cx.emit(DismissEvent);
@@ -392,7 +402,7 @@ impl PickerDelegate for QuickAccessDelegate {
         Some(
             div()
                 .w_full()
-                .p(scale::S8)
+                .p(scale::S6)
                 .text_color(color::current(cx).text_placeholder)
                 .child(text)
                 .into_any_element(),
@@ -405,14 +415,36 @@ impl PickerDelegate for QuickAccessDelegate {
         selected: bool,
         cx: &mut Context<Picker<Self>>,
     ) -> AnyElement {
+        let highlight_query = match input_mode(&self.last_query) {
+            InputMode::Mixed(query) | InputMode::Commands(query) if !query.is_empty() => {
+                Some(query)
+            }
+            _ => None,
+        };
+        let placeholder_color = color::current(cx).text_placeholder;
         let item = match &self.results[index] {
             SearchResult::Command(command) => {
                 let command = &self.commands[*command];
+                let mut content = div().flex().items_center().gap(scale::S6).min_w_0().child(
+                    div().flex_shrink_0().child(highlighted_text(
+                        command.title,
+                        highlight_query,
+                        cx,
+                    )),
+                );
+                if !command.description.is_empty() {
+                    content = content.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(placeholder_color)
+                            .child(command.description),
+                    );
+                }
                 let mut item = ListItem::new(("quick-access-command", index))
                     .toggle_state(selected)
                     .start_slot(SvgIcon::new("icons/chevron_right.svg"))
-                    .child(command.title)
-                    .subtitle(command.description);
+                    .child(content);
                 let action = (command.action)();
                 if let Some(shortcut) = zcv_keymap::display_shortcut(action.as_ref(), cx) {
                     item = item.end_slot(
@@ -422,15 +454,30 @@ impl PickerDelegate for QuickAccessDelegate {
                 }
                 item
             }
-            SearchResult::File(file) => ListItem::new(("quick-access-file", index))
-                .toggle_state(selected)
-                .start_slot(SvgIcon::new(FileIcons::get_icon(&file.path)))
-                .child(file.name.clone())
-                .subtitle(file.relative.clone()),
+            SearchResult::File(file) => {
+                let mut content = div().flex().items_center().gap(scale::S6).min_w_0().child(
+                    div()
+                        .flex_shrink_0()
+                        .child(highlighted_text(&file.name, highlight_query, cx)),
+                );
+                if !file.parent.is_empty() {
+                    content = content.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(placeholder_color)
+                            .child(file.parent.clone()),
+                    );
+                }
+                ListItem::new(("quick-access-file", index))
+                    .toggle_state(selected)
+                    .start_slot(SvgIcon::new(FileIcons::get_icon(&file.path)))
+                    .child(content)
+            }
             SearchResult::LineColumn { line, column } => {
                 ListItem::new(("quick-access-line-column", index))
                     .toggle_state(selected)
-                    .start_slot(SvgIcon::new("icons/chevron_right.svg"))
+                    .start_slot(SvgIcon::new("icons/hash.svg"))
                     .child(format!("跳转到第 {} 行，第 {} 列", line + 1, column + 1))
             }
         };
@@ -438,11 +485,87 @@ impl PickerDelegate for QuickAccessDelegate {
     }
 }
 
+impl QuickAccessDelegate {
+    fn recent_open_files(&self, cx: &App) -> Vec<SearchResult> {
+        let roots: Vec<PathBuf> = self
+            .project
+            .read(cx)
+            .roots()
+            .map(Path::to_path_buf)
+            .collect();
+        self.pane
+            .read(cx)
+            .recent_file_paths(cx)
+            .into_iter()
+            .take(MAX_RESULTS)
+            .map(|path| SearchResult::File(Arc::new(FileCandidate::new(path, &roots))))
+            .collect()
+    }
+
+    fn ordered_commands(&self) -> Vec<SearchResult> {
+        let mut ordered = Vec::with_capacity(self.commands.len().min(MAX_RESULTS));
+        for &action_name in &self.recent_commands {
+            if let Some(index) = self
+                .commands
+                .iter()
+                .position(|command| command.action_name == action_name)
+            {
+                ordered.push(SearchResult::Command(index));
+            }
+        }
+        for (index, command) in self.commands.iter().enumerate() {
+            if ordered.len() >= MAX_RESULTS {
+                break;
+            }
+            if !self.recent_commands.contains(&command.action_name) {
+                ordered.push(SearchResult::Command(index));
+            }
+        }
+        ordered
+    }
+}
+
+fn highlighted_text(text: &str, query: Option<&str>, cx: &App) -> AnyElement {
+    let Some(matcher) = query.and_then(Matcher::new) else {
+        return text.to_owned().into_any_element();
+    };
+    let positions = matcher.match_positions(text);
+    if positions.is_empty() {
+        return text.to_owned().into_any_element();
+    }
+    let char_offsets: Vec<(usize, usize)> = text
+        .char_indices()
+        .map(|(start, ch)| (start, start + ch.len_utf8()))
+        .collect();
+    let style = HighlightStyle {
+        color: Some(color::current(cx).icon_accent.into()),
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..Default::default()
+    };
+    let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
+    for pos in positions {
+        let Some(&(start, end)) = char_offsets.get(pos) else {
+            continue;
+        };
+        if let Some((last_range, _)) = highlights.last_mut()
+            && last_range.end == start
+        {
+            last_range.end = end;
+        } else {
+            highlights.push((start..end, style));
+        }
+    }
+    StyledText::new(text.to_owned())
+        .with_highlights(highlights)
+        .into_any_element()
+}
+
 /// 常驻顶栏入口及结果浮层的布局宿主；不持有输入、选中索引或列表状态。
 pub(crate) struct QuickAccess {
     picker: Entity<Picker<QuickAccessDelegate>>,
     host: PopoverHost,
     workspace: WeakEntity<Workspace>,
+    trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     _focus_subscription: Subscription,
     _blur_subscription: Subscription,
     _picker_subscription: Subscription,
@@ -452,13 +575,14 @@ pub(crate) struct QuickAccess {
 impl QuickAccess {
     pub(crate) fn new(
         project: Entity<Project>,
+        pane: Entity<Pane>,
         workspace: WeakEntity<Workspace>,
         picker_layer: PopoverLayer,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let picker = cx.new(|cx| {
-            let delegate = QuickAccessDelegate::new(project, workspace.clone(), window, cx);
+            let delegate = QuickAccessDelegate::new(project, pane, workspace.clone(), window, cx);
             Picker::new(delegate, scale::to_pixels(SEARCH_WIDTH, window), window, cx)
         });
         let input_focus = picker.read(cx).search_input().focus_handle(cx);
@@ -477,6 +601,13 @@ impl QuickAccess {
         });
         let blur_subscription = cx.on_blur(&input_focus, window, |search, _, cx| {
             search.host.clear();
+            search.picker.update(cx, |picker, cx| {
+                if !matches!(picker.delegate().mode, AccessMode::Mixed) {
+                    picker.delegate_mut().mode = AccessMode::Mixed;
+                    Self::sync_placeholder(picker, cx);
+                    picker.set_query("", cx);
+                }
+            });
             cx.notify();
         });
         let picker_subscription = cx.observe(&picker, |_, _, cx| cx.notify());
@@ -491,6 +622,7 @@ impl QuickAccess {
             picker,
             host,
             workspace,
+            trigger_bounds: Rc::new(Cell::new(None)),
             _focus_subscription: focus_subscription,
             _blur_subscription: blur_subscription,
             _picker_subscription: picker_subscription,
@@ -498,24 +630,39 @@ impl QuickAccess {
         }
     }
 
+    fn sync_placeholder(
+        picker: &mut Picker<QuickAccessDelegate>,
+        cx: &mut Context<Picker<QuickAccessDelegate>>,
+    ) {
+        let placeholder = picker.delegate().placeholder_text().to_owned();
+        picker.search_input().set_placeholder_text(&placeholder, cx);
+    }
+
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.picker.update(cx, |picker, cx| {
             if !matches!(picker.delegate().mode, AccessMode::Mixed) {
                 picker.delegate_mut().mode = AccessMode::Mixed;
+                Self::sync_placeholder(picker, cx);
                 picker.set_query("", cx);
+            } else {
+                Self::sync_placeholder(picker, cx);
+                picker.refresh(cx);
             }
         });
         self.host.activate(window, cx);
         window.focus(&self.picker.read(cx).search_input().focus_handle(cx), cx);
+        cx.notify();
     }
 
     pub(crate) fn focus_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.picker.update(cx, |picker, cx| {
             picker.delegate_mut().mode = AccessMode::Mixed;
+            Self::sync_placeholder(picker, cx);
             picker.set_query("> ", cx);
         });
         self.host.activate(window, cx);
         window.focus(&self.picker.read(cx).search_input().focus_handle(cx), cx);
+        cx.notify();
     }
 
     pub(crate) fn focus_line_column(
@@ -526,16 +673,19 @@ impl QuickAccess {
     ) {
         self.picker.update(cx, |picker, cx| {
             picker.delegate_mut().mode = AccessMode::LineColumn(target);
+            Self::sync_placeholder(picker, cx);
             picker.set_query("", cx);
         });
         self.host.activate(window, cx);
         window.focus(&self.picker.read(cx).search_input().focus_handle(cx), cx);
+        cx.notify();
     }
 
     fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.host.dismiss(window, cx);
         self.picker.update(cx, |picker, cx| {
             picker.delegate_mut().mode = AccessMode::Mixed;
+            Self::sync_placeholder(picker, cx);
             picker.set_query("", cx);
         });
         if self
@@ -551,45 +701,85 @@ impl QuickAccess {
         cx.notify();
     }
 
-    fn results(
+    fn palette(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
-        input_bounds: Bounds<Pixels>,
+        trigger_bounds: Bounds<Pixels>,
     ) -> AnyElement {
-        let width = input_bounds.size.width;
-        let content = self.picker.update(cx, |picker, cx| {
+        let margin = scale::to_pixels(scale::S8, window);
+        let max_width =
+            (window.viewport_size().width - margin * 2.0).max(trigger_bounds.size.width);
+        let width = scale::to_pixels(PALETTE_WIDTH, window)
+            .max(trigger_bounds.size.width)
+            .min(max_width);
+        let left = (trigger_bounds.center().x - width * 0.5)
+            .max(margin)
+            .min((window.viewport_size().width - width - margin).max(margin));
+
+        let (input, results, mode_icon) = self.picker.update(cx, |picker, cx| {
             picker.set_width(width - fixed::HAIRLINE * 2.0);
-            picker.render_results(window, cx)
+            let mode_icon = match picker.delegate().mode {
+                AccessMode::LineColumn(_) => "icons/hash.svg",
+                AccessMode::Mixed => match input_mode(&picker.search_input().text(cx)) {
+                    InputMode::Commands(_) => "icons/chevron_right.svg",
+                    InputMode::Empty | InputMode::Mixed(_) => "icons/magnifying_glass.svg",
+                },
+            };
+            (
+                picker.render_input(cx),
+                picker.render_results(window, cx),
+                mode_icon,
+            )
         });
+        let colors = *color::current(cx);
         let weak = cx.weak_entity();
         overlay(window)
-            .anchor(OverlayAnchor::AtPosition(point(
-                input_bounds.left(),
-                input_bounds.bottom() + scale::to_pixels(scale::S2, window),
-            )))
+            .anchor(OverlayAnchor::AtPosition(point(left, trigger_bounds.top())))
             .min_width(width)
             .outside(OverlayOutside::Passthrough(Box::new(
-                move |event, window, cx| {
-                    if input_bounds.contains(&event.position) {
-                        return;
-                    }
+                move |_, window, cx| {
                     let _ = weak.update(cx, |search, cx| search.restore_focus(window, cx));
                 },
             )))
             .child(
                 div()
+                    .id("quick-access-palette")
+                    .debug_selector(|| "quick-access-palette".into())
                     .w(width)
                     .flex()
                     .flex_col()
                     .overflow_hidden()
                     .rounded_lg()
                     .border_1()
-                    .border_color(color::current(cx).border)
-                    .bg(color::current(cx).elevated_surface_background)
+                    .border_color(colors.border_focused)
+                    .bg(colors.elevated_surface_background)
+                    .shadow_lg()
                     .occlude()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(content),
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|search, _, window, cx| {
+                            let input_focus =
+                                search.picker.read(cx).search_input().focus_handle(cx);
+                            if input_focus.is_focused(window) {
+                                window.focus(&input_focus, cx);
+                            } else {
+                                search.focus(window, cx);
+                            }
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(scale::S6)
+                            .p(scale::S6)
+                            .child(SvgIcon::new(mode_icon).color(colors.icon_accent))
+                            .child(div().flex_1().min_w_0().child(input)),
+                    )
+                    .child(picker_divider(cx))
+                    .child(results),
             )
             .into_any_element()
     }
@@ -597,10 +787,10 @@ impl QuickAccess {
 
 impl Render for QuickAccess {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let input = self.picker.update(cx, |picker, cx| picker.render_input(cx));
-        let weak = cx.weak_entity();
-        let colors = color::current(cx);
-        div()
+        let colors = *color::current(cx);
+        let is_open = self.host.is_open();
+        let shortcut = zcv_keymap::display_shortcut(&FocusQuickAccess, cx);
+        let mut trigger = div()
             .id("top-bar.quick-access")
             .debug_selector(|| "quick-access-input".into())
             .relative()
@@ -609,58 +799,73 @@ impl Render for QuickAccess {
             .w_full()
             .max_w(SEARCH_WIDTH)
             .h(search_height(window, cx))
-            .px(scale::S8)
+            .px(scale::S4)
             .gap(scale::S6)
             .rounded_sm()
             .border_1()
             .border_color(colors.border)
             .bg(colors.panel_background)
-            .capture_any_mouse_down(cx.listener(|search, _, window, cx| {
-                if search
-                    .picker
-                    .read(cx)
-                    .search_input()
-                    .focus_handle(cx)
-                    .is_focused(window)
-                {
-                    search.host.activate(window, cx);
-                } else {
-                    search.focus(window, cx);
-                }
-            }))
-            .on_click(cx.listener(|search, _, window, cx| {
-                window.focus(&search.picker.read(cx).search_input().focus_handle(cx), cx);
-                cx.stop_propagation();
-            }))
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|search, _, window, cx| {
+                    if !search.host.is_open() {
+                        search.focus(window, cx);
+                    }
+                    cx.stop_propagation();
+                }),
+            )
+            .when(!is_open, |el| {
+                el.hover(move |style| style.bg(colors.element_highlight))
+            })
             .child(
                 SvgIcon::new("icons/magnifying_glass.svg")
                     .size(window.rem_size())
                     .color(colors.icon_muted),
             )
-            .child(div().flex_1().min_w_0().child(input))
-            .when(self.host.is_open(), |el| {
-                el.child(
-                    // 顶栏可压缩，浮层与列表必须使用本帧布局后的输入宽度。
-                    canvas(
-                        move |bounds, window, cx| {
-                            // 绝对定位区域不含父容器边框，锚定时还原输入框外边界。
-                            let bounds = bounds.dilate(fixed::HAIRLINE);
-                            let mut results = weak
-                                .update(cx, |search, cx| search.results(window, cx, bounds))
-                                .expect("快速访问在当前帧必须存活");
-                            results.prepaint_as_root(
-                                point(Pixels::ZERO, Pixels::ZERO),
-                                size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
-                                window,
-                                cx,
-                            );
-                            results
-                        },
-                        |_, mut results, window, cx| results.paint(window, cx),
-                    )
-                    .absolute()
-                    .inset_0(),
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(colors.text_placeholder)
+                    .child("搜索文件或命令"),
+            );
+        if let Some(shortcut) = shortcut {
+            trigger = trigger.child(Shortcut::new(shortcut));
+        }
+        let trigger_bounds = self.trigger_bounds.clone();
+        let weak = cx.weak_entity();
+        trigger
+            .child(
+                // 记录本帧触发条边界供一体化浮层锚定；浮层本体留在主渲染树，保证输入焦点与 IME 完整参与分发。
+                canvas(
+                    move |bounds, window, cx| {
+                        let bounds = bounds.dilate(fixed::HAIRLINE);
+                        if trigger_bounds.replace(Some(bounds)) != Some(bounds) {
+                            let weak = weak.clone();
+                            window.defer(cx, move |_, cx| {
+                                let _ = weak.update(cx, |_, cx| cx.notify());
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
                 )
+                .absolute()
+                .inset_0(),
+            )
+            .when(is_open, |el| {
+                let bounds = self.trigger_bounds.get().unwrap_or_else(|| {
+                    let width = scale::to_pixels(SEARCH_WIDTH, window);
+                    Bounds::new(
+                        point(
+                            (window.viewport_size().width - width) * 0.5,
+                            scale::to_pixels(scale::S8, window),
+                        ),
+                        gpui::size(width, search_height(window, cx)),
+                    )
+                });
+                el.child(self.palette(window, cx, bounds))
             })
     }
 }

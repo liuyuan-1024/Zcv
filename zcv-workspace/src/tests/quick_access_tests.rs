@@ -100,9 +100,11 @@ fn escape_restores_the_focus_before_quick_access(cx: &mut TestAppContext) {
     let (host, cx) = cx.add_window_view(|window, cx| {
         let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
         let project = workspace.read(cx).project().clone();
+        let pane = workspace.read(cx).pane().clone();
         let search = cx.new(|cx| {
             QuickAccess::new(
                 project,
+                pane,
                 workspace.downgrade(),
                 PopoverLayer::default(),
                 window,
@@ -153,6 +155,7 @@ fn clicking_quick_access_records_the_focus_before_the_input_takes_it(cx: &mut Te
             search: cx.new(|cx| {
                 QuickAccess::new(
                     project,
+                    workspace.read(cx).pane().clone(),
                     workspace.downgrade(),
                     PopoverLayer::default(),
                     window,
@@ -199,6 +202,7 @@ fn line_column_entry_reuses_input_and_normal_search_does_not_offer_navigation(
             search: cx.new(|cx| {
                 QuickAccess::new(
                     project,
+                    workspace.read(cx).pane().clone(),
                     workspace.downgrade(),
                     PopoverLayer::default(),
                     window,
@@ -318,6 +322,7 @@ fn command_confirmation_closes_picker_and_restores_focus_before_dispatch(cx: &mu
             search: cx.new(|cx| {
                 QuickAccess::new(
                     workspace.read(cx).project().clone(),
+                    workspace.read(cx).pane().clone(),
                     workspace.downgrade(),
                     PopoverLayer::default(),
                     window,
@@ -357,6 +362,7 @@ fn confirming_an_empty_query_keeps_quick_access_open(cx: &mut TestAppContext) {
         let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
         QuickAccess::new(
             workspace.read(cx).project().clone(),
+            workspace.read(cx).pane().clone(),
             workspace.downgrade(),
             PopoverLayer::default(),
             window,
@@ -397,6 +403,7 @@ fn asynchronous_files_refresh_current_picker_query_and_keep_single_input(cx: &mu
         });
         QuickAccess::new(
             project,
+            workspace.read(cx).pane().clone(),
             workspace.downgrade(),
             PopoverLayer::default(),
             window,
@@ -443,6 +450,7 @@ fn line_column_entry_for_unsupported_item_has_no_navigation_result(cx: &mut Test
             search: cx.new(|cx| {
                 QuickAccess::new(
                     project,
+                    workspace.read(cx).pane().clone(),
                     workspace.downgrade(),
                     PopoverLayer::default(),
                     window,
@@ -547,12 +555,13 @@ fn prefixes_only_filter_the_default_mixed_results() {
         PathBuf::from("/project/save.rs"),
         &[PathBuf::from("/project")],
     ))];
-    let commands = [CommandCandidate {
+    static SAVE_CMD: CommandMetadata = CommandMetadata {
         action_name: "workspace::Save",
         title: "保存",
         description: "保存当前文档",
         action: || Box::new(zcv_actions::Save),
-    }];
+    };
+    let commands = [&SAVE_CMD];
     let mixed = ranked_results(&files, &commands, "save");
     assert!(mixed.contains(&SearchResult::File(files[0].clone())));
     assert!(mixed.contains(&SearchResult::Command(0)));
@@ -611,20 +620,19 @@ fn line_column_extracts_first_two_positive_numbers() {
 
 #[test]
 fn numeric_query_only_offers_matching_files_and_commands() {
-    let names = [
-        CommandCandidate {
-            action_name: "workspace::Save",
-            title: "保存",
-            description: "保存当前文档",
-            action: || Box::new(zcv_actions::Save),
-        },
-        CommandCandidate {
-            action_name: "editor::SelectAll",
-            title: "全选",
-            description: "选中当前文档的全部内容",
-            action: || Box::new(zcv_actions::SelectAll),
-        },
-    ];
+    static SAVE_CMD: CommandMetadata = CommandMetadata {
+        action_name: "workspace::Save",
+        title: "保存",
+        description: "保存当前文档",
+        action: || Box::new(zcv_actions::Save),
+    };
+    static SELECT_ALL_CMD: CommandMetadata = CommandMetadata {
+        action_name: "editor::SelectAll",
+        title: "全选",
+        description: "选中当前文档的全部内容",
+        action: || Box::new(zcv_actions::SelectAll),
+    };
+    let names = [&SAVE_CMD, &SELECT_ALL_CMD];
     let files = [Arc::new(FileCandidate::new(
         PathBuf::from("/project/42.rs"),
         &[PathBuf::from("/project")],
@@ -649,6 +657,7 @@ fn command_candidates_come_from_described_actions(cx: &mut TestAppContext) {
         let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
         QuickAccess::new(
             workspace.read(cx).project().clone(),
+            workspace.read(cx).pane().clone(),
             workspace.downgrade(),
             PopoverLayer::default(),
             window,
@@ -678,8 +687,9 @@ fn command_candidates_come_from_described_actions(cx: &mut TestAppContext) {
     });
 }
 
+/// 一体化浮层覆盖在顶栏触发条上方居中展开，并随窗口尺寸自适应约束边界。
 #[gpui::test]
-fn results_align_with_input_and_keep_a_gap(cx: &mut TestAppContext) {
+fn palette_merges_input_and_results_centered_on_trigger(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let languages = Arc::new(LanguageRegistry::new());
     cx.update(|cx| zcv_editor::init(cx, languages.clone()));
@@ -690,6 +700,7 @@ fn results_align_with_input_and_keep_a_gap(cx: &mut TestAppContext) {
             search: cx.new(|cx| {
                 QuickAccess::new(
                     project,
+                    workspace.read(cx).pane().clone(),
                     workspace.downgrade(),
                     PopoverLayer::default(),
                     window,
@@ -701,7 +712,7 @@ fn results_align_with_input_and_keep_a_gap(cx: &mut TestAppContext) {
         }
     });
     let window = *visual.windows().last().expect("窗口应已创建");
-    visual.simulate_window_resize(window, size(px(720.0), px(600.0)));
+    visual.simulate_window_resize(window, size(px(860.0), px(600.0)));
     let (search, previous) = visual.read_entity(&host, |host, _| {
         (host.search.clone(), host.previous.clone())
     });
@@ -709,28 +720,26 @@ fn results_align_with_input_and_keep_a_gap(cx: &mut TestAppContext) {
     search.update_in(visual, |search, window, cx| search.focus(window, cx));
     visual.run_until_parked();
 
-    let gap = visual.update(|window, _| scale::to_pixels(scale::S2, window));
-    let input = visual
+    let trigger = visual
         .debug_bounds("quick-access-input")
-        .expect("搜索框必须完成布局");
-    let results = visual
-        .debug_bounds("overlay-panel")
-        .expect("搜索结果必须完成布局");
+        .expect("顶栏触发条必须完成布局");
+    let palette = visual
+        .debug_bounds("quick-access-palette")
+        .expect("一体化浮层必须完成布局");
     assert!(
-        (results.left() - input.left()).abs() <= px(1.0),
-        "搜索结果应与输入框左侧对齐：输入框 {input:?}，结果 {results:?}"
+        (palette.top() - trigger.top()).abs() <= px(1.0),
+        "一体化浮层顶部应与触发条齐平：触发条 {trigger:?}，浮层 {palette:?}"
     );
     assert!(
-        (results.top() - input.bottom() - gap).abs() <= px(1.0),
-        "搜索结果与输入框之间应保留间距：输入框 {input:?}，结果 {results:?}"
+        (palette.center().x - trigger.center().x).abs() <= px(1.0),
+        "宽窗口下一体化浮层应以触发条水平居中：触发条 {trigger:?}，浮层 {palette:?}"
+    );
+    assert!(
+        palette.size.width >= trigger.size.width,
+        "一体化浮层宽度应不小于触发条"
     );
 
-    assert!(
-        (results.right() - input.right()).abs() <= px(1.0),
-        "搜索结果应与输入框右侧对齐：输入框 {input:?}，结果 {results:?}"
-    );
-
-    visual.simulate_click(results.center(), Modifiers::default());
+    visual.simulate_click(palette.center(), Modifiers::default());
     visual.read_entity(&search, |search, _| assert!(search.host.is_open()));
 
     search.update(visual, |search, cx| {
@@ -765,13 +774,15 @@ fn results_align_with_input_and_keep_a_gap(cx: &mut TestAppContext) {
     for width in [540.0, 900.0] {
         visual.simulate_window_resize(window, size(px(width), px(600.0)));
         visual.run_until_parked();
-        let input = visual.debug_bounds("quick-access-input").unwrap();
-        let results = visual.debug_bounds("overlay-panel").unwrap();
-        assert_eq!(results.left(), input.left(), "调整窗口后左侧应对齐");
-        assert_eq!(results.right(), input.right(), "调整窗口后右侧应对齐");
+        let trigger = visual.debug_bounds("quick-access-input").unwrap();
+        let palette = visual.debug_bounds("quick-access-palette").unwrap();
         assert!(
-            (results.top() - input.bottom() - gap).abs() <= px(1.0),
-            "调整窗口后仍应保留输入框下方间距，允许像素取整误差"
+            (palette.top() - trigger.top()).abs() <= px(1.0),
+            "调整窗口后一体化浮层顶部仍应与触发条齐平"
+        );
+        assert!(
+            palette.left() >= px(0.0) && palette.right() <= px(width),
+            "调整窗口后一体化浮层不应超出窗口边界"
         );
     }
 
@@ -800,7 +811,15 @@ fn ranked_file_result_survives_file_cache_replacement() {
     };
     assert_eq!(file.path, Path::new("/project/src/main.rs"));
     assert_eq!(file.name, "main.rs");
+    assert_eq!(file.parent, "src");
     assert_eq!(file.relative, "src/main.rs");
+
+    let root_file = FileCandidate::new(
+        PathBuf::from("/project/Cargo.toml"),
+        &[PathBuf::from("/project")],
+    );
+    assert_eq!(root_file.name, "Cargo.toml");
+    assert_eq!(root_file.parent, "");
 }
 
 #[gpui::test]
@@ -818,6 +837,7 @@ fn command_match_renders_shortcut_only_when_bound(cx: &mut TestAppContext) {
             search: cx.new(|cx| {
                 QuickAccess::new(
                     project,
+                    workspace.read(cx).pane().clone(),
                     workspace.downgrade(),
                     PopoverLayer::default(),
                     window,
@@ -851,4 +871,41 @@ fn command_match_renders_shortcut_only_when_bound(cx: &mut TestAppContext) {
         visual.debug_bounds("quick-access-shortcut-0").is_none(),
         "未绑定快捷键的命令不应展示空的快捷键槽"
     );
+}
+
+#[gpui::test]
+fn focusing_quick_access_inside_workspace_update_does_not_reenter_workspace(
+    cx: &mut TestAppContext,
+) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let languages = Arc::new(LanguageRegistry::new());
+    cx.update(|cx| zcv_editor::init(cx, languages.clone()));
+    let (host, visual) = cx.add_window_view(|window, cx| {
+        let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
+        let project = workspace.read(cx).project().clone();
+        let pane = workspace.read(cx).pane().clone();
+        OffsetQuickAccessHost {
+            search: cx.new(|cx| {
+                QuickAccess::new(
+                    project,
+                    pane,
+                    workspace.downgrade(),
+                    PopoverLayer::default(),
+                    window,
+                    cx,
+                )
+            }),
+            _workspace: workspace,
+            previous: cx.focus_handle(),
+        }
+    });
+    let (workspace, search) = visual.read_entity(&host, |host, _| {
+        (host._workspace.clone(), host.search.clone())
+    });
+    // 模拟真实快捷键通过 Workspace::on_action 触发：此时 Workspace 正处于可变借用中。
+    workspace.update_in(visual, |_workspace, window, cx| {
+        search.update(cx, |search, cx| search.focus(window, cx));
+    });
+    visual.run_until_parked();
+    visual.read_entity(&search, |search, _| assert!(search.host.is_open()));
 }

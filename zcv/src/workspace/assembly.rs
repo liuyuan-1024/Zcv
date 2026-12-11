@@ -37,6 +37,7 @@ pub(super) fn assemble_workspace(
             switch_project_callback(languages, watcher_factory),
             workspace_handle.clone(),
             workspace.project().clone(),
+            workspace.pane().clone(),
             window,
             cx,
         )

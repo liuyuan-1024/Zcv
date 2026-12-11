@@ -42,3 +42,18 @@ fn primary_field_wins_when_scores_are_equal() {
     let path = matcher.score_fields("other", "src").unwrap();
     assert!(name > path);
 }
+
+#[test]
+fn match_positions_tracks_prefix_substring_and_fuzzy_boundaries() {
+    let prefix = Matcher::new("qui").unwrap();
+    assert_eq!(prefix.match_positions("quick_access.rs"), vec![0, 1, 2]);
+
+    let substring = Matcher::new("acc").unwrap();
+    assert_eq!(substring.match_positions("quick_access.rs"), vec![6, 7, 8]);
+
+    let fuzzy = Matcher::new("qa").unwrap();
+    assert_eq!(fuzzy.match_positions("quick_access.rs"), vec![0, 6]);
+
+    let miss = Matcher::new("xyz").unwrap();
+    assert!(miss.match_positions("quick_access.rs").is_empty());
+}

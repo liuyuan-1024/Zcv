@@ -7,7 +7,6 @@ use gpui::{
 
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_ui::tree_row_height;
 
 use super::{
     super::{drag::HOVER_EXPAND_DELAY, transfer::TreeClipboard, *},
@@ -19,8 +18,7 @@ use super::{
 /// 模拟一次拖拽手势：按住源行 → 移动（越过拖拽阈值）→ 在目标行释放。
 /// 行 i 的 y 坐标为 ui_line * i + 1（与既有点击测试的坐标约定一致）。
 fn simulate_drag(cx: &mut VisualTestContext, from_row: usize, to_row: usize) {
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     cx.simulate_mouse_down(
         point(px(10.), row_y(from_row)),
         MouseButton::Left,
@@ -66,8 +64,8 @@ fn dropping_multi_selection_on_its_own_directory_cancels_entire_move(cx: &mut Te
     cx.run_until_parked();
 
     // 行序 [根, dst, a.txt, ...]。拖回起点，以及落到多选中的另一行都应取消。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let directory_row = point(px(10.), px(f32::from(row_height) + 1.));
+    let row_y = tree_row_y(cx);
+    let directory_row = point(px(10.), row_y(1));
     cx.simulate_mouse_down(directory_row, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(
         point(px(14.), directory_row.y),
@@ -133,8 +131,8 @@ fn dragging_external_file_into_directory_copies_it(cx: &mut TestAppContext) {
     let (_tree, cx) = cx.add_window_view(move |_, cx| test_tree(project, cx));
     cx.run_until_parked();
 
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let position = point(px(10.), px(f32::from(row_height) + 1.));
+    let row_y = tree_row_y(cx);
+    let position = point(px(10.), row_y(1));
     cx.simulate_event(FileDropEvent::Entered {
         position,
         paths: ExternalPaths([source.clone()].into_iter().collect()),
@@ -247,8 +245,7 @@ fn internal_drag_keeps_scrolling_at_edge(cx: &mut TestAppContext) {
     let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project, cx));
     cx.run_until_parked();
 
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = px(f32::from(row_height) + 1.);
+    let row_y = tree_row_y(cx)(1);
     cx.simulate_mouse_down(
         point(px(10.), row_y),
         MouseButton::Left,
@@ -357,9 +354,9 @@ fn drag_does_not_open_file_preview_and_keeps_selection(cx: &mut TestAppContext) 
     let (_temp, project, _root, file_a, file_b, _file_c, target) = drag_project(cx);
     let (tree, workspace, cx) = workspace_tree(project, cx);
     let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
-    let height = cx.update(|window, cx| tree_row_height(window, cx));
-    cx.simulate_click(point(px(10.), height * 2. + px(1.)), Modifiers::default());
-    cx.simulate_click(point(px(10.), height * 3. + px(1.)), secondary);
+    let row_y = tree_row_y(cx);
+    cx.simulate_click(point(px(10.), row_y(2)), Modifiers::default());
+    cx.simulate_click(point(px(10.), row_y(3)), secondary);
     cx.run_until_parked();
     let before = cx.read_entity(&workspace, |workspace, cx| {
         workspace.pane().read(cx).tabs().len()
@@ -420,8 +417,7 @@ fn drag_after_cmd_click_multi_selection_moves_all_items(cx: &mut TestAppContext)
     focus_tree(&tree, cx);
 
     // 行序 [根, dst, a, b, c]：真实点击序列——普通点击 a 后逐个 cmd 点击 b、c。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     cx.simulate_click(point(px(10.), row_y(2)), Modifiers::default());
     cx.simulate_click(point(px(10.), row_y(3)), secondary);
     cx.simulate_click(point(px(10.), row_y(4)), secondary);
@@ -459,8 +455,7 @@ fn drag_uses_updated_selection_with_same_item_count(cx: &mut TestAppContext) {
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     cx.simulate_click(point(px(10.), row_y(2)), Modifiers::default());
     cx.simulate_click(point(px(10.), row_y(3)), secondary);
     cx.run_until_parked();
@@ -493,8 +488,7 @@ fn drop_trusts_snapshot_frozen_at_drag_start(cx: &mut TestAppContext) {
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     // 普通点击 a（行 2）+ cmd 点击 b（行 3）：建立多选 {a, b} 并完成渲染。
     cx.simulate_click(point(px(10.), row_y(2)), Modifiers::default());
     cx.simulate_click(point(px(10.), row_y(3)), secondary);
@@ -559,8 +553,7 @@ fn drag_after_unfocused_first_cmd_click_moves_all_items(cx: &mut TestAppContext)
     let (_tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
     cx.run_until_parked();
     // 不预先聚焦，模拟用户从编辑器转向项目树的真实入口。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     cx.simulate_click(point(px(10.), row_y(2)), secondary);
     cx.simulate_click(point(px(10.), row_y(3)), secondary);
     cx.run_until_parked();
@@ -588,8 +581,7 @@ fn drag_after_shift_range_selection_moves_all_items(cx: &mut TestAppContext) {
     focus_tree(&tree, cx);
 
     // 普通点击 a（行 2）建立锚点，shift 点击 c（行 4）扩展区间 {a, b, c}。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     cx.simulate_click(point(px(10.), row_y(2)), Modifiers::default());
     cx.simulate_click(
         point(px(10.), row_y(4)),
@@ -626,8 +618,7 @@ fn second_drag_after_successful_move_still_moves_multi_selection(cx: &mut TestAp
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     // 第一轮：普通点击 a（行 2）+ cmd 点击 b（行 3），拖到 dst（行 1）。
     cx.simulate_click(point(px(10.), row_y(2)), Modifiers::default());
     cx.simulate_click(point(px(10.), row_y(3)), secondary);
@@ -701,8 +692,7 @@ fn drag_hover_expansion_is_temporary_after_cancel_and_drop(cx: &mut TestAppConte
     cx.run_until_parked();
 
     // 拖起 a.txt（行 2）后悬停在折叠的 dst 行（行 1）上不释放。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     cx.simulate_mouse_down(
         point(px(10.), row_y(2)),
         MouseButton::Left,
@@ -854,17 +844,13 @@ fn blank_click_clears_multi_selection_before_drag(cx: &mut TestAppContext) {
     focus_tree(&tree, cx);
 
     // 行序 [根, dst, a, b, c]：普通点击 a（行 2）+ cmd 点击 b（行 3）建立多选。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     cx.simulate_click(point(px(10.), row_y(2)), Modifiers::default());
     cx.simulate_click(point(px(10.), row_y(3)), secondary);
     cx.run_until_parked();
 
     // 点击行下方空白（共 5 行，y 明显越过 5×行高）。
-    cx.simulate_click(
-        point(px(10.), px(f32::from(row_height) * 5. + 10.)),
-        Modifiers::default(),
-    );
+    cx.simulate_click(point(px(10.), row_y(6)), Modifiers::default());
     cx.run_until_parked();
     cx.read_entity(&tree, |tree, _| {
         let state = tree.state.borrow();
@@ -913,9 +899,8 @@ fn dropping_on_blank_area_moves_entry_to_root(cx: &mut TestAppContext) {
     focus_tree(&tree, cx);
 
     // 从 a.txt（行 2）拖起，越过拖拽阈值后移到行下方空白并释放。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
-    let blank = point(px(10.), px(f32::from(row_height) * 3. + 10.));
+    let row_y = tree_row_y(cx);
+    let blank = point(px(10.), row_y(4));
     cx.simulate_mouse_down(
         point(px(10.), row_y(2)),
         MouseButton::Left,
@@ -947,8 +932,7 @@ fn drag_moving_to_blank_area_cancels_hover_expand(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // 拖起 a.txt（行 2）后悬停在折叠的 dst 行（行 1）上：调度展开计时器。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     cx.simulate_mouse_down(
         point(px(10.), row_y(2)),
         MouseButton::Left,
@@ -975,7 +959,7 @@ fn drag_moving_to_blank_area_cancels_hover_expand(cx: &mut TestAppContext) {
 
     // 移到行下方空白（共 4 行，y 明显越过 4×行高）：悬停计时清掉。
     cx.simulate_mouse_move(
-        point(px(10.), px(f32::from(row_height) * 4. + 10.)),
+        point(px(10.), row_y(5)),
         MouseButton::Left,
         Modifiers::default(),
     );

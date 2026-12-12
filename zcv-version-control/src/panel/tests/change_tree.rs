@@ -3,7 +3,7 @@ use std::{cell::Cell, fs, path::Path};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
 
 use zcv_git::StatusCode;
-use zcv_ui::tree_row_height;
+use zcv_ui::row_height;
 
 use super::{super::*, support::*};
 use crate::test_support::test_project;
@@ -582,7 +582,7 @@ fn section_header_collapse_hides_entries_and_expand_restores(cx: &mut TestAppCon
             })
             .expect("未暂存分区标题应存在")
     });
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
+    let row_height = cx.update(|window, cx| row_height(window, cx));
     let click_disclosure = |cx: &mut VisualTestContext| {
         cx.simulate_click(
             point(

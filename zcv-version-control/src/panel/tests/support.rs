@@ -1,12 +1,12 @@
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
-use gpui::{App, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{App, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px};
 use tempfile::TempDir;
 
 use zcv_language::LanguageRegistry;
 use zcv_project::StatusEntry;
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_ui::tree_row_height;
+use zcv_ui::{bar_height, row_height, tree_vertical_inset};
 
 use super::super::*;
 
@@ -168,20 +168,21 @@ pub(super) fn section_entries(panel: &VersionControlPanel) -> Vec<(GitSection, S
         .collect()
 }
 
+/// 计算变更树第 `row_index` 行的纵坐标中心（含顶部两行 `bar_height` 与列表顶部 `tree_vertical_inset`）。
+pub(super) fn list_row_center_y(cx: &mut VisualTestContext, row_index: usize) -> Pixels {
+    cx.update(|window, cx| {
+        bar_height(window, cx) * 2.0
+            + tree_vertical_inset(window, cx)
+            + row_height(window, cx) * (row_index as f32 + 0.5)
+    })
+}
+
 /// 悬停指定行尾的复选框并断言 tooltip 气泡出现。
 ///
 /// 测试时钟不会自动推进：手动拨过 500ms tooltip 显示延迟后再渲染一帧。
-/// 顶部统计行占一行高度，行坐标加 1 行偏移。
 pub(super) fn assert_hover_tooltip(cx: &mut VisualTestContext, row_index: usize) {
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    cx.simulate_mouse_move(
-        point(
-            px(1907.),
-            px(f32::from(row_height) * (row_index as f32 + 2.5)),
-        ),
-        None,
-        Modifiers::default(),
-    );
+    let y = list_row_center_y(cx, row_index);
+    cx.simulate_mouse_move(point(px(1907.), y), None, Modifiers::default());
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
     let _ = cx.refresh();

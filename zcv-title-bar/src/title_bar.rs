@@ -52,7 +52,7 @@ impl TitleBar {
                 .min_w_0()
                 .py(Self::PADDING)
                 .pr(Self::PADDING)
-                .pl(platform::leading_inset(window))
+                .pl(platform::leading_inset(window, height))
                 .gap(scale::S6),
         )
         .when_some(platform::trailing(window, cx), |bar, controls| {

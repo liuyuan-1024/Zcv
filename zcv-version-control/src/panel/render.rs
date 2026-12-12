@@ -15,9 +15,10 @@ use zcv_path::AbsolutePathBuf;
 use zcv_project::{GitOperationKind, GitScanState, RemoteOperationState};
 use zcv_theme::{color, radius, scale, typography};
 use zcv_ui::{
-    Button, ButtonSize, ButtonStyle, Checkbox, Clickable, RowClickAction, Scrollbar, SvgIcon,
-    TooltipSpec, TreeDisclosure, TreeNodeRow, TreeRowFrame, TreeState, row_click_action,
-    selection_border, tree_row_label,
+    Button, ButtonSize, ButtonStyle, Checkbox, Clickable, IconFrame, RowClickAction, Scrollbar,
+    SvgIcon, TooltipSpec, TreeDisclosure, TreeNodeRow, TreeRowFrame, TreeState, bar_height,
+    content_inset, control_bar, control_inset, row_click_action, selection_border, tree_row_label,
+    tree_vertical_inset,
 };
 
 use super::{GitRow, GitSection, VersionControlPanel, row_entry_key};
@@ -68,6 +69,8 @@ impl Render for VersionControlPanel {
                             &self.scrollbar,
                             render_context,
                             self.changes_tree_is_focused(window),
+                            window,
+                            cx,
                         )
                         .into_any_element(),
                     )
@@ -91,18 +94,20 @@ impl Render for VersionControlPanel {
         let mut footer = None;
         if let Some(workdir) = store.active_repository_workdir() {
             let snapshot = status.and_then(GitScanState::ready);
-            body = body.pt(scale::S4).child(render_repository_header(
+            body = body.child(render_repository_header(
                 self.repository_picker.clone(),
                 self.branch_picker.clone(),
                 snapshot.map(|snapshot| snapshot.branch.is_some() || snapshot.head.is_some()),
                 store.remote_operation_state(),
                 cx.weak_entity(),
+                window,
                 cx,
             ));
             if let Some(snapshot) = snapshot {
                 body = body.child(render_stats_row(
                     store.diff_stat_for_repository(workdir),
                     cx.weak_entity(),
+                    window,
                     cx,
                 ));
                 let key = AbsolutePathBuf::new(workdir.to_path_buf())
@@ -113,6 +118,7 @@ impl Render for VersionControlPanel {
                         snapshot.last_commit_message.as_deref(),
                         store.has_staged_changes(workdir),
                         cx.weak_entity(),
+                        window,
                         cx,
                     )
                 });
@@ -166,6 +172,7 @@ fn render_repository_header(
     has_branch: Option<bool>,
     remote_state: RemoteOperationState,
     weak: WeakEntity<VersionControlPanel>,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement {
     let colors = color::current(cx);
@@ -183,17 +190,14 @@ fn render_repository_header(
                 .into_any_element()
         }
     });
-    div()
+    control_bar(window, cx)
         .id(ElementId::Name("version-control-repository-header".into()))
-        .w_full()
-        .flex()
-        .flex_none()
+        .min_h(bar_height(window, cx))
+        .border_b_1()
+        .border_color(colors.border)
         .flex_wrap()
-        .items_center()
         .gap_x(scale::S6)
         .gap_y(scale::S2)
-        .px(scale::S6)
-        .py(scale::S2)
         .text_color(colors.text)
         .child(
             div()
@@ -304,7 +308,12 @@ fn remote_operation_label(state: &RemoteOperationState) -> Option<&'static str> 
 }
 
 /// 面板统计行：活动仓库的新增/删除行数，右侧是版本控制图入口。
-fn render_stats_row(total: DiffStat, weak: WeakEntity<VersionControlPanel>, cx: &App) -> Div {
+fn render_stats_row(
+    total: DiffStat,
+    weak: WeakEntity<VersionControlPanel>,
+    window: &Window,
+    cx: &App,
+) -> Div {
     let colors = color::current(cx);
     let graph_button = Button::icon("version-control-git-graph", "icons/git_graph.svg")
         .label("版本控制图")
@@ -320,37 +329,42 @@ fn render_stats_row(total: DiffStat, weak: WeakEntity<VersionControlPanel>, cx: 
         .flex_wrap()
         .max_w_full()
         .items_center()
-        .gap_x(scale::S6)
         .gap_y(scale::S2)
         .child(
-            SvgIcon::new("icons/diff.svg")
+            IconFrame::new(SvgIcon::new("icons/diff.svg").color(colors.icon_muted))
                 .id(ElementId::Name("version-control-total-diff".into()))
-                .label("变更行数统计")
-                .color(colors.icon_muted),
+                .label("变更行数统计"),
         )
         .when(total.added > 0 || total.deleted > 0, |counts| {
-            counts
-                .child(
-                    div()
-                        .text_color(colors.version_control_added)
-                        .child(format!("+{}", total.added)),
-                )
-                .child(
-                    div()
-                        .text_color(colors.version_control_deleted)
-                        .child(format!("−{}", total.deleted)),
-                )
+            // 复用 IconFrame 单侧透明留白作为数字间距，使 `±` 到 `+N` 与 `+N` 到 `−M` 等距。
+            let number_gap = content_inset(window) - control_inset(window, cx);
+            counts.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(number_gap)
+                    .gap_y(scale::S2)
+                    .child(
+                        div()
+                            .text_color(colors.version_control_added)
+                            .child(format!("+{}", total.added)),
+                    )
+                    .child(
+                        div()
+                            .text_color(colors.version_control_deleted)
+                            .child(format!("−{}", total.deleted)),
+                    ),
+            )
         });
 
-    div()
-        .w_full()
-        .flex()
-        .flex_none()
+    control_bar(window, cx)
+        .min_h(bar_height(window, cx))
+        .border_b_1()
+        .border_color(colors.border)
         .flex_wrap()
-        .items_center()
         .gap_x(scale::S6)
         .gap_y(scale::S2)
-        .px(scale::S6)
         .child(counts.debug_selector(|| "version-control-diff-counts".into()))
         .child(
             div()
@@ -366,6 +380,8 @@ fn render_list(
     scrollbar: &Scrollbar<UniformListScrollHandle>,
     render_context: GitPanelRenderContext,
     changes_tree_focused: bool,
+    window: &Window,
+    cx: &App,
 ) -> gpui::UniformList {
     let handle = scroll_handle.clone();
     let len = render_context.rows.len();
@@ -404,6 +420,7 @@ fn render_list(
             .collect()
     })
     .size_full()
+    .py(tree_vertical_inset(window, cx))
     .track_scroll(&handle)
     .with_decoration(scrollbar.clone())
 }
@@ -430,7 +447,7 @@ fn render_row(
             let disclosure_weak = weak.clone();
             let show_checkbox = section != GitSection::Conflict && *file_count > 0;
             let mut frame = TreeRowFrame::default()
-                .leading(TreeDisclosure::new(
+                .leading_control(TreeDisclosure::new(
                     ElementId::Name(format!("version-control-section-{section:?}").into()),
                     !is_collapsed,
                     move |cx| {
@@ -639,6 +656,7 @@ fn render_commit_footer(
     last_commit_message: Option<&str>,
     has_staged_changes: bool,
     weak: WeakEntity<VersionControlPanel>,
+    window: &Window,
     cx: &App,
 ) -> Div {
     let colors = color::current(cx);
@@ -647,6 +665,7 @@ fn render_commit_footer(
     let has_last_commit = last_commit_message.is_some();
     // child 接受 'static 内容，&str 借用先转为 owned。
     let last_commit_text = last_commit_message.unwrap_or("暂无提交").to_string();
+    let content_pad = content_inset(window);
     div()
         .border_t_1()
         .border_color(colors.border)
@@ -658,12 +677,12 @@ fn render_commit_footer(
                 .bg(colors.editor_background)
                 .flex()
                 .flex_col()
-                .child(div().pt(scale::S6).px(scale::S6).child(editor.clone()))
+                .child(div().pt(content_pad).px(content_pad).child(editor.clone()))
                 // 容器内底部 commit-footer：提交按钮（空消息时淡显，点击由 handler 兜底聚焦回编辑器）。
                 .child(
                     div()
                         .id("version-control-commit-footer")
-                        .p(scale::S6)
+                        .p(content_pad)
                         .flex()
                         .justify_end()
                         .child(
@@ -695,14 +714,12 @@ fn render_commit_footer(
                         ),
                 ),
         )
-        // 上次提交信息。
+        // 上次提交信息（左右均含交互控件：`Clickable` 文本与撤销 `Button::icon`，用 `control_bar` + `bar_height` 与底栏对齐）。
         .child(
-            div()
+            control_bar(window, cx)
+                .h(bar_height(window, cx))
                 .border_t_1()
                 .border_color(colors.border)
-                .p(scale::S6)
-                .flex()
-                .items_center()
                 .gap(scale::S6)
                 .child(
                     Clickable::new("version-control-last-commit")

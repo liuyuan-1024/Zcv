@@ -8,6 +8,8 @@ use gpui::{
 };
 use zcv_theme::{color, radius, scale, typography};
 
+use crate::row_height;
+
 /// 行内光标：禁用行不给出可点击提示，其余行提示可点击。
 fn cursor_for_state(disabled: bool) -> Option<CursorStyle> {
     (!disabled).then_some(CursorStyle::PointingHand)
@@ -101,13 +103,14 @@ impl RenderOnce for ListItem {
         let mut row = div()
             .id(self.id)
             .w_full()
+            .min_h(row_height(window, cx))
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
             .gap(scale::S6)
             .px(scale::S8)
-            .py(scale::S4)
+            .py(scale::S2)
             .when(self.rounded, |row| row.rounded(Self::CORNER_RADIUS))
             // test cfg 下注册 debug bounds，供行高断言使用。
             .debug_selector(|| "list-item".into());

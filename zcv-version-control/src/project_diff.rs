@@ -391,7 +391,7 @@ impl Render for ProjectDiffToolbar {
         let external = (view.read(cx).kind == ProjectDiffKind::Unstaged).then(|| {
             let weak = view.downgrade();
             Button::text("project-diff-operation", "重做全部")
-                .size(ButtonSize::Loose)
+                .size(ButtonSize::Compact)
                 .style(ButtonStyle::Solid)
                 .label("双击还原所有未暂存修改")
                 .on_click(move |event, _, cx| {

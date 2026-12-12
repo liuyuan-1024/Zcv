@@ -2,8 +2,6 @@ use std::{fs, time::Duration};
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
 
-use zcv_ui::tree_row_height;
-
 use super::{super::*, support::*};
 use crate::test_support::test_project;
 
@@ -123,10 +121,9 @@ fn hovering_checkbox_shows_tooltip_with_many_rows(cx: &mut TestAppContext) {
     cx.update(|_, _| {});
     cx.run_until_parked();
 
-    // 悬停可视区第 5 行（未暂存组的一个文件）行尾复选框；顶部统计行占一行，坐标加偏移。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let hover_y = f32::from(row_height) * 8.5;
-    cx.simulate_mouse_move(point(px(1907.), px(hover_y)), None, Modifiers::default());
+    // 悬停可视区第 6 行（未暂存组的一个文件）行尾复选框。
+    let hover_y = list_row_center_y(cx, 6);
+    cx.simulate_mouse_move(point(px(1907.), hover_y), None, Modifiers::default());
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
     let _ = cx.refresh();
@@ -154,13 +151,9 @@ fn hover_tooltip_survives_row_rebuild(cx: &mut TestAppContext) {
     cx.update(|_, _| {});
     cx.run_until_parked();
 
-    // 先悬停未暂存组的一个文件复选框，确认 tooltip 正常；顶部统计行占一行，坐标加偏移。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    cx.simulate_mouse_move(
-        point(px(1907.), px(f32::from(row_height) * 7.5)),
-        None,
-        Modifiers::default(),
-    );
+    // 先悬停未暂存组的一个文件复选框（第 5 行），确认 tooltip 正常。
+    let row5_y = list_row_center_y(cx, 5);
+    cx.simulate_mouse_move(point(px(1907.), row5_y), None, Modifiers::default());
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
     let _ = cx.refresh();
@@ -184,18 +177,10 @@ fn hover_tooltip_survives_row_rebuild(cx: &mut TestAppContext) {
     cx.update(|_, _| {});
     cx.run_until_parked();
 
-    // 移开鼠标再移回剩余未暂存文件的复选框；顶部统计行占一行。
-    cx.simulate_mouse_move(
-        point(px(100.), px(f32::from(row_height) * 7.5)),
-        None,
-        Modifiers::default(),
-    );
+    // 移开鼠标再移回剩余未暂存文件的复选框。
+    cx.simulate_mouse_move(point(px(100.), row5_y), None, Modifiers::default());
     cx.run_until_parked();
-    cx.simulate_mouse_move(
-        point(px(1907.), px(f32::from(row_height) * 7.5)),
-        None,
-        Modifiers::default(),
-    );
+    cx.simulate_mouse_move(point(px(1907.), row5_y), None, Modifiers::default());
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
     let _ = cx.refresh();
@@ -226,15 +211,9 @@ fn hover_tooltip_with_partially_staged_file(cx: &mut TestAppContext) {
     cx.update(|_, _| {});
     cx.run_until_parked();
 
-    // 行布局：两个分组标题 + 已暂存组 tracked.txt + 未暂存组 tracked.txt；
-    // 顶部统计行占一行，坐标加偏移。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    // 先悬停未暂存组的复选框（第 5 行）。
-    cx.simulate_mouse_move(
-        point(px(1907.), px(f32::from(row_height) * 7.5)),
-        None,
-        Modifiers::default(),
-    );
+    // 行布局：冲突头/空、已暂存头、已暂存 tracked.txt、未暂存头、未暂存 tracked.txt（第 5 行）。
+    let y = list_row_center_y(cx, 5);
+    cx.simulate_mouse_move(point(px(1907.), y), None, Modifiers::default());
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
     let _ = cx.refresh();

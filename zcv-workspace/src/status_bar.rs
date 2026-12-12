@@ -8,6 +8,7 @@ use gpui::{
     Window, div, prelude::*,
 };
 use zcv_theme::{color, radius, scale};
+use zcv_ui::{bar_height, control_inset};
 
 use crate::{ItemHandle, pane::Pane};
 
@@ -95,7 +96,7 @@ impl StatusBar {
 // ═══ 渲染 ═════════════════════════════════════════════════════════
 
 impl Render for StatusBar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let left: Vec<&dyn StatusItemViewHandle> = self
             .left_items
             .iter()
@@ -106,20 +107,21 @@ impl Render for StatusBar {
             .iter()
             .map(|handle| handle.as_ref())
             .collect();
-        bar_frame(cx)
+        bar_frame(window, cx)
             .id("status-bar")
             .child(region(left, true))
             .child(region(right, false))
     }
 }
 
-fn bar_frame(cx: &App) -> Div {
+fn bar_frame(window: &Window, cx: &App) -> Div {
     div()
         .flex()
         .flex_row()
         .items_center()
         .w_full()
-        .p(StatusBar::PADDING)
+        .h(bar_height(window, cx))
+        .px(control_inset(window, cx))
         .gap(scale::S6)
         .bg(color::current(cx).status_bar_background)
         .text_color(color::current(cx).text)

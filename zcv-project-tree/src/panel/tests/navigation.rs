@@ -10,7 +10,7 @@ use zcv_fs_watch::FsWatcher;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_ui::tree_row_height;
+use zcv_ui::row_height;
 
 use super::{
     super::{transfer::TreeClipboard, *},
@@ -101,8 +101,8 @@ fn first_click_on_unfocused_tree_focuses_and_opens(cx: &mut TestAppContext) {
     fs::write(&file, "hello").expect("应创建测试文件");
     let project = test_project(root, cx);
     let (tree, workspace, cx) = workspace_tree(project, cx);
-    let height = cx.update(|window, cx| tree_row_height(window, cx));
-    cx.simulate_click(point(px(10.), height + px(1.)), Modifiers::default());
+    let row_y = tree_row_y(cx);
+    cx.simulate_click(point(px(10.), row_y(1)), Modifiers::default());
     cx.run_until_parked();
     cx.read_entity(&workspace, |workspace, cx| {
         assert_eq!(
@@ -179,10 +179,10 @@ fn clicking_marked_file_activates_clicked_row_and_collapses_selection(cx: &mut T
     let (_temp, project, file_a, file_b, _) = three_file_project(cx);
     let (tree, workspace, cx) = workspace_tree(project, cx);
     let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
-    let height = cx.update(|window, cx| tree_row_height(window, cx));
-    cx.simulate_click(point(px(10.), height + px(1.)), Modifiers::default());
-    cx.simulate_click(point(px(10.), height * 2. + px(1.)), secondary);
-    cx.simulate_click(point(px(10.), height + px(1.)), Modifiers::default());
+    let row_y = tree_row_y(cx);
+    cx.simulate_click(point(px(10.), row_y(1)), Modifiers::default());
+    cx.simulate_click(point(px(10.), row_y(2)), secondary);
+    cx.simulate_click(point(px(10.), row_y(1)), Modifiers::default());
     cx.run_until_parked();
     cx.read_entity(&workspace, |workspace, cx| {
         assert_eq!(
@@ -215,8 +215,7 @@ fn clicking_marked_directory_toggles_clicked_row(cx: &mut TestAppContext) {
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     cx.simulate_click(point(px(10.), row_y(1)), Modifiers::default());
     cx.simulate_click(point(px(10.), row_y(2)), secondary);
     cx.read_entity(&tree, |tree, _| {
@@ -257,17 +256,14 @@ fn shift_click_extends_selection_range(cx: &mut TestAppContext) {
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
-    // 行序 [根, a.txt, b.txt, c.txt]；行高为 ui_line()。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
+    // 行序 [根, a.txt, b.txt, c.txt]。
+    let row_y = tree_row_y(cx);
     // 先普通点击 a.txt（行 1）建立单选锚点。
-    cx.simulate_click(
-        point(px(10.), px(f32::from(row_height) * 1.0 + 1.)),
-        Modifiers::default(),
-    );
+    cx.simulate_click(point(px(10.), row_y(1)), Modifiers::default());
     cx.run_until_parked();
     // shift 点击 c.txt（行 3）：区间扩展为 {a, b, c}。
     cx.simulate_click(
-        point(px(10.), px(f32::from(row_height) * 3.0 + 1.)),
+        point(px(10.), row_y(3)),
         Modifiers {
             shift: true,
             ..Default::default()
@@ -312,21 +308,12 @@ fn secondary_click_toggles_selection_membership(cx: &mut TestAppContext) {
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
+    let row_y = tree_row_y(cx);
     // 普通点击 a.txt（行 1）建立单选。
-    cx.simulate_click(
-        point(px(10.), px(f32::from(row_height) * 1.0 + 1.)),
-        Modifiers::default(),
-    );
+    cx.simulate_click(point(px(10.), row_y(1)), Modifiers::default());
     // secondary 点击 b.txt（行 2）与 c.txt（行 3）：逐项加入集合。
-    cx.simulate_click(
-        point(px(10.), px(f32::from(row_height) * 2.0 + 1.)),
-        secondary,
-    );
-    cx.simulate_click(
-        point(px(10.), px(f32::from(row_height) * 3.0 + 1.)),
-        secondary,
-    );
+    cx.simulate_click(point(px(10.), row_y(2)), secondary);
+    cx.simulate_click(point(px(10.), row_y(3)), secondary);
     cx.run_until_parked();
 
     cx.read_entity(&tree, |tree, _| {
@@ -347,10 +334,7 @@ fn secondary_click_toggles_selection_membership(cx: &mut TestAppContext) {
     });
 
     // 再次 secondary 点击 c.txt：移除标记，游标留在该行，并入的首项保留。
-    cx.simulate_click(
-        point(px(10.), px(f32::from(row_height) * 3.0 + 1.)),
-        secondary,
-    );
+    cx.simulate_click(point(px(10.), row_y(3)), secondary);
     cx.run_until_parked();
     cx.read_entity(&tree, |tree, _| {
         let state = tree.state.borrow();
@@ -497,11 +481,8 @@ fn clicking_blank_area_clears_selection_and_focuses_panel(cx: &mut TestAppContex
     cx.run_until_parked();
 
     // 先显式点击 a.txt（行 1）建立期望选中（首击聚焦并选中该行）。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    cx.simulate_click(
-        point(px(10.), px(f32::from(row_height) + 1.)),
-        Modifiers::default(),
-    );
+    let row_y = tree_row_y(cx);
+    cx.simulate_click(point(px(10.), row_y(1)), Modifiers::default());
     cx.run_until_parked();
     cx.read_entity(&tree, |tree, _| {
         assert_eq!(
@@ -517,7 +498,7 @@ fn clicking_blank_area_clears_selection_and_focuses_panel(cx: &mut TestAppContex
     assert!(!focused_before, "预置：失焦后面板不应处于聚焦态");
 
     // 点击行区域以下的空白：y 明显大于 行数(2) × 行高，x 在面板内。
-    let blank = point(px(10.), px(f32::from(row_height) * 2. + 10.));
+    let blank = point(px(10.), row_y(3));
     cx.simulate_click(blank, Modifiers::default());
     cx.run_until_parked();
 
@@ -559,7 +540,7 @@ fn panel_starts_unselected_and_blank_click_keeps_selection_empty(cx: &mut TestAp
     });
 
     // 点击行区域以下的空白：保持空选中。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
+    let row_height = cx.update(|window, cx| row_height(window, cx));
     let blank = point(px(10.), px(f32::from(row_height) * 2. + 10.));
     cx.simulate_click(blank, Modifiers::default());
     cx.run_until_parked();

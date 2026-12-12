@@ -2,19 +2,22 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyElement, App, DefiniteLength, Div, ElementId, Pixels, Window, div, prelude::*};
-use zcv_theme::{FileIcons, color, fixed, scale, typography};
+use gpui::{AnyElement, App, Div, ElementId, Pixels, Window, div, prelude::*};
+use zcv_theme::{FileIcons, color, fixed, scale};
 
-use crate::SvgIcon;
+use crate::{SvgIcon, content_inset, control_inset, row_height};
 
 /// 通用树列表行框架。
 ///
 /// 只负责所有行共有的几何：行高、层级缩进、行首列、内容槽与行尾槽。
-/// 它不假设当前行是文件、目录、分组标题还是提示文本。
+/// 纯文本行与 `depth = 0` 树根统一从 [`content_inset`] 起步；
+/// 行首放置交互控件（[`Self::leading_control`]）或行尾放置操作控件时自动切至 [`control_inset`]，使所有图形与文字对齐在同一视觉基准线上。
+#[derive(Default)]
 pub struct TreeRowFrame {
-    left_padding: DefiniteLength,
+    depth: Option<usize>,
     content: Vec<AnyElement>,
     leading: Option<AnyElement>,
+    leading_is_control: bool,
     tree_gutter: bool,
     selected: bool,
     decorations: Vec<AnyElement>,
@@ -27,7 +30,7 @@ impl TreeRowFrame {
     /// 树形行始终保留一个图标宽的行首列，同层级标题不因折叠控件有无而移动。
     /// 深度只描述几何，不决定行首图标或点击行为。
     pub fn tree_depth(mut self, depth: usize, window: &Window, cx: &App) -> Self {
-        self.left_padding = metrics(window, cx).indent_left(depth).into();
+        self.depth = Some(depth);
         self.tree_gutter = true;
         self.decorations.extend(
             guide_lines(depth, window, cx)
@@ -43,8 +46,15 @@ impl TreeRowFrame {
         self
     }
 
-    /// 添加行首插槽；树节点、分组标题等行可在这里放置各自的前缀控件。
-    pub fn leading(mut self, element: impl IntoElement) -> Self {
+    /// 添加行首交互控件（如 `TreeDisclosure`）；行首边距自动切换为 [`control_inset`]。
+    pub fn leading_control(mut self, element: impl IntoElement) -> Self {
+        self.leading = Some(element.into_any_element());
+        self.leading_is_control = true;
+        self
+    }
+
+    /// 添加行首纯展示图标（用于 `TreeNodeRow`、大纲文件/目录行等树节点图标）。
+    pub fn leading_icon(mut self, element: impl IntoElement) -> Self {
         self.leading = Some(element.into_any_element());
         self
     }
@@ -81,10 +91,21 @@ impl TreeRowFrame {
     }
 
     pub fn render(self, window: &Window, cx: &App) -> Div {
+        let m = metrics(window, cx);
+        let left_padding = match (self.depth, self.leading_is_control) {
+            (Some(depth), _) => m.indent_left(depth),
+            (None, true) => control_inset(window, cx),
+            (None, false) => content_inset(window),
+        };
+        let right_padding = if self.trailing.is_empty() {
+            content_inset(window)
+        } else {
+            control_inset(window, cx)
+        };
         let mut row = blank_row(window, cx)
             .relative()
-            .pl(self.left_padding)
-            .pr(metrics(window, cx).padding)
+            .pl(left_padding)
+            .pr(right_padding)
             .flex_row()
             .gap(if self.tree_gutter {
                 scale::S4
@@ -96,7 +117,7 @@ impl TreeRowFrame {
         if self.tree_gutter {
             row = row.child(
                 div()
-                    .w(metrics(window, cx).icon_size)
+                    .w(m.icon_size)
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -142,20 +163,6 @@ pub fn tree_row_label(element: impl IntoElement) -> Div {
     div().flex_1().min_w_0().truncate().child(element)
 }
 
-impl Default for TreeRowFrame {
-    fn default() -> Self {
-        Self {
-            left_padding: scale::S6,
-            content: Vec::new(),
-            leading: None,
-            tree_gutter: false,
-            selected: false,
-            decorations: Vec::new(),
-            trailing: Vec::new(),
-        }
-    }
-}
-
 /// 树节点行：在通用行框架中组合层级引导线、文件图标和节点内容。
 pub struct TreeNodeRow {
     depth: usize,
@@ -195,7 +202,7 @@ impl TreeNodeRow {
         let mut frame = TreeRowFrame::default()
             .tree_depth(self.depth, window, cx)
             .content(self.content)
-            .leading(icon(&self.path, self.is_dir, self.expanded, window, cx));
+            .leading_icon(icon(&self.path, self.is_dir, self.expanded, window, cx));
         for trailing in self.trailing {
             frame = frame.trailing(trailing);
         }
@@ -232,11 +239,6 @@ pub fn auto_fold_dirs<N: AutoFoldDir>(node: &N, expanded: impl Fn(&N) -> bool) -
         deepest = child;
     }
     (deepest, name)
-}
-
-/// 树行行高（= 空白行基座高度）：滚动计算、命中测试坐标等需要行高数值的场景读取。
-pub fn tree_row_height(window: &Window, cx: &App) -> Pixels {
-    metrics(window, cx).row_height
 }
 
 /// 选中框——absolute 覆盖整行，不参与行布局。
@@ -328,28 +330,27 @@ fn icon(path: &Path, is_dir: bool, expanded: bool, window: &Window, cx: &App) ->
 struct TreeMetrics {
     row_height: Pixels,
     indent: Pixels,
-    padding: Pixels,
+    content_left: Pixels,
     icon_size: Pixels,
 }
 
 fn metrics(window: &Window, cx: &App) -> TreeMetrics {
     let ui_size = window.rem_size();
-    let padding = scale::to_pixels(scale::S6, window);
     TreeMetrics {
-        row_height: typography::ui_line_at(ui_size, cx) + padding,
+        row_height: row_height(window, cx),
         indent: ui_size,
-        padding,
+        content_left: content_inset(window),
         icon_size: ui_size,
     }
 }
 
 impl TreeMetrics {
     fn indent_left(&self, depth: usize) -> Pixels {
-        self.indent * (depth as f32) + self.padding
+        self.indent * (depth as f32) + self.content_left
     }
 
     fn guide_x(&self, depth: usize) -> Pixels {
-        self.indent * (depth as f32) + self.icon_size / 2.0 + self.padding
+        self.indent * (depth as f32) + self.icon_size / 2.0 + self.content_left
     }
 }
 

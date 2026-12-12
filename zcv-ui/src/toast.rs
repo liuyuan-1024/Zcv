@@ -10,7 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Button, ButtonSize, ButtonStyle, ProgressIndicator, ProgressMode, Surface, SvgIcon};
+use crate::{
+    Button, ButtonSize, ButtonStyle, IconFrame, ProgressIndicator, ProgressMode, Surface, SvgIcon,
+};
 use gpui::{
     AlignItems, AnyElement, App, AsyncApp, Bounds, ClipboardItem, Context, Display, Element,
     ElementId, EntityId, FlexDirection, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
@@ -479,7 +481,9 @@ impl Render for ToastLayer {
                 .flex()
                 .items_center()
                 .gap(scale::S6)
-                .child(SvgIcon::new(icon).color(icon_color).size(ui_size));
+                .child(IconFrame::new(
+                    SvgIcon::new(icon).color(icon_color).size(ui_size),
+                ));
             if let Some(countdown) = &toast.countdown {
                 let fraction = countdown.fraction_at(now);
                 countdown_running |= countdown.running.is_some() && fraction > 0.0;

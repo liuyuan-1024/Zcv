@@ -7,7 +7,8 @@
 use gpui::{
     AnyView, App, Context, Entity, EntityId, EventEmitter, Render, Window, div, prelude::*,
 };
-use zcv_theme::{color, scale};
+use zcv_theme::{color, fixed, scale};
+use zcv_ui::{bar_height, control_inset};
 
 use crate::ItemHandle;
 
@@ -141,7 +142,7 @@ impl Default for Toolbar {
 }
 
 impl Render for Toolbar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.hidden || !self.has_any_visible_items() {
             return div();
         }
@@ -152,22 +153,28 @@ impl Render for Toolbar {
         let mut right = self
             .items_with_location(ToolbarItemLocation::PrimaryRight)
             .peekable();
+        let secondary: Vec<_> = self
+            .items_with_location(ToolbarItemLocation::Secondary)
+            .collect();
 
         let colors = color::current(cx);
         let mut container = div()
             .w_full()
-            .p(scale::S6)
+            .px(control_inset(window, cx))
+            .when(!secondary.is_empty(), |this| this.pb(scale::S4))
             .border_b_1()
             .border_color(colors.border)
             .flex()
             .flex_col()
-            .gap(scale::S6);
+            .gap(scale::S4);
 
         let has_left = left.peek().is_some();
         let has_right = right.peek().is_some();
         if has_left || has_right {
+            // 扣除容器底部 1px 分隔线，使单行工具栏总高严格等于 bar_height，与相邻面板底线对齐。
             let mut row = div()
                 .w_full()
+                .min_h(bar_height(window, cx) - fixed::HAIRLINE)
                 .flex()
                 .items_center()
                 .justify_between()
@@ -198,7 +205,7 @@ impl Render for Toolbar {
             container = container.child(row);
         }
 
-        container.children(self.items_with_location(ToolbarItemLocation::Secondary))
+        container.children(secondary)
     }
 }
 

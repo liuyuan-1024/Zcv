@@ -92,8 +92,12 @@ fn top_bar_content_starts_after_native_window_controls(cx: &mut TestAppContext) 
     });
     cx.run_until_parked();
 
+    let expected_at_default = cx.update(|window, cx| {
+        let bar_height = height(window, cx);
+        platform::leading_inset(window, bar_height)
+    });
     let content = content_bounds.borrow().expect("顶栏内容应完成布局");
-    assert_eq!(content.left(), px(76.0));
+    assert_eq!(content.left(), expected_at_default);
 
     cx.update(|window, _| {
         window.set_rem_size(px(scale::DEFAULT_UI_SIZE * 2.0));
@@ -101,8 +105,16 @@ fn top_bar_content_starts_after_native_window_controls(cx: &mut TestAppContext) 
     });
     cx.run_until_parked();
 
+    let expected_doubled = cx.update(|window, cx| {
+        let bar_height = height(window, cx);
+        platform::leading_inset(window, bar_height)
+    });
     let content = content_bounds
         .borrow()
         .expect("调整字号后顶栏内容应重新布局");
-    assert_eq!(content.left(), px(92.0));
+    assert_eq!(content.left(), expected_doubled);
+    assert!(
+        expected_doubled > expected_at_default,
+        "字号放大时同心留白应同步增大"
+    );
 }

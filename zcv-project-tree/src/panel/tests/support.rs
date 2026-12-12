@@ -285,3 +285,14 @@ pub(super) fn init_test_storage(cx: &mut App) {
         _directory: directory,
     });
 }
+
+/// 返回计算项目树第 `row` 行命中纵坐标的闭包（含顶部 [`tree_vertical_inset`] 留白）。
+pub(super) fn tree_row_y(cx: &mut VisualTestContext) -> impl Fn(usize) -> Pixels + use<> {
+    let (top, height) = cx.update(|window, cx| {
+        (
+            zcv_ui::tree_vertical_inset(window, cx),
+            zcv_ui::row_height(window, cx),
+        )
+    });
+    move |row| top + height * row as f32 + px(1.)
+}

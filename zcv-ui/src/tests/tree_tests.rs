@@ -17,7 +17,7 @@ impl Render for TreeRowHost {
             .child(
                 TreeRowFrame::default()
                     .tree_depth(0, window, cx)
-                    .leading(
+                    .leading_control(
                         div()
                             .flex_none()
                             .debug_selector(|| "disclosure".into())
@@ -80,7 +80,7 @@ fn tree_rows_align_labels_and_isolate_disclosure_clicks(cx: &mut TestAppContext)
     assert!(child.left() > branch.left(), "子节点标题应进一步缩进");
 
     let disclosure = cx.debug_bounds("disclosure").expect("折叠控件应参与布局");
-    let expected_hit = cx.update(|window, cx| crate::clickable::compact_hit_size(window, cx));
+    let expected_hit = cx.update(|window, cx| crate::ButtonSize::Compact.square_size(window, cx));
     assert!(
         (f32::from(disclosure.size.width) - f32::from(expected_hit)).abs() <= 1.0
             && (f32::from(disclosure.size.height) - f32::from(expected_hit)).abs() <= 1.0,

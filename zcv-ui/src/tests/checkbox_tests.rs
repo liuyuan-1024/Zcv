@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use super::Checkbox;
-use crate::{clickable::compact_hit_size, tree_row_height};
+use crate::{ButtonSize, row_height};
 
 fn assert_close(actual: Pixels, expected: Pixels, what: &str) {
     assert!(
@@ -53,8 +53,8 @@ fn checkbox_decouples_visual_box_from_compact_hit_target(cx: &mut TestAppContext
     let row_clicks = Rc::new(Cell::new(0));
     let (host, cx) = cx.add_window_view(|window, cx| CheckboxHost {
         ui_size: window.rem_size(),
-        hit_size: compact_hit_size(window, cx),
-        row_height: tree_row_height(window, cx),
+        hit_size: ButtonSize::Compact.square_size(window, cx),
+        row_height: row_height(window, cx),
         checkbox_clicks: checkbox_clicks.clone(),
         row_clicks: row_clicks.clone(),
     });

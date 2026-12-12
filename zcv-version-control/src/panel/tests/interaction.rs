@@ -2,8 +2,6 @@ use std::{cell::Cell, fs};
 
 use gpui::{KeyBinding, Modifiers, TestAppContext, VisualTestContext, point, px, size};
 
-use zcv_ui::tree_row_height;
-
 use super::{super::*, support::*};
 use crate::test_support::test_project;
 
@@ -41,16 +39,11 @@ fn first_click_on_unfocused_panel_focuses_and_opens(cx: &mut TestAppContext) {
     cx.update(|_, _| {});
     cx.run_until_parked();
 
-    // 单击 tracked.txt 行内容区（x=100 避开行首复选框）：
-    // 行高为 ui_line()，以临时标签打开（focus_opened_item=false）。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
+    // 单击 tracked.txt（第 5 行）内容区（x=100 避开行尾复选框）：
+    // 以临时标签打开（focus_opened_item=false）。
     let click = |cx: &mut VisualTestContext| {
-        // y 加 1 行偏移：顶部统计行占一行高度；
-        // 冲突组固定在顶部后再经过两个冲突行。
-        cx.simulate_click(
-            point(px(100.), px(f32::from(row_height) * 7.5)),
-            Modifiers::default(),
-        );
+        let y = list_row_center_y(cx, 5);
+        cx.simulate_click(point(px(100.), y), Modifiers::default());
         cx.run_until_parked();
     };
 
@@ -304,13 +297,9 @@ fn checkbox_click_stages_file_without_opening_it(cx: &mut TestAppContext) {
     cx.update(|_, _| {});
     cx.run_until_parked();
 
-    // tracked.txt（未暂存组）行尾复选框：窗口 1920 宽，右边缘 6px + 复选框半宽 7px；
-    // 顶部统计行占一行，坐标加偏移。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    cx.simulate_click(
-        point(px(1907.), px(f32::from(row_height) * 7.5)),
-        Modifiers::default(),
-    );
+    // tracked.txt（未暂存组，第 5 行）行尾复选框：窗口 1920 宽，右边缘 6px + 复选框半宽 7px。
+    let y = list_row_center_y(cx, 5);
+    cx.simulate_click(point(px(1907.), y), Modifiers::default());
     cx.run_until_parked();
     cx.run_until_parked();
 

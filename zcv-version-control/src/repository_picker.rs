@@ -11,7 +11,7 @@ use zcv_path::AbsolutePathBuf;
 use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, toggle_picker};
 use zcv_project::{GitStore, GitStoreEvent};
 use zcv_theme::color;
-use zcv_ui::{Button, ListItem, PopoverHost, PopoverLayer, SvgIcon};
+use zcv_ui::{Button, IconFrame, ListItem, PopoverHost, PopoverLayer, SvgIcon};
 
 pub(crate) type OnRepositorySelected = Rc<dyn Fn(AbsolutePathBuf, &mut Window, &mut App)>;
 
@@ -156,11 +156,9 @@ impl PickerDelegate for RepositoryPickerDelegate {
             .child(choice.name.clone())
             .subtitle(choice.path.clone());
         if is_active {
-            item.end_slot(
-                SvgIcon::new("icons/check.svg")
-                    .size(gpui::px(12.0))
-                    .color(color::current(cx).icon_accent),
-            )
+            item.end_slot(IconFrame::new(
+                SvgIcon::new("icons/check.svg").color(color::current(cx).icon_accent),
+            ))
             .into_any_element()
         } else {
             item.into_any_element()

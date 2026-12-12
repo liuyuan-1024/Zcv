@@ -5,7 +5,6 @@ use gpui::{
 use zcv_actions::{CopyPath, CopyRelativePath, menu};
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_ui::tree_row_height;
 
 use super::{
     super::{transfer::TreeClipboard, *},
@@ -22,12 +21,11 @@ fn context_menu_opens_at_blank_area_as_root(cx: &mut TestAppContext) {
     focus_tree(&tree, cx);
 
     // 先选中 a.txt（行 2），右键行下方空白（共 5 行，y 明显越过 5×行高）。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     cx.simulate_click(point(px(10.), row_y(2)), Modifiers::default());
     cx.run_until_parked();
     cx.simulate_mouse_down(
-        point(px(10.), px(f32::from(row_height) * 5. + 10.)),
+        point(px(10.), row_y(6)),
         MouseButton::Right,
         Modifiers::default(),
     );
@@ -62,8 +60,7 @@ fn context_menu_opens_at_right_clicked_row(cx: &mut TestAppContext) {
     focus_tree(&tree, cx);
 
     // 先单选 a.txt（行 2），右键 b.txt（行 3，不在选中集）。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     cx.simulate_click(point(px(10.), row_y(2)), Modifiers::default());
     cx.run_until_parked();
     cx.simulate_mouse_down(
@@ -99,8 +96,7 @@ fn context_menu_redeploy_switches_face_in_session(cx: &mut TestAppContext) {
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     let right_click = |cx: &mut VisualTestContext, row: usize| {
         cx.simulate_mouse_down(
             point(px(10.), row_y(row)),
@@ -164,8 +160,7 @@ fn context_menu_confirm_runs_action_on_panel(cx: &mut TestAppContext) {
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     cx.simulate_mouse_down(
         point(px(10.), row_y(2)),
         MouseButton::Right,
@@ -209,8 +204,7 @@ fn context_menu_root_row_disables_entry_actions(cx: &mut TestAppContext) {
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     cx.simulate_mouse_down(
         point(px(10.), row_y(0)),
         MouseButton::Right,
@@ -264,8 +258,7 @@ fn context_menu_entries_show_shortcuts(cx: &mut TestAppContext) {
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     cx.simulate_mouse_down(
         point(px(10.), row_y(2)),
         MouseButton::Right,
@@ -290,8 +283,7 @@ fn context_menu_copy_paths_to_system_clipboard(cx: &mut TestAppContext) {
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
 
     // 右键 a.txt（行 2）→ 导航到「复制相对路径」（第 8 项）确认。
     cx.simulate_mouse_down(
@@ -366,8 +358,7 @@ fn context_menu_root_row_copies_absolute_path(cx: &mut TestAppContext) {
     cx.run_until_parked();
     focus_tree(&tree, cx);
 
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
-    let row_y = |row: usize| px(f32::from(row_height) * row as f32 + 1.);
+    let row_y = tree_row_y(cx);
     cx.simulate_mouse_down(
         point(px(10.), row_y(0)),
         MouseButton::Right,

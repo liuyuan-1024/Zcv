@@ -46,7 +46,7 @@ impl WindowControls {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) fn leading_inset(window: &Window) -> Pixels {
+pub(super) fn leading_inset(window: &Window, _: Pixels) -> Pixels {
     scale::to_pixels(scale::S6, window)
 }
 

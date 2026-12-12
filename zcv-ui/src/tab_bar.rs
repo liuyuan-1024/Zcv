@@ -3,7 +3,7 @@
 //! 负责渲染横向滚动标签区，接受 [`ScrollHandle`] 实现程序化滚动。
 //! 标签区右侧提供固定功能插槽（不随标签滚动），插槽内容由构建器在每次渲染时生成。
 
-use crate::Tab;
+use crate::bar_height;
 use gpui::{AnyElement, App, ScrollHandle, Window, div, prelude::*};
 use zcv_theme::{color, scale};
 
@@ -48,7 +48,7 @@ impl TabBar {
             .flex_shrink_0()
             .bg(colors.tab_bar_background)
             .relative()
-            .h(Tab::container_height(window, cx))
+            .h(bar_height(window, cx))
             .child(
                 // 先绘制底线，活动标签的实色背景会覆盖对应区域。
                 div()

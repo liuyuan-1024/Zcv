@@ -109,7 +109,7 @@ fn render_symbol(
         .content(tree_row_label(label).text_size(typography::ui_size(context.cx)));
     if fold.has_children {
         let arrow_key = key.clone();
-        row = row.leading(TreeDisclosure::new(
+        row = row.leading_control(TreeDisclosure::new(
             row_element_id(&key, "toggle"),
             !fold.collapsed,
             move |cx| on_toggle(arrow_key.clone(), cx),
@@ -145,7 +145,7 @@ fn render_node(
     // 目录/文件行不画折叠箭头：文件夹图标本身表达开合，整行负责切换。
     let row = TreeRowFrame::default()
         .tree_depth(depth, context.window, context.cx)
-        .leading(SvgIcon::new(icon).size(typography::ui_size(context.cx)))
+        .leading_icon(SvgIcon::new(icon).size(typography::ui_size(context.cx)))
         .content(
             tree_row_label(StyledText::new(name.to_owned()))
                 .text_size(typography::ui_size(context.cx)),

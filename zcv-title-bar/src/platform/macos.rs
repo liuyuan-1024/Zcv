@@ -1,12 +1,14 @@
-use gpui::{DefiniteLength, Pixels, Point, Window, point, px};
+use gpui::{Pixels, Point, Window, point, px};
 use zcv_theme::scale;
 
 // macOS 26+ 新样式红绿灯的固定几何：按钮帧 14×14、帧间距 9，三帧总宽 60px。
-// 原生按钮尺寸由系统决定、不随字号缩放，因此组宽用固定像素；两侧留白用结构刻度随字号缩放。
-// 红绿灯区与窗口边缘、顶栏内容区之间的留白统一为 S8，比常规组件边距大一级，让系统控制区在顶栏中独立成组。
+// 原生按钮尺寸由系统决定、不随字号缩放；边距按顶栏垂直居中反推，使红灯上、左、下三侧留白等宽并与窗口左上角同心。
 const TRAFFIC_LIGHT_HEIGHT: Pixels = px(14.0);
 const TRAFFIC_LIGHT_GROUP_WIDTH: Pixels = px(60.0);
-const TRAFFIC_LIGHT_MARGIN: DefiniteLength = scale::S8;
+
+fn traffic_light_inset(bar_height: Pixels) -> Pixels {
+    (bar_height - TRAFFIC_LIGHT_HEIGHT) / 2.0
+}
 
 #[derive(Default)]
 pub(crate) struct WindowControls {
@@ -15,9 +17,8 @@ pub(crate) struct WindowControls {
 
 impl WindowControls {
     pub(crate) fn align(&mut self, window: &Window, bar_height: Pixels) {
-        let x = traffic_light_x(window);
-        let y = (bar_height - TRAFFIC_LIGHT_HEIGHT) / 2.0;
-        let position = point(x, y);
+        let inset = traffic_light_inset(bar_height);
+        let position = point(inset, inset);
         if self.traffic_light_position != Some(position) {
             window.set_traffic_light_position(position);
             self.traffic_light_position = Some(position);
@@ -25,16 +26,10 @@ impl WindowControls {
     }
 }
 
-fn traffic_light_x(window: &Window) -> Pixels {
-    scale::to_pixels(TRAFFIC_LIGHT_MARGIN, window)
-}
-
-pub(crate) fn leading_inset(window: &Window) -> Pixels {
+pub(crate) fn leading_inset(window: &Window, bar_height: Pixels) -> Pixels {
     if !window.is_fullscreen() && !window.is_simple_fullscreen() {
-        // 原生按钮保持固定尺寸，两侧留白随 UI 字号缩放。
-        traffic_light_x(window)
-            + TRAFFIC_LIGHT_GROUP_WIDTH
-            + scale::to_pixels(TRAFFIC_LIGHT_MARGIN, window)
+        // 红绿灯组左右两侧均使用等宽同心留白。
+        traffic_light_inset(bar_height) * 2.0 + TRAFFIC_LIGHT_GROUP_WIDTH
     } else {
         scale::to_pixels(scale::S6, window)
     }

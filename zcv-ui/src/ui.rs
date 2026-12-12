@@ -13,8 +13,10 @@ mod contrast;
 mod dropdown_menu;
 mod file_header;
 mod icon;
+mod icon_frame;
 mod input;
 mod input_shell;
+mod layout;
 mod list_item;
 mod overlay;
 mod popover_host;
@@ -47,7 +49,11 @@ pub use contrast::ensure_minimum_contrast;
 pub use dropdown_menu::DropdownMenu;
 pub use file_header::FileHeader;
 pub use icon::SvgIcon;
+pub use icon_frame::IconFrame;
 pub use input::{EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent};
+pub use layout::{
+    bar_height, content_inset, control_bar, control_inset, row_height, tree_vertical_inset,
+};
 pub use list_item::ListItem;
 pub use overlay::{OverlayAnchor, OverlayOutside, overlay};
 pub use popover_host::{PopoverHost, PopoverLayer};
@@ -70,7 +76,7 @@ pub use toast::{ToastAction, ToastId, ToastKind, ToastLayer};
 pub use tooltip::{ShortcutResolver, TooltipSpec};
 pub use tree::{
     AutoFoldDir, RowClickAction, TreeNodeRow, TreeRowFrame, auto_fold_dirs, row_click_action,
-    selection_border, tree_row_height, tree_row_label,
+    selection_border, tree_row_label,
 };
 pub use tree_disclosure::TreeDisclosure;
 

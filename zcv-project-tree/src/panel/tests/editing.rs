@@ -7,7 +7,7 @@ use zcv_actions::{
 };
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_ui::tree_row_height;
+use zcv_ui::row_height;
 
 use super::{super::editing::EditOperation, support::*};
 
@@ -447,7 +447,7 @@ fn new_entry_after_blank_click_creates_in_root(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // 点击行区域以下的空白，清空选中。
-    let row_height = cx.update(|window, cx| tree_row_height(window, cx));
+    let row_height = cx.update(|window, cx| row_height(window, cx));
     let blank = point(px(10.), px(f32::from(row_height) * 2. + 10.));
     cx.simulate_click(blank, Modifiers::default());
     cx.run_until_parked();

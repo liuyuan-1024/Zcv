@@ -94,6 +94,11 @@ impl ButtonSize {
         ui_line + scale::to_pixels(self.padding(), window) * 2.0
     }
 
+    /// 计算该档位对应的正方形控件尺寸（与图标按钮、复选框、折叠按钮、`IconFrame` 同源）。
+    pub(crate) fn square_size(self, window: &Window, cx: &App) -> Pixels {
+        self.height_at(typography::ui_line_at(window.rem_size(), cx), window)
+    }
+
     /// 按钮档位对应的圆角半径。
     pub const fn corner_radius(self) -> AbsoluteLength {
         match self {
@@ -109,7 +114,8 @@ type RightClickHandler = Rc<dyn Fn(&MouseUpEvent, &mut Window, &mut App)>;
 pub struct Clickable {
     id: ElementId,
     flex_grow: bool,
-    padding: DefiniteLength,
+    padding_x: DefiniteLength,
+    padding_y: DefiniteLength,
     corner_radius: AbsoluteLength,
     style: ButtonStyle,
     hover_fill: bool,
@@ -126,7 +132,8 @@ impl Clickable {
         Self {
             id: id.into(),
             flex_grow: false,
-            padding: scale::S4,
+            padding_x: ButtonSize::Compact.horizontal_padding(),
+            padding_y: ButtonSize::Compact.padding(),
             corner_radius: radius::R4,
             style: ButtonStyle::Ghost,
             hover_fill: true,
@@ -158,7 +165,9 @@ impl Clickable {
     }
 
     pub fn padding(mut self, padding: impl Into<DefiniteLength>) -> Self {
-        self.padding = padding.into();
+        let padding = padding.into();
+        self.padding_x = padding;
+        self.padding_y = padding;
         self
     }
 
@@ -227,10 +236,9 @@ impl IntoElement for Clickable {
 }
 
 impl Clickable {
-    /// 渲染正方形紧凑交互热区：外层按 [`compact_hit_size`] 布局并居中承载内层视觉图形，
-    /// 实现视觉尺寸与交互热区的解耦。
+    /// 渲染正方形紧凑交互热区：外层按 [`ButtonSize::Compact`] 正方形尺寸布局并居中承载内层视觉图形，实现视觉尺寸与交互热区的解耦。
     pub(crate) fn render_compact_target(self, window: &Window, cx: &App) -> Stateful<Div> {
-        let hit_size = compact_hit_size(window, cx);
+        let hit_size = ButtonSize::Compact.square_size(window, cx);
         self.padding(Pixels::ZERO)
             .occlude(true)
             .render_root(cx)
@@ -247,7 +255,8 @@ impl Clickable {
             .id(self.id)
             .flex_none()
             .rounded(self.corner_radius)
-            .p(self.padding)
+            .px(self.padding_x)
+            .py(self.padding_y)
             .when(self.occlude, |element| element.block_mouse_except_scroll())
             .when(self.flex_grow, |element| element.flex_1().min_w_0());
 
@@ -308,14 +317,6 @@ impl RenderOnce for Clickable {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         self.render_root(cx)
     }
-}
-
-/// 图标级紧凑交互控件的统一正方形热区尺寸（与 `ButtonSize::Compact` 一致）。
-///
-/// 视觉图形保持 `window.rem_size()`，外层交互热区按本尺寸提供点击容错，且始终小于树行行高（`ui_line + scale::S6`），不会撑破紧凑列表行。
-pub(crate) fn compact_hit_size(window: &Window, cx: &App) -> Pixels {
-    let ui_line = typography::ui_line_at(window.rem_size(), cx);
-    ButtonSize::Compact.height_at(ui_line, window)
 }
 
 pub(crate) fn keyboard_focus(element: Stateful<Div>, ring: Rgba) -> Stateful<Div> {

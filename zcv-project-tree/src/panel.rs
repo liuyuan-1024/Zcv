@@ -724,6 +724,8 @@ impl gpui::Render for ProjectTreePanel {
                         len,
                         is_focused,
                         render_context,
+                        window,
+                        cx,
                     ))
                     .child(render_blank_area(
                         root,

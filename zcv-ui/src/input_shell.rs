@@ -61,7 +61,7 @@ impl RenderOnce for InputShell {
                 // 外壳高度由输入框自身行数决定(auto_height 可随多行文本增高),与插槽内容无关。
                 Surface::inline(cx)
                     .transparent_bg()
-                    .nested_xy(Self::INNER_RADIUS, scale::S6, scale::S4)
+                    .nested_xy(Self::INNER_RADIUS, scale::S6, scale::S2)
                     .flex_1()
                     .flex()
                     .items_center()

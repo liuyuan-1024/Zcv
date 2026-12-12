@@ -1,4 +1,4 @@
-//! 视觉 token：色彩、间距、排版、语法高亮。
+//! 视觉 token：色彩、间距、圆角、阴影、排版、语法高亮。
 //! 此文件是 `zcv-theme` crate 的公共入口。
 //!
 //! 主题数据（语义色 + 语法高亮）由 `theme_data` 注册表统一持有，内置主题清单由 `zcv_assets::BUILTIN_THEMES` 单一维护。
@@ -6,7 +6,9 @@
 pub mod color;
 mod file_icons;
 pub mod fixed;
+pub mod radius;
 pub mod scale;
+pub mod shadow;
 pub mod syntax;
 mod theme_data;
 pub mod typography;
@@ -35,6 +37,7 @@ pub(crate) fn effective_theme(
 pub fn apply_theme(theme_id: Option<&str>, cx: &mut App, appearance: WindowAppearance) {
     let theme = effective_theme(theme_id, appearance);
     color::set_theme(theme, cx);
+    shadow::set_theme(theme, cx);
     syntax::set_theme(theme, cx);
 }
 
@@ -48,3 +51,7 @@ pub(crate) fn first_theme() -> &'static ThemeData {
 #[cfg(test)]
 #[path = "tests/theme_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/radius_tests.rs"]
+mod radius_tests;

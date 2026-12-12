@@ -4,7 +4,7 @@ use gpui::{
 };
 use zcv_path::DisplayPath;
 use zcv_project::{Project, ProjectEvent};
-use zcv_theme::{color, scale};
+use zcv_theme::{color, radius, scale};
 use zcv_ui::{ContextMenu, ContextMenuHost};
 
 use crate::{
@@ -165,7 +165,7 @@ impl Render for Breadcrumbs {
             .flex()
             .items_center()
             .gap_1()
-            .rounded_sm()
+            .rounded(radius::R4)
             .p(scale::S2)
             .text_size(typography.ui_size())
             .when_some(resolved_path, |element, target| {

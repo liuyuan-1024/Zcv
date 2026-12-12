@@ -16,9 +16,10 @@ use zcv_actions::{CommandMetadata, FocusQuickAccess, commands};
 use zcv_fuzzy::{MatchScore, Matcher};
 use zcv_picker::{Picker, PickerDelegate, picker_divider};
 use zcv_project::{Project, ProjectEvent, owning_workspace_root};
-use zcv_theme::{FileIcons, color, fixed, scale};
+use zcv_theme::{FileIcons, color, fixed, radius, scale};
 use zcv_ui::{
-    ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Shortcut, SvgIcon, overlay,
+    ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Shortcut, Surface, SvgIcon,
+    overlay,
 };
 
 use crate::{ItemHandle, OpenOptions, Pane, Workspace, typography_for_window};
@@ -442,6 +443,7 @@ impl PickerDelegate for QuickAccessDelegate {
                     );
                 }
                 let mut item = ListItem::new(("quick-access-command", index))
+                    .rounded()
                     .toggle_state(selected)
                     .start_slot(SvgIcon::new("icons/chevron_right.svg"))
                     .child(content);
@@ -470,12 +472,14 @@ impl PickerDelegate for QuickAccessDelegate {
                     );
                 }
                 ListItem::new(("quick-access-file", index))
+                    .rounded()
                     .toggle_state(selected)
                     .start_slot(SvgIcon::new(FileIcons::get_icon(&file.path)))
                     .child(content)
             }
             SearchResult::LineColumn { line, column } => {
                 ListItem::new(("quick-access-line-column", index))
+                    .rounded()
                     .toggle_state(selected)
                     .start_slot(SvgIcon::new("icons/hash.svg"))
                     .child(format!("跳转到第 {} 行，第 {} 列", line + 1, column + 1))
@@ -743,18 +747,13 @@ impl QuickAccess {
                 },
             )))
             .child(
-                div()
+                Surface::modal(cx)
+                    .shell(radius::outer(ListItem::CORNER_RADIUS, scale::S6))
                     .id("quick-access-palette")
                     .debug_selector(|| "quick-access-palette".into())
                     .w(width)
                     .flex()
                     .flex_col()
-                    .overflow_hidden()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(colors.border_focused)
-                    .bg(colors.elevated_surface_background)
-                    .shadow_lg()
                     .occlude()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -799,9 +798,9 @@ impl Render for QuickAccess {
             .w_full()
             .max_w(SEARCH_WIDTH)
             .h(search_height(window, cx))
-            .px(scale::S4)
+            .px(scale::S6)
             .gap(scale::S6)
-            .rounded_sm()
+            .rounded(radius::outer(radius::R2, scale::S4))
             .border_1()
             .border_color(colors.border)
             .bg(colors.panel_background)

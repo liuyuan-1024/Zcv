@@ -269,6 +269,7 @@ impl PickerDelegate for RecentProjectsDelegate {
             window.refresh();
         });
         ListItem::new(index)
+            .rounded()
             .toggle_state(is_selected)
             .child(
                 div()
@@ -335,33 +336,50 @@ impl PickerDelegate for RecentProjectsDelegate {
                 .child(picker_divider(cx))
                 .child(
                     div()
-                        .id("open-local-file-footer")
-                        .debug_selector(|| "open-local-file-footer".into())
-                        .hover(move |style| style.bg(hover_background))
-                        .child(ListItem::new("open-local-file").child("打开本地文件"))
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(OpenLocalFile.boxed_clone(), cx);
-                        }),
-                )
-                .child(
-                    div()
-                        .id("open-local-directory-footer")
-                        .debug_selector(|| "open-local-directory-footer".into())
-                        .hover(move |style| style.bg(hover_background))
-                        .child(directory_item)
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(OpenLocalDirectory.boxed_clone(), cx);
-                        }),
-                )
-                .child(
-                    div()
-                        .id("add-directory-to-project-footer")
-                        .debug_selector(|| "add-directory-to-project-footer".into())
-                        .hover(move |style| style.bg(hover_background))
-                        .child(ListItem::new("add-directory-to-project").child("添加目录到项目"))
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(AddDirectoryToProject.boxed_clone(), cx);
-                        }),
+                        .flex()
+                        .flex_col()
+                        .p(scale::S4)
+                        .child(
+                            div()
+                                .id("open-local-file-footer")
+                                .debug_selector(|| "open-local-file-footer".into())
+                                .rounded(ListItem::CORNER_RADIUS)
+                                .hover(move |style| style.bg(hover_background))
+                                .child(
+                                    ListItem::new("open-local-file")
+                                        .rounded()
+                                        .child("打开本地文件"),
+                                )
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(OpenLocalFile.boxed_clone(), cx);
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("open-local-directory-footer")
+                                .debug_selector(|| "open-local-directory-footer".into())
+                                .rounded(ListItem::CORNER_RADIUS)
+                                .hover(move |style| style.bg(hover_background))
+                                .child(directory_item.rounded())
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(OpenLocalDirectory.boxed_clone(), cx);
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("add-directory-to-project-footer")
+                                .debug_selector(|| "add-directory-to-project-footer".into())
+                                .rounded(ListItem::CORNER_RADIUS)
+                                .hover(move |style| style.bg(hover_background))
+                                .child(
+                                    ListItem::new("add-directory-to-project")
+                                        .rounded()
+                                        .child("添加目录到项目"),
+                                )
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(AddDirectoryToProject.boxed_clone(), cx);
+                                }),
+                        ),
                 )
                 .into_any_element(),
         )

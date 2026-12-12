@@ -1,9 +1,12 @@
 //! 通用输入框外壳。
 
 use gpui::{
-    AnyElement, App, IntoElement, ParentElement, RenderOnce, ViewElement, Window, div, prelude::*,
+    AbsoluteLength, AnyElement, App, IntoElement, ParentElement, RenderOnce, ViewElement, Window,
+    div, prelude::*,
 };
-use zcv_theme::{color, scale, typography};
+use zcv_theme::{radius, scale, typography};
+
+use crate::Surface;
 
 /// 一行 = 一个带边框的输入容器 + 若干个外部插槽(输入容器右侧按钮区);
 /// 输入容器内提供文本输入位 + 若干个内部插槽(边框内右缘)。
@@ -15,6 +18,9 @@ pub(crate) struct InputShell {
 }
 
 impl InputShell {
+    /// 内部插槽控件的圆角基准，与外壳纵向内边距共同决定同心外圆角。
+    pub(crate) const INNER_RADIUS: AbsoluteLength = radius::R2;
+
     pub(crate) fn new(input: impl Into<AnyElement>) -> Self {
         Self {
             input: input.into(),
@@ -46,23 +52,20 @@ impl IntoElement for InputShell {
 
 impl RenderOnce for InputShell {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = color::current(cx);
         div()
             .w_full()
             .flex()
             .items_center()
             .gap(scale::S6)
             .child(
-                div()
+                // 外壳高度由输入框自身行数决定(auto_height 可随多行文本增高),与插槽内容无关。
+                Surface::inline(cx)
+                    .transparent_bg()
+                    .nested_xy(Self::INNER_RADIUS, scale::S6, scale::S4)
                     .flex_1()
                     .flex()
                     .items_center()
-                    // 外壳高度由输入框自身行数决定(auto_height 可随多行文本增高),与插槽内容无关。
-                    .p(scale::S6)
                     .gap(scale::S6)
-                    .rounded_sm()
-                    .border_1()
-                    .border_color(colors.border)
                     .child(self.input)
                     // 内部插槽控件放在恒等于单行墨迹高度的带内,垂直居中;
                     // 控件比文本行高出的部分在带内裁剪,既不撑高外壳,也不会随文本多行而错位。
@@ -73,7 +76,7 @@ impl RenderOnce for InputShell {
                                 .flex()
                                 .items_center()
                                 .h(typography::ui_line_at(window.rem_size(), cx))
-                                .gap(scale::S6)
+                                .gap(scale::S4)
                                 .children(self.internal),
                         )
                     }),

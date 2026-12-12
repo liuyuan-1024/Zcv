@@ -13,7 +13,7 @@ use zcv_git::{DiffStat, FileStatus, FileStatusTone};
 use zcv_keymap::display_shortcut;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{GitOperationKind, GitScanState, RemoteOperationState};
-use zcv_theme::{color, scale, typography};
+use zcv_theme::{color, radius, scale, typography};
 use zcv_ui::{
     Button, ButtonSize, ButtonStyle, Checkbox, Clickable, RowClickAction, Scrollbar, SvgIcon,
     TooltipSpec, TreeDisclosure, TreeNodeRow, TreeRowFrame, TreeState, row_click_action,
@@ -449,7 +449,7 @@ fn render_row(
                 let count_label = div()
                     .flex_none()
                     .px(scale::S4)
-                    .rounded_sm()
+                    .rounded(radius::R4)
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.surface_background)
@@ -772,7 +772,7 @@ fn render_empty_state(panel: WeakEntity<VersionControlPanel>, cx: &App) -> Div {
             .id("version-control-init")
             .debug_selector(|| "version-control-init".into())
             .p(scale::S6)
-            .rounded_md()
+            .rounded(radius::R6)
             .border_1()
             .border_color(colors.border)
             .bg(colors.panel_background)

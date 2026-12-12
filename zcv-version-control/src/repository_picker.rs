@@ -151,6 +151,7 @@ impl PickerDelegate for RepositoryPickerDelegate {
             .as_ref()
             .is_some_and(|workdir| workdir.as_path() == choice.workdir.as_path());
         let item = ListItem::new(index)
+            .rounded()
             .toggle_state(selected)
             .child(choice.name.clone())
             .subtitle(choice.path.clone());

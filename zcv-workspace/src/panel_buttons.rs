@@ -14,7 +14,7 @@ use zcv_actions::FocusOrHidePanel;
 use crate::{
     ItemHandle, Workspace,
     dock::{Dock, DockPosition},
-    status_bar::StatusItemView,
+    status_bar::{StatusBar, StatusItemView},
 };
 
 /// 底栏按钮组：绑定一个 Dock Entity，渲染其所有面板。
@@ -84,6 +84,7 @@ impl Render for PanelButtons {
                 };
 
                 Button::icon(ElementId::Name(icon_path.into()), icon_path)
+                    .corner_radius(StatusBar::ITEM_RADIUS)
                     .label(label)
                     .shortcut(zcv_keymap::display_shortcut(&shortcut_action, cx))
                     .color(fg)

@@ -5,6 +5,7 @@ use gpui::{
     OwnedMenu, OwnedMenuItem, Render, Subscription, Window, div, prelude::*,
 };
 use zcv_theme::{color, scale};
+use zcv_title_bar::TitleBar;
 use zcv_ui::{
     Button, ContextMenu, ContextMenuEntry, OverlayOutside, PopoverHost, PopoverLayer, overlay,
 };
@@ -221,7 +222,7 @@ impl Render for ApplicationMenuView {
             let mut slot = div()
                 .id(("application-menu", menu_index))
                 .relative()
-                .rounded_sm()
+                .rounded(TitleBar::ITEM_RADIUS)
                 .child(trigger)
                 .on_hover(cx.listener(move |this, entered, window, cx| {
                     this.hover_menu(menu_index, *entered, window, cx)

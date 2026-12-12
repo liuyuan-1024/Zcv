@@ -10,7 +10,7 @@ use zcv_actions::{
     OpenSettings,
 };
 use zcv_keymap::display_shortcut;
-use zcv_theme::{color, scale, typography};
+use zcv_theme::{color, radius, scale, typography};
 use zcv_ui::{Button, ButtonSize, ButtonStyle, Shortcut};
 
 use crate::typography_for_window;
@@ -170,7 +170,7 @@ fn shortcut_entry(
         .gap(scale::S12)
         .px(scale::S8)
         .py(scale::S4)
-        .rounded_sm()
+        .rounded(radius::R4)
         .cursor_pointer()
         .hover(move |style| style.bg(hover_bg))
         .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))

@@ -25,6 +25,7 @@ mod search_input;
 mod selection_shape;
 mod shortcut;
 mod stepper;
+mod surface;
 mod switch;
 mod tab;
 mod tab_bar;
@@ -61,6 +62,7 @@ pub use selection_shape::{
 };
 pub use shortcut::Shortcut;
 pub use stepper::Stepper;
+pub use surface::Surface;
 pub use switch::Switch;
 pub use tab::Tab;
 pub use tab_bar::TabBar;

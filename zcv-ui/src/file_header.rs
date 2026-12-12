@@ -7,7 +7,7 @@ use gpui::{
     ViewElement, Window, div, prelude::*,
 };
 use zcv_theme::{
-    color, scale,
+    color, radius, scale,
     typography::{self, FILE_HEADER_LINES, Typography},
 };
 
@@ -107,7 +107,7 @@ impl RenderOnce for FileHeader {
                     .justify_between()
                     .gap(scale::S6)
                     .px(scale::S6)
-                    .rounded_sm()
+                    .rounded(radius::R4)
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.editor_subheader_background)

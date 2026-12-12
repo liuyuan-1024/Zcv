@@ -21,7 +21,7 @@ use pulldown_cmark::Alignment;
 use zcv_language::{HighlightSpan, SnippetHighlights};
 use zcv_multi_buffer::MultiBufferAnchor;
 use zcv_project::ImageDocument;
-use zcv_theme::{color, fixed, scale, syntax, typography};
+use zcv_theme::{color, fixed, radius, scale, syntax, typography};
 use zcv_ui::{
     SelectionContourLine, paint_selection_segment, selection_corner_radius,
     selection_line_end_overshoot, selection_segment_shapes,
@@ -94,7 +94,7 @@ pub(super) fn render_block(
             highlights,
         } => {
             let mut code = div()
-                .rounded_md()
+                .rounded(radius::R8)
                 .bg(color::current(cx).panel_background)
                 .p(scale::S12)
                 .font(typography::content_font())
@@ -234,7 +234,7 @@ pub(super) fn render_block(
                 .w_full()
                 .overflow_x_scroll()
                 .restrict_scroll_to_axis()
-                .rounded_md()
+                .rounded(radius::R6)
                 .border_1()
                 .border_color(color::current(cx).border)
                 .flex()

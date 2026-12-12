@@ -26,7 +26,7 @@ use zcv_project::{FileSaveConflictPolicy, GitStoreEvent, Project, ProjectDiffKin
 use zcv_search::{SearchBar, SearchBarBinding, SearchBarConfig, SearchBarPresentation};
 use zcv_text::Snapshot;
 use zcv_theme::{color, scale};
-use zcv_ui::{Button, ButtonSize, ButtonStyle, Checkbox, SvgIcon};
+use zcv_ui::{Button, ButtonSize, ButtonStyle, Checkbox, Surface, SvgIcon};
 use zcv_workspace::{
     DefaultPage, Item, ItemEvent, ItemHandle, SearchableItemHandle, SerializedItemProvider,
     SerializedPaneItem, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView, Workspace,
@@ -50,15 +50,13 @@ impl ProjectDiffHunkDelegate {
         let conflict_index = conflict_index.parse::<usize>().ok()?;
         let path = PathBuf::from(path);
         let colors = *color::current(cx);
-        let controls = div()
+        let controls = Surface::inline(cx)
+            .bg(colors.editor_background)
+            .nested(ButtonSize::Medium.corner_radius(), scale::S2)
             .flex()
             .items_center()
             .gap(scale::S2)
-            .rounded_md()
-            .overflow_hidden()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.editor_background);
+            .overflow_hidden();
         let make_button = |id: String, label: &'static str, choice: ConflictChoice| {
             let view_for_click = self.view.clone();
             let path = path.clone();
@@ -189,15 +187,13 @@ impl ProjectDiffHunkDelegate {
             (view.kind, subscription.diff.read(cx).is_created())
         };
         let colors = *color::current(cx);
-        let controls = div()
+        let controls = Surface::inline(cx)
+            .bg(colors.editor_background)
+            .nested(ButtonSize::Medium.corner_radius(), scale::S2)
             .flex()
             .items_center()
             .gap(scale::S2)
-            .rounded_md()
-            .overflow_hidden()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.editor_background);
+            .overflow_hidden();
 
         match kind {
             ProjectDiffKind::Conflict => div().into_any_element(),

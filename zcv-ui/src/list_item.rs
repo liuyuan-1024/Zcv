@@ -3,10 +3,10 @@
 //! 列表行的选中样式和内容布局。
 
 use gpui::{
-    AnyElement, App, CursorStyle, ElementId, IntoElement, RenderOnce, ViewElement, Window, div,
-    prelude::*,
+    AbsoluteLength, AnyElement, App, CursorStyle, ElementId, IntoElement, RenderOnce, ViewElement,
+    Window, div, prelude::*,
 };
-use zcv_theme::{color, scale, typography};
+use zcv_theme::{color, radius, scale, typography};
 
 /// 行内光标：禁用行不给出可点击提示，其余行提示可点击。
 fn cursor_for_state(disabled: bool) -> Option<CursorStyle> {
@@ -26,6 +26,9 @@ pub struct ListItem {
 }
 
 impl ListItem {
+    /// 圆角模式下的行圆角，供外层容器（如 `ContextMenu`）推导同心外圆角。
+    pub const CORNER_RADIUS: AbsoluteLength = radius::R4;
+
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
@@ -45,8 +48,8 @@ impl ListItem {
         self
     }
 
-    /// 行的高亮背景使用小圆角。
-    pub(crate) fn rounded(mut self) -> Self {
+    /// 在有内边距的菜单与选择器浮层中启用圆角行样式。
+    pub fn rounded(mut self) -> Self {
         self.rounded = true;
         self
     }
@@ -103,8 +106,9 @@ impl RenderOnce for ListItem {
             .items_center()
             .justify_between()
             .gap(scale::S6)
-            .p(scale::S6)
-            .when(self.rounded, |row| row.rounded_sm())
+            .px(scale::S8)
+            .py(scale::S4)
+            .when(self.rounded, |row| row.rounded(Self::CORNER_RADIUS))
             // test cfg 下注册 debug bounds，供行高断言使用。
             .debug_selector(|| "list-item".into());
         if let Some(cursor) = cursor_for_state(disabled) {

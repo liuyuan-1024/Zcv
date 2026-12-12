@@ -3,8 +3,11 @@
 //! 持有左右两侧的 StatusItemView 列表，在中心 Pane 变化时向每个 item 广播 set_active_pane_item 消息。
 //! 每个 item 自行订阅 Item 变化。
 
-use gpui::{AnyElement, App, Context, Div, Entity, Render, Subscription, Window, div, prelude::*};
-use zcv_theme::{color, scale};
+use gpui::{
+    AbsoluteLength, AnyElement, App, Context, DefiniteLength, Div, Entity, Render, Subscription,
+    Window, div, prelude::*,
+};
+use zcv_theme::{color, radius, scale};
 
 use crate::{ItemHandle, pane::Pane};
 
@@ -46,6 +49,12 @@ pub struct StatusBar {
 }
 
 impl StatusBar {
+    /// 底栏边缘留白，也是推导出底栏贴边控件同心圆角的唯一数据源。
+    pub(crate) const PADDING: DefiniteLength = scale::S6;
+    /// 底栏贴边控件的同心圆角：`WINDOW_CORNER - PADDING`。
+    pub(crate) const ITEM_RADIUS: AbsoluteLength =
+        radius::inner(radius::WINDOW_CORNER, Self::PADDING);
+
     // ═══ 构造与生命周期 ═══════════════════════════════════════════
 
     pub fn new(pane: Entity<Pane>, cx: &mut Context<Self>) -> Self {
@@ -111,7 +120,7 @@ fn bar_frame(cx: &App) -> Div {
         .flex_row()
         .items_center()
         .w_full()
-        .p(scale::S6)
+        .p(StatusBar::PADDING)
         .gap(scale::S6)
         .bg(color::current(cx).status_bar_background)
         .text_color(color::current(cx).text)

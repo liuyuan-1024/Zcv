@@ -146,6 +146,7 @@ impl PickerDelegate for BranchPickerDelegate {
     ) -> gpui::AnyElement {
         if index == self.filtered.len() {
             return ListItem::new(("create-branch", index))
+                .rounded()
                 .toggle_state(is_selected)
                 .child(format!("创建分支：{}", self.query))
                 .subtitle("从当前分支创建")
@@ -153,6 +154,7 @@ impl PickerDelegate for BranchPickerDelegate {
         }
         let branch = &self.branches[self.filtered[index]];
         let row = ListItem::new(index)
+            .rounded()
             .toggle_state(is_selected)
             .child(branch.name.clone());
         // 当前分支显示对勾，其余分支显示分支图标。

@@ -4,7 +4,8 @@
 //! 图标部分委托 `SvgIcon` 渲染。
 
 use gpui::{
-    App, ClickEvent, ElementId, IntoElement, RenderOnce, Rgba, ViewElement, Window, div, prelude::*,
+    AbsoluteLength, App, ClickEvent, ElementId, IntoElement, RenderOnce, Rgba, ViewElement, Window,
+    div, prelude::*,
 };
 use zcv_theme::{color, scale, typography};
 
@@ -22,6 +23,7 @@ pub struct Button {
     base: Clickable,
     content: ButtonContent,
     size: ButtonSize,
+    corner_radius: Option<AbsoluteLength>,
     color: Option<Rgba>,
     wrap_text: bool,
     keyboard_focusable: bool,
@@ -55,6 +57,7 @@ impl Button {
             base: Clickable::new(id).occlude(true),
             content,
             size: ButtonSize::Compact,
+            corner_radius: None,
             color: None,
             wrap_text: false,
             keyboard_focusable: false,
@@ -103,6 +106,12 @@ impl Button {
         self
     }
 
+    /// 显式覆盖按钮圆角（用于输入框内嵌按钮或顶栏/底栏边缘按钮的同心推导）。
+    pub fn corner_radius(mut self, corner_radius: AbsoluteLength) -> Self {
+        self.corner_radius = Some(corner_radius);
+        self
+    }
+
     /// 设置颜色（覆盖默认色）。
     pub fn color(mut self, color: Rgba) -> Self {
         self.color = Some(color);
@@ -148,23 +157,29 @@ impl RenderOnce for Button {
 
         // 基础容器：尺寸档位决定高度、内边距与圆角。
         let height = self.size.height_at(ui_line, window);
-        let element = self.size.round(
-            self.base
-                .padding(self.size.padding())
-                .render_root(cx)
-                .when_else(
-                    self.wrap_text && !icon_only,
-                    |element| element.min_h(height).max_w_full().whitespace_normal(),
-                    |element| element.h(height),
-                )
-                .when(icon_only, |element| element.w(height))
-                .flex()
-                .items_center()
-                .justify_center()
-                .font(typography::ui_font())
-                .text_size(ui_size)
-                .line_height(ui_line),
-        );
+        let corner_radius = self
+            .corner_radius
+            .unwrap_or_else(|| self.size.corner_radius());
+        let element = self
+            .base
+            .padding(self.size.padding())
+            .corner_radius(corner_radius)
+            .render_root(cx)
+            .when(!icon_only, |element| {
+                element.px(self.size.horizontal_padding())
+            })
+            .when_else(
+                self.wrap_text && !icon_only,
+                |element| element.min_h(height).max_w_full().whitespace_normal(),
+                |element| element.h(height),
+            )
+            .when(icon_only, |element| element.w(height))
+            .flex()
+            .items_center()
+            .justify_center()
+            .font(typography::ui_font())
+            .text_size(ui_size)
+            .line_height(ui_line);
         let element = element.when(self.keyboard_focusable && !disabled, |element| {
             keyboard_focus(element, colors.border_focused)
         });

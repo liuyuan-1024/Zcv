@@ -138,6 +138,7 @@ fn trailing_slots(update_control: Option<&AnyView>, cx: &App) -> Vec<AnyElement>
     }
     out.push(
         Button::icon("top-bar.settings", "icons/settings.svg")
+            .corner_radius(TitleBar::ITEM_RADIUS)
             .label("设置")
             .shortcut(zcv_keymap::display_shortcut(&OpenSettings, cx))
             .on_click(move |_, window, cx| {

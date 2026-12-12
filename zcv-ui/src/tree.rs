@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{AnyElement, App, DefiniteLength, Div, ElementId, Pixels, Window, div, prelude::*};
-use zcv_theme::{FileIcons, color, fixed, scale, typography};
+use zcv_theme::{FileIcons, color, fixed, radius, scale, typography};
 
 use crate::SvgIcon;
 
@@ -237,7 +237,7 @@ pub fn selection_border(window: &Window, cx: &App) -> Div {
         .left(Pixels::ZERO)
         .right(Pixels::ZERO)
         .h(m.row_height)
-        .rounded_xs()
+        .rounded(radius::R2)
         .border_1()
         .border_color(color::current(cx).border_focused)
 }

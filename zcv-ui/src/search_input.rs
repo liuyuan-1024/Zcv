@@ -201,6 +201,7 @@ impl RenderOnce for SearchInput {
                 let handler = toggle.clone();
                 shell = shell.internal(
                     Button::icon(option.id(prefix), option.icon())
+                        .corner_radius(InputShell::INNER_RADIUS)
                         .label(option.label())
                         .shortcut(
                             self.resolver

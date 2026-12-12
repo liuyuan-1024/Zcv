@@ -1,5 +1,5 @@
 use gpui::{App, ElementId, Window, div, prelude::*};
-use zcv_theme::{color, scale};
+use zcv_theme::{color, radius, scale};
 
 use crate::{Clickable, clickable::keyboard_focus};
 
@@ -46,7 +46,7 @@ impl RenderOnce for Switch {
         };
 
         keyboard_focus(
-            self.base.render_root(cx).rounded_full(),
+            self.base.render_root(cx).rounded(radius::FULL),
             colors.border_focused,
         )
         .child(
@@ -58,11 +58,11 @@ impl RenderOnce for Switch {
                 .w(scale::S32)
                 .h(scale::structural(18.0))
                 .px(scale::S2)
-                .rounded_full()
+                .rounded(radius::FULL)
                 .border_1()
                 .border_color(border)
                 .bg(track)
-                .child(div().size(scale::S12).rounded_full().bg(thumb)),
+                .child(div().size(scale::S12).rounded(radius::FULL).bg(thumb)),
         )
     }
 }

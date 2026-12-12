@@ -5,11 +5,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, BoxShadow, ClickEvent, CursorStyle, DefiniteLength, Div, ElementId,
-    IntoElement, MouseButton, MouseUpEvent, ParentElement, Pixels, RenderOnce, Rgba, Stateful,
-    ViewElement, Window, div, prelude::*, px,
+    AbsoluteLength, AnyElement, App, BoxShadow, ClickEvent, CursorStyle, DefiniteLength, Div,
+    ElementId, IntoElement, MouseButton, MouseUpEvent, ParentElement, Pixels, RenderOnce, Rgba,
+    Stateful, ViewElement, Window, div, prelude::*, px,
 };
-use zcv_theme::{color, scale, typography};
+use zcv_theme::{color, radius, scale, typography};
 
 use crate::TooltipSpec;
 
@@ -47,7 +47,7 @@ pub enum ButtonSize {
 }
 
 impl ButtonSize {
-    /// 内边距：紧凑 scale::S2，中等 scale::S4，宽松 scale::S6。
+    /// 内边距（纵向基准）：紧凑 scale::S2，中等 scale::S4，宽松 scale::S6。
     pub(crate) fn padding(self) -> DefiniteLength {
         match self {
             ButtonSize::Compact => scale::S2,
@@ -56,16 +56,25 @@ impl ButtonSize {
         }
     }
 
+    /// 非纯图标按钮的水平内边距：略大于垂直内边距，使文字按钮横向更舒展。
+    pub(crate) fn horizontal_padding(self) -> DefiniteLength {
+        match self {
+            ButtonSize::Compact => scale::S4,
+            ButtonSize::Medium => scale::S8,
+            ButtonSize::Loose => scale::S10,
+        }
+    }
+
     /// 按当前窗口的 UI 行高计算整体按钮高度。
     pub(crate) fn height_at(self, ui_line: Pixels, window: &Window) -> Pixels {
         ui_line + scale::to_pixels(self.padding(), window) * 2.0
     }
 
-    /// 按尺寸档位设置圆角。
-    pub(crate) fn round<D: Styled>(self, element: D) -> D {
+    /// 按钮档位对应的圆角半径。
+    pub const fn corner_radius(self) -> AbsoluteLength {
         match self {
-            ButtonSize::Compact | ButtonSize::Medium => element.rounded_sm(),
-            ButtonSize::Loose => element.rounded_md(),
+            ButtonSize::Compact | ButtonSize::Medium => radius::R4,
+            ButtonSize::Loose => radius::R6,
         }
     }
 }
@@ -77,6 +86,7 @@ pub struct Clickable {
     id: ElementId,
     flex_grow: bool,
     padding: DefiniteLength,
+    corner_radius: AbsoluteLength,
     style: ButtonStyle,
     disabled: bool,
     occlude: bool,
@@ -92,6 +102,7 @@ impl Clickable {
             id: id.into(),
             flex_grow: false,
             padding: scale::S4,
+            corner_radius: radius::R4,
             style: ButtonStyle::Ghost,
             disabled: false,
             occlude: false,
@@ -100,6 +111,12 @@ impl Clickable {
             on_right_click: None,
             children: Vec::new(),
         }
+    }
+
+    /// 显式指定圆角半径（用于顶栏/底栏边缘项或嵌套内层控件）。
+    pub fn corner_radius(mut self, corner_radius: AbsoluteLength) -> Self {
+        self.corner_radius = corner_radius;
+        self
     }
 
     /// 使容器占用弹性布局的剩余空间。
@@ -197,7 +214,7 @@ impl Clickable {
         let mut element = div()
             .id(self.id)
             .flex_none()
-            .rounded_sm()
+            .rounded(self.corner_radius)
             .p(self.padding)
             .when(self.occlude, |element| element.block_mouse_except_scroll())
             .when(self.flex_grow, |element| element.flex_1().min_w_0());

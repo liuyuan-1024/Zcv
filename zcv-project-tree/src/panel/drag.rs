@@ -7,7 +7,7 @@ use std::{collections::HashSet, path::Path, rc::Rc, time::Duration};
 
 use gpui::{App, Context, Div, FontWeight, Task, Window, div, prelude::*, px};
 use zcv_path::AbsolutePathBuf;
-use zcv_theme::{FileIcons, color, scale, typography};
+use zcv_theme::{FileIcons, color, radius, scale, shadow, typography};
 use zcv_ui::SvgIcon;
 use zcv_workspace::typography_for_window;
 
@@ -195,7 +195,7 @@ impl Render for DraggedEntryView {
             entry_card(cx)
                 .border_1()
                 .border_color(theme.border)
-                .shadow_sm()
+                .shadow(shadow::light(cx))
                 .child(SvgIcon::new(entry_icon(active)).size(typography.ui_size()))
                 .child(self.drag.preview_name.clone())
                 // 数量徽标：反色实心圆角胶囊（正文色底 + 底色字），任何主题下都高对比醒目。
@@ -207,7 +207,7 @@ impl Render for DraggedEntryView {
                         .h(scale::S16)
                         .min_w(scale::S16)
                         .px(scale::S2)
-                        .rounded_full()
+                        .rounded(radius::FULL)
                         .bg(theme.text)
                         .text_color(theme.background)
                         .font_weight(FontWeight::BOLD)
@@ -226,7 +226,7 @@ fn entry_card(cx: &App) -> Div {
         .gap(scale::S6)
         .px(scale::S6)
         .h(typography::ui_line(cx))
-        .rounded_xs()
+        .rounded(radius::R2)
         .bg(color::current(cx).element_highlight)
 }
 

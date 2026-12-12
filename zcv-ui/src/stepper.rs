@@ -1,7 +1,7 @@
 use gpui::{App, ElementId, SharedString, Window, div, prelude::*};
 use zcv_theme::{color, scale, typography};
 
-use crate::Button;
+use crate::{Button, ButtonSize, Surface};
 
 type StepAction = Box<dyn Fn(&mut Window, &mut App)>;
 
@@ -54,17 +54,13 @@ impl RenderOnce for Stepper {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = *color::current(cx);
         let ui_size = window.rem_size();
-        div()
+        Surface::inline(cx)
+            .nested(ButtonSize::Compact.corner_radius(), scale::S2)
             .id(self.id)
             .debug_selector(|| "stepper".into())
             .flex()
             .flex_none()
             .items_center()
-            .rounded_md()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.panel_background)
-            .p(scale::S2)
             .child(step_button(
                 "decrease",
                 "icons/dash.svg",

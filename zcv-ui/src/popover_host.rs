@@ -8,10 +8,10 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use gpui::{App, FocusHandle, WeakFocusHandle, Window, div, prelude::*};
-use zcv_theme::{color, scale};
+use gpui::{App, FocusHandle, WeakFocusHandle, Window, prelude::*};
+use zcv_theme::{radius, scale};
 
-use crate::{OverlayOutside, overlay};
+use crate::{OverlayOutside, Surface, overlay};
 
 /// 浮层身份：同身份重复打开 = 关闭（toggle 语义）。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -217,17 +217,11 @@ impl PopoverHost {
         let id = self.id;
         let layer = self.layer.clone();
         let win_size = window.bounds().size;
-        let panel_body = div()
+        let panel_body = Surface::floating(cx)
+            .shell(radius::R8)
             .flex()
             .flex_col()
             .max_h(win_size.height - scale::to_pixels(scale::S6, window) * 2.0)
-            .bg(color::current(cx).elevated_surface_background)
-            .border_l_3()
-            .border_color(color::current(cx).border_focused)
-            .border_1()
-            .border_color(color::current(cx).border)
-            .rounded_lg()
-            .overflow_hidden()
             .child(content);
 
         let mut mounted = overlay(window);

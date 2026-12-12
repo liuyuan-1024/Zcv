@@ -10,7 +10,7 @@ use gpui::{
 };
 use zcv_theme::{color, scale};
 
-use crate::{Button, ButtonStyle};
+use crate::{Button, ButtonSize, ButtonStyle, Surface};
 
 /// 浮层三键选择的答案。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,16 +128,12 @@ impl RenderOnce for ConfirmOverlay {
             .on_click(move |_, window, cx| on_answer(ConfirmAnswer::Cancel, window, cx))
         };
 
-        let card = div()
+        let card = Surface::modal(cx)
+            .nested(ButtonSize::Loose.corner_radius(), scale::S10)
             .flex()
             .flex_col()
-            .gap(scale::S6)
+            .gap(scale::S8)
             .max_w(CARD_MAX_WIDTH)
-            .p(scale::S12)
-            .rounded_md()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.panel_background)
             .child(
                 div()
                     .text_color(colors.text)

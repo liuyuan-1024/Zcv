@@ -214,7 +214,7 @@ fn rows_align_label_and_end_slot_without_reserved_blank(cx: &mut TestAppContext)
     });
 
     let rem_size = cx.update(|window, _| window.rem_size());
-    let padding = scale::to_pixels_at(scale::S6, rem_size);
+    let padding = scale::to_pixels_at(scale::S8, rem_size);
     let rows = cx
         .debug_bounds("context-menu-rows")
         .expect("菜单面板应参与布局");
@@ -246,7 +246,7 @@ fn rows_align_label_and_end_slot_without_reserved_blank(cx: &mut TestAppContext)
 fn check_column_is_reserved_only_for_checked_items(cx: &mut TestAppContext) {
     let (_, cx) = open_menu(cx, |menu, _, _| menu.entry(ContextMenuEntry::new("撤销")));
     let rem_size = cx.update(|window, _| window.rem_size());
-    let padding = scale::to_pixels_at(scale::S6, rem_size);
+    let padding = scale::to_pixels_at(scale::S8, rem_size);
     let plain_row = cx
         .debug_bounds("context-menu-item-0")
         .expect("菜单行应参与布局");

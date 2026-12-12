@@ -16,7 +16,7 @@ use zcv_settings::{
     AutosaveSetting, CursorShape, IndentGuideSettingsContent, SettingsStore, SoftWrapMode,
     TerminalCursorShape, ThemeChoice, UserSettingsContent, update_user_settings,
 };
-use zcv_theme::{color, fixed, scale, typography};
+use zcv_theme::{color, fixed, radius, scale, typography};
 use zcv_title_bar::TitleBar;
 use zcv_ui::{
     Button, ContextMenuEntry, DropdownMenu, PopoverLayer, Stepper, SvgIcon, Switch, ToastKind,
@@ -184,7 +184,7 @@ impl SettingsWindow {
                 .gap(scale::S6)
                 .px(scale::S6)
                 .py(scale::S4)
-                .rounded_sm()
+                .rounded(radius::R4)
                 .cursor_pointer()
                 .hover(move |row| row.bg(colors.element_highlight))
                 .when(selected, |row| row.bg(colors.element_highlight))

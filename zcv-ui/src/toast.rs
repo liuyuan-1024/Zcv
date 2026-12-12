@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Button, ButtonStyle, ProgressIndicator, ProgressMode, SvgIcon};
+use crate::{Button, ButtonSize, ButtonStyle, ProgressIndicator, ProgressMode, Surface, SvgIcon};
 use gpui::{
     AlignItems, AnyElement, App, AsyncApp, Bounds, ClipboardItem, Context, Display, Element,
     ElementId, EntityId, FlexDirection, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
@@ -528,21 +528,18 @@ impl Render for ToastLayer {
                         layer.update(cx, |layer, cx| layer.hide(id, cx));
                     });
 
-            let mut bubble = div()
+            let mut bubble = Surface::modal(cx)
+                .border_color(border_color)
+                .nested(ButtonSize::Compact.corner_radius(), scale::S8)
                 .id(("toast-bubble", id.sequence as usize))
                 .debug_selector(move || format!("toast-{}", id.sequence))
                 .flex()
                 .flex_col()
                 .flex_shrink_0()
                 .gap(scale::S8)
-                .p(scale::S10)
                 .w_full()
                 .max_h(relative(1.0))
                 .overflow_hidden()
-                .rounded_lg()
-                .bg(color::current(cx).surface_background)
-                .border_1()
-                .border_color(border_color)
                 .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
                     if *hovered {
                         this.pause_dismiss_timer(id, cx);

@@ -25,7 +25,7 @@ use zcv_project::{GitStoreEvent, Project, SearchQuery};
 use zcv_search::{SearchBar, SearchBarBinding, SearchBarConfig, SearchBarPresentation};
 use zcv_theme::{
     color::{self, ThemeColors},
-    fixed, scale, typography,
+    fixed, radius, scale, typography,
 };
 use zcv_ui::{Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Scrollbar, TooltipSpec};
 use zcv_workspace::{
@@ -1417,7 +1417,7 @@ fn render_ref_chip(reference: &CommitRef, accent: Rgba) -> Div {
     div()
         .flex_none()
         .p(scale::S2)
-        .rounded_sm()
+        .rounded(radius::R4)
         .border_1()
         .bg(accent.opacity(bg_alpha))
         .border_color(accent.opacity(border_alpha))

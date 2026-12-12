@@ -14,7 +14,8 @@ use zcv_actions::menu::{Cancel, Confirm, SelectFirst, SelectLast, SelectNext, Se
 use zcv_theme::{color, scale};
 
 use crate::{
-    ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Shortcut, SvgIcon, overlay,
+    ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Shortcut, Surface, SvgIcon,
+    overlay,
 };
 
 /// 菜单项确认回调；参数为菜单打开时的焦点上下文。
@@ -370,12 +371,12 @@ impl Render for ContextMenu {
             }
         }
 
-        div()
+        Surface::floating(cx)
+            .nested(ListItem::CORNER_RADIUS, scale::S4)
             .id("context-menu")
             .flex()
             .flex_col()
             .min_h_0()
-            .p(scale::S4)
             .occlude()
             .track_focus(&self.focus_handle)
             .key_context("menu")
@@ -385,10 +386,6 @@ impl Render for ContextMenu {
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .bg(colors.elevated_surface_background)
-            .border_1()
-            .border_color(colors.border)
-            .rounded_lg()
             .child(rows)
     }
 }

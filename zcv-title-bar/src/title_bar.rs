@@ -2,8 +2,11 @@
 
 mod platform;
 
-use gpui::{App, Div, ElementId, Pixels, Stateful, Window, WindowControlArea, div, prelude::*};
-use zcv_theme::{color, scale, typography};
+use gpui::{
+    AbsoluteLength, App, DefiniteLength, Div, ElementId, Pixels, Stateful, Window,
+    WindowControlArea, div, prelude::*,
+};
+use zcv_theme::{color, radius, scale, typography};
 
 use platform::WindowControls;
 
@@ -14,6 +17,11 @@ pub struct TitleBar {
 }
 
 impl TitleBar {
+    /// 顶栏内容区边缘留白，也是推导出顶栏贴边控件同心圆角的唯一数据源。
+    pub const PADDING: DefiniteLength = scale::S6;
+    /// 顶栏贴边控件的同心圆角：`WINDOW_CORNER - PADDING`。
+    pub const ITEM_RADIUS: AbsoluteLength = radius::inner(radius::WINDOW_CORNER, Self::PADDING);
+
     pub fn render(
         &mut self,
         id: impl Into<ElementId>,
@@ -43,8 +51,8 @@ impl TitleBar {
                 .items_center()
                 .flex_1()
                 .min_w_0()
-                .py(scale::S6)
-                .pr(scale::S6)
+                .py(Self::PADDING)
+                .pr(Self::PADDING)
                 .pl(platform::leading_inset(window))
                 .gap(scale::S6),
         )

@@ -13,7 +13,7 @@ use gpui::{
 use zcv_actions::{FindNext, FindPrevious, ToggleCaseSensitive, ToggleRegex, ToggleWholeWord};
 use zcv_theme::{color, scale};
 
-use crate::{button::Button, input_shell::InputShell, tooltip::ShortcutResolver};
+use crate::{button::Button, content_inset, input_shell::InputShell, tooltip::ShortcutResolver};
 
 /// 匹配选项的当前状态,决定选项按钮是否高亮;会话侧可直接以它为状态字段。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -255,14 +255,15 @@ impl RenderOnce for SearchInput {
 ///
 /// 选择器浮层与大纲面板用它保持轻量一致的搜索外观；
 /// 需要匹配选项、命中计数与导航按钮时使用 [`SearchInput`]。
-pub fn search_box(content: impl IntoElement, cx: &App) -> Div {
+pub fn search_box(content: impl IntoElement, window: &Window, cx: &App) -> Div {
     div()
         .w_full()
         .flex()
         .flex_none()
         .items_center()
         .overflow_hidden()
-        .p(scale::S6)
+        .px(content_inset(window))
+        .py(scale::S6)
         .border_b_1()
         .border_color(color::current(cx).border)
         .child(content)

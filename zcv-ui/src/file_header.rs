@@ -3,17 +3,16 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, IntoElement, MouseButton, MouseDownEvent, RenderOnce,
-    ViewElement, Window, div, prelude::*,
+    AnyElement, App, ElementId, IntoElement, MouseButton, MouseDownEvent, RenderOnce, ViewElement,
+    Window, div, prelude::*,
 };
 use zcv_theme::{
     color, radius, scale,
     typography::{self, FILE_HEADER_LINES, Typography},
 };
 
-use crate::SvgIcon;
+use crate::{SvgIcon, content_inset, control_inset};
 
-type PathClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type RightClickHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 /// 文本组合文档与非文本说明页共享同一个文件头，不依赖 Buffer 或 Editor。
@@ -23,7 +22,6 @@ pub struct FileHeader {
     typography: Typography,
     start_slots: Vec<AnyElement>,
     end_slot: Option<AnyElement>,
-    on_path_click: Option<PathClickHandler>,
     on_right_click: Option<RightClickHandler>,
 }
 
@@ -35,7 +33,6 @@ impl FileHeader {
             typography,
             start_slots: Vec::new(),
             end_slot: None,
-            on_path_click: None,
             on_right_click: None,
         }
     }
@@ -47,14 +44,6 @@ impl FileHeader {
 
     pub fn end_slot(mut self, slot: impl IntoElement) -> Self {
         self.end_slot = Some(slot.into_any_element());
-        self
-    }
-
-    pub fn on_path_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_path_click = Some(Rc::new(handler));
         self
     }
 
@@ -75,7 +64,7 @@ impl IntoElement for FileHeader {
 }
 
 impl RenderOnce for FileHeader {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = *color::current(cx);
         let filename = self
             .path
@@ -88,12 +77,42 @@ impl RenderOnce for FileHeader {
             .filter(|parent| !parent.as_os_str().is_empty())
             .map(|parent| format!(" {}/", parent.display()));
         let path_selector = format!("file-header-{}", self.path.display());
+        let edge_inset = |has_control: bool| {
+            if has_control {
+                control_inset(window, cx)
+            } else {
+                content_inset(window)
+            }
+        };
+        let path_element = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(scale::S4)
+            .child(SvgIcon::new("icons/file.svg"))
+            .child(
+                div()
+                    .text_color(colors.text)
+                    .whitespace_nowrap()
+                    .child(filename),
+            )
+            .when_some(parent, |path, parent| {
+                path.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(colors.text_muted)
+                        .child(parent),
+                )
+            });
         div()
             .debug_selector(|| "file-header".into())
             .w_full()
             .h(self.typography.content_line() * FILE_HEADER_LINES as f32)
             .flex_shrink_0()
             .p(scale::S2)
+            .cursor_default()
             .font(typography::content_font())
             .text_size(self.typography.content_size())
             .line_height(self.typography.content_line())
@@ -106,7 +125,8 @@ impl RenderOnce for FileHeader {
                     .items_center()
                     .justify_between()
                     .gap(scale::S6)
-                    .px(scale::S6)
+                    .pl(edge_inset(!self.start_slots.is_empty()))
+                    .pr(edge_inset(self.end_slot.is_some()))
                     .rounded(radius::R4)
                     .border_1()
                     .border_color(colors.border)
@@ -119,37 +139,8 @@ impl RenderOnce for FileHeader {
                         })
                     })
                     .children(self.start_slots)
-                    .child(
-                        div()
-                            .id("file-header-path")
-                            .min_w_0()
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .gap(scale::S2)
-                            .when_some(self.on_path_click, |path, handler| {
-                                path.cursor_pointer()
-                                    .hover(move |style| style.bg(colors.element_hover))
-                                    .on_click(move |event, window, cx| handler(event, window, cx))
-                            })
-                            .child(SvgIcon::new("icons/file.svg"))
-                            .child(
-                                div()
-                                    .text_color(colors.text)
-                                    .whitespace_nowrap()
-                                    .child(filename),
-                            )
-                            .when_some(parent, |path, parent| {
-                                path.child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_color(colors.text_muted)
-                                        .child(parent),
-                                )
-                            }),
-                    )
-                    .when_some(self.end_slot, |header, slot| header.child(slot)),
+                    .child(path_element)
+                    .children(self.end_slot),
             )
     }
 }

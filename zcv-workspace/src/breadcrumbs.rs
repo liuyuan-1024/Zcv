@@ -1,11 +1,11 @@
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, MouseButton, Pixels, Point, Render, SharedString,
+    AnyElement, Context, Entity, EventEmitter, MouseUpEvent, Pixels, Point, Render, SharedString,
     Subscription, Window, div, prelude::*,
 };
 use zcv_path::DisplayPath;
 use zcv_project::{Project, ProjectEvent};
-use zcv_theme::{color, radius, scale};
-use zcv_ui::{ContextMenu, ContextMenuHost};
+use zcv_theme::{color, scale};
+use zcv_ui::{Clickable, ContextMenu, ContextMenuHost};
 
 use crate::{
     ItemEvent, ItemHandle, ResolvedFilePath, ToolbarItemEvent, ToolbarItemLocation,
@@ -159,27 +159,23 @@ impl Render for Breadcrumbs {
             }
         }
 
-        let content = div()
-            .id("breadcrumbs-content")
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_1()
-            .rounded(radius::R4)
-            .p(scale::S2)
-            .text_size(typography.ui_size())
+        let content = Clickable::new("breadcrumbs-content")
             .when_some(resolved_path, |element, target| {
-                let hover = colors.element_hover;
-                element.hover(move |style| style.bg(hover)).on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
+                element.on_right_click(cx.listener(
+                    move |this, event: &MouseUpEvent, window, cx| {
                         this.deploy_context_menu(target.clone(), event.position, window, cx);
-                    }),
-                )
+                    },
+                ))
             })
-            .children(children);
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(scale::S4)
+                    .text_size(typography.ui_size())
+                    .line_height(typography.ui_line())
+                    .children(children),
+            );
 
         div()
             .id("breadcrumbs-viewport")

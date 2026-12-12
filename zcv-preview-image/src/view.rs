@@ -10,7 +10,7 @@ use gpui::{
     Size, Subscription, Window, div, img, prelude::*,
 };
 use zcv_project::{ImageDocument, ImageDocumentEvent};
-use zcv_theme::color;
+use zcv_theme::{color, scale};
 use zcv_ui::{CanvasViewport, CanvasViewportOptions};
 use zcv_workspace::{Item, ItemEvent};
 
@@ -88,7 +88,7 @@ impl Render for ImagePreviewView {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap_2()
+                    .gap(scale::S8)
                     .text_color(muted_text_color)
                     .child("无法预览图片")
                     .child(error)

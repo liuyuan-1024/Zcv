@@ -165,8 +165,12 @@ fn breadcrumbs_right_click_opens_context_menu_and_copies_paths(cx: &mut TestAppC
     let bounds = visual
         .debug_bounds("breadcrumbs-button")
         .expect("面包屑应已布局");
-    visual.simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::default());
-    visual.run_until_parked();
+    let right_click = |visual: &mut gpui::VisualTestContext| {
+        visual.simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(bounds.center(), MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+    };
+    right_click(visual);
 
     // 右键只部署菜单，不静默覆盖系统剪贴板。
     assert!(
@@ -190,8 +194,7 @@ fn breadcrumbs_right_click_opens_context_menu_and_copies_paths(cx: &mut TestAppC
     );
 
     // 再次右键并选中第二项「复制相对路径」，确认后写入相对路径。
-    visual.simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::default());
-    visual.run_until_parked();
+    right_click(visual);
     visual.dispatch_action(menu::SelectNext);
     visual.dispatch_action(menu::SelectNext);
     visual.dispatch_action(menu::Confirm);
@@ -200,8 +203,7 @@ fn breadcrumbs_right_click_opens_context_menu_and_copies_paths(cx: &mut TestAppC
     assert_eq!(copied_rel.as_deref(), Some("src/main.rs"));
 
     // 再次右键后切换活动项：旧菜单应自动关闭。
-    visual.simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::default());
-    visual.run_until_parked();
+    right_click(visual);
     assert!(breadcrumbs.read_with(visual, |view, _| view.context_menu.is_open()));
     breadcrumbs.update_in(visual, |view, window, cx| {
         view.set_active_pane_item(None, window, cx);

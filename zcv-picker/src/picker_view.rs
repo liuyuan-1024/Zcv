@@ -333,7 +333,7 @@ impl<D: PickerDelegate> Render for Picker<D> {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(search_box(self.search_input.render(), cx))
+            .child(search_box(self.search_input.render(), window, cx))
             .child(div().flex().flex_col().flex_1().min_h_0().child(results))
     }
 }

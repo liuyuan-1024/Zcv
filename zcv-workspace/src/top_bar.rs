@@ -3,6 +3,7 @@
 use gpui::{AnyElement, AnyView, App, Context, Div, Entity, WeakEntity, Window, div, prelude::*};
 use zcv_actions::OpenSettings;
 use zcv_project::Project;
+use zcv_theme::scale;
 use zcv_title_bar::TitleBar;
 use zcv_ui::{Button, PopoverLayer};
 
@@ -112,7 +113,7 @@ impl gpui::Render for TopBar {
 }
 
 fn cluster(items: Vec<AnyElement>) -> Div {
-    div().flex().items_center().gap_2().children(items)
+    div().flex().items_center().gap(scale::S6).children(items)
 }
 
 fn leading_slots(top_bar: &TopBar, cx: &App) -> Vec<AnyElement> {

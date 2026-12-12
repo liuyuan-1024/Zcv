@@ -244,8 +244,8 @@ impl Render for OutlinePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = *color::current(cx);
         // 与标签栏共用同一栏高，保证底部分隔线对齐。
-        let search =
-            search_box(self.search_input.clone().into_any_element(), cx).h(bar_height(window, cx));
+        let search = search_box(self.search_input.clone().into_any_element(), window, cx)
+            .h(bar_height(window, cx));
         let visible_rows = self.visible_rows();
         let rows_len = visible_rows.len();
         let active_editor = self.active_editor.clone();

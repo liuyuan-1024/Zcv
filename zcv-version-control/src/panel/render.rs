@@ -784,22 +784,16 @@ fn render_centered_message(message: impl Into<SharedString>, cx: &App) -> AnyEle
 }
 
 fn render_empty_state(panel: WeakEntity<VersionControlPanel>, cx: &App) -> Div {
-    let colors = color::current(cx);
     centered_placeholder(cx).child("没有 Git 仓库").child(
         div()
-            .id("version-control-init")
             .debug_selector(|| "version-control-init".into())
-            .p(scale::S6)
-            .rounded(radius::R6)
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.panel_background)
-            .text_color(colors.text)
-            .cursor_pointer()
-            .hover(|style| style.bg(colors.element_hover))
-            .child("初始化仓库")
-            .on_click(move |_, _, cx| {
-                panel.update(cx, |panel, cx| panel.init_repository(cx)).ok();
-            }),
+            .child(
+                Button::text("version-control-init", "初始化仓库")
+                    .style(ButtonStyle::Solid)
+                    .size(ButtonSize::Loose)
+                    .on_click(move |_, _, cx| {
+                        panel.update(cx, |panel, cx| panel.init_repository(cx)).ok();
+                    }),
+            ),
     )
 }

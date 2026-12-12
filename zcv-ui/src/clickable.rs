@@ -270,7 +270,7 @@ impl Clickable {
         if let Some(cursor) = cursor_for_state(self.disabled, interactive) {
             element = element.cursor(cursor);
         }
-        if !self.disabled && self.hover_fill {
+        if !self.disabled && self.hover_fill && (interactive || self.tooltip.has_content()) {
             let (hover, active) = interactive_backgrounds(self.style, colors);
             element = element.hover(move |style| style.bg(hover));
             if interactive {

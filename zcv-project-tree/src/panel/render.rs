@@ -189,7 +189,7 @@ pub(super) fn render_blank_area(
             move |mut style: StyleRefinement, dragged: &TreeDrag, _, cx| {
                 let droppable = resolve_internal_drop(dragged, &root, true, &roots).is_some();
                 if droppable {
-                    style.background = Some(Fill::from(color::current(cx).element_highlight));
+                    style.background = Some(Fill::from(color::current(cx).element_hover));
                 }
                 style
             }
@@ -197,7 +197,7 @@ pub(super) fn render_blank_area(
         .drag_over::<ExternalPaths>(
             move |mut style: StyleRefinement, dragged: &ExternalPaths, _, cx| {
                 if !dragged.paths().is_empty() {
-                    style.background = Some(Fill::from(color::current(cx).element_highlight));
+                    style.background = Some(Fill::from(color::current(cx).element_hover));
                 }
                 style
             },
@@ -340,13 +340,16 @@ pub(super) fn render_row(
         .into(),
     );
 
-    let highlight = color::current(cx).element_highlight;
+    let colors = *color::current(cx);
+    let is_selected = visual.selected || visual.in_set;
     TreeNodeRow::new(depth, &row.path, is_dir, row.expanded, content)
         .frame(window, cx)
+        .selected(is_selected)
         .interactive(row_id, window, cx)
-        // 当前打开的文件使用更淡的标记，以区分编辑器活动文件与树中的操作选区。
-        .when(visual.marked, |el| el.bg(highlight.opacity(0.5)))
-        .when(visual.in_set, |el| el.bg(highlight))
+        // 当前打开的文件未被树选中时使用更淡的标记，以区分编辑器活动文件与树中的操作选区。
+        .when(visual.marked && !is_selected, |el| {
+            el.bg(colors.element_hover)
+        })
         .when(visual.selected && visual.focused, |el| {
             el.child(selection_border(window, cx))
         })
@@ -371,7 +374,7 @@ pub(super) fn render_row(
             move |mut style: StyleRefinement, dragged: &TreeDrag, _, cx| {
                 let droppable = resolve_internal_drop(dragged, &path, is_dir, &roots).is_some();
                 if droppable {
-                    style.background = Some(Fill::from(color::current(cx).element_highlight));
+                    style.background = Some(Fill::from(color::current(cx).element_hover));
                 }
                 style
             }
@@ -380,7 +383,7 @@ pub(super) fn render_row(
             let path = path.clone();
             move |mut style: StyleRefinement, dragged: &ExternalPaths, _, cx| {
                 if !dragged.paths().is_empty() && drop_target_dir(&path, is_dir).is_some() {
-                    style.background = Some(Fill::from(color::current(cx).element_highlight));
+                    style.background = Some(Fill::from(color::current(cx).element_hover));
                 }
                 style
             }

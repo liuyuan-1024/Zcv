@@ -49,8 +49,7 @@ pub struct StatusBar {
 }
 
 impl StatusBar {
-    /// 底栏边缘留白，也是推导出底栏贴边控件同心圆角的唯一数据源。
-    pub(crate) const PADDING: DefiniteLength = scale::S6;
+    const PADDING: DefiniteLength = scale::S6;
     /// 底栏贴边控件的同心圆角：`WINDOW_CORNER - PADDING`。
     pub(crate) const ITEM_RADIUS: AbsoluteLength =
         radius::inner(radius::WINDOW_CORNER, Self::PADDING);

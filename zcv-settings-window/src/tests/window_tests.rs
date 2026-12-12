@@ -94,22 +94,27 @@ fn sidebar_highlights_hover_and_selects_a_page_on_click(cx: &mut gpui::TestAppCo
     let visual = open_settings_page(cx, 14.0, SettingsPage::Appearance);
     let selected = visual.debug_bounds("settings-nav-appearance").unwrap();
     let hovered = visual.debug_bounds("settings-nav-terminal").unwrap();
-    let paints_highlight = |visual: &mut gpui::VisualTestContext, row: gpui::Bounds<_>| {
-        visual.update(|window, cx| {
-            let row = row.scale(window.scale_factor());
-            let highlight = color::current(cx).element_highlight.into();
-            window
-                .painted_quads()
-                .iter()
-                .any(|quad| quad.bounds == row && quad.background == highlight)
-        })
-    };
-    assert!(paints_highlight(visual, selected));
-    assert!(!paints_highlight(visual, hovered));
+    let paints_bg =
+        |visual: &mut gpui::VisualTestContext, row: gpui::Bounds<_>, expected: gpui::Rgba| {
+            visual.update(|window, _| {
+                let row = row.scale(window.scale_factor());
+                let expected = expected.into();
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| quad.bounds == row && quad.background == expected)
+            })
+        };
+    let (hover_bg, selected_bg) = visual.update(|_, cx| {
+        let colors = color::current(cx);
+        (colors.element_hover, colors.element_selected)
+    });
+    assert!(paints_bg(visual, selected, selected_bg));
+    assert!(!paints_bg(visual, hovered, hover_bg));
 
     visual.simulate_mouse_move(hovered.center(), None, Modifiers::default());
-    assert!(paints_highlight(visual, hovered));
-    assert!(paints_highlight(visual, selected));
+    assert!(paints_bg(visual, hovered, hover_bg));
+    assert!(paints_bg(visual, selected, selected_bg));
     assert!(visual.debug_bounds("settings-row-theme").is_some());
 
     visual.simulate_mouse_move(
@@ -117,7 +122,7 @@ fn sidebar_highlights_hover_and_selects_a_page_on_click(cx: &mut gpui::TestAppCo
         None,
         Modifiers::default(),
     );
-    assert!(!paints_highlight(visual, hovered));
+    assert!(!paints_bg(visual, hovered, hover_bg));
 
     visual.simulate_click(hovered.center(), Modifiers::default());
     visual.simulate_mouse_move(
@@ -125,8 +130,8 @@ fn sidebar_highlights_hover_and_selects_a_page_on_click(cx: &mut gpui::TestAppCo
         None,
         Modifiers::default(),
     );
-    assert!(paints_highlight(visual, hovered));
-    assert!(!paints_highlight(visual, selected));
+    assert!(paints_bg(visual, hovered, selected_bg));
+    assert!(!paints_bg(visual, selected, selected_bg));
     assert!(
         visual
             .debug_bounds("settings-row-terminal-cursor-shape")

@@ -15,6 +15,30 @@ use crate::TooltipSpec;
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
+/// 将半透明叠加色按标准 source-over 规则混合到不透明底色上。
+fn blend_over(base: Rgba, overlay: Rgba) -> Rgba {
+    let alpha = overlay.a.clamp(0.0, 1.0);
+    let inv = 1.0 - alpha;
+    Rgba {
+        r: overlay.r * alpha + base.r * inv,
+        g: overlay.g * alpha + base.g * inv,
+        b: overlay.b * alpha + base.b * inv,
+        a: base.a,
+    }
+}
+
+/// 按按钮样式计算悬停与按下背景：
+/// `Ghost` 透明底直接叠加半透明色；`Solid` 已有 `panel_background` 实底，需预混合避免替换时抹掉按钮底色。
+fn interactive_backgrounds(style: ButtonStyle, colors: &color::ThemeColors) -> (Rgba, Rgba) {
+    match style {
+        ButtonStyle::Ghost => (colors.element_hover, colors.element_active),
+        ButtonStyle::Solid => (
+            blend_over(colors.panel_background, colors.element_hover),
+            blend_over(colors.panel_background, colors.element_active),
+        ),
+    }
+}
+
 fn cursor_for_state(disabled: bool, has_click_handler: bool) -> Option<CursorStyle> {
     if disabled {
         Some(CursorStyle::OperationNotAllowed)
@@ -88,6 +112,7 @@ pub struct Clickable {
     padding: DefiniteLength,
     corner_radius: AbsoluteLength,
     style: ButtonStyle,
+    hover_fill: bool,
     disabled: bool,
     occlude: bool,
     tooltip: TooltipSpec,
@@ -104,6 +129,7 @@ impl Clickable {
             padding: scale::S4,
             corner_radius: radius::R4,
             style: ButtonStyle::Ghost,
+            hover_fill: true,
             disabled: false,
             occlude: false,
             tooltip: TooltipSpec::default(),
@@ -113,8 +139,14 @@ impl Clickable {
         }
     }
 
-    /// 显式指定圆角半径（用于顶栏/底栏边缘项或嵌套内层控件）。
-    pub fn corner_radius(mut self, corner_radius: AbsoluteLength) -> Self {
+    /// 仅作为透明交互热区使用，不绘制外层悬停/按下背景块（用于 Checkbox、Switch 等自带实体图形的控件）。
+    pub(crate) fn without_hover_fill(mut self) -> Self {
+        self.hover_fill = false;
+        self
+    }
+
+    /// 显式指定圆角半径（供 `Button` 覆盖档位默认圆角）。
+    pub(crate) fn corner_radius(mut self, corner_radius: AbsoluteLength) -> Self {
         self.corner_radius = corner_radius;
         self
     }
@@ -229,11 +261,11 @@ impl Clickable {
         if let Some(cursor) = cursor_for_state(self.disabled, interactive) {
             element = element.cursor(cursor);
         }
-        if !self.disabled {
-            let hover = colors.element_highlight;
+        if !self.disabled && self.hover_fill {
+            let (hover, active) = interactive_backgrounds(self.style, colors);
             element = element.hover(move |style| style.bg(hover));
             if interactive {
-                element = element.active(move |style| style.bg(hover));
+                element = element.active(move |style| style.bg(active));
             }
         }
         if !self.disabled

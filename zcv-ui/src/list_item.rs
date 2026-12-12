@@ -115,7 +115,7 @@ impl RenderOnce for ListItem {
             row = row.cursor(cursor);
         }
         if self.selected {
-            row = row.bg(color::current(cx).element_highlight);
+            row = row.bg(color::current(cx).element_selected);
         }
 
         // 首部插槽

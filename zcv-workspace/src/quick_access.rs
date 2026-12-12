@@ -815,7 +815,7 @@ impl Render for QuickAccess {
                 }),
             )
             .when(!is_open, |el| {
-                el.hover(move |style| style.bg(colors.element_highlight))
+                el.hover(move |style| style.bg(colors.element_hover))
             })
             .child(
                 SvgIcon::new("icons/magnifying_glass.svg")

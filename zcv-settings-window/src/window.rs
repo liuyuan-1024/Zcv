@@ -186,8 +186,11 @@ impl SettingsWindow {
                 .py(scale::S4)
                 .rounded(radius::R4)
                 .cursor_pointer()
-                .hover(move |row| row.bg(colors.element_highlight))
-                .when(selected, |row| row.bg(colors.element_highlight))
+                .when_else(
+                    selected,
+                    |row| row.bg(colors.element_selected),
+                    |row| row.hover(move |row| row.bg(colors.element_hover)),
+                )
                 .child(
                     SvgIcon::new(page.icon())
                         .size(window.rem_size())

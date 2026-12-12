@@ -1042,7 +1042,7 @@ fn render_graph_row(
         .flex()
         .items_center()
         .cursor_pointer()
-        .when(selected, |row| row.bg(colors.element_highlight))
+        .when(selected, |row| row.bg(colors.element_selected))
         .on_click(move |_event, _window, cx| {
             if let Some(view) = click_weak.upgrade() {
                 view.update(cx, |view, cx| {

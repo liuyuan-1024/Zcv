@@ -3,6 +3,8 @@ use zcv_theme::{color, radius, scale};
 
 use crate::{Clickable, clickable::keyboard_focus};
 
+const SWITCH_HIT_GROUP: &str = "switch-hit-target";
+
 /// 用于即时生效的布尔设置，通过滑块位置和主题色显示开关状态。
 ///
 /// 支持鼠标点击，以及聚焦后的空格和 Enter 操作。
@@ -26,6 +28,7 @@ impl Switch {
             base: Clickable::new(id)
                 .padding(scale::S2)
                 .occlude(true)
+                .without_hover_fill()
                 .on_click(move |_, window, cx| on_change(!checked, window, cx)),
             checked,
         }
@@ -35,20 +38,30 @@ impl Switch {
 impl RenderOnce for Switch {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = *color::current(cx);
-        let (track, border, thumb) = if self.checked {
+        let (track, border, hover_track, hover_border, thumb) = if self.checked {
+            let hovered = colors.icon_accent.opacity(0.9);
             (
                 colors.icon_accent,
                 colors.icon_accent,
+                hovered,
+                hovered,
                 colors.editor_background,
             )
         } else {
-            (colors.panel_background, colors.border, colors.icon_muted)
+            (
+                colors.panel_background,
+                colors.border,
+                colors.panel_background,
+                colors.icon_muted,
+                colors.icon_muted,
+            )
         };
 
         keyboard_focus(
             self.base.render_root(cx).rounded(radius::FULL),
             colors.border_focused,
         )
+        .group(SWITCH_HIT_GROUP)
         .child(
             div()
                 .debug_selector(|| "switch-track".into())
@@ -62,6 +75,9 @@ impl RenderOnce for Switch {
                 .border_1()
                 .border_color(border)
                 .bg(track)
+                .group_hover(SWITCH_HIT_GROUP, move |style| {
+                    style.bg(hover_track).border_color(hover_border)
+                })
                 .child(div().size(scale::S12).rounded(radius::FULL).bg(thumb)),
         )
     }

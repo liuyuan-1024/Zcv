@@ -129,7 +129,7 @@ impl RenderOnce for FileHeader {
                             .gap(scale::S2)
                             .when_some(self.on_path_click, |path, handler| {
                                 path.cursor_pointer()
-                                    .hover(move |style| style.bg(colors.element_highlight))
+                                    .hover(move |style| style.bg(colors.element_hover))
                                     .on_click(move |event, window, cx| handler(event, window, cx))
                             })
                             .child(SvgIcon::new("icons/file.svg"))

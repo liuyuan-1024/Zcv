@@ -158,7 +158,7 @@ fn shortcut_entry(
     action: impl Action + Clone + 'static,
     cx: &App,
 ) -> impl IntoElement {
-    let hover_bg = color::current(cx).element_highlight;
+    let hover_bg = color::current(cx).element_hover;
     let shortcut = display_shortcut(&action, cx);
     let mut row = div()
         .id(SharedString::from(format!("default-page-entry-{id}")))

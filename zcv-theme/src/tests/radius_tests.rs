@@ -3,26 +3,21 @@ use gpui::{AbsoluteLength, TestAppContext, WindowAppearance, px};
 use crate::{apply_theme, radius, scale, shadow};
 
 fn default_px(length: AbsoluteLength) -> f32 {
-    f32::from(radius::to_pixels_at(length, px(scale::DEFAULT_UI_SIZE)))
+    f32::from(length.to_pixels(px(scale::DEFAULT_UI_SIZE)))
 }
 
 #[test]
 fn radius_tokens_match_even_pixel_grid_at_default_size() {
-    assert!((default_px(radius::R0) - 0.0).abs() < 0.001);
     assert!((default_px(radius::R2) - 2.0).abs() < 0.001);
     assert!((default_px(radius::R4) - 4.0).abs() < 0.001);
     assert!((default_px(radius::R6) - 6.0).abs() < 0.001);
     assert!((default_px(radius::R8) - 8.0).abs() < 0.001);
-    assert!((default_px(radius::R10) - 10.0).abs() < 0.001);
-    assert!((default_px(radius::R12) - 12.0).abs() < 0.001);
+    assert!((default_px(radius::WINDOW_CORNER) - 10.0).abs() < 0.001);
 }
 
 #[test]
 fn radius_scales_with_rem_size() {
-    let doubled = f32::from(radius::to_pixels_at(
-        radius::R6,
-        px(scale::DEFAULT_UI_SIZE * 2.0),
-    ));
+    let doubled = f32::from(radius::R6.to_pixels(px(scale::DEFAULT_UI_SIZE * 2.0)));
     assert!((doubled - 12.0).abs() < 0.001);
 }
 

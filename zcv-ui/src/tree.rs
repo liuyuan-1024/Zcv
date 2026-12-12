@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{AnyElement, App, DefiniteLength, Div, ElementId, Pixels, Window, div, prelude::*};
-use zcv_theme::{FileIcons, color, fixed, radius, scale, typography};
+use zcv_theme::{FileIcons, color, fixed, scale, typography};
 
 use crate::SvgIcon;
 
@@ -16,6 +16,7 @@ pub struct TreeRowFrame {
     content: Vec<AnyElement>,
     leading: Option<AnyElement>,
     tree_gutter: bool,
+    selected: bool,
     decorations: Vec<AnyElement>,
     trailing: Vec<AnyElement>,
 }
@@ -54,20 +55,29 @@ impl TreeRowFrame {
         self
     }
 
+    /// 标记当前行是否处于选中态；选中行使用 `element_selected` 且不被悬停态覆盖变淡。
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
     /// 渲染可交互树行的公共外壳。
     ///
     /// 选择框、拖拽和具体点击动作仍由树形消费方叠加；
-    /// 这里统一行身份、指针和悬停背景。
+    /// 这里统一行身份、指针、选中与悬停背景。
     pub fn interactive(
         self,
         id: impl Into<ElementId>,
         window: &Window,
         cx: &App,
     ) -> gpui::Stateful<Div> {
-        self.render(window, cx)
-            .id(id)
-            .cursor_pointer()
-            .hover(|style| style.bg(color::current(cx).element_highlight))
+        let selected = self.selected;
+        let colors = *color::current(cx);
+        self.render(window, cx).id(id).cursor_pointer().when_else(
+            selected,
+            |row| row.bg(colors.element_selected),
+            |row| row.hover(move |style| style.bg(colors.element_hover)),
+        )
     }
 
     pub fn render(self, window: &Window, cx: &App) -> Div {
@@ -77,7 +87,7 @@ impl TreeRowFrame {
             .pr(metrics(window, cx).padding)
             .flex_row()
             .gap(if self.tree_gutter {
-                scale::S2
+                scale::S4
             } else {
                 scale::S6
             })
@@ -139,6 +149,7 @@ impl Default for TreeRowFrame {
             content: Vec::new(),
             leading: None,
             tree_gutter: false,
+            selected: false,
             decorations: Vec::new(),
             trailing: Vec::new(),
         }
@@ -237,7 +248,6 @@ pub fn selection_border(window: &Window, cx: &App) -> Div {
         .left(Pixels::ZERO)
         .right(Pixels::ZERO)
         .h(m.row_height)
-        .rounded(radius::R2)
         .border_1()
         .border_color(color::current(cx).border_focused)
 }

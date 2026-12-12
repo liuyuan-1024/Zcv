@@ -18,7 +18,7 @@ impl Checkbox {
     /// 构造复选框。`id` 需在所在作用域内唯一；`checked` 决定勾选状态。
     pub fn new(id: impl Into<ElementId>, checked: bool) -> Self {
         Self {
-            base: Clickable::new(id),
+            base: Clickable::new(id).without_hover_fill(),
             checked,
         }
     }
@@ -54,11 +54,7 @@ impl RenderOnce for Checkbox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let ui_size = window.rem_size();
         let colors = *color::current(cx);
-        let hover_border = {
-            let mut border = colors.border;
-            border.a = (border.a * 0.7).clamp(0.0, 1.0);
-            border
-        };
+        let hover_border = colors.icon_muted;
 
         self.base
             .render_compact_target(window, cx)

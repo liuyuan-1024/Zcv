@@ -25,8 +25,12 @@ pub struct ThemeColors {
     pub surface_background: Rgba,
     /// Tooltip、菜单等浮层背景。
     pub elevated_surface_background: Rgba,
-    /// 普通控件悬停、按下和选中共用的固定高亮背景。
-    pub element_highlight: Rgba,
+    /// 控件悬停时的半透明叠加背景。
+    pub element_hover: Rgba,
+    /// 控件按下时的半透明叠加背景。
+    pub element_active: Rgba,
+    /// 列表、菜单、标签等选中态的半透明叠加背景。
+    pub element_selected: Rgba,
     /// 普通边框。
     pub border: Rgba,
     /// 弱分隔边框。

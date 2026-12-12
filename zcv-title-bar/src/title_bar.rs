@@ -17,8 +17,7 @@ pub struct TitleBar {
 }
 
 impl TitleBar {
-    /// 顶栏内容区边缘留白，也是推导出顶栏贴边控件同心圆角的唯一数据源。
-    pub const PADDING: DefiniteLength = scale::S6;
+    const PADDING: DefiniteLength = scale::S6;
     /// 顶栏贴边控件的同心圆角：`WINDOW_CORNER - PADDING`。
     pub const ITEM_RADIUS: AbsoluteLength = radius::inner(radius::WINDOW_CORNER, Self::PADDING);
 

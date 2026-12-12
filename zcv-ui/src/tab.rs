@@ -90,18 +90,18 @@ impl ParentElement for Tab {
 
 impl RenderOnce for Tab {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = *color::current(cx);
         let text_color = if self.selected {
-            color::current(cx).text
+            colors.text
         } else {
-            color::current(cx).text_disabled
+            colors.text_disabled
         };
         let bg = if self.selected {
-            color::current(cx).tab_active_background
+            colors.tab_active_background
         } else {
             gpui::rgba(0)
         };
-
-        let border_color = color::current(cx).border;
+        let hover_bg = colors.element_hover;
 
         let tab = self
             .div
@@ -114,7 +114,10 @@ impl RenderOnce for Tab {
             .cursor_pointer()
             .text_color(text_color)
             .bg(bg)
-            .border_color(border_color)
+            .when(!self.selected, |tab| {
+                tab.hover(move |style| style.bg(hover_bg))
+            })
+            .border_color(colors.border)
             .border_r_1()
             .children(self.start_slot);
         let tab = if self.italic {

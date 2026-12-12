@@ -485,7 +485,7 @@ fn render_row(
                 ))
                 .text_color(color::current(cx).text_muted)
                 .cursor_pointer()
-                .hover(|style| style.bg(color::current(cx).element_highlight))
+                .hover(|style| style.bg(color::current(cx).element_hover))
                 // 整行点击折叠/展开。
                 .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
                     if let Some(panel) = weak.upgrade() {
@@ -584,6 +584,7 @@ fn render_row(
                 node = node.trailing(checkbox);
             }
             node.frame(window, cx)
+                .selected(sel)
                 .interactive(
                     ElementId::Name(
                         format!("version-control-row-{:?}-{}", section, entry.path.display())
@@ -670,7 +671,7 @@ fn render_commit_footer(
                                 .debug_selector(|| "version-control-commit-button".into())
                                 .child(
                                     Button::text("version-control-commit", "提交")
-                                        .size(ButtonSize::Loose)
+                                        .size(ButtonSize::Medium)
                                         .style(ButtonStyle::Solid)
                                         .disabled(!has_staged_changes)
                                         .label("提交当前暂存")
@@ -778,7 +779,7 @@ fn render_empty_state(panel: WeakEntity<VersionControlPanel>, cx: &App) -> Div {
             .bg(colors.panel_background)
             .text_color(colors.text)
             .cursor_pointer()
-            .hover(|style| style.bg(colors.element_highlight))
+            .hover(|style| style.bg(colors.element_hover))
             .child("初始化仓库")
             .on_click(move |_, _, cx| {
                 panel.update(cx, |panel, cx| panel.init_repository(cx)).ok();

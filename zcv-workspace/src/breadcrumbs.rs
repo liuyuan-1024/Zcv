@@ -169,7 +169,7 @@ impl Render for Breadcrumbs {
             .p(scale::S2)
             .text_size(typography.ui_size())
             .when_some(resolved_path, |element, target| {
-                let hover = colors.element_highlight;
+                let hover = colors.element_hover;
                 element.hover(move |style| style.bg(hover)).on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {

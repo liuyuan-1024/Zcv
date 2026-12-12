@@ -323,13 +323,21 @@ impl PickerDelegate for RecentProjectsDelegate {
         "搜索..."
     }
     fn render_footer(&self, _window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-        let hover_background = color::current(cx).element_highlight;
+        let hover_background = color::current(cx).element_hover;
         let shortcut = display_shortcut(&OpenLocalDirectory, cx);
-        let directory_item = ListItem::new("open-local-directory").child("打开本地目录");
-        let directory_item = if let Some(s) = shortcut {
-            directory_item.end_slot(Shortcut::new(s))
-        } else {
-            directory_item
+        let directory_item = ListItem::new("open-local-directory")
+            .child("打开本地目录")
+            .when_some(shortcut, |item, text| item.end_slot(Shortcut::new(text)));
+        let footer_row = |id: &'static str, item: ListItem, action: Box<dyn gpui::Action>| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .rounded(ListItem::CORNER_RADIUS)
+                .hover(move |style| style.bg(hover_background))
+                .child(item)
+                .on_click(move |_, window, cx| {
+                    window.dispatch_action(action.boxed_clone(), cx);
+                })
         };
         Some(
             div()
@@ -339,47 +347,21 @@ impl PickerDelegate for RecentProjectsDelegate {
                         .flex()
                         .flex_col()
                         .p(scale::S4)
-                        .child(
-                            div()
-                                .id("open-local-file-footer")
-                                .debug_selector(|| "open-local-file-footer".into())
-                                .rounded(ListItem::CORNER_RADIUS)
-                                .hover(move |style| style.bg(hover_background))
-                                .child(
-                                    ListItem::new("open-local-file")
-                                        .rounded()
-                                        .child("打开本地文件"),
-                                )
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(OpenLocalFile.boxed_clone(), cx);
-                                }),
-                        )
-                        .child(
-                            div()
-                                .id("open-local-directory-footer")
-                                .debug_selector(|| "open-local-directory-footer".into())
-                                .rounded(ListItem::CORNER_RADIUS)
-                                .hover(move |style| style.bg(hover_background))
-                                .child(directory_item.rounded())
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(OpenLocalDirectory.boxed_clone(), cx);
-                                }),
-                        )
-                        .child(
-                            div()
-                                .id("add-directory-to-project-footer")
-                                .debug_selector(|| "add-directory-to-project-footer".into())
-                                .rounded(ListItem::CORNER_RADIUS)
-                                .hover(move |style| style.bg(hover_background))
-                                .child(
-                                    ListItem::new("add-directory-to-project")
-                                        .rounded()
-                                        .child("添加目录到项目"),
-                                )
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(AddDirectoryToProject.boxed_clone(), cx);
-                                }),
-                        ),
+                        .child(footer_row(
+                            "open-local-file-footer",
+                            ListItem::new("open-local-file").child("打开本地文件"),
+                            OpenLocalFile.boxed_clone(),
+                        ))
+                        .child(footer_row(
+                            "open-local-directory-footer",
+                            directory_item,
+                            OpenLocalDirectory.boxed_clone(),
+                        ))
+                        .child(footer_row(
+                            "add-directory-to-project-footer",
+                            ListItem::new("add-directory-to-project").child("添加目录到项目"),
+                            AddDirectoryToProject.boxed_clone(),
+                        )),
                 )
                 .into_any_element(),
         )

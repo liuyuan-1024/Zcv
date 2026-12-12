@@ -2,7 +2,7 @@ use gpui::{Context, Render, TestAppContext, Window, div, prelude::*};
 
 use super::IconFrame;
 use crate::{
-    Button, SvgIcon, bar_height, content_inset, control_bar, control_inset, row_height,
+    Button, SvgIcon, Tab, bar_height, content_inset, control_bar, control_inset, row_height,
     tree_vertical_inset,
 };
 
@@ -40,6 +40,18 @@ impl Render for IconFrameAlignmentHost {
                             .child(SvgIcon::new("icons/check.svg")),
                     ),
             )
+            .child(
+                div().flex().child(
+                    Tab::new("first-tab")
+                        .start_slot(
+                            div()
+                                .debug_selector(|| "tab-start-icon".into())
+                                .child(SvgIcon::new("icons/check.svg")),
+                        )
+                        .end_slot(Button::icon("tab-close", "icons/close.svg"))
+                        .child("Cargo.toml"),
+                ),
+            )
     }
 }
 
@@ -56,15 +68,24 @@ fn icon_frame_and_control_bar_align_with_content_inset(cx: &mut TestAppContext) 
     assert_eq!(compact_frame.size, compact_button.size);
     assert_eq!(compact_frame.center().x, compact_button.center().x);
 
-    // 验证 ControlBar 内的紧凑控件中心与 content_inset 下的裸图标中心落在同一垂线。
+    // 验证 ControlBar 内的紧凑控件中心、Tab 起始图标中心与 content_inset 下的裸图标中心落在同一垂线。
     let content_icon = visual
         .debug_bounds("content-icon")
         .expect("纯内容图标应参与布局");
+    let tab_start_icon = visual
+        .debug_bounds("tab-start-icon")
+        .expect("首个 Tab 图标应参与布局");
     assert!(
         (f32::from(compact_button.center().x) - f32::from(content_icon.center().x)).abs() < 0.5,
         "ControlBar 内按钮图形中心 ({:?}) 应与 content_inset 纯内容图标中心 ({:?}) 对齐",
         compact_button.center().x,
         content_icon.center().x
+    );
+    assert!(
+        (f32::from(tab_start_icon.center().x) - f32::from(compact_button.center().x)).abs() < 0.5,
+        "首个 Tab 图标中心 ({:?}) 应与下方 ControlBar 按钮图形中心 ({:?}) 对齐",
+        tab_start_icon.center().x,
+        compact_button.center().x
     );
 
     let (content, control, tree_vertical, rem_size, bar_h, row_h) = visual.update(|window, cx| {

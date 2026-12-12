@@ -93,7 +93,7 @@ fn top_bar_content_starts_after_native_window_controls(cx: &mut TestAppContext) 
     cx.run_until_parked();
 
     let expected_at_default = cx.update(|window, cx| {
-        let bar_height = height(window, cx);
+        let bar_height = TitleBar::height(window, cx);
         platform::leading_inset(window, bar_height)
     });
     let content = content_bounds.borrow().expect("顶栏内容应完成布局");
@@ -106,7 +106,7 @@ fn top_bar_content_starts_after_native_window_controls(cx: &mut TestAppContext) 
     cx.run_until_parked();
 
     let expected_doubled = cx.update(|window, cx| {
-        let bar_height = height(window, cx);
+        let bar_height = TitleBar::height(window, cx);
         platform::leading_inset(window, bar_height)
     });
     let content = content_bounds

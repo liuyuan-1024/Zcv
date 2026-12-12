@@ -17,6 +17,7 @@ use zcv_fuzzy::{MatchScore, Matcher};
 use zcv_picker::{Picker, PickerDelegate, picker_divider};
 use zcv_project::{Project, ProjectEvent, owning_workspace_root};
 use zcv_theme::{FileIcons, color, fixed, radius, scale};
+use zcv_title_bar::TitleBar;
 use zcv_ui::{
     ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Shortcut, Surface, SvgIcon,
     overlay,
@@ -736,6 +737,10 @@ impl QuickAccess {
                 mode_icon,
             )
         });
+        // 浮层顶边与触发条齐平，输入行高度按标题栏底线反推（扣除浮层顶边框与分隔线各 1px），保证任意 UI 字号下中间分隔线与标题栏底线严格重合。
+        let header_height =
+            (TitleBar::height(window, cx) - trigger_bounds.top() - fixed::HAIRLINE * 2.0)
+                .max(typography_for_window(window, cx).ui_line());
         let colors = *color::current(cx);
         let weak = cx.weak_entity();
         overlay(window)
@@ -770,14 +775,15 @@ impl QuickAccess {
                     )
                     .child(
                         div()
+                            .h(header_height)
                             .flex()
                             .items_center()
                             .gap(scale::S6)
-                            .p(scale::S6)
+                            .px(scale::S6)
                             .child(SvgIcon::new(mode_icon).color(colors.icon_accent))
                             .child(div().flex_1().min_w_0().child(input)),
                     )
-                    .child(picker_divider(cx))
+                    .child(picker_divider(cx).debug_selector(|| "quick-access-divider".into()))
                     .child(results),
             )
             .into_any_element()

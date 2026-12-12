@@ -1,10 +1,10 @@
 //! 通用输入框外壳。
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, IntoElement, ParentElement, RenderOnce, ViewElement, Window,
-    div, prelude::*,
+    AbsoluteLength, AnyElement, App, DefiniteLength, IntoElement, ParentElement, RenderOnce,
+    ViewElement, Window, div, prelude::*,
 };
-use zcv_theme::{radius, scale, typography};
+use zcv_theme::{radius, scale};
 
 use crate::Surface;
 
@@ -18,8 +18,10 @@ pub(crate) struct InputShell {
 }
 
 impl InputShell {
-    /// 内部插槽控件的圆角基准，与外壳纵向内边距共同决定同心外圆角。
-    pub(crate) const INNER_RADIUS: AbsoluteLength = radius::R2;
+    /// 内部插槽控件的圆角基准，与外壳内槽边距共同推导同心外圆角（`R4 + S2 = R6`）。
+    pub(crate) const INNER_RADIUS: AbsoluteLength = radius::R4;
+    /// 外壳边框到内部插槽控件上、下、右三边的等距留白；同时作为输入位的纵向内边距，使单行输入与紧凑按钮等高。
+    const SLOT_INSET: DefiniteLength = scale::S2;
 
     pub(crate) fn new(input: impl Into<AnyElement>) -> Self {
         Self {
@@ -51,31 +53,34 @@ impl IntoElement for InputShell {
 }
 
 impl RenderOnce for InputShell {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         div()
             .w_full()
             .flex()
             .items_center()
             .gap(scale::S6)
             .child(
-                // 外壳高度由输入框自身行数决定(auto_height 可随多行文本增高),与插槽内容无关。
+                // 单行输入位叠加 SLOT_INSET 纵向内边距后与紧凑按钮等高，配合外壳 SLOT_INSET 留白，使内部插槽按钮距上/下/右边框保持等距且与 R6 外圆角同心，总高与 30px 输入框规范对齐。
                 Surface::inline(cx)
                     .transparent_bg()
-                    .nested_xy(Self::INNER_RADIUS, scale::S6, scale::S2)
+                    .nested_xy(Self::INNER_RADIUS, scale::S6, Self::SLOT_INSET)
                     .flex_1()
                     .flex()
                     .items_center()
                     .gap(scale::S6)
-                    .child(self.input)
-                    // 内部插槽控件放在恒等于单行墨迹高度的带内,垂直居中;
-                    // 控件比文本行高出的部分在带内裁剪,既不撑高外壳,也不会随文本多行而错位。
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .py(Self::SLOT_INSET)
+                            .child(self.input),
+                    )
                     .when(!self.internal.is_empty(), |box_| {
-                        box_.child(
+                        box_.pr(Self::SLOT_INSET).child(
                             div()
                                 .flex_none()
                                 .flex()
                                 .items_center()
-                                .h(typography::ui_line_at(window.rem_size(), cx))
                                 .gap(scale::S4)
                                 .children(self.internal),
                         )
@@ -84,3 +89,7 @@ impl RenderOnce for InputShell {
             .children(self.external)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/input_shell_tests.rs"]
+mod tests;

@@ -9,7 +9,7 @@ use gpui::{
 };
 use zcv_theme::{color, scale};
 
-use crate::bar_height;
+use crate::{bar_height, content_inset, control_inset};
 
 /// 标签页组件。
 pub struct Tab {
@@ -94,13 +94,20 @@ impl RenderOnce for Tab {
         };
         let hover_bg = colors.element_hover;
 
+        let left_inset = content_inset(window);
+        let right_inset = if self.end_slot.is_some() {
+            control_inset(window, cx)
+        } else {
+            left_inset
+        };
         let tab = self
             .div
             .flex()
             .flex_row()
             .items_center()
             .gap(scale::S6)
-            .px(scale::S6)
+            .pl(left_inset)
+            .pr(right_inset)
             .h(bar_height(window, cx))
             .cursor_pointer()
             .text_color(text_color)

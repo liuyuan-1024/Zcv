@@ -909,3 +909,85 @@ fn focusing_quick_access_inside_workspace_update_does_not_reenter_workspace(
     visual.run_until_parked();
     visual.read_entity(&search, |search, _| assert!(search.host.is_open()));
 }
+
+struct TitleBarQuickAccessHost {
+    title_bar: TitleBar,
+    search: Entity<QuickAccess>,
+    _workspace: Entity<Workspace>,
+}
+
+impl Render for TitleBarQuickAccessHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let bar = self
+            .title_bar
+            .render(
+                "test-title-bar",
+                div().w_full().justify_center().child(self.search.clone()),
+                window,
+                cx,
+            )
+            .debug_selector(|| "test-title-bar".into());
+        div().size_full().flex().flex_col().child(bar)
+    }
+}
+
+#[gpui::test]
+fn palette_divider_aligns_with_title_bar_bottom_across_ui_sizes(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let languages = Arc::new(LanguageRegistry::new());
+    cx.update(|cx| zcv_editor::init(cx, languages.clone()));
+    let (host, visual) = cx.add_window_view(|window, cx| {
+        let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
+        let project = workspace.read(cx).project().clone();
+        let pane = workspace.read(cx).pane().clone();
+        TitleBarQuickAccessHost {
+            title_bar: TitleBar::default(),
+            search: cx.new(|cx| {
+                QuickAccess::new(
+                    project,
+                    pane,
+                    workspace.downgrade(),
+                    PopoverLayer::default(),
+                    window,
+                    cx,
+                )
+            }),
+            _workspace: workspace,
+        }
+    });
+    let window = *visual.windows().last().expect("窗口应已创建");
+    visual.simulate_window_resize(window, size(px(860.0), px(600.0)));
+    let search = visual.read_entity(&host, |host, _| host.search.clone());
+    search.update_in(visual, |search, window, cx| search.focus(window, cx));
+
+    for ui_size in [12.0, 14.0, 18.0, 22.0] {
+        visual.update(|window, _| {
+            window.set_rem_size(px(ui_size));
+            window.refresh();
+        });
+        visual.run_until_parked();
+
+        let title_bar = visual
+            .debug_bounds("test-title-bar")
+            .expect("标题栏应完成布局");
+        let trigger = visual
+            .debug_bounds("quick-access-input")
+            .expect("触发条应完成布局");
+        let palette = visual
+            .debug_bounds("quick-access-palette")
+            .expect("浮层应完成布局");
+        let divider = visual
+            .debug_bounds("quick-access-divider")
+            .expect("快速访问中间分隔线应完成布局");
+        assert_eq!(
+            palette.top(),
+            trigger.top(),
+            "UI 字号 {ui_size}px 下，浮层顶边应与触发条完全齐平"
+        );
+        assert_eq!(
+            divider.bottom(),
+            title_bar.bottom(),
+            "UI 字号 {ui_size}px 下，快速访问分隔线底边应与标题栏底线严格重合"
+        );
+    }
+}

@@ -339,7 +339,7 @@ impl<D: PickerDelegate> Render for Picker<D> {
 }
 
 /// 分隔线。
-pub fn picker_divider(cx: &App) -> impl IntoElement {
+pub fn picker_divider(cx: &App) -> gpui::Div {
     div()
         .w_full()
         .h(fixed::HAIRLINE)

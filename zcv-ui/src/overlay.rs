@@ -85,9 +85,13 @@ impl Overlay<'_> {
             .when_some(suggested_width, |panel, width| panel.min_w(width))
             .child(content);
 
-        let mut overlay = div().when(matches!(self.anchor, OverlayAnchor::AtTrigger), |overlay| {
-            overlay.absolute().inset_0()
-        });
+        let mut overlay = div().when(
+            matches!(
+                self.anchor,
+                OverlayAnchor::AtTrigger | OverlayAnchor::AtPosition(_)
+            ),
+            |overlay| overlay.absolute().inset_0(),
+        );
         match self.outside {
             Some(OverlayOutside::Passthrough(handler)) => {
                 panel = panel.on_mouse_down_out(handler);

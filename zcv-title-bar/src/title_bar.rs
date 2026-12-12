@@ -21,6 +21,13 @@ impl TitleBar {
     /// 顶栏贴边控件的同心圆角：`WINDOW_CORNER - PADDING`。
     pub const ITEM_RADIUS: AbsoluteLength = radius::inner(radius::WINDOW_CORNER, Self::PADDING);
 
+    /// 顶栏总高度（含底部分隔线），作为依赖标题栏底线对齐的浮层（如快速访问）的单一高度数据源。
+    pub fn height(window: &Window, cx: &App) -> Pixels {
+        typography::ui_line_at(window.rem_size(), cx)
+            + scale::to_pixels(scale::S12, window)
+            + scale::to_pixels(scale::S8, window)
+    }
+
     pub fn render(
         &mut self,
         id: impl Into<ElementId>,
@@ -28,7 +35,7 @@ impl TitleBar {
         window: &Window,
         cx: &App,
     ) -> Stateful<Div> {
-        let height = height(window, cx);
+        let height = Self::height(window, cx);
         self.controls.align(window, height);
         let colors = color::current(cx);
 
@@ -66,12 +73,6 @@ impl TitleBar {
                 .border_color(colors.border),
         )
     }
-}
-
-fn height(window: &Window, cx: &App) -> Pixels {
-    typography::ui_line_at(window.rem_size(), cx)
-        + scale::to_pixels(scale::S12, window)
-        + scale::to_pixels(scale::S8, window)
 }
 
 #[cfg(test)]

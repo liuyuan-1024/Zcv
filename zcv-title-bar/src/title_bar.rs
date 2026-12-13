@@ -28,6 +28,14 @@ impl TitleBar {
             + scale::to_pixels(scale::S8, window)
     }
 
+    /// 顶栏左右外边距差值（`leading_inset - PADDING`，非负）：
+    /// 供调用方补偿原生窗口控制区（如 macOS 红绿灯）造成的左右不对称，使中间控件严格落在窗口水平中轴。
+    pub fn leading_trailing_delta(window: &Window, cx: &App) -> Pixels {
+        let height = Self::height(window, cx);
+        (platform::leading_inset(window, height) - scale::to_pixels(Self::PADDING, window))
+            .max(Pixels::ZERO)
+    }
+
     pub fn render(
         &mut self,
         id: impl Into<ElementId>,

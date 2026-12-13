@@ -3,8 +3,10 @@
 //! 统一菜单、列表项和 Tooltip 等位置的快捷键视觉样式；
 //! 组件只消费调用方已解析的快捷键文本，不依赖快捷键注册表。
 
-use gpui::{App, IntoElement, RenderOnce, SharedString, ViewElement, Window, div, prelude::*};
-use zcv_theme::color;
+use gpui::{App, IntoElement, RenderOnce, SharedString, ViewElement, Window, prelude::*, px};
+use zcv_theme::{color, radius, scale};
+
+use crate::{Text, TextSize, TextTone};
 
 /// 快捷键展示文本。
 pub struct Shortcut {
@@ -42,16 +44,21 @@ impl IntoElement for Shortcut {
 }
 
 impl RenderOnce for Shortcut {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = color::current(cx);
-        let text_color = if self.disabled {
-            colors.text_disabled
+        let tone = if self.disabled {
+            TextTone::Disabled
         } else {
-            colors.text_placeholder
+            TextTone::Muted
         };
-        let mut label = div()
+        let mut label = Text::styled(TextSize::Xs, tone, window, cx)
             .flex_shrink_0()
-            .text_color(text_color)
+            .px(scale::S4)
+            .py(px(1.0))
+            .rounded(radius::R4)
+            .bg(colors.element_hover)
+            .border_1()
+            .border_color(colors.border_variant)
             .child(self.text);
         if let Some(selector) = self.debug_selector {
             label = label.debug_selector(move || selector.clone());

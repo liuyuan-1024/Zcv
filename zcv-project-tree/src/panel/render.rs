@@ -283,20 +283,20 @@ pub(super) fn render_row(
             .edit_state
             .as_ref()
             .is_some_and(|edit_state| edit_state.validation_error.is_some());
+    let colors = *color::current(cx);
+    let is_selected = visual.selected || visual.in_set;
     let content = if is_editing {
         div()
             .key_context("ProjectTreeEdit")
             .flex_1()
             .overflow_hidden()
             .when(has_error, |element| {
-                element
-                    .border_1()
-                    .border_color(color::current(cx).status_error)
+                element.border_1().border_color(colors.status_error)
             })
             .child(render_context.entry_name_editor.clone())
     } else {
-        // 颜色优先级：编辑态（外层分支）> cut 淡显 > 忽略淡显 > git 状态色。
-        // 剪切项与被忽略项整体淡显，git 状态色不再叠加。
+        // 颜色优先级：编辑态（外层分支）> 忽略淡显 > git 状态色 > 树行默认色（常态 text_muted / 选中或活动文件 text）；
+        // 剪切态在最终前景色上叠加半透明淡出，与常态和忽略色均保持区分。
         let is_cut = !row.is_new
             && render_context
                 .clipboard_cut
@@ -309,16 +309,13 @@ pub(super) fn render_row(
                 .and_then(|status| git_status_color(status, cx))
         };
         tree_row_label(name)
-            // 被忽略项整体淡显，优先级低于剪切；忽略色与 Git 状态色互斥。
             .when(row.is_ignored, |element| {
-                element.text_color(color::current(cx).text_placeholder)
-            })
-            .when(is_cut, |element| {
-                element.text_color(color::current(cx).text_muted)
+                element.text_color(colors.text_placeholder)
             })
             .when_some(status_color, |element, status_color| {
                 element.text_color(status_color)
             })
+            .when(is_cut, |element| element.opacity(0.5))
     };
 
     // 拖拽载荷 = 被拖行 + 渲染期冻结的多选标记快照。
@@ -344,15 +341,13 @@ pub(super) fn render_row(
         .into(),
     );
 
-    let colors = *color::current(cx);
-    let is_selected = visual.selected || visual.in_set;
     TreeNodeRow::new(depth, &row.path, is_dir, row.expanded, content)
         .frame(window, cx)
         .selected(is_selected)
         .interactive(row_id, window, cx)
-        // 当前打开的文件未被树选中时使用更淡的标记，以区分编辑器活动文件与树中的操作选区。
+        // 当前打开的文件未被树选中时使用更淡的背景标记并提亮文字，以区分编辑器活动文件与树中的操作选区。
         .when(visual.marked && !is_selected, |el| {
-            el.bg(colors.element_hover)
+            el.bg(colors.element_hover).text_color(colors.text)
         })
         .when(visual.selected && visual.focused, |el| {
             el.child(selection_border(window, cx))

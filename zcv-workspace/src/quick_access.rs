@@ -423,7 +423,7 @@ impl PickerDelegate for QuickAccessDelegate {
             }
             _ => None,
         };
-        let placeholder_color = color::current(cx).text_placeholder;
+        let ui_size = zcv_theme::typography::current(cx).ui_size();
         let item = match &self.results[index] {
             SearchResult::Command(command) => {
                 let command = &self.commands[*command];
@@ -436,11 +436,15 @@ impl PickerDelegate for QuickAccessDelegate {
                 );
                 if !command.description.is_empty() {
                     content = content.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(placeholder_color)
-                            .child(command.description),
+                        zcv_ui::Text::at(
+                            zcv_ui::TextSize::Sm,
+                            zcv_ui::TextTone::Placeholder,
+                            ui_size,
+                            cx,
+                        )
+                        .min_w_0()
+                        .truncate()
+                        .child(command.description),
                     );
                 }
                 let mut item = ListItem::new(("quick-access-command", index))
@@ -465,11 +469,15 @@ impl PickerDelegate for QuickAccessDelegate {
                 );
                 if !file.parent.is_empty() {
                     content = content.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(placeholder_color)
-                            .child(file.parent.clone()),
+                        zcv_ui::Text::at(
+                            zcv_ui::TextSize::Sm,
+                            zcv_ui::TextTone::Placeholder,
+                            ui_size,
+                            cx,
+                        )
+                        .min_w_0()
+                        .truncate()
+                        .child(file.parent.clone()),
                     );
                 }
                 ListItem::new(("quick-access-file", index))
@@ -578,6 +586,9 @@ pub(crate) struct QuickAccess {
 }
 
 impl QuickAccess {
+    /// 顶栏触发条的目标宽度，供 `TopBar` 参与水平居中布局。
+    pub(crate) const TRIGGER_WIDTH: gpui::DefiniteLength = SEARCH_WIDTH;
+
     pub(crate) fn new(
         project: Entity<Project>,
         pane: Entity<Pane>,
@@ -808,8 +819,8 @@ impl Render for QuickAccess {
             .gap(scale::S6)
             .rounded(radius::outer(radius::R2, scale::S4))
             .border_1()
-            .border_color(colors.border)
-            .bg(colors.panel_background)
+            .border_color(colors.border_variant)
+            .bg(colors.element_hover)
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
@@ -821,13 +832,9 @@ impl Render for QuickAccess {
                 }),
             )
             .when(!is_open, |el| {
-                el.hover(move |style| style.bg(colors.element_hover))
+                el.hover(move |style| style.bg(colors.element_active).border_color(colors.border))
             })
-            .child(
-                SvgIcon::new("icons/magnifying_glass.svg")
-                    .size(window.rem_size())
-                    .color(colors.icon_muted),
-            )
+            .child(SvgIcon::new("icons/magnifying_glass.svg").size(window.rem_size()))
             .child(
                 div()
                     .flex_1()

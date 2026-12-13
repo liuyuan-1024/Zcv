@@ -5,31 +5,38 @@ use super::*;
 #[test]
 fn theme_registry_has_expected_entries() {
     let themes = themes();
-    assert_eq!(themes.len(), 2);
-    assert_eq!(themes[0].id, "dark");
-    assert_eq!(themes[1].id, "light");
-    // 主题明暗声明来自文件而非硬编码。
-    assert_eq!(themes[0].appearance, WindowAppearance::Dark);
-    assert_eq!(themes[1].appearance, WindowAppearance::Light);
+    let registered = zcv_assets::builtin_themes();
+    assert_eq!(themes.len(), registered.len());
+    for (loaded, meta) in themes.iter().zip(registered) {
+        assert_eq!(loaded.id, meta.id);
+        let expected_appearance = match meta.appearance {
+            zcv_assets::ThemeAppearance::Dark => WindowAppearance::Dark,
+            zcv_assets::ThemeAppearance::Light => WindowAppearance::Light,
+        };
+        assert_eq!(loaded.appearance, expected_appearance);
+    }
     assert!(theme_by_id("unknown").is_none());
 }
 
-/// 语义色由主题文件直接定义：抽样断言关键表面色。
+/// 语义色由主题文件直接定义：抽样断言关键表面色与明度阶梯。
 #[test]
 fn dark_theme_colors_match_migrated_values() {
     let theme = theme_by_id("dark").expect("内置深色主题应存在");
     let colors = theme.colors;
-    assert_eq!(colors.background, rgba(0x3b414dff));
+    assert_eq!(colors.background, rgba(0x14161aff));
     assert_eq!(colors.element_hover, rgba(0xdce0e512));
-    assert_eq!(colors.element_active, rgba(0xdce0e526));
-    assert_eq!(colors.element_selected, rgba(0xdce0e51e));
-    assert_eq!(colors.status_bar_background, rgba(0x3b414dff));
-    assert_eq!(colors.panel_background, rgba(0x2f343eff));
-    assert_eq!(colors.editor_background, rgba(0x282c33ff));
-    assert_eq!(colors.editor_subheader_background, rgba(0x2f343eff));
+    assert_eq!(colors.element_active, rgba(0xdce0e524));
+    assert_eq!(colors.element_selected, rgba(0x5b9cf626));
+    assert_eq!(colors.status_bar_background, rgba(0x181a1fff));
+    assert_eq!(colors.panel_background, rgba(0x1b1e24ff));
+    assert_eq!(colors.editor_background, rgba(0x1f232aff));
+    assert_eq!(colors.editor_subheader_background, rgba(0x1b1e24ff));
     assert_eq!(colors.editor_indent_guide, rgba(0x4e5a5f80));
     assert_eq!(colors.editor_indent_guide_active, rgba(0xa9afbcaa));
-    assert_eq!(colors.text, rgba(0xdce0e5ff));
+    assert_eq!(colors.text, rgba(0xe4e8eeff));
+    assert_eq!(colors.accent, rgba(0x346fd8ff));
+    assert_eq!(colors.accent_hover, rgba(0x427ce3ff));
+    assert_eq!(colors.text_on_accent, rgba(0xffffffff));
     assert_eq!(colors.editor_selection_background, rgba(0x74ade83d));
     assert_eq!(colors.editor_invisible, rgba(0x4e5a5fff));
     assert_eq!(
@@ -40,35 +47,35 @@ fn dark_theme_colors_match_migrated_values() {
         colors.editor_document_highlight_bracket_background,
         colors.editor_selection_background
     );
-    assert_eq!(colors.elevated_surface_background, rgba(0x343a46ff));
+    assert_eq!(colors.elevated_surface_background, rgba(0x262b34ff));
     assert_eq!(colors.scrollbar_thumb_hover_background, rgba(0xc8ccd473));
     assert_eq!(colors.scrollbar_thumb_active_background, rgba(0xc8ccd499));
-    assert_eq!(colors.version_control_added, rgba(0x27a657ff));
-    assert_eq!(colors.version_control_modified, rgba(0xd3b020ff));
-    assert_eq!(colors.version_control_deleted, rgba(0xe06c76ff));
+    assert_eq!(colors.version_control_added, rgba(0x3fb968ff));
+    assert_eq!(colors.version_control_modified, rgba(0xe5be3aff));
+    assert_eq!(colors.version_control_deleted, rgba(0xeb6772ff));
     assert_eq!(
         colors.editor_diff_added_background,
-        rgba(0x27a657ff).opacity(0.12)
+        rgba(0x3fb968ff).opacity(0.12)
     );
     assert_eq!(
         colors.editor_diff_added_hollow_background,
-        rgba(0x27a657ff).opacity(0.06)
+        rgba(0x3fb968ff).opacity(0.06)
     );
     assert_eq!(
         colors.editor_diff_added_hollow_border,
-        rgba(0x27a657ff).opacity(0.36)
+        rgba(0x3fb968ff).opacity(0.36)
     );
     assert_eq!(
         colors.editor_diff_deleted_background,
-        rgba(0xe06c76ff).opacity(0.12)
+        rgba(0xeb6772ff).opacity(0.12)
     );
     assert_eq!(
         colors.editor_diff_deleted_hollow_background,
-        rgba(0xe06c76ff).opacity(0.06)
+        rgba(0xeb6772ff).opacity(0.06)
     );
     assert_eq!(
         colors.editor_diff_deleted_hollow_border,
-        rgba(0xe06c76ff).opacity(0.36)
+        rgba(0xeb6772ff).opacity(0.36)
     );
     assert_eq!(colors.terminal_ansi_red, rgba(0xe06c75ff));
     assert_eq!(colors.terminal_ansi_yellow, rgba(0xe5c07bff));
@@ -79,13 +86,16 @@ fn dark_theme_colors_match_migrated_values() {
 fn light_theme_colors_match_migrated_values() {
     let theme = theme_by_id("light").expect("内置浅色主题应存在");
     let colors = theme.colors;
-    assert_eq!(colors.background, rgba(0xdcdcddff));
-    assert_eq!(colors.status_bar_background, rgba(0xdcdcddff));
-    assert_eq!(colors.editor_background, rgba(0xfafafaff));
-    assert_eq!(colors.editor_subheader_background, rgba(0xebebecff));
+    assert_eq!(colors.background, rgba(0xe4e7ecff));
+    assert_eq!(colors.status_bar_background, rgba(0xe8ebf0ff));
+    assert_eq!(colors.editor_background, rgba(0xffffffff));
+    assert_eq!(colors.editor_subheader_background, rgba(0xf4f5f7ff));
     assert_eq!(colors.editor_indent_guide, rgba(0xb4b4bb80));
     assert_eq!(colors.editor_indent_guide_active, rgba(0x58585aaa));
-    assert_eq!(colors.text, rgba(0x242529ff));
+    assert_eq!(colors.text, rgba(0x1f2328ff));
+    assert_eq!(colors.accent, rgba(0x366cd6ff));
+    assert_eq!(colors.accent_hover, rgba(0x2d5fc2ff));
+    assert_eq!(colors.text_on_accent, rgba(0xffffffff));
     assert_eq!(colors.editor_selection_background, rgba(0x5c78e23d));
     assert_eq!(colors.editor_invisible, rgba(0xb4b4bbff));
     assert_eq!(
@@ -96,38 +106,38 @@ fn light_theme_colors_match_migrated_values() {
         colors.editor_document_highlight_bracket_background,
         colors.editor_selection_background
     );
-    assert_eq!(colors.elevated_surface_background, rgba(0xf5f5f6ff));
+    assert_eq!(colors.elevated_surface_background, rgba(0xffffffff));
     assert_eq!(colors.scrollbar_thumb_hover_background, rgba(0x383a4173));
     assert_eq!(colors.scrollbar_thumb_active_background, rgba(0x383a4199));
-    assert_eq!(colors.element_hover, rgba(0x2425290d));
-    assert_eq!(colors.element_active, rgba(0x2425291f));
-    assert_eq!(colors.element_selected, rgba(0x24252917));
-    assert_eq!(colors.version_control_added, rgba(0x27a657ff));
-    assert_eq!(colors.version_control_modified, rgba(0xd3b020ff));
-    assert_eq!(colors.version_control_deleted, rgba(0xe06c76ff));
+    assert_eq!(colors.element_hover, rgba(0x1f23280a));
+    assert_eq!(colors.element_active, rgba(0x1f232818));
+    assert_eq!(colors.element_selected, rgba(0x366cd618));
+    assert_eq!(colors.version_control_added, rgba(0x1a8f48ff));
+    assert_eq!(colors.version_control_modified, rgba(0xb87d00ff));
+    assert_eq!(colors.version_control_deleted, rgba(0xcf3a46ff));
     assert_eq!(
         colors.editor_diff_added_background,
-        rgba(0x27a657ff).opacity(0.16)
+        rgba(0x1a8f48ff).opacity(0.16)
     );
     assert_eq!(
         colors.editor_diff_added_hollow_background,
-        rgba(0x27a657ff).opacity(0.08)
+        rgba(0x1a8f48ff).opacity(0.08)
     );
     assert_eq!(
         colors.editor_diff_added_hollow_border,
-        rgba(0x27a657ff).opacity(0.48)
+        rgba(0x1a8f48ff).opacity(0.48)
     );
     assert_eq!(
         colors.editor_diff_deleted_background,
-        rgba(0xe06c76ff).opacity(0.16)
+        rgba(0xcf3a46ff).opacity(0.16)
     );
     assert_eq!(
         colors.editor_diff_deleted_hollow_background,
-        rgba(0xe06c76ff).opacity(0.08)
+        rgba(0xcf3a46ff).opacity(0.08)
     );
     assert_eq!(
         colors.editor_diff_deleted_hollow_border,
-        rgba(0xe06c76ff).opacity(0.48)
+        rgba(0xcf3a46ff).opacity(0.48)
     );
     assert_eq!(colors.terminal_ansi_yellow, rgba(0xd2b67cff));
     assert_eq!(colors.terminal_ansi_blue, rgba(0x2f5af3ff));
@@ -207,7 +217,9 @@ fn minimal_theme() -> String {
         "text.placeholder" = "#999999ff"
         icon = "#777777ff"
         "icon.muted" = "#888888ff"
-        "icon.on_accent" = "#000000ff"
+        accent = "#3366ccff"
+        "accent.hover" = "#4477ddff"
+        "text.on_accent" = "#ffffffff"
         "icon.accent" = "#555555ff"
         "status.green" = "#00ff00ff"
         "status.yellow" = "#ffff00ff"

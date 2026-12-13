@@ -10,7 +10,6 @@ use zcv_actions::{ClearSearch, DeployFind, DeployReplace};
 use zcv_editor::Editor;
 use zcv_keymap::display_shortcut;
 use zcv_language::LanguageRegistry;
-use zcv_theme::color;
 use zcv_ui::Button;
 use zcv_workspace::{
     ItemHandle, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView, Workspace,
@@ -105,17 +104,12 @@ impl ToolbarItemView for DocumentSearchButton {
 
 impl Render for DocumentSearchButton {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = color::current(cx);
         let search_bar = self.search_bar.clone();
         let visible = search_bar.read(cx).visible();
         let weak = search_bar.downgrade();
         let search_toggle = Button::icon("toolbar-file-search", "icons/magnifying_glass.svg")
             .label(if visible { "关闭搜索" } else { "搜索" })
-            .color(if visible {
-                colors.icon_accent
-            } else {
-                colors.text_muted
-            })
+            .selected(visible)
             .on_click(move |_, window, cx| {
                 if let Some(bar) = weak.upgrade() {
                     bar.update(cx, |bar, cx| bar.toggle_search(window, cx));

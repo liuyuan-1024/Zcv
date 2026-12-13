@@ -8,7 +8,7 @@ use gpui::{
     Window, div, prelude::*,
 };
 use zcv_theme::{color, radius, scale};
-use zcv_ui::{bar_height, control_inset};
+use zcv_ui::{Bar, Divider, DividerTone, TextSize, TextTone};
 
 use crate::{ItemHandle, pane::Pane};
 
@@ -115,18 +115,15 @@ impl Render for StatusBar {
 }
 
 fn bar_frame(window: &Window, cx: &App) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .w_full()
-        .h(bar_height(window, cx))
-        .px(control_inset(window, cx))
+    let (font_size, line_height) = TextSize::Sm.resolve(window.rem_size(), cx);
+    Bar::header(window, cx)
         .gap(scale::S6)
         .bg(color::current(cx).status_bar_background)
-        .text_color(color::current(cx).text)
+        .text_size(font_size)
+        .line_height(line_height)
+        .text_color(TextTone::Muted.color(cx))
         .border_t_1()
-        .border_color(color::current(cx).border)
+        .border_color(Divider::color(DividerTone::Structural, cx))
 }
 
 /// 渲染一侧的 item 序列；无内容时 item 自己渲染空元素，分隔线由 item 自己绘制。

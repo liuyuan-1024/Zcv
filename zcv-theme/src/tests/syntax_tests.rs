@@ -89,7 +89,7 @@ fn lsp_macro_resolves_via_function_dot_macro() {
 
 #[test]
 fn project_query_capture_names_resolve_to_theme_colors() {
-    for theme_id in ["dark", "light"] {
+    for theme_id in zcv_assets::BUILTIN_THEME_IDS.iter().copied() {
         for name in [
             "number",
             "boolean",
@@ -118,7 +118,7 @@ fn project_query_capture_names_resolve_to_theme_colors() {
 
 #[test]
 fn powershell_broad_captures_keep_base_text_and_delimiter_colors() {
-    for theme_id in ["dark", "light"] {
+    for theme_id in zcv_assets::BUILTIN_THEME_IDS.iter().copied() {
         let text_color = style_for_theme(theme_id, "text").color;
         let delimiter_color = style_for_theme(theme_id, "punctuation.delimiter").color;
         assert_eq!(style_for_theme(theme_id, "array").color, text_color);

@@ -2,7 +2,6 @@
 
 use gpui::{App, Context, EventEmitter, Render, Subscription, Window, div, prelude::*};
 use zcv_actions::TogglePreview;
-use zcv_theme::color;
 use zcv_ui::Button;
 
 use crate::{
@@ -90,7 +89,6 @@ impl Render for PreviewButton {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let button = match self.action {
             Some(PreviewAction::Open(label)) => Button::icon("toolbar-preview", "icons/eye.svg")
-                .color(color::current(cx).text_muted)
                 .label(label)
                 .shortcut(zcv_keymap::display_shortcut(&TogglePreview, cx)),
             Some(PreviewAction::ReturnToSource) => {

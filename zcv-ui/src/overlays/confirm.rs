@@ -5,12 +5,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, Hsla, IntoElement, Pixels, RenderOnce, SharedString, ViewElement, Window, div,
-    prelude::*, px,
+    App, ElementId, FontWeight, Hsla, IntoElement, Pixels, RenderOnce, SharedString, ViewElement,
+    Window, div, prelude::*, px,
 };
 use zcv_theme::{color, scale};
 
-use crate::{Button, ButtonSize, ButtonStyle, Surface};
+use crate::{Button, ButtonSize, ButtonStyle, Surface, Text};
 
 /// 浮层三键选择的答案。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +97,7 @@ impl IntoElement for ConfirmOverlay {
 }
 
 impl RenderOnce for ConfirmOverlay {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = *color::current(cx);
         let on_answer = self.on_answer;
 
@@ -136,15 +136,12 @@ impl RenderOnce for ConfirmOverlay {
             .max_w(CARD_MAX_WIDTH)
             .child(
                 div()
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.text)
                     .child(self.message.to_string()),
             )
             .when_some(self.detail, |element, detail| {
-                element.child(
-                    div()
-                        .text_color(colors.text_muted)
-                        .child(detail.to_string()),
-                )
+                element.child(Text::sm_muted(window, cx).child(detail.to_string()))
             })
             .child(
                 div()

@@ -1,4 +1,4 @@
-use gpui::{TestAppContext, WindowAppearance};
+use gpui::TestAppContext;
 use zcv_theme::apply_theme;
 
 use super::*;
@@ -27,7 +27,7 @@ fn enabled_state_preserves_existing_interaction() {
 #[gpui::test]
 fn solid_button_blends_hover_and_active_over_panel_background(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        apply_theme(Some("light"), cx, WindowAppearance::Light);
+        apply_theme("light", cx);
         let light = *color::current(cx);
         let (ghost_hover, ghost_active) = interactive_backgrounds(ButtonStyle::Ghost, &light);
         assert_eq!(ghost_hover, light.element_hover);
@@ -44,7 +44,7 @@ fn solid_button_blends_hover_and_active_over_panel_background(cx: &mut TestAppCo
             "浅色主题下 Solid 按下应比悬停更暗：{solid_active:?} vs {solid_hover:?}"
         );
 
-        apply_theme(Some("dark"), cx, WindowAppearance::Dark);
+        apply_theme("dark", cx);
         let dark = *color::current(cx);
         let (solid_hover, solid_active) = interactive_backgrounds(ButtonStyle::Solid, &dark);
         assert!(

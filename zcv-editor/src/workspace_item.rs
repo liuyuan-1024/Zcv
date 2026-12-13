@@ -78,7 +78,11 @@ impl Item for Editor {
         let path = relative_path
             .map(Path::to_path_buf)
             .or_else(|| self.file_path(cx))?;
-        Some((vec![path.to_string_lossy().into_owned().into()], None))
+        let segments = path
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned().into())
+            .collect();
+        Some((segments, None))
     }
 
     fn multi_buffer(&self, cx: &App) -> Option<Entity<MultiBuffer>> {

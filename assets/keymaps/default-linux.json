@@ -402,6 +402,14 @@
         }
       ],
 
+      // O = Outline
+      "ctrl-shift-o": [
+        "dock::FocusOrHidePanel",
+        {
+          "panel": "outline"
+        }
+      ],
+
       // Terminal
       "ctrl-`": [
         "dock::FocusOrHidePanel",

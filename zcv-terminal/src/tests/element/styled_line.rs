@@ -90,8 +90,8 @@ fn wide_char_force_width_aligns_render_width(cx: &mut TestAppContext) {
     cx.update(|cx| {
         zcv_assets::Assets.load_fonts(cx).expect("内置字体应能加载");
     });
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        zcv_theme::apply_theme(None, cx, window.appearance());
+    let (_, cx) = cx.add_window_view(|_window, cx| {
+        zcv_theme::apply_theme("dark", cx);
         EmptyView
     });
     cx.update(|window, cx| {
@@ -184,8 +184,8 @@ fn row_fingerprint_is_stable_and_sensitive() {
 /// 宽字符：占位格不产生文本；跨列切段并记录段起始列号（渲染按列定位），背景仍按格绘制。
 #[gpui::test]
 fn wide_char_spacer_skips_text_not_background(cx: &mut TestAppContext) {
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        zcv_theme::apply_theme(None, cx, window.appearance());
+    let (_, cx) = cx.add_window_view(|_window, cx| {
+        zcv_theme::apply_theme("dark", cx);
         EmptyView
     });
     let red = Color::Spec(Rgb { r: 255, g: 0, b: 0 });
@@ -228,8 +228,8 @@ fn wide_char_spacer_skips_text_not_background(cx: &mut TestAppContext) {
 /// 相邻同样式格合并为一段；样式变化分段；尾随空格不参与 shaping。
 #[gpui::test]
 fn row_to_styled_line_merges_same_style_and_trims_trailing_spaces(cx: &mut TestAppContext) {
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        zcv_theme::apply_theme(None, cx, window.appearance());
+    let (_, cx) = cx.add_window_view(|_window, cx| {
+        zcv_theme::apply_theme("dark", cx);
         EmptyView
     });
     let red = Color::Spec(Rgb { r: 255, g: 0, b: 0 });

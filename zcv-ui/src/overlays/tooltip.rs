@@ -7,7 +7,7 @@
 use gpui::{Action, AnyView, App, Context, Render, Window, div, prelude::*, px};
 use zcv_theme::{color, radius, scale, typography};
 
-use crate::{Shortcut, Surface};
+use crate::{Shortcut, Surface, TextSize};
 
 /// 把 action 解析为快捷键显示文本；由拥有 keymap 的调用方注入。
 ///
@@ -93,15 +93,17 @@ impl Render for TooltipView {
             );
         }
 
+        let (font_size, line_height) = TextSize::Sm.resolve(window.rem_size(), cx);
         let mut popup = Surface::tooltip(cx)
             .nested_xy(radius::R2, scale::S6, scale::S4)
             .flex()
             .items_center()
             .gap(scale::S6)
             // 浮动层挂在 window 层，不在根元素树内：
-            // 字号经 window rem 基准自动正确；字体需显式设置；行高 = ui_line()（墨迹高度，与根元素同源 token）。
+            // 字体、次级字号与对应安全行高显式从窗口基准派生。
             .font(typography::ui_font())
-            .line_height(typography::ui_line_at(window.rem_size(), cx))
+            .text_size(font_size)
+            .line_height(line_height)
             // test cfg 下注册 debug bounds，供 hover 测试断言气泡出现。
             .debug_selector(|| "tooltip-view".into());
         if !self.lines.is_empty() {

@@ -49,9 +49,13 @@ pub struct ThemeColors {
     pub icon: Rgba,
     /// 弱化图标颜色。
     pub icon_muted: Rgba,
-    /// 强调色背景上的图标颜色。
-    pub icon_on_accent: Rgba,
-    /// 强调图标颜色。
+    /// 主强调填充色（开关轨道等强调填充）。
+    pub accent: Rgba,
+    /// 主强调填充色悬停态。
+    pub accent_hover: Rgba,
+    /// 主强调填充色上的前景文字与图标颜色。
+    pub text_on_accent: Rgba,
+    /// 强调图标与链接颜色。
     pub icon_accent: Rgba,
     /// 成功状态颜色。
     pub status_success: Rgba,

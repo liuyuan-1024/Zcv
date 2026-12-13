@@ -92,6 +92,7 @@ impl TreeRowFrame {
 
     pub fn render(self, window: &Window, cx: &App) -> Div {
         let m = metrics(window, cx);
+        let colors = color::current(cx);
         let left_padding = match (self.depth, self.leading_is_control) {
             (Some(depth), _) => m.indent_left(depth),
             (None, true) => control_inset(window, cx),
@@ -106,6 +107,11 @@ impl TreeRowFrame {
             .relative()
             .pl(left_padding)
             .pr(right_padding)
+            .text_color(if self.selected {
+                colors.text
+            } else {
+                colors.text_muted
+            })
             .flex_row()
             .gap(if self.tree_gutter {
                 scale::S4
@@ -296,7 +302,7 @@ fn blank_row(window: &Window, cx: &App) -> Div {
 /// 渲染缩进竖线——每条线直接 absolute 定位在行上。
 fn guide_lines(depth: usize, window: &Window, cx: &App) -> Vec<Div> {
     let m = metrics(window, cx);
-    let line_color = color::current(cx).border;
+    let line_color = color::current(cx).border_variant;
     let line_w = fixed::HAIRLINE;
 
     (0..depth)

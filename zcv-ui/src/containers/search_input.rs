@@ -11,9 +11,14 @@ use gpui::{
     div, prelude::*,
 };
 use zcv_actions::{FindNext, FindPrevious, ToggleCaseSensitive, ToggleRegex, ToggleWholeWord};
-use zcv_theme::{color, scale};
+use zcv_theme::scale;
 
-use crate::{button::Button, content_inset, input_shell::InputShell, tooltip::ShortcutResolver};
+use crate::{
+    Button, ButtonSize, Divider, DividerTone, ShortcutResolver, Text, TextSize, TextTone,
+    content_inset,
+};
+
+use super::input_shell::InputShell;
 
 /// 匹配选项的当前状态,决定选项按钮是否高亮;会话侧可直接以它为状态字段。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -192,8 +197,6 @@ impl IntoElement for SearchInput {
 
 impl RenderOnce for SearchInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let ui_size = window.rem_size();
-        let colors = color::current(cx);
         let prefix = self.id_prefix.as_ref();
         let mut shell = InputShell::new(self.input);
         for option in MatchOption::ALL {
@@ -201,17 +204,14 @@ impl RenderOnce for SearchInput {
                 let handler = toggle.clone();
                 shell = shell.internal(
                     Button::icon(option.id(prefix), option.icon())
+                        .size(ButtonSize::Inline)
                         .corner_radius(InputShell::INNER_RADIUS)
                         .label(option.label())
                         .shortcut(
                             self.resolver
                                 .and_then(|resolve| resolve(option.shortcut(), cx)),
                         )
-                        .color(if option.active(self.options) {
-                            colors.icon_accent
-                        } else {
-                            colors.text_muted
-                        })
+                        .selected(option.active(self.options))
                         .on_click(move |_, window, cx| handler(option, window, cx)),
                 );
             }
@@ -233,15 +233,13 @@ impl RenderOnce for SearchInput {
             );
         }
         if let Some((current, total)) = self.count {
+            let tone = if total > 0 {
+                TextTone::Muted
+            } else {
+                TextTone::Placeholder
+            };
             shell = shell.external(
-                div()
-                    .text_color(if total > 0 {
-                        colors.text_muted
-                    } else {
-                        colors.text_placeholder
-                    })
-                    .text_size(ui_size)
-                    .child(format!("{current}/{total}")),
+                Text::styled(TextSize::Base, tone, window, cx).child(format!("{current}/{total}")),
             );
         }
         for element in self.external {
@@ -265,6 +263,6 @@ pub fn search_box(content: impl IntoElement, window: &Window, cx: &App) -> Div {
         .px(content_inset(window))
         .py(scale::S6)
         .border_b_1()
-        .border_color(color::current(cx).border)
+        .border_color(Divider::color(DividerTone::Structural, cx))
         .child(content)
 }

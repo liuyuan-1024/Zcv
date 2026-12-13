@@ -1,4 +1,5 @@
 # One Light 主题 —— 浅色背景语法高亮配色。
+name = "浅色"
 appearance = "light"
 #
 # 与 dark.toml 保持同一 Helix 兼容格式；消费 fg 与 modifiers 字段。
@@ -8,7 +9,7 @@ appearance = "light"
 "attribute" = { fg = "#5c78e2ff" }
 "array" = { fg = "#242529ff" }
 "assignvalue" = { fg = "#242529ff" }
-"comment" = { fg = "#a2a3a7ff" }
+"comment" = { fg = "#848b98ff" }
 "boolean" = { fg = "gold" }
 "constant" = { fg = "#c18401ff" }
 "constant.numeric" = { fg = "gold" }
@@ -69,64 +70,7 @@ appearance = "light"
 "diff.plus" = "green"
 "diff.minus" = "#e45649ff"
 
-"diagnostic.info".underline = { color = "blue", style = "curl" }
-"diagnostic.hint".underline = { color = "green", style = "curl" }
-"diagnostic.warning".underline = { color = "gold", style = "curl" }
-"diagnostic.error".underline = { color = "red", style = "curl" }
-"diagnostic.unnecessary" = { modifiers = ["dim"] }
-"diagnostic.deprecated" = { modifiers = ["crossed_out"] }
-"info" = { fg = "blue", modifiers = ["bold"] }
-"hint" = { fg = "#7274a7ff", modifiers = ["bold"] }
-"warning" = { fg = "gold", modifiers = ["bold"] }
-"error" = { fg = "red", modifiers = ["bold"] }
-
-"ui.background" = { bg = "white" }
-"ui.virtual" = { fg = "faint-gray" }
-"ui.virtual.indent-guide" = { fg = "faint-gray" }
-"ui.virtual.whitespace" = { fg = "light-gray" }
-"ui.virtual.ruler" = { bg = "gray" }
-"ui.virtual.inlay-hint" = { fg = "light-gray" }
-"ui.virtual.jump-label" = { fg = "light-gray", modifiers = ["bold"] }
-
-"ui.cursor" = { fg = "white", modifiers = ["reversed"] }
-"ui.cursor.primary" = { fg = "white", modifiers = ["reversed"] }
-"ui.cursor.match" = { fg = "blue", modifiers = ["underlined"]}
-
-"ui.selection" = { bg = "faint-gray" }
-"ui.selection.primary" = { bg = "light-gray" }
-"ui.cursorline.primary" = { bg = "faint-gray" }
-
-"ui.highlight" = { bg = "gray" }
-"ui.highlight.frameline" = { bg = "#fde68a" }
-
-"ui.linenr" = { fg = "light-gray" }
-"ui.linenr.selected" = { fg = "black" }
-
-"ui.statusline" = { fg = "white", bg = "dark-gray" }
-"ui.statusline.inactive" = { fg = "gray", bg = "dark-gray" }
-"ui.statusline.normal" = { fg = "white", bg = "blue", modifiers = ["bold"] }
-"ui.statusline.insert" = { fg = "white", bg = "green", modifiers = ["bold"] }
-"ui.statusline.select" = { fg = "white", bg = "purple", modifiers = ["bold"] }
-
-"ui.bufferline" = { fg = "gray", bg = "faint-gray" }
-"ui.bufferline.active" = { fg = "black", bg = "white", underline = { color = "blue", style = "line" } }
-"ui.bufferline.background" = { bg = "faint-gray" }
-
-"ui.text" = { fg = "black" }
-"ui.text.directory" = { fg = "blue" }
-"ui.text.focus" = { fg = "black", bg = "faint-gray", modifiers = ["bold"] }
-
-"ui.help" = { fg = "black", bg = "gray" }
-"ui.popup" = { bg = "white" }
-"ui.window" = { fg = "gray" }
-"ui.menu" = { fg = "black", bg = "white" }
-"ui.menu.selected" = { fg = "white", bg = "blue" }
-"ui.menu.scroll" = { fg = "gray", bg = "light-gray" }
-
-"ui.debug" = { fg = "red" }
-
 [palette]
-
 "yellow" = "#c18401ff"
 "blue" = "#5c78e2ff"
 "red" = "#de3e35ff"
@@ -134,47 +78,42 @@ appearance = "light"
 "green" = "#50a14fff"
 "gold" = "#ad6e25ff"
 "cyan" = "#0997b3ff"
-"white" = "#bbbbbbff"
-"black" = "#000000ff"
-dark-gray = "#374151"
-light-black = "#E8EBF0"
-"gray" = "#7c7e86ff"
-faint-gray = "#E8EBF0"
-light-gray = "#9CA3AF"
-"linenr" = "#b4b4bbff"
+
 [colors]
-"background" = "#dcdcddff"
-"surface.background" = "#ebebecff"
-"elevated_surface.background" = "#f5f5f6ff"
-"element.hover" = "#2425290d"
-"element.active" = "#2425291f"
-"element.selected" = "#24252917"
-"border" = "#c9c9caff"
-"border.variant" = "#dfdfe0ff"
-"border.focused" = "#7d82e8ff"
-"text" = "#242529ff"
-"text.muted" = "#58585aff"
-"text.disabled" = "#7e8086ff"
-"text.placeholder" = "#7e8086ff"
-"icon" = "#242529ff"
-"icon.muted" = "#58585aff"
-"icon.on_accent" = "#5c78e2ff"
-"icon.accent" = "#5c78e2ff"
-"status.green" = "#27a657ff"
-"status.yellow" = "#d3b020ff"
-"status.red" = "#e06c76ff"
-"title_bar.background" = "#dcdcddff"
-"status_bar.background" = "#dcdcddff"
-"tab_bar.background" = "#ebebecff"
-"tab.active_background" = "#fafafaff"
-"toolbar.background" = "#fafafaff"
-"panel.background" = "#ebebecff"
-"editor.background" = "#fafafaff"
-"editor.subheader.background" = "#ebebecff"
-"editor.active_line.background" = "#ebebecbf"
+"background" = "#e4e7ecff"
+"surface.background" = "#f4f5f7ff"
+"elevated_surface.background" = "#ffffffff"
+"element.hover" = "#1f23280a"
+"element.active" = "#1f232818"
+"element.selected" = "#366cd618"
+"border" = "#d4d8e0ff"
+"border.variant" = "#e2e5ebff"
+"border.focused" = "#366cd6ff"
+"text" = "#1f2328ff"
+"text.muted" = "#59636eff"
+"text.disabled" = "#8c959fff"
+"text.placeholder" = "#7d8590ff"
+"icon" = "#1f2328ff"
+"icon.muted" = "#59636eff"
+"accent" = "#366cd6ff"
+"accent.hover" = "#2d5fc2ff"
+"text.on_accent" = "#ffffffff"
+"icon.accent" = "#366cd6ff"
+"status.green" = "#1a8f48ff"
+"status.yellow" = "#b87d00ff"
+"status.red" = "#cf3a46ff"
+"title_bar.background" = "#e8ebf0ff"
+"status_bar.background" = "#e8ebf0ff"
+"tab_bar.background" = "#e8ebf0ff"
+"tab.active_background" = "#ffffffff"
+"toolbar.background" = "#ffffffff"
+"panel.background" = "#f4f5f7ff"
+"editor.background" = "#ffffffff"
+"editor.subheader.background" = "#f4f5f7ff"
+"editor.active_line.background" = "#f3f5f8bf"
 "editor.indent_guide" = "#b4b4bb80"
 "editor.indent_guide.active" = "#58585aaa"
-"editor.line_number" = "#b4b4bbff"
+"editor.line_number" = "#9ba1acff"
 "editor.active_line_number" = "#44454bff"
 "editor.selection.background" = "#5c78e23d"
 "editor.invisible" = "#b4b4bbff"
@@ -194,8 +133,8 @@ light-gray = "#9CA3AF"
 "terminal.ansi.blue" = "#2f5af3ff"
 "terminal.ansi.magenta" = "#950095ff"
 "terminal.ansi.cyan" = "#0997b3ff"
-"terminal.ansi.white" = "#bbbbbbff"
-"terminal.ansi.bright_black" = "#000000ff"
+"terminal.ansi.white" = "#8c959fff"
+"terminal.ansi.bright_black" = "#6e7781ff"
 "terminal.ansi.bright_red" = "#de3e35ff"
 "terminal.ansi.bright_green" = "#3f953aff"
 "terminal.ansi.bright_yellow" = "#d2b67cff"

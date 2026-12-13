@@ -85,7 +85,7 @@ impl RenderOnce for Tab {
         let text_color = if self.selected {
             colors.text
         } else {
-            colors.text_disabled
+            colors.text_muted
         };
         let bg = if self.selected {
             colors.tab_active_background

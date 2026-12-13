@@ -9,7 +9,9 @@ use gpui::{
 };
 use zcv_theme::{color, scale, typography};
 
-use crate::{ButtonSize, ButtonStyle, Clickable, SvgIcon, TooltipSpec, clickable::keyboard_focus};
+use crate::{ButtonSize, ButtonStyle, Clickable, SvgIcon, TooltipSpec};
+
+use super::clickable::keyboard_focus;
 
 #[derive(Clone)]
 enum ButtonContent {
@@ -25,6 +27,7 @@ pub struct Button {
     size: ButtonSize,
     corner_radius: Option<AbsoluteLength>,
     color: Option<Rgba>,
+    selected: bool,
     wrap_text: bool,
     keyboard_focusable: bool,
 }
@@ -59,6 +62,7 @@ impl Button {
             size: ButtonSize::Compact,
             corner_radius: None,
             color: None,
+            selected: false,
             wrap_text: false,
             keyboard_focusable: false,
         }
@@ -112,9 +116,15 @@ impl Button {
         self
     }
 
-    /// 设置颜色（覆盖默认色）。
+    /// 设置颜色（覆盖默认色与选中态颜色）。
     pub fn color(mut self, color: Rgba) -> Self {
         self.color = Some(color);
+        self
+    }
+
+    /// 标记按钮处于激活/选中/展开态：前景自动高亮为 `colors.icon_accent`。
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
         self
     }
 
@@ -148,12 +158,19 @@ impl RenderOnce for Button {
         let ui_line = typography::ui_line_at(ui_size, cx);
         let colors = *color::current(cx);
         let disabled = self.base.is_disabled();
-        let color = if disabled {
-            colors.text_disabled
-        } else {
-            self.color.unwrap_or(colors.text)
-        };
         let icon_only = matches!(&self.content, ButtonContent::Icon(_));
+        let (icon_color, text_color) = if disabled {
+            (colors.text_disabled, colors.text_disabled)
+        } else if let Some(color) = self.color {
+            (color, color)
+        } else if self.selected {
+            (colors.icon_accent, colors.icon_accent)
+        } else {
+            match self.base.button_style() {
+                ButtonStyle::Ghost => (colors.icon_muted, colors.text_muted),
+                ButtonStyle::Solid => (colors.icon, colors.text),
+            }
+        };
 
         // 基础容器：尺寸档位决定高度、内边距与圆角。
         let height = self.size.height_at(ui_line, window);
@@ -187,20 +204,22 @@ impl RenderOnce for Button {
         element.child(match self.content {
             ButtonContent::Icon(path) => SvgIcon::new(path)
                 .size(ui_size)
-                .color(color)
+                .color(icon_color)
                 .into_any_element(),
-            ButtonContent::Text(text) => div().text_color(color).child(text).into_any_element(),
+            ButtonContent::Text(text) => {
+                div().text_color(text_color).child(text).into_any_element()
+            }
             ButtonContent::IconText { icon: path, text } => div()
                 .when(self.wrap_text, |element| element.min_w_0())
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(scale::S2)
-                .child(SvgIcon::new(path).size(ui_size).color(color))
+                .child(SvgIcon::new(path).size(ui_size).color(icon_color))
                 .child(
                     div()
                         .when(self.wrap_text, |element| element.min_w_0())
-                        .text_color(color)
+                        .text_color(text_color)
                         .child(text),
                 )
                 .into_any_element(),

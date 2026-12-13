@@ -83,7 +83,7 @@ impl IntoElement for SvgIcon {
 impl RenderOnce for SvgIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // 默认色依赖主题，只能在有 cx 的 render 中解析
-        let color = self.color.unwrap_or_else(|| color::current(cx).icon);
+        let color = self.color.unwrap_or_else(|| color::current(cx).icon_muted);
         let size = self.size.unwrap_or_else(|| window.rem_size());
         let icon = svg()
             .path(self.path)

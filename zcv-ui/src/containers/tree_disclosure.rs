@@ -3,7 +3,6 @@
 //! 构建在 [`Clickable`] 之上：外层使用紧凑热区提供点击容错与下层遮蔽，内层折叠图标保持 `window.rem_size()`，与树形图标体系对齐。
 
 use gpui::{App, ElementId, IntoElement, RenderOnce, Role, ViewElement, Window, prelude::*};
-use zcv_theme::color;
 
 use crate::{Clickable, SvgIcon, TooltipSpec};
 
@@ -40,7 +39,6 @@ impl RenderOnce for TreeDisclosure {
         } else {
             ("展开", "icons/chevron_right.svg")
         };
-        let colors = *color::current(cx);
 
         self.base
             .tooltip(TooltipSpec::from_lines([label]))
@@ -48,6 +46,6 @@ impl RenderOnce for TreeDisclosure {
             .role(Role::Button)
             .aria_label(label)
             .aria_expanded(self.expanded)
-            .child(SvgIcon::new(icon).color(colors.icon_muted))
+            .child(SvgIcon::new(icon))
     }
 }

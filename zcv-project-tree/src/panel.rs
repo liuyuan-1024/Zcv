@@ -24,10 +24,10 @@ use zcv_git::FileStatus;
 use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
 use zcv_project::{GitStoreEvent, Project, ProjectEvent, WorktreeEntry, translate_path};
 use zcv_theme::{color, fixed, scale};
-use zcv_ui::{ConfirmOverlay, ContextMenuHost, RowClickAction, Scrollbar, ToastKind, TreeState};
-use zcv_workspace::{
-    DockPosition, OpenOptions, PaneEvent, Panel, PanelEvent, Workspace, typography_for_window,
+use zcv_ui::{
+    ConfirmOverlay, ContextMenuHost, RowClickAction, Scrollbar, Text, ToastKind, TreeState,
 };
+use zcv_workspace::{DockPosition, OpenOptions, PaneEvent, Panel, PanelEvent, Workspace};
 
 mod actions;
 mod context_menu;
@@ -677,7 +677,6 @@ impl gpui::Render for ProjectTreePanel {
             self.finish_drag_session(cx);
             self.stop_drag_scroll();
         }
-        let typography = typography_for_window(window, cx);
         if self.name_edit_focus_subscription.is_none() {
             let entry_name_editor_focus = self.entry_name_editor.read(cx).focus_handle();
             self.name_edit_focus_subscription =
@@ -751,12 +750,10 @@ impl gpui::Render for ProjectTreePanel {
                 .w_full()
                 // 进度文本：小字号、次要色，悬浮于进度条上方右侧（与面板状态提示风格一致）。
                 .child(
-                    div()
+                    Text::sm_muted(window, cx)
                         .absolute()
                         .bottom(scale::S4)
                         .right(scale::S6)
-                        .text_size(typography.ui_size() * 0.85)
-                        .text_color(color::current(cx).text_muted)
                         .child(format!("复制中 {done}/{total}")),
                 )
                 .child(

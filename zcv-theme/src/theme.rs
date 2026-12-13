@@ -1,7 +1,7 @@
 //! 视觉 token：色彩、间距、圆角、阴影、排版、语法高亮。
 //! 此文件是 `zcv-theme` crate 的公共入口。
 //!
-//! 主题数据（语义色 + 语法高亮）由 `theme_data` 注册表统一持有，内置主题清单由 `zcv_assets::BUILTIN_THEMES` 单一维护。
+//! 主题数据（语义色 + 语法高亮）由 `theme_data` 注册表统一持有，内置主题清单与自描述元数据由 `zcv_assets::builtin_themes` 单一维护。
 
 pub mod color;
 mod file_icons;
@@ -13,29 +13,17 @@ pub mod syntax;
 mod theme_data;
 pub mod typography;
 
-use gpui::{App, WindowAppearance};
+use gpui::App;
 
 use theme_data::{ThemeData, theme_by_id, themes};
 
 pub use file_icons::FileIcons;
 
-/// 解析为具体主题：`None` 跟随系统外观，`Some(id)` 显式指定内置主题 id。
-pub(crate) fn effective_theme(
-    theme_id: Option<&str>,
-    appearance: WindowAppearance,
-) -> &'static ThemeData {
-    match theme_id {
-        Some(id) => theme_by_id(id).expect("具名主题必须来自内置主题注册表"),
-        None => themes()
-            .iter()
-            .find(|theme| theme.appearance == appearance)
-            .unwrap_or_else(first_theme),
-    }
-}
-
-/// 应用主题到当前 App：`None` 跟随系统外观，`Some(id)` 使用具名内置主题。
-pub fn apply_theme(theme_id: Option<&str>, cx: &mut App, appearance: WindowAppearance) {
-    let theme = effective_theme(theme_id, appearance);
+/// 应用具名内置主题到当前 App。
+///
+/// 具体主题 id 由配置层结合 `ThemeSettings` 与当前系统外观解析得到，本模块只负责加载并切换对应主题的语义色、阴影与语法高亮表。
+pub fn apply_theme(theme_id: &str, cx: &mut App) {
+    let theme = theme_by_id(theme_id).expect("具名主题必须来自内置主题注册表");
     color::set_theme(theme, cx);
     shadow::set_theme(theme, cx);
     syntax::set_theme(theme, cx);

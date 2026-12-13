@@ -81,7 +81,10 @@ fn breadcrumbs_use_the_supplied_relative_path(cx: &mut TestAppContext) {
         Item::breadcrumbs(editor, Some(Path::new("src/main.rs")), cx)
     });
     let segments = breadcrumbs.expect("编辑器应提供面包屑").0;
-    assert_eq!(segments.as_slice(), &[SharedString::from("src/main.rs")]);
+    assert_eq!(
+        segments.as_slice(),
+        &[SharedString::from("src"), SharedString::from("main.rs")]
+    );
 }
 
 #[gpui::test]

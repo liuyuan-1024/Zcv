@@ -39,7 +39,10 @@ fn indent_guide_updates_preserve_other_explicit_fields() {
 #[test]
 fn override_count_counts_top_level_explicit_fields() {
     let content = UserSettingsContent {
-        theme: Some(ThemeChoice::Named("dark")),
+        theme: Some(zcv_settings::ThemeSettingsContent {
+            mode: Some(ThemeMode::Dark),
+            ..Default::default()
+        }),
         content_font_size: Some(18.0),
         indent_guides: Some(IndentGuideSettingsContent::default()),
         ..UserSettingsContent::default()
@@ -50,8 +53,16 @@ fn override_count_counts_top_level_explicit_fields() {
 
 #[test]
 fn every_registered_theme_has_a_stable_window_label() {
-    let labels: Vec<_> = ThemeChoice::available().map(theme_label).collect();
-    assert_eq!(labels, ["跟随系统", "深色", "浅色"]);
+    let light_ids: Vec<_> = LightThemeId::available().collect();
+    let dark_ids: Vec<_> = DarkThemeId::available().collect();
+    assert!(!light_ids.is_empty());
+    assert!(!dark_ids.is_empty());
+    for id in light_ids {
+        assert!(!id.label().is_empty(), "浅色主题 {} 应有展示名", id.id());
+    }
+    for id in dark_ids {
+        assert!(!id.label().is_empty(), "深色主题 {} 应有展示名", id.id());
+    }
 }
 
 fn open_settings_page(
@@ -265,6 +276,8 @@ fn appearance_controls_stay_right_aligned_and_theme_opens_a_dropdown(
         visual,
         &[
             ("settings-label-theme", "settings-control-theme"),
+            ("settings-label-theme-light", "settings-control-theme-light"),
+            ("settings-label-theme-dark", "settings-control-theme-dark"),
             (
                 "settings-label-ui-font-size",
                 "settings-control-ui-font-size",
@@ -308,8 +321,19 @@ fn appearance_controls_stay_right_aligned_and_theme_opens_a_dropdown(
     );
     assert!(
         visual.debug_bounds("context-menu-item-2").is_some(),
-        "主题菜单应包含三种选项"
+        "主题菜单应包含三种以上选项"
     );
+
+    // 固定选择具体主题时隐藏跟随系统的浅/深色扩展选项。
+    visual.update(|_, cx| {
+        cx.update_global::<SettingsStore, _>(|store, _| {
+            store
+                .set_user_settings(r#"{"theme":{"mode":"dark","dark":"warm-dark"}}"#)
+                .expect("应接受固定主题设置");
+        });
+    });
+    assert!(visual.debug_bounds("settings-row-theme-light").is_none());
+    assert!(visual.debug_bounds("settings-row-theme-dark").is_none());
 }
 
 #[gpui::test]

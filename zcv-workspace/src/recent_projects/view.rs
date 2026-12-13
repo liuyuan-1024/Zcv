@@ -258,7 +258,6 @@ impl PickerDelegate for RecentProjectsDelegate {
     ) -> AnyElement {
         let entry = &self.projects[self.filtered[index]];
         let is_current = self.is_current_project(entry, cx);
-        let icon_color = color::current(cx).icon_muted;
         let on_error = self.on_error.clone();
         let remove = cx.listener(move |this, _: &ClickEvent, window, cx| {
             match this.delegate_mut().remove_project(index, cx) {
@@ -276,7 +275,6 @@ impl PickerDelegate for RecentProjectsDelegate {
                     .flex()
                     .items_center()
                     .gap(scale::S6)
-                    .text_color(color::current(cx).text)
                     .child(
                         div()
                             .debug_selector(move || format!("project-name-{index}"))
@@ -310,7 +308,6 @@ impl PickerDelegate for RecentProjectsDelegate {
             .when(!is_current, |row| {
                 row.end_slot(
                     Button::icon(("delete-project", index), "icons/trash.svg")
-                        .color(icon_color)
                         .label("移除")
                         .shortcut(display_shortcut(&DeleteRecentProject, cx))
                         .on_click(remove),
@@ -483,7 +480,7 @@ impl Render for RecentProjects {
         let color_value = if self.host.is_open() {
             color::current(cx).icon_accent
         } else {
-            color::current(cx).text
+            color::current(cx).text_muted
         };
 
         let project = self.picker.read(cx).delegate().project.clone();

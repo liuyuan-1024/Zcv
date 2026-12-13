@@ -49,7 +49,7 @@ fn style_for_table(theme: &BTreeMap<&'static str, HighlightStyle>, name: &str) -
         .unwrap_or_default()
 }
 
-/// 注入主题的语法高亮表（主题切换时由 [`ThemeChoice::apply`] 调用）。
+/// 注入主题的语法高亮表（主题切换时由 [`crate::apply_theme`] 调用）。
 pub(crate) fn set_theme(theme: &ThemeData, cx: &mut App) {
     cx.set_global(SyntaxGlobal(Arc::clone(&theme.syntax_table)));
 }

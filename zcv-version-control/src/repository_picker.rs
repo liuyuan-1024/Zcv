@@ -263,18 +263,13 @@ impl Render for RepositoryPicker {
         let Some(display_name) = self.display_name(cx) else {
             return div();
         };
-        let color_value = if self.host.is_open() {
-            color::current(cx).icon_accent
-        } else {
-            color::current(cx).text
-        };
         let button = Button::icon_text(
             "version-control.repository",
             "icons/folder.svg",
             display_name,
         )
         .label("选择活动仓库")
-        .color(color_value)
+        .selected(self.host.is_open())
         .wrap_text()
         .on_click(cx.listener(|picker, _, window, cx| picker.toggle(window, cx)));
 

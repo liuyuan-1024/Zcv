@@ -64,7 +64,7 @@ fn set_wrap_width(
 }
 
 fn apply_test_theme(cx: &mut TestAppContext, id: &'static str) {
-    cx.update(|cx| zcv_theme::apply_theme(Some(id), cx, cx.window_appearance()));
+    cx.update(|cx| zcv_theme::apply_theme(id, cx));
 }
 
 #[gpui::test]

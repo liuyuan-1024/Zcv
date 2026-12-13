@@ -1,10 +1,10 @@
 //! 通用输入框外壳。
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, DefiniteLength, IntoElement, ParentElement, RenderOnce,
-    ViewElement, Window, div, prelude::*,
+    AbsoluteLength, AnyElement, App, DefiniteLength, IntoElement, ParentElement, Pixels,
+    RenderOnce, ViewElement, Window, div, prelude::*,
 };
-use zcv_theme::{radius, scale};
+use zcv_theme::{fixed, radius, scale, typography};
 
 use crate::Surface;
 
@@ -20,8 +20,18 @@ pub(crate) struct InputShell {
 impl InputShell {
     /// 内部插槽控件的圆角基准，与外壳内槽边距共同推导同心外圆角（`R4 + S2 = R6`）。
     pub(crate) const INNER_RADIUS: AbsoluteLength = radius::R4;
-    /// 外壳边框到内部插槽控件上、下、右三边的等距留白；同时作为输入位的纵向内边距，使单行输入与紧凑按钮等高。
+    /// 外壳边框到内部插槽控件上、下、右三边的等距留白；
+    /// 内部插槽使用 [`crate::ButtonSize::Inline`]（与单行输入同高 `ui_line`），使单行外壳紧凑保持约 26px。
     const SLOT_INSET: DefiniteLength = scale::S2;
+
+    /// 单行输入框外壳的总高度（`ui_line + SLOT_INSET * 2 + HAIRLINE * 2`，默认 14px 字号下约为 26px）。
+    ///
+    /// 作为地平线主栏高度 [`crate::bar_height`] 的单一高度数据源，避免栏高与输入框各自硬编码导致失配。
+    pub(crate) fn single_line_height(window: &Window, cx: &App) -> Pixels {
+        typography::ui_line_at(window.rem_size(), cx)
+            + scale::to_pixels(Self::SLOT_INSET, window) * 2.0
+            + fixed::HAIRLINE * 2.0
+    }
 
     pub(crate) fn new(input: impl Into<AnyElement>) -> Self {
         Self {
@@ -60,7 +70,8 @@ impl RenderOnce for InputShell {
             .items_center()
             .gap(scale::S6)
             .child(
-                // 单行输入位叠加 SLOT_INSET 纵向内边距后与紧凑按钮等高，配合外壳 SLOT_INSET 留白，使内部插槽按钮距上/下/右边框保持等距且与 R6 外圆角同心，总高与 30px 输入框规范对齐。
+                // 单行输入位与 ButtonSize::Inline 按钮天然同高（ui_line），配合外壳 SLOT_INSET 留白，
+                // 使内部插槽按钮距上/下/右边框等距且与 R6 外圆角同心，总高约 26px，在 34px 地平线栏中保有充足呼吸。
                 Surface::inline(cx)
                     .transparent_bg()
                     .nested_xy(Self::INNER_RADIUS, scale::S6, Self::SLOT_INSET)
@@ -68,13 +79,7 @@ impl RenderOnce for InputShell {
                     .flex()
                     .items_center()
                     .gap(scale::S6)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .py(Self::SLOT_INSET)
-                            .child(self.input),
-                    )
+                    .child(div().flex_1().min_w_0().child(self.input))
                     .when(!self.internal.is_empty(), |box_| {
                         box_.pr(Self::SLOT_INSET).child(
                             div()

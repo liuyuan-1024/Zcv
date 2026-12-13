@@ -1,12 +1,13 @@
 # syntax theme loader 消费 fg 与 modifiers；
 # 独立 underline / bg 规则保留给后续诊断样式。
+name = "深色"
 appearance = "dark"
 
 "tag" = { fg = "#74ade8ff" }
 "attribute" = { fg = "#74ade8ff" }
 "array" = { fg = "#dce0e5ff" }
 "assignvalue" = { fg = "#dce0e5ff" }
-"comment" = { fg = "#5d636fff" }
+"comment" = { fg = "#737b8cff" }
 "boolean" = { fg = "gold" }
 "constant" = { fg = "#dfc184ff" }
 "constant.numeric" = { fg = "gold" }
@@ -67,64 +68,7 @@ appearance = "dark"
 "diff.plus" = "green"
 "diff.minus" = "red"
 
-"diagnostic.info".underline = { color = "blue", style = "curl" }
-"diagnostic.hint".underline = { color = "green", style = "curl" }
-"diagnostic.warning".underline = { color = "yellow", style = "curl" }
-"diagnostic.error".underline = { color = "red", style = "curl" }
-"diagnostic.unnecessary" = { modifiers = ["dim"] }
-"diagnostic.deprecated" = { modifiers = ["crossed_out"] }
-"info" = { fg = "blue", modifiers = ["bold"] }
-"hint" = { fg = "#788ca6ff", modifiers = ["bold"] }
-"warning" = { fg = "yellow", modifiers = ["bold"] }
-"error" = { fg = "red", modifiers = ["bold"] }
-
-"ui.background" = { bg = "black" }
-"ui.virtual" = { fg = "faint-gray" }
-"ui.virtual.indent-guide" = { fg = "faint-gray" }
-"ui.virtual.whitespace" = { fg = "light-gray" }
-"ui.virtual.ruler" = { bg = "gray" }
-"ui.virtual.inlay-hint" = { fg = "light-gray" }
-"ui.virtual.jump-label" = { fg = "light-gray", modifiers = ["bold"] }
-
-"ui.cursor" = { fg = "white", modifiers = ["reversed"] }
-"ui.cursor.primary" = { fg = "white", modifiers = ["reversed"] }
-"ui.cursor.match" = { fg = "blue", modifiers = ["underlined"]}
-
-"ui.selection" = { bg = "faint-gray" }
-"ui.selection.primary" = { bg = "light-gray" }
-"ui.cursorline.primary" = { bg = "light-black" }
-
-"ui.highlight" = { bg = "gray" }
-"ui.highlight.frameline" = { bg = "#97202a" }
-
-"ui.linenr" = { fg = "linenr" }
-"ui.linenr.selected" = { fg = "white" }
-
-"ui.statusline" = { fg = "white", bg = "light-black" }
-"ui.statusline.inactive" = { fg = "light-gray", bg = "light-black" }
-"ui.statusline.normal" = { fg = "light-black", bg = "blue", modifiers = ["bold"] }
-"ui.statusline.insert" = { fg = "light-black", bg = "green", modifiers = ["bold"] }
-"ui.statusline.select" = { fg = "light-black", bg = "purple", modifiers = ["bold"] }
-
-"ui.bufferline" = { fg = "light-gray", bg = "light-black" }
-"ui.bufferline.active" = { fg = "light-black", bg = "blue", underline = { color = "light-black", style = "line" } }
-"ui.bufferline.background" = { bg = "light-black" }
-
-"ui.text" = { fg = "white" }
-"ui.text.directory" = { fg = "blue" }
-"ui.text.focus" = { fg = "white", bg = "light-black", modifiers = ["bold"] }
-
-"ui.help" = { fg = "white", bg = "gray" }
-"ui.popup" = { bg = "gray" }
-"ui.window" = { fg = "gray" }
-"ui.menu" = { fg = "white", bg = "gray" }
-"ui.menu.selected" = { fg = "black", bg = "blue" }
-"ui.menu.scroll" = { fg = "white", bg = "light-gray" }
-
-"ui.debug" = { fg = "red" }
-
 [palette]
-
 "yellow" = "#dfc184ff"
 "blue" = "#73ade9ff"
 "red" = "#e06c75ff"
@@ -132,46 +76,42 @@ appearance = "dark"
 "green" = "#98c379ff"
 "gold" = "#bf956aff"
 "cyan" = "#56b6c2ff"
-"white" = "#abb2bfff"
-"black" = "#282c34ff"
-light-black = "#2C323C"
-"gray" = "#878a98ff"
-faint-gray = "#3B4048"
-light-gray = "#5C6370"
-"linenr" = "#4e5a5fff"
+
 [colors]
-"background" = "#3b414dff"
-"surface.background" = "#2f343eff"
-"elevated_surface.background" = "#343a46ff"
+"background" = "#14161aff"
+"surface.background" = "#1b1e24ff"
+"elevated_surface.background" = "#262b34ff"
 "element.hover" = "#dce0e512"
-"element.active" = "#dce0e526"
-"element.selected" = "#dce0e51e"
-"border" = "#464b57ff"
-"border.variant" = "#363c46ff"
-"border.focused" = "#47679eff"
-"text" = "#dce0e5ff"
-"text.muted" = "#a9afbcff"
-"text.disabled" = "#878a98ff"
-"text.placeholder" = "#878a98ff"
+"element.active" = "#dce0e524"
+"element.selected" = "#5b9cf626"
+"border" = "#2d323dff"
+"border.variant" = "#242832ff"
+"border.focused" = "#5b9cf6ff"
+"text" = "#e4e8eeff"
+"text.muted" = "#9aa3b2ff"
+"text.disabled" = "#5c6472ff"
+"text.placeholder" = "#6e7787ff"
 "icon" = "#dce0e5ff"
-"icon.muted" = "#a9afbcff"
-"icon.on_accent" = "#74ade8ff"
-"icon.accent" = "#74ade8ff"
-"status.green" = "#27a657ff"
-"status.yellow" = "#d3b020ff"
-"status.red" = "#e06c76ff"
-"title_bar.background" = "#3b414dff"
-"status_bar.background" = "#3b414dff"
-"tab_bar.background" = "#2f343eff"
-"tab.active_background" = "#282c33ff"
-"toolbar.background" = "#282c33ff"
-"panel.background" = "#2f343eff"
-"editor.background" = "#282c33ff"
-"editor.subheader.background" = "#2f343eff"
-"editor.active_line.background" = "#2f343ebf"
+"icon.muted" = "#9aa3b2ff"
+"accent" = "#346fd8ff"
+"accent.hover" = "#427ce3ff"
+"text.on_accent" = "#ffffffff"
+"icon.accent" = "#6aa6f8ff"
+"status.green" = "#3fb968ff"
+"status.yellow" = "#e5be3aff"
+"status.red" = "#eb6772ff"
+"title_bar.background" = "#181a1fff"
+"status_bar.background" = "#181a1fff"
+"tab_bar.background" = "#181a1fff"
+"tab.active_background" = "#1f232aff"
+"toolbar.background" = "#1f232aff"
+"panel.background" = "#1b1e24ff"
+"editor.background" = "#1f232aff"
+"editor.subheader.background" = "#1b1e24ff"
+"editor.active_line.background" = "#262b34bf"
 "editor.indent_guide" = "#4e5a5f80"
 "editor.indent_guide.active" = "#a9afbcaa"
-"editor.line_number" = "#4e5a5fff"
+"editor.line_number" = "#5c6473ff"
 "editor.active_line_number" = "#d0d4daff"
 "editor.selection.background" = "#74ade83d"
 "editor.invisible" = "#4e5a5fff"

@@ -12,8 +12,8 @@ use gpui::{
 use zcv_actions::{
     MoveDown, MoveUp, PickerCancel, PickerConfirm, PickerSelectNext, PickerSelectPrev,
 };
-use zcv_theme::{color, fixed, scale};
-use zcv_ui::{EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, Scrollbar, search_box};
+use zcv_theme::{color, scale};
+use zcv_ui::{Divider, EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, Scrollbar, search_box};
 
 use super::PICKER_MAX_HEIGHT;
 
@@ -340,10 +340,7 @@ impl<D: PickerDelegate> Render for Picker<D> {
 
 /// 分隔线。
 pub fn picker_divider(cx: &App) -> gpui::Div {
-    div()
-        .w_full()
-        .h(fixed::HAIRLINE)
-        .bg(color::current(cx).border)
+    Divider::horizontal(cx)
 }
 
 #[cfg(test)]

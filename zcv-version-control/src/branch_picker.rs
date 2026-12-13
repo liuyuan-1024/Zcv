@@ -177,7 +177,6 @@ impl PickerDelegate for BranchPickerDelegate {
             let on_delete = self.on_select.clone();
             row.end_slot(
                 Button::icon(("delete-branch", index), "icons/trash.svg")
-                    .color(color::current(cx).icon_muted)
                     .label("删除分支")
                     .shortcut(display_shortcut(&DeleteGitBranch, cx))
                     .on_click(move |_, window, cx| {
@@ -294,12 +293,6 @@ impl BranchPicker {
 
 impl Render for BranchPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let color_value = if self.host.is_open() {
-            color::current(cx).icon_accent
-        } else {
-            color::current(cx).text
-        };
-
         let Some(display_name) = self.display_name(cx) else {
             return div();
         };
@@ -312,7 +305,7 @@ impl Render for BranchPicker {
         )
         .label("分支")
         .shortcut(display_shortcut(&SelectGitBranch, cx))
-        .color(color_value)
+        .selected(self.host.is_open())
         .wrap_text()
         .on_click(cx.listener(|picker, _, window, cx| picker.toggle(window, cx)));
 

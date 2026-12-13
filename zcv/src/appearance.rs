@@ -1,22 +1,29 @@
 //! 从用户设置派生应用级主题与基础排版。
 
 use gpui::{App, Global, Window, WindowAppearance};
-use zcv_settings::{SettingsStore, ThemeChoice, UserSettings};
+use zcv_settings::{SettingsStore, ThemeMode, UserSettings};
 use zcv_theme::typography;
 
 struct SystemAppearance(WindowAppearance);
 
 impl Global for SystemAppearance {}
 
+fn is_dark(appearance: WindowAppearance) -> bool {
+    matches!(
+        appearance,
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
+}
+
 pub(crate) fn init(cx: &mut App) {
     let settings = SettingsStore::get(cx);
-    let mut choice = settings.theme;
+    let mut theme = settings.theme;
     let mut base_sizes = typography_sizes(&settings);
     apply_typography(cx, base_sizes);
 
     let system_appearance = cx.window_appearance();
     cx.set_global(SystemAppearance(system_appearance));
-    zcv_theme::apply_theme(choice.named_id(), cx, system_appearance);
+    zcv_theme::apply_theme(theme.resolve(is_dark(system_appearance)), cx);
 
     cx.observe_global::<SettingsStore>(move |cx| {
         let settings = SettingsStore::get(cx);
@@ -25,9 +32,10 @@ pub(crate) fn init(cx: &mut App) {
             base_sizes = sizes;
             apply_typography(cx, sizes);
         }
-        if choice != settings.theme {
-            choice = settings.theme;
-            zcv_theme::apply_theme(choice.named_id(), cx, cx.global::<SystemAppearance>().0);
+        if theme != settings.theme {
+            theme = settings.theme;
+            let appearance = cx.global::<SystemAppearance>().0;
+            zcv_theme::apply_theme(theme.resolve(is_dark(appearance)), cx);
             cx.refresh_windows();
         }
     })
@@ -55,8 +63,9 @@ pub(crate) fn observe_window(window: &Window) {
                 return;
             }
             cx.set_global(SystemAppearance(appearance));
-            if SettingsStore::get(cx).theme == ThemeChoice::System {
-                zcv_theme::apply_theme(None, cx, appearance);
+            let theme = SettingsStore::get(cx).theme;
+            if theme.mode == ThemeMode::System {
+                zcv_theme::apply_theme(theme.resolve(is_dark(appearance)), cx);
                 cx.refresh_windows();
             }
         })

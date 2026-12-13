@@ -7,8 +7,8 @@ use gpui::{
 
 use zcv_actions::OpenExcerpts;
 use zcv_keymap::display_shortcut;
-use zcv_theme::{color, fixed, scale};
-use zcv_ui::{Button, ButtonSize, ButtonStyle, FileHeader};
+use zcv_theme::{color, scale};
+use zcv_ui::{Button, ButtonSize, ButtonStyle, Divider, FileHeader};
 
 use super::EditorLayout;
 use crate::{
@@ -164,7 +164,6 @@ pub(super) fn build_block_elements(
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
-    let colors = *color::current(cx);
     let available_width = layout.block_clip_bounds.size.width;
     let mut elements = Vec::with_capacity(layout.blocks.len());
 
@@ -183,7 +182,7 @@ pub(super) fn build_block_elements(
                 .flex()
                 .items_center()
                 .px(scale::S6)
-                .child(div().w_full().h(fixed::HAIRLINE).bg(colors.border))
+                .child(Divider::horizontal(cx))
                 .into_any_element(),
             DisplayBlockKind::BufferHeader => {
                 buffer_header_element(&block.block, block.row, false, editor, window, cx)

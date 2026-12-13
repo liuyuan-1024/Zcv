@@ -504,18 +504,16 @@ impl Render for ToastLayer {
 
             let message = toast.message.clone();
             let layer = cx.entity().clone();
-            let (copy_icon, copy_color, copy_label) = if toast.copied {
-                (
-                    "icons/check.svg",
-                    color::current(cx).status_success,
-                    "已复制",
-                )
+            let (copy_icon, copy_label) = if toast.copied {
+                ("icons/check.svg", "已复制")
             } else {
-                ("icons/copy.svg", color::current(cx).text_muted, "复制")
+                ("icons/copy.svg", "复制")
             };
             let copy_button = Button::icon(format!("toast-copy-{}", id.sequence), copy_icon)
                 .no_occlude()
-                .color(copy_color)
+                .when(toast.copied, |button| {
+                    button.color(color::current(cx).status_success)
+                })
                 .label(copy_label)
                 .on_click(move |_, _window, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(message.to_string()));
@@ -526,7 +524,6 @@ impl Render for ToastLayer {
             let close_button =
                 Button::icon(format!("toast-close-{}", id.sequence), "icons/close.svg")
                     .no_occlude()
-                    .color(color::current(cx).text_muted)
                     .label("关闭")
                     .on_click(move |_, _window, cx| {
                         layer.update(cx, |layer, cx| layer.hide(id, cx));

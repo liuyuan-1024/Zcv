@@ -474,11 +474,7 @@ impl SearchBar {
                 )
                 .label("替换")
                 .shortcut(display_shortcut(&DeployReplace, cx))
-                .color(if self.show_replace {
-                    colors.icon_accent
-                } else {
-                    colors.text_muted
-                })
+                .selected(self.show_replace)
                 .on_click(on_toggle_replace),
             );
         }

@@ -1,29 +1,5 @@
 use super::*;
-use gpui::{Context, IntoElement, Render, TestAppContext, Window, div, px};
-
-/// 供窗口测试挂载的最小 Render 视图（无内容，只为拿到 window）。
-#[derive(Default)]
-struct EmptyView;
-
-impl Render for EmptyView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
-
-/// System 选择（theme_id = None）应返回与窗口外观匹配的主题。
-#[gpui::test]
-fn system_theme_matches_window_appearance(cx: &mut TestAppContext) {
-    let (_, cx) = cx.add_window_view(|_window, _cx| EmptyView);
-    let (appearance, theme_appearance) = cx.update(|window, _| {
-        let theme = effective_theme(None, window.appearance());
-        (window.appearance(), theme.appearance)
-    });
-    assert_eq!(
-        theme_appearance, appearance,
-        "System 主题应匹配窗口外观 {appearance:?}"
-    );
-}
+use gpui::px;
 
 /// 结构刻度的基准是固定设计基准：用户改字号时 token 必须随之同比缩放，不能重新锚定。
 #[test]

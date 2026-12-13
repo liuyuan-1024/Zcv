@@ -13,12 +13,12 @@ use zcv_git::{DiffStat, FileStatus, FileStatusTone};
 use zcv_keymap::display_shortcut;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{GitOperationKind, GitScanState, RemoteOperationState};
-use zcv_theme::{color, radius, scale, typography};
+use zcv_theme::{color, radius, scale};
 use zcv_ui::{
-    Button, ButtonSize, ButtonStyle, Checkbox, Clickable, IconFrame, RowClickAction, Scrollbar,
-    SvgIcon, TooltipSpec, TreeDisclosure, TreeNodeRow, TreeRowFrame, TreeState, bar_height,
-    content_inset, control_bar, control_inset, row_click_action, selection_border, tree_row_label,
-    tree_vertical_inset,
+    Bar, Button, ButtonSize, ButtonStyle, Checkbox, Clickable, Divider, DividerTone, IconFrame,
+    RowClickAction, Scrollbar, SvgIcon, Text, TooltipSpec, TreeDisclosure, TreeNodeRow,
+    TreeRowFrame, TreeState, content_inset, control_inset, row_click_action, selection_border,
+    tree_row_label, tree_vertical_inset,
 };
 
 use super::{GitRow, GitSection, VersionControlPanel, row_entry_key};
@@ -186,15 +186,13 @@ fn render_repository_header(
             Button::text("version-control.branch", "无分支")
                 .label("当前仓库没有分支")
                 .disabled(true)
-                .color(colors.text_muted)
                 .into_any_element()
         }
     });
-    control_bar(window, cx)
+    Bar::header_flexible(window, cx)
         .id(ElementId::Name("version-control-repository-header".into()))
-        .min_h(bar_height(window, cx))
         .border_b_1()
-        .border_color(colors.border)
+        .border_color(Divider::color(DividerTone::Structural, cx))
         .flex_wrap()
         .gap_x(scale::S6)
         .gap_y(scale::S2)
@@ -331,7 +329,7 @@ fn render_stats_row(
         .items_center()
         .gap_y(scale::S2)
         .child(
-            IconFrame::new(SvgIcon::new("icons/diff.svg").color(colors.icon_muted))
+            IconFrame::new(SvgIcon::new("icons/diff.svg"))
                 .id(ElementId::Name("version-control-total-diff".into()))
                 .label("变更行数统计"),
         )
@@ -358,10 +356,9 @@ fn render_stats_row(
             )
         });
 
-    control_bar(window, cx)
-        .min_h(bar_height(window, cx))
+    Bar::header_flexible(window, cx)
         .border_b_1()
-        .border_color(colors.border)
+        .border_color(Divider::color(DividerTone::Structural, cx))
         .flex_wrap()
         .gap_x(scale::S6)
         .gap_y(scale::S2)
@@ -462,17 +459,13 @@ fn render_row(
             if show_checkbox {
                 // 已暂存组显示勾选（点击 = 全部取消暂存）、未暂存组显示未勾选（点击 = 全部暂存）。
                 let colors = color::current(cx);
-                let count_size = window.rem_size() * 0.75;
-                let count_label = div()
+                let count_label = Text::xs_muted(window, cx)
                     .flex_none()
                     .px(scale::S4)
                     .rounded(radius::R4)
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.surface_background)
-                    .text_color(colors.text_muted)
-                    .text_size(count_size)
-                    .line_height(typography::ui_line_at(count_size, cx))
                     .child(file_count.to_string());
                 frame = frame.trailing(count_label).trailing(
                     Checkbox::new(
@@ -500,7 +493,6 @@ fn render_row(
                 .id(ElementId::Name(
                     format!("version-control-header-row-{section:?}").into(),
                 ))
-                .text_color(color::current(cx).text_muted)
                 .cursor_pointer()
                 .hover(|style| style.bg(color::current(cx).element_hover))
                 // 整行点击折叠/展开。
@@ -668,7 +660,7 @@ fn render_commit_footer(
     let content_pad = content_inset(window);
     div()
         .border_t_1()
-        .border_color(colors.border)
+        .border_color(Divider::color(DividerTone::Structural, cx))
         .flex()
         .flex_col()
         // 提交信息编辑器（observe 已让按键即时触发重绘）。
@@ -695,10 +687,8 @@ fn render_commit_footer(
                                         .disabled(!has_staged_changes)
                                         .label("提交当前暂存")
                                         .shortcut(display_shortcut(&Commit, cx))
-                                        .color(if message.trim().is_empty() {
-                                            colors.text_muted
-                                        } else {
-                                            colors.text
+                                        .when(message.trim().is_empty(), |button| {
+                                            button.color(colors.text_muted)
                                         })
                                         .on_click({
                                             let weak = weak.clone();
@@ -714,12 +704,11 @@ fn render_commit_footer(
                         ),
                 ),
         )
-        // 上次提交信息（左右均含交互控件：`Clickable` 文本与撤销 `Button::icon`，用 `control_bar` + `bar_height` 与底栏对齐）。
+        // 上次提交信息（左右均含交互控件：`Clickable` 文本与撤销 `Button::icon`，用 `Bar::header` 与地平线对齐）。
         .child(
-            control_bar(window, cx)
-                .h(bar_height(window, cx))
+            Bar::header(window, cx)
                 .border_t_1()
-                .border_color(colors.border)
+                .border_color(Divider::color(DividerTone::Subtle, cx))
                 .gap(scale::S6)
                 .child(
                     Clickable::new("version-control-last-commit")

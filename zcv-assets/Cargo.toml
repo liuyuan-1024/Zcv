@@ -11,6 +11,7 @@ path = "src/assets.rs"
 anyhow.workspace = true
 gpui.workspace = true
 rust-embed = { workspace = true, features = ["debug-embed"] }
+toml.workspace = true
 
 [lints]
 workspace = true

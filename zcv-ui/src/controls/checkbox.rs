@@ -54,7 +54,19 @@ impl RenderOnce for Checkbox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let ui_size = window.rem_size();
         let colors = *color::current(cx);
-        let hover_border = colors.icon_muted;
+        let (bg, border, hover_border) = if self.checked {
+            (
+                colors.element_selected,
+                colors.border_variant,
+                colors.icon_accent,
+            )
+        } else {
+            (
+                colors.panel_background,
+                colors.border_variant,
+                colors.icon_muted,
+            )
+        };
 
         self.base
             .render_compact_target(window, cx)
@@ -65,9 +77,8 @@ impl RenderOnce for Checkbox {
                     .size(ui_size)
                     .rounded(radius::R2)
                     .border_1()
-                    // 背景取编辑器背景色：使复选框在面板背景上显形。
-                    .bg(colors.editor_background)
-                    .border_color(colors.border)
+                    .bg(bg)
+                    .border_color(border)
                     .group_hover(CHECKBOX_HIT_GROUP, move |style| {
                         style.border_color(hover_border)
                     })

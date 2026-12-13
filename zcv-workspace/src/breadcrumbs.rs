@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, MouseUpEvent, Pixels, Point, Render, SharedString,
-    Subscription, Window, div, prelude::*,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, MouseUpEvent, Pixels, Point, Render,
+    SharedString, Subscription, Window, div, prelude::*,
 };
 use zcv_path::DisplayPath;
 use zcv_project::{Project, ProjectEvent};
@@ -141,6 +141,7 @@ impl Render for Breadcrumbs {
 
         if let Some((segments, _font)) = segments {
             let segments = breadcrumb_segments(segments, display_path.as_ref(), show_root);
+            let last_index = segments.len().saturating_sub(1);
             for (index, segment) in segments.iter().enumerate() {
                 if index > 0 {
                     children.push(
@@ -150,9 +151,15 @@ impl Render for Breadcrumbs {
                             .into_any_element(),
                     );
                 }
+                let is_last = index == last_index;
                 children.push(
                     div()
-                        .text_color(colors.text_muted)
+                        .text_color(if is_last {
+                            colors.text
+                        } else {
+                            colors.text_muted
+                        })
+                        .when(is_last, |el| el.font_weight(FontWeight::MEDIUM))
                         .child(segment.replace('\n', " "))
                         .into_any_element(),
                 );
@@ -172,8 +179,8 @@ impl Render for Breadcrumbs {
                     .flex()
                     .items_center()
                     .gap(scale::S4)
-                    .text_size(typography.ui_size())
-                    .line_height(typography.ui_line())
+                    .text_size(typography.ui_sm())
+                    .line_height(typography.ui_sm_line())
                     .children(children),
             );
 

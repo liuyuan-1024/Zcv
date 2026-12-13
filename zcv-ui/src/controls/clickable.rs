@@ -61,6 +61,8 @@ pub enum ButtonStyle {
 /// 按钮尺寸：内边距与圆角随尺寸档位缩放，高度 = UI 行高 + 上下内边距。
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum ButtonSize {
+    /// 框内紧凑：无额外纵向内边距（与 UI 行高同高），用于输入框内嵌微按钮（如搜索选项开关）。
+    Inline,
     /// 紧凑：小内边距、小圆角，用于工具栏/状态栏等高频轻量操作（默认）。
     #[default]
     Compact,
@@ -71,9 +73,10 @@ pub enum ButtonSize {
 }
 
 impl ButtonSize {
-    /// 内边距（纵向基准）：紧凑 scale::S2，中等 scale::S4，宽松 scale::S6。
+    /// 内边距（纵向基准）：框内 0px，紧凑 scale::S2，中等 scale::S4，宽松 scale::S6。
     pub(crate) fn padding(self) -> DefiniteLength {
         match self {
+            ButtonSize::Inline => scale::structural(0.0),
             ButtonSize::Compact => scale::S2,
             ButtonSize::Medium => scale::S4,
             ButtonSize::Loose => scale::S6,
@@ -83,7 +86,7 @@ impl ButtonSize {
     /// 非纯图标按钮的水平内边距：略大于垂直内边距，使文字按钮横向更舒展。
     pub(crate) fn horizontal_padding(self) -> DefiniteLength {
         match self {
-            ButtonSize::Compact => scale::S4,
+            ButtonSize::Inline | ButtonSize::Compact => scale::S4,
             ButtonSize::Medium => scale::S8,
             ButtonSize::Loose => scale::S10,
         }
@@ -102,7 +105,7 @@ impl ButtonSize {
     /// 按钮档位对应的圆角半径。
     pub const fn corner_radius(self) -> AbsoluteLength {
         match self {
-            ButtonSize::Compact | ButtonSize::Medium => radius::R4,
+            ButtonSize::Inline | ButtonSize::Compact | ButtonSize::Medium => radius::R4,
             ButtonSize::Loose => radius::R6,
         }
     }
@@ -180,6 +183,10 @@ impl Clickable {
     pub(crate) fn style(mut self, style: ButtonStyle) -> Self {
         self.style = style;
         self
+    }
+
+    pub(crate) fn button_style(&self) -> ButtonStyle {
+        self.style
     }
 
     pub(crate) fn disabled(mut self, disabled: bool) -> Self {

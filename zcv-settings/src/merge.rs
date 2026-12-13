@@ -9,15 +9,15 @@ use super::{
     schema::{
         AutoIndentMode, AutosaveSetting, BuiltinSettingsContent, CursorShape, IndentGuideSettings,
         LanguageOverride, LanguageOverrideContent, SoftWrapMode, TabConfig, TerminalCursorShape,
-        ThemeChoice, UserSettingsContent, parse_builtin_settings,
+        ThemeSettings, UserSettingsContent, parse_builtin_settings,
     },
 };
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UserSettings {
     pub logging: zcv_log::Policy,
-    /// 已验证的主题选择。
-    pub theme: ThemeChoice,
+    /// 已验证的主题配置（外观模式与浅色/深色各自对应的内置主题）。
+    pub theme: ThemeSettings,
     /// 文档内容字号（像素）。编辑器与预览共用。
     pub content_font_size: f32,
     /// UI 字号（像素）。
@@ -169,7 +169,10 @@ impl UserSettings {
                 || defaults.logging.clone(),
                 |content| content.merge(&defaults.logging),
             ),
-            theme: content.theme.unwrap_or(defaults.theme),
+            theme: content.theme.map_or_else(
+                || defaults.theme.into_runtime(),
+                |content| content.merge(defaults.theme),
+            ),
             content_font_size: content
                 .content_font_size
                 .unwrap_or(defaults.content_font_size),

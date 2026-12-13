@@ -2,7 +2,7 @@ use gpui::{Context, Render, TestAppContext, Window, div, prelude::*};
 
 use super::IconFrame;
 use crate::{
-    Button, SvgIcon, Tab, bar_height, content_inset, control_bar, control_inset, row_height,
+    Bar, Button, SvgIcon, Tab, bar_height, content_inset, control_inset, row_height,
     tree_vertical_inset,
 };
 
@@ -14,7 +14,7 @@ impl Render for IconFrameAlignmentHost {
             .flex()
             .flex_col()
             .child(
-                control_bar(window, cx)
+                Bar::header(window, cx)
                     .debug_selector(|| "control-bar".into())
                     .child(
                         div()
@@ -23,7 +23,7 @@ impl Render for IconFrameAlignmentHost {
                     ),
             )
             .child(
-                control_bar(window, cx).child(
+                Bar::header(window, cx).child(
                     div()
                         .debug_selector(|| "compact-frame".into())
                         .child(IconFrame::new(SvgIcon::new("icons/check.svg"))),

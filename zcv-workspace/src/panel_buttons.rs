@@ -6,8 +6,8 @@ use gpui::{
     App, ClickEvent, Context, ElementId, Entity, Render, Subscription, WeakEntity, Window, div,
     prelude::*,
 };
-use zcv_theme::{color, fixed, scale};
-use zcv_ui::Button;
+use zcv_theme::scale;
+use zcv_ui::{Button, Divider};
 
 use zcv_actions::FocusOrHidePanel;
 
@@ -65,11 +65,6 @@ impl Render for PanelButtons {
                 let icon_path = handle.icon();
                 let label = handle.label();
                 let is_active = Some(i) == active_index && is_open;
-                let fg = if is_active {
-                    color::current(cx).icon_accent
-                } else {
-                    color::current(cx).text
-                };
                 // tooltip 始终描述 Panel 的键盘命令。
                 let shortcut_action = FocusOrHidePanel::new(handle.persistent_name());
                 let on_click = {
@@ -87,7 +82,7 @@ impl Render for PanelButtons {
                     .corner_radius(StatusBar::ITEM_RADIUS)
                     .label(label)
                     .shortcut(zcv_keymap::display_shortcut(&shortcut_action, cx))
-                    .color(fg)
+                    .selected(is_active)
                     .on_click(on_click)
                     .into_any_element()
             })
@@ -97,10 +92,7 @@ impl Render for PanelButtons {
         // 左侧面板按钮组的分隔线画在按钮组之后；
         // 右侧面板按钮组的分隔线画在按钮组之前，承担与底栏按钮组之间的分隔；
         // 底栏按钮组不画线——它在右侧区域中部，画前导线时一旦左侧状态项隐藏（如未打开文件）就会悬空。
-        let divider = div()
-            .w(fixed::HAIRLINE)
-            .h_full()
-            .bg(color::current(cx).border);
+        let divider = Divider::vertical_subtle(cx);
         let content = div().flex().items_center().gap(scale::S6).children(buttons);
         match area {
             DockPosition::Left => div()

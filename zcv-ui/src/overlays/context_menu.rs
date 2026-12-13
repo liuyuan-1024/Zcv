@@ -282,11 +282,6 @@ impl ContextMenu {
             disabled,
             ..
         } = entry;
-        let label_color = if *disabled {
-            colors.text_disabled
-        } else {
-            colors.text
-        };
 
         let row = ListItem::new(("context-menu-item", ix))
             .rounded()
@@ -308,7 +303,6 @@ impl ContextMenu {
             .child(
                 div()
                     .debug_selector(move || format!("context-menu-label-{ix}"))
-                    .text_color(label_color)
                     .child(label.clone()),
             )
             .when_some(end_slot_text.clone(), |row, text| {

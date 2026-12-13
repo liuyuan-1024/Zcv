@@ -7,8 +7,8 @@
 use gpui::{
     AnyView, App, Context, Entity, EntityId, EventEmitter, Render, Window, div, prelude::*,
 };
-use zcv_theme::{color, fixed, scale};
-use zcv_ui::{bar_height, control_inset};
+use zcv_theme::scale;
+use zcv_ui::{Divider, bar_height, control_inset};
 
 use crate::ItemHandle;
 
@@ -157,13 +157,12 @@ impl Render for Toolbar {
             .items_with_location(ToolbarItemLocation::Secondary)
             .collect();
 
-        let colors = color::current(cx);
         let mut container = div()
+            .debug_selector(|| "pane-toolbar".into())
+            .relative()
             .w_full()
             .px(control_inset(window, cx))
             .when(!secondary.is_empty(), |this| this.pb(scale::S4))
-            .border_b_1()
-            .border_color(colors.border)
             .flex()
             .flex_col()
             .gap(scale::S4);
@@ -171,10 +170,11 @@ impl Render for Toolbar {
         let has_left = left.peek().is_some();
         let has_right = right.peek().is_some();
         if has_left || has_right {
-            // 扣除容器底部 1px 分隔线，使单行工具栏总高严格等于 bar_height，与相邻面板底线对齐。
+            // 与 TitleBar / TabBar 统一使用绝对定位底线，主行直接对齐 bar_height 地平线，
+            // 无需手动扣除 1px 边框；展开 Secondary 次行时主行位置不变，次行向下抽屉式展开。
             let mut row = div()
                 .w_full()
-                .min_h(bar_height(window, cx) - fixed::HAIRLINE)
+                .min_h(bar_height(window, cx))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -205,7 +205,9 @@ impl Render for Toolbar {
             container = container.child(row);
         }
 
-        container.children(secondary)
+        container
+            .children(secondary)
+            .child(Divider::bottom_overlay_subtle(cx))
     }
 }
 

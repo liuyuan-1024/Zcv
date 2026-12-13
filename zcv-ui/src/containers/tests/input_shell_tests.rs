@@ -2,7 +2,7 @@ use gpui::{Context, Render, TestAppContext, Window, div, prelude::*, px};
 use zcv_theme::{fixed, scale, typography};
 
 use super::InputShell;
-use crate::{Button, bar_height};
+use crate::{Button, ButtonSize, bar_height};
 
 struct InputShellLayoutHost;
 
@@ -10,9 +10,9 @@ impl Render for InputShellLayoutHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui_line = typography::ui_line_at(window.rem_size(), cx);
         let with_internal = InputShell::new(div().w_full().h(ui_line).into_any_element()).internal(
-            div()
-                .debug_selector(|| "internal-button".into())
-                .child(Button::icon("shell-case", "icons/case_sensitive.svg")),
+            div().debug_selector(|| "internal-button".into()).child(
+                Button::icon("shell-case", "icons/case_sensitive.svg").size(ButtonSize::Inline),
+            ),
         );
         let without_internal = InputShell::new(div().w_full().h(ui_line).into_any_element());
 
@@ -80,10 +80,12 @@ fn internal_slot_buttons_keep_equal_inset_and_fit_within_bar_height(cx: &mut Tes
         with_internal.size.height, without_internal.size.height,
         "有/无内部插槽的单行 InputShell 高度应一致"
     );
+    let available = bar_h - fixed::HAIRLINE;
+    let vertical_breathing = f32::from(available - with_internal.size.height);
     assert!(
-        with_internal.size.height <= bar_h - fixed::HAIRLINE,
-        "单行 InputShell 高度 ({:?}) 不应超过 Toolbar 主行可用高度 ({:?})",
+        vertical_breathing >= 6.0,
+        "单行 InputShell ({:?}) 在 bar_height 可用高度 ({:?}) 内应保留至少 6px 总呼吸空间（上下各 ≥ 3px），当前仅剩 {vertical_breathing}px",
         with_internal.size.height,
-        bar_h - fixed::HAIRLINE
+        available
     );
 }

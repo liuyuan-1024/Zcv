@@ -83,6 +83,11 @@ impl Typography {
         px(self.ui_size)
     }
 
+    /// 次级 UI 字号（默认 14px 基准下为 12px）：用于状态栏、面包屑、列表副标题与设置描述。
+    pub fn ui_sm(self) -> Pixels {
+        ui_sm(self.ui_size())
+    }
+
     pub fn content_size(self) -> Pixels {
         px(self.content_size)
     }
@@ -94,6 +99,11 @@ impl Typography {
 
     pub fn ui_line(self) -> Pixels {
         ink_or_golden(self.ui_ink, self.ui_size)
+    }
+
+    /// 次级 UI 字号对应的安全行高。
+    pub fn ui_sm_line(self) -> Pixels {
+        scale_line_height(self.ui_sm(), self.ui_size(), self.ui_line())
     }
 
     pub fn content_line(self) -> Pixels {
@@ -138,13 +148,28 @@ pub fn ui_line(cx: &App) -> Pixels {
     current(cx).ui_line()
 }
 
+/// 极小 UI 字号（默认 14px 基准下为 11px），随基准字号整像素缩放。
+pub fn ui_xs(base: Pixels) -> Pixels {
+    px((f32::from(base) * (11.0 / 14.0)).round().max(8.0))
+}
+
+/// 次级 UI 字号（默认 14px 基准下为 12px），随基准字号整像素缩放。
+pub fn ui_sm(base: Pixels) -> Pixels {
+    px((f32::from(base) * (12.0 / 14.0)).round().max(9.0))
+}
+
 /// 按当前基础字体的墨迹比例计算指定 UI 字号的行高。
 ///
 /// 窗口调整界面缩放时，字体栈不变，因此墨迹高度可按比例派生；
 /// 实际快照仍由 Workspace 保存，不把生效字号反写为基础设置。
 pub fn ui_line_at(size: Pixels, cx: &App) -> Pixels {
     let base = current(cx);
-    px((f32::from(size) * f32::from(base.ui_line()) / f32::from(base.ui_size())).round())
+    scale_line_height(size, base.ui_size(), base.ui_line())
+}
+
+/// 按基础字号与实测墨迹行高的比例推导目标字号的行高，向上取整以守住「行盒 ⊇ 墨迹」。
+fn scale_line_height(size: Pixels, base_size: Pixels, base_line: Pixels) -> Pixels {
+    px((f32::from(size) * f32::from(base_line) / f32::from(base_size)).ceil())
 }
 
 /// 内容行高：在内容墨迹高度（唯一垂直基准）之上按用户倍数衍生 `round(字号 × 倍数)`；

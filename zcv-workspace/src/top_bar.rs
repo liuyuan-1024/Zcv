@@ -85,27 +85,42 @@ impl TopBar {
 
 impl gpui::Render for TopBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        // 左右两翼等比伸缩，中间由补偿槽抵消原生窗口控制区造成的左侧额外留白，使 QuickAccess 触发条严格居中于整个窗口而不影响右端设置按钮的贴边同心圆角。
+        let gap = scale::to_pixels(scale::S6, window);
+        let compensation =
+            (TitleBar::leading_trailing_delta(window, cx) - gap).max(gpui::Pixels::ZERO);
         let content = div()
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_x_hidden()
-                    .child(cluster(leading_slots(self, cx))),
-            )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .overflow_x_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_start()
+                    .child(cluster(leading_slots(self, cx))),
+            )
+            .child(
+                div()
+                    .flex_shrink(1.0)
+                    .min_w_0()
+                    .w(QuickAccess::TRIGGER_WIDTH)
                     .flex()
                     .items_center()
                     .justify_center()
                     .child(self.quick_access.clone()),
             )
+            .when(compensation > gpui::Pixels::ZERO, |bar| {
+                bar.child(div().flex_shrink(1.0).w(compensation))
+            })
             .child(
                 div()
+                    .flex_1()
                     .min_w_0()
                     .overflow_x_hidden()
                     .flex()
+                    .items_center()
+                    .justify_end()
                     .child(cluster(trailing_slots(self.update_control.as_ref(), cx))),
             );
         self.title_bar.render("top-bar", content, window, cx)

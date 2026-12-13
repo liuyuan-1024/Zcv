@@ -13,14 +13,15 @@ use gpui::{
 };
 use zcv_actions::OpenSettingsFile;
 use zcv_settings::{
-    AutosaveSetting, CursorShape, IndentGuideSettingsContent, SettingsStore, SoftWrapMode,
-    TerminalCursorShape, ThemeChoice, UserSettingsContent, update_user_settings,
+    AutosaveSetting, CursorShape, DarkThemeId, IndentGuideSettingsContent, LightThemeId,
+    SettingsStore, SoftWrapMode, TerminalCursorShape, ThemeMode, UserSettingsContent,
+    update_user_settings,
 };
 use zcv_theme::{color, fixed, radius, scale, typography};
 use zcv_title_bar::TitleBar;
 use zcv_ui::{
-    Button, ContextMenuEntry, DropdownMenu, PopoverLayer, Stepper, SvgIcon, Switch, ToastKind,
-    ToastLayer,
+    Button, ContextMenuEntry, Divider, DividerTone, DropdownMenu, PopoverLayer, Stepper, SvgIcon,
+    Switch, Text, TextSize, TextTone, ToastKind, ToastLayer,
 };
 
 const DEFAULT_SIZE: Size<Pixels> = size(px(900.0), px(680.0));
@@ -194,11 +195,7 @@ impl SettingsWindow {
                 .child(
                     SvgIcon::new(page.icon())
                         .size(window.rem_size())
-                        .color(if selected {
-                            colors.icon_accent
-                        } else {
-                            colors.icon_muted
-                        }),
+                        .when(selected, |icon| icon.color(colors.icon_accent)),
                 )
                 .child(
                     div()
@@ -218,7 +215,7 @@ impl SettingsWindow {
             .flex_shrink_0()
             .h_full()
             .border_r_1()
-            .border_color(colors.border)
+            .border_color(Divider::color(DividerTone::Structural, cx))
             .bg(colors.surface_background)
             .child(
                 div()
@@ -233,7 +230,6 @@ impl SettingsWindow {
     fn render_settings_page(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let settings = SettingsStore::get(cx);
         let overrides = SettingsStore::user_settings_content(cx);
-        let colors = *color::current(cx);
         let ui_size = typography::current(cx).ui_size();
         let theme = settings.theme;
         let ui_font_size_setting = settings.ui_font_size;
@@ -250,66 +246,129 @@ impl SettingsWindow {
         let terminal_cursor_shape = settings.terminal_cursor_shape;
 
         let rows = match self.active_page {
-            SettingsPage::Appearance => vec![
-                render_setting_row(
+            SettingsPage::Appearance => {
+                let selected_theme = match theme.mode {
+                    ThemeMode::System => ThemeOption::System,
+                    ThemeMode::Light => ThemeOption::Light(theme.light),
+                    ThemeMode::Dark => ThemeOption::Dark(theme.dark),
+                };
+                let theme_options = std::iter::once((ThemeOption::System, "跟随系统"))
+                    .chain(DarkThemeId::available().map(|id| (ThemeOption::Dark(id), id.label())))
+                    .chain(
+                        LightThemeId::available().map(|id| (ThemeOption::Light(id), id.label())),
+                    );
+                let mut rows = vec![render_setting_row(
                     "theme",
                     "主题",
-                    "跟随系统外观，或固定使用深色、浅色主题。",
+                    "跟随系统外观自动切换，或固定使用指定内置主题。",
                     render_setting_dropdown(
                         "theme",
                         "主题",
-                        theme,
-                        ThemeChoice::available().map(|choice| (choice, theme_label(choice))),
-                        |content, value| content.theme = Some(value),
+                        selected_theme,
+                        theme_options,
+                        |content, value| match value {
+                            ThemeOption::System => {
+                                update_theme(content, Some(ThemeMode::System), None, None)
+                            }
+                            ThemeOption::Light(id) => {
+                                update_theme(content, Some(ThemeMode::Light), Some(id), None)
+                            }
+                            ThemeOption::Dark(id) => {
+                                update_theme(content, Some(ThemeMode::Dark), None, Some(id))
+                            }
+                        },
                         &self.popovers,
                         cx,
                     ),
                     ui_size,
                     cx,
-                ),
-                render_number_row(
-                    "ui-font-size",
-                    "界面字号",
-                    "所有窗口的基础界面字号，显示大小随各窗口的界面缩放调整。",
-                    NumberAdjustment::stepped(
-                        ui_font_size_setting,
-                        format!("{ui_font_size_setting:.0} px"),
-                        1.0,
-                        11.0..=24.0,
-                        |content, value| content.ui_font_size = Some(value),
+                )];
+                if theme.mode == ThemeMode::System {
+                    rows.push(render_dependent_row(
+                        render_setting_row(
+                            "theme-light",
+                            "浅色主题",
+                            "系统处于浅色外观时使用的内置主题。",
+                            render_setting_dropdown(
+                                "theme-light",
+                                "浅色主题",
+                                theme.light,
+                                LightThemeId::available().map(|id| (id, id.label())),
+                                |content, value| update_theme(content, None, Some(value), None),
+                                &self.popovers,
+                                cx,
+                            ),
+                            ui_size,
+                            cx,
+                        ),
+                        cx,
+                    ));
+                    rows.push(render_dependent_row(
+                        render_setting_row(
+                            "theme-dark",
+                            "深色主题",
+                            "系统处于深色外观时使用的内置主题。",
+                            render_setting_dropdown(
+                                "theme-dark",
+                                "深色主题",
+                                theme.dark,
+                                DarkThemeId::available().map(|id| (id, id.label())),
+                                |content, value| update_theme(content, None, None, Some(value)),
+                                &self.popovers,
+                                cx,
+                            ),
+                            ui_size,
+                            cx,
+                        ),
+                        cx,
+                    ));
+                }
+                rows.extend([
+                    render_number_row(
+                        "ui-font-size",
+                        "界面字号",
+                        "所有窗口的基础界面字号，显示大小随各窗口的界面缩放调整。",
+                        NumberAdjustment::stepped(
+                            ui_font_size_setting,
+                            format!("{ui_font_size_setting:.0} px"),
+                            1.0,
+                            11.0..=24.0,
+                            |content, value| content.ui_font_size = Some(value),
+                        ),
+                        ui_size,
+                        cx,
                     ),
-                    ui_size,
-                    cx,
-                ),
-                render_number_row(
-                    "content-font-size",
-                    "内容字号",
-                    "编辑器与预览共用的基础字号，显示大小随各窗口的内容缩放调整。",
-                    NumberAdjustment::stepped(
-                        content_font_size,
-                        format!("{content_font_size:.0} px"),
-                        1.0,
-                        10.0..=32.0,
-                        |content, value| content.content_font_size = Some(value),
+                    render_number_row(
+                        "content-font-size",
+                        "内容字号",
+                        "编辑器与预览共用的基础字号，显示大小随各窗口的内容缩放调整。",
+                        NumberAdjustment::stepped(
+                            content_font_size,
+                            format!("{content_font_size:.0} px"),
+                            1.0,
+                            10.0..=32.0,
+                            |content, value| content.content_font_size = Some(value),
+                        ),
+                        ui_size,
+                        cx,
                     ),
-                    ui_size,
-                    cx,
-                ),
-                render_number_row(
-                    "content-line-height",
-                    "内容行高",
-                    "正文行高相对字号的倍数。",
-                    NumberAdjustment::stepped(
-                        content_line_height,
-                        format!("{content_line_height:.1} ×"),
-                        0.1,
-                        1.0..=3.0,
-                        |content, value| content.content_line_height = Some(value),
+                    render_number_row(
+                        "content-line-height",
+                        "内容行高",
+                        "正文行高相对字号的倍数。",
+                        NumberAdjustment::stepped(
+                            content_line_height,
+                            format!("{content_line_height:.1} ×"),
+                            0.1,
+                            1.0..=3.0,
+                            |content, value| content.content_line_height = Some(value),
+                        ),
+                        ui_size,
+                        cx,
                     ),
-                    ui_size,
-                    cx,
-                ),
-            ],
+                ]);
+                rows
+            }
 
             SettingsPage::Editor => self
                 .render_autosave_group(settings.autosave, ui_size, cx)
@@ -470,10 +529,8 @@ impl SettingsWindow {
             ],
         };
 
-        let override_note = div()
+        let override_note = Text::at(TextSize::Sm, TextTone::Muted, ui_size, cx)
             .px(scale::S6)
-            .text_size(ui_size * 0.85)
-            .text_color(colors.text_muted)
             .child(format!(
                 "settings.jsonc 已显式覆盖 {} 项；未覆盖的字段使用内置默认值。",
                 explicit_override_count(&overrides)
@@ -664,7 +721,7 @@ fn render_dependent_row(row: Div, cx: &App) -> Div {
             .top(scale::S4)
             .bottom(scale::S4)
             .w(fixed::HAIRLINE)
-            .bg(color::current(cx).border),
+            .bg(Divider::color(DividerTone::Structural, cx)),
     )
 }
 
@@ -676,7 +733,6 @@ fn render_setting_row(
     ui_size: Pixels,
     cx: &App,
 ) -> Div {
-    let colors = color::current(cx);
     div()
         .debug_selector(move || format!("settings-row-{key}"))
         .flex()
@@ -694,13 +750,8 @@ fn render_setting_row(
                 .flex()
                 .flex_col()
                 .gap(scale::S2)
-                .child(div().text_color(colors.text).child(title))
-                .child(
-                    div()
-                        .text_size(ui_size * 0.85)
-                        .text_color(colors.text_muted)
-                        .child(description),
-                ),
+                .child(div().text_color(TextTone::Primary.color(cx)).child(title))
+                .child(Text::at(TextSize::Sm, TextTone::Muted, ui_size, cx).child(description)),
         )
         .child(
             div()
@@ -871,12 +922,29 @@ fn render_setting_dropdown<T: Copy + PartialEq + 'static>(
     .into_any_element()
 }
 
-fn theme_label(choice: ThemeChoice) -> &'static str {
-    match choice.id() {
-        "system" => "跟随系统",
-        "dark" => "深色",
-        "light" => "浅色",
-        other => other,
+/// 设置窗口「主题」主下拉框的视图选项：跟随系统，或直接选择具体深/浅色主题。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ThemeOption {
+    System,
+    Light(LightThemeId),
+    Dark(DarkThemeId),
+}
+
+fn update_theme(
+    content: &mut UserSettingsContent,
+    mode: Option<ThemeMode>,
+    light: Option<LightThemeId>,
+    dark: Option<DarkThemeId>,
+) {
+    let theme = content.theme.get_or_insert_default();
+    if let Some(mode) = mode {
+        theme.mode = Some(mode);
+    }
+    if let Some(light) = light {
+        theme.light = Some(light);
+    }
+    if let Some(dark) = dark {
+        theme.dark = Some(dark);
     }
 }
 

@@ -4,8 +4,8 @@
 
 use gpui::{Context, ElementId, Render, Window, div, prelude::*};
 use zcv_actions::ToggleHarnessMode;
-use zcv_theme::{color, fixed, scale};
-use zcv_ui::Button;
+use zcv_theme::scale;
+use zcv_ui::{Button, Divider};
 use zcv_workspace::{ItemHandle, StatusItemView};
 
 pub(crate) struct HarnessButton {
@@ -32,26 +32,17 @@ impl StatusItemView for HarnessButton {
 
 impl Render for HarnessButton {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
-        let fg = if self.harness_on {
-            color::current(cx).icon_accent
-        } else {
-            color::current(cx).text
-        };
         // 与右侧面板按钮组同款的前导分隔线，承担与底栏其他状态项的视觉分隔。
-        let divider = div()
-            .w(fixed::HAIRLINE)
-            .h_full()
-            .bg(color::current(cx).border);
         div()
             .flex()
             .items_center()
             .gap(scale::S6)
-            .child(divider)
+            .child(Divider::vertical_subtle(cx))
             .child(
                 Button::icon(ElementId::Name("harness".into()), "icons/zed_assistant.svg")
                     .label("Harness 模式")
                     .shortcut(zcv_keymap::display_shortcut(&ToggleHarnessMode, cx))
-                    .color(fg)
+                    .selected(self.harness_on)
                     .on_click(cx.listener(|button, _, _window, cx| button.toggle(cx))),
             )
             .into_any_element()

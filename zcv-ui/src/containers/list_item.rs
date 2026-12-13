@@ -6,9 +6,9 @@ use gpui::{
     AbsoluteLength, AnyElement, App, CursorStyle, ElementId, IntoElement, RenderOnce, ViewElement,
     Window, div, prelude::*,
 };
-use zcv_theme::{color, radius, scale, typography};
+use zcv_theme::{color, radius, scale};
 
-use crate::row_height;
+use crate::{Text, TextSize, TextTone, row_height};
 
 /// 行内光标：禁用行不给出可点击提示，其余行提示可点击。
 fn cursor_for_state(disabled: bool) -> Option<CursorStyle> {
@@ -97,9 +97,9 @@ impl IntoElement for ListItem {
 
 impl RenderOnce for ListItem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let ui_size = window.rem_size();
-        let ui_line = typography::ui_line_at(ui_size, cx);
+        let colors = *color::current(cx);
         let disabled = self.disabled;
+        let has_subtitle = self.subtitle.is_some();
         let mut row = div()
             .id(self.id)
             .w_full()
@@ -110,7 +110,17 @@ impl RenderOnce for ListItem {
             .justify_between()
             .gap(scale::S6)
             .px(scale::S8)
-            .py(scale::S2)
+            .py(if has_subtitle { scale::S4 } else { scale::S2 })
+            .text_color(if disabled {
+                colors.text_disabled
+            } else if self.selected {
+                colors.text
+            } else {
+                colors.text_muted
+            })
+            .when(!disabled && !self.selected, |row| {
+                row.hover(move |style| style.text_color(colors.text))
+            })
             .when(self.rounded, |row| row.rounded(Self::CORNER_RADIUS))
             // test cfg 下注册 debug bounds，供行高断言使用。
             .debug_selector(|| "list-item".into());
@@ -118,7 +128,7 @@ impl RenderOnce for ListItem {
             row = row.cursor(cursor);
         }
         if self.selected {
-            row = row.bg(color::current(cx).element_selected);
+            row = row.bg(colors.element_selected);
         }
 
         // 首部插槽
@@ -129,15 +139,14 @@ impl RenderOnce for ListItem {
         // 主内容（含次行时两行排列）。文本允许自动换行，行高由内容决定。
         if let Some(child) = self.child {
             let mut content = div().flex_1().min_w_0().child(child);
-            // 次行主题色依赖 cx，只能在 render 中解析
             if let Some(subtitle) = self.subtitle {
-                content = content.child(
-                    div()
-                        .text_color(color::current(cx).text_placeholder)
-                        .text_size(ui_size)
-                        .line_height(ui_line)
-                        .child(subtitle),
-                );
+                let tone = if disabled {
+                    TextTone::Disabled
+                } else {
+                    TextTone::Placeholder
+                };
+                content =
+                    content.child(Text::styled(TextSize::Sm, tone, window, cx).child(subtitle));
             }
             row = row.child(content);
         }

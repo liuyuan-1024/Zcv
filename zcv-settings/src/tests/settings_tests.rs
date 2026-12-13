@@ -1,4 +1,4 @@
-use crate::ThemeChoice;
+use crate::{DarkThemeId, LightThemeId, ThemeMode, ThemeSettingsContent};
 use gpui::{BorrowAppContext as _, TestAppContext};
 use std::{cell::Cell, fs, num::NonZeroU32, rc::Rc};
 
@@ -39,12 +39,43 @@ fn existing_user_settings_file_is_not_overwritten() {
 
 #[test]
 fn missing_fields_use_defaults() {
-    let content = parse_user_settings(r#"{"theme":"light"}"#).unwrap();
+    let content =
+        parse_user_settings(r#"{"theme":{"mode":"light","light":"warm-light"}}"#).unwrap();
     let settings = UserSettings::merge(content);
     let mut expected = UserSettings::default();
-    assert_ne!(expected.theme, ThemeChoice::Named("light"));
-    expected.theme = ThemeChoice::Named("light");
+    assert_eq!(expected.theme.mode, ThemeMode::System);
+    expected.theme.mode = ThemeMode::Light;
+    expected.theme.light = LightThemeId::from_config("warm-light").unwrap();
     assert_eq!(settings, expected);
+}
+
+#[test]
+fn theme_settings_resolve_respects_mode_and_system_appearance() {
+    let content = parse_user_settings(
+        r#"{"theme":{"mode":"system","light":"warm-light","dark":"warm-dark"}}"#,
+    )
+    .unwrap();
+    let theme = UserSettings::merge(content).theme;
+    assert_eq!(theme.resolve(false), "warm-light");
+    assert_eq!(theme.resolve(true), "warm-dark");
+
+    let light_only = UserSettings::merge(
+        parse_user_settings(
+            r#"{"theme":{"mode":"light","light":"warm-light","dark":"warm-dark"}}"#,
+        )
+        .unwrap(),
+    )
+    .theme;
+    assert_eq!(light_only.resolve(true), "warm-light");
+    assert_eq!(light_only.resolve(false), "warm-light");
+
+    let dark_only = UserSettings::merge(
+        parse_user_settings(r#"{"theme":{"mode":"dark","light":"warm-light","dark":"warm-dark"}}"#)
+            .unwrap(),
+    )
+    .theme;
+    assert_eq!(dark_only.resolve(false), "warm-dark");
+    assert_eq!(dark_only.resolve(true), "warm-dark");
 }
 
 #[test]
@@ -192,7 +223,7 @@ fn comments_and_trailing_commas_are_supported() {
     let content = parse_user_settings(
         r#"{
             // settings.jsonc 使用 JSONC 语义。
-            "theme": "dark",
+            "theme": { "mode": "dark" },
             "soft_wrap": "editor-width",
         }"#,
     )
@@ -208,6 +239,9 @@ fn invalid_user_field_fails_instead_of_using_default() {
     for content in [
         r#"{"soft_wrap":true}"#,
         r#"{"theme":"unknown"}"#,
+        r#"{"theme":{"mode":"unknown"}}"#,
+        r#"{"theme":{"light":"dark"}}"#,
+        r#"{"theme":{"dark":"light"}}"#,
         r#"{"file_scan_exclusions":"not-a-list"}"#,
         r#"{"file_scan_exclusions":["["]}"#,
         r#"{"languages":{"Rust":{"insert_spaces":"yes"}}}"#,
@@ -253,7 +287,7 @@ fn invalid_user_settings_keep_the_last_valid_snapshot(cx: &mut TestAppContext) {
         cx.update_global::<SettingsStore, _>(|store, _| {
             assert!(
                 store
-                    .set_user_settings(r#"{"soft_wrap":true,"theme":"light"}"#)
+                    .set_user_settings(r#"{"soft_wrap":true,"theme":{"mode":"light"}}"#)
                     .is_err()
             );
         });
@@ -438,7 +472,11 @@ fn explicit_null_reports_location() {
 #[test]
 fn serialized_overrides_round_trip_including_explicit_null_shell() {
     let content = UserSettingsContent {
-        theme: Some(ThemeChoice::Named("light")),
+        theme: Some(ThemeSettingsContent {
+            mode: Some(ThemeMode::Light),
+            light: Some(LightThemeId::from_config("warm-light").unwrap()),
+            dark: None,
+        }),
         content_font_size: Some(18.0),
         indent_guides: Some(IndentGuideSettingsContent {
             enabled: Some(false),
@@ -461,7 +499,7 @@ fn settings_window_updates_nested_fields_without_reformatting_jsonc(cx: &mut Tes
     let original = concat!(
         "// 我的设置\r\n",
         "{\r\n",
-        "  \"theme\" : \"dark\", // 外观\r\n",
+        "  \"theme\" : { \"mode\": \"dark\" }, // 外观\r\n",
         "  \"indent_guides\": { /* 参考线 */ \"enabled\": true, },\r\n",
         "  \"terminal_shell\": null,\r\n",
         "}\r\n",
@@ -488,7 +526,7 @@ fn settings_window_updates_nested_fields_without_reformatting_jsonc(cx: &mut Tes
         .expect("应删除显式覆盖并添加嵌套字段");
     });
     let modified = fs::read_to_string(&path).unwrap();
-    assert!(modified.contains("\"theme\" : \"dark\", // 外观\r\n"));
+    assert!(modified.contains("\"theme\" : { \"mode\": \"dark\" }, // 外观\r\n"));
     assert!(modified.contains("/* 参考线 */"));
     assert!(!modified.contains("terminal_shell"));
     let parsed = parse_user_settings(&modified).unwrap();
@@ -503,7 +541,7 @@ fn settings_window_update_writes_file_and_manual_edit_reuses_the_same_store_path
     cx.update(|cx| cx.set_global(SettingsStore::new(UserSettings::default())));
     let directory = tempfile::tempdir().expect("应创建临时设置目录");
     let path = directory.path().join("settings.jsonc");
-    fs::write(&path, r#"{"theme":"dark"}"#).expect("应写入初始设置");
+    fs::write(&path, r#"{"theme":{"mode":"dark"}}"#).expect("应写入初始设置");
 
     cx.update(|cx| {
         let changed = update_user_settings_at(&path, cx, |content| {
@@ -517,7 +555,11 @@ fn settings_window_update_writes_file_and_manual_edit_reuses_the_same_store_path
         assert!(changed);
 
         let settings = SettingsStore::get(cx);
-        assert_eq!(settings.theme, ThemeChoice::Named("dark"));
+        assert_eq!(settings.theme.mode, ThemeMode::Dark);
+        assert_eq!(
+            settings.theme.dark,
+            DarkThemeId::from_config("dark").unwrap()
+        );
         assert_eq!(settings.content_font_size, 18.0);
         assert!(!settings.indent_guides.enabled);
         assert_eq!(settings.indent_guides.line_width, 2);
@@ -525,7 +567,14 @@ fn settings_window_update_writes_file_and_manual_edit_reuses_the_same_store_path
 
     let written = fs::read_to_string(&path).expect("应读取面板写入结果");
     let parsed = parse_user_settings(&written).expect("写入结果必须能重新解析");
-    assert_eq!(parsed.theme, Some(ThemeChoice::Named("dark")));
+    assert_eq!(
+        parsed.theme,
+        Some(ThemeSettingsContent {
+            mode: Some(ThemeMode::Dark),
+            light: None,
+            dark: None,
+        })
+    );
     assert_eq!(parsed.content_font_size, Some(18.0));
     assert_eq!(
         parsed.indent_guides,
@@ -536,7 +585,8 @@ fn settings_window_update_writes_file_and_manual_edit_reuses_the_same_store_path
     );
 
     // 手工编辑 settings.jsonc 后，文件监听读取同一文本并走同一个 store 入口。
-    let manually_edited = r#"{"theme":"light","content_font_size":20}"#;
+    let manually_edited =
+        r#"{"theme":{"mode":"light","light":"warm-light"},"content_font_size":20}"#;
     fs::write(&path, manually_edited).expect("应模拟手工编辑");
     cx.update(|cx| {
         let changed = cx
@@ -545,11 +595,22 @@ fn settings_window_update_writes_file_and_manual_edit_reuses_the_same_store_path
         assert!(changed);
 
         let settings = SettingsStore::get(cx);
-        assert_eq!(settings.theme, ThemeChoice::Named("light"));
+        assert_eq!(settings.theme.mode, ThemeMode::Light);
+        assert_eq!(
+            settings.theme.light,
+            LightThemeId::from_config("warm-light").unwrap()
+        );
         assert_eq!(settings.content_font_size, 20.0);
         assert_eq!(settings.indent_guides, IndentGuideSettings::default());
         let overrides = SettingsStore::user_settings_content(cx);
-        assert_eq!(overrides.theme, Some(ThemeChoice::Named("light")));
+        assert_eq!(
+            overrides.theme,
+            Some(ThemeSettingsContent {
+                mode: Some(ThemeMode::Light),
+                light: Some(LightThemeId::from_config("warm-light").unwrap()),
+                dark: None,
+            })
+        );
         assert_eq!(overrides.content_font_size, Some(20.0));
         assert_eq!(overrides.indent_guides, None);
     });
@@ -568,7 +629,7 @@ fn settings_store_notifies_observers_for_settings_window_and_manual_updates(
 
     let directory = tempfile::tempdir().expect("应创建临时设置目录");
     let path = directory.path().join("settings.jsonc");
-    fs::write(&path, r#"{"theme":"dark"}"#).expect("应写入初始设置");
+    fs::write(&path, r#"{"theme":{"mode":"dark"}}"#).expect("应写入初始设置");
 
     cx.update(|cx| {
         update_user_settings_at(&path, cx, |content| {
@@ -578,7 +639,7 @@ fn settings_store_notifies_observers_for_settings_window_and_manual_updates(
     });
     assert_eq!(notifications.get(), 1, "面板写入应通知设置观察者");
 
-    let manually_edited = r#"{"theme":"light"}"#;
+    let manually_edited = r#"{"theme":{"mode":"light"}}"#;
     cx.update(|cx| {
         cx.update_global::<SettingsStore, _>(|store, _| store.set_user_settings(manually_edited))
             .expect("手工编辑应成功加载");
@@ -592,7 +653,7 @@ fn rejected_settings_window_update_keeps_file_and_runtime_snapshot(cx: &mut Test
     cx.update(|cx| cx.set_global(SettingsStore::new(UserSettings::default())));
     let directory = tempfile::tempdir().expect("应创建临时设置目录");
     let path = directory.path().join("settings.jsonc");
-    let original = r#"{"theme":"dark"}"#;
+    let original = r#"{"theme":{"mode":"dark"}}"#;
     fs::write(&path, original).expect("应写入初始设置");
 
     let before = cx.read(SettingsStore::get);

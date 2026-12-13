@@ -16,67 +16,153 @@ use serde::{
     de::{Error as _, Visitor},
 };
 
-/// 主题配置：跟随系统外观，或显式指定内置主题（id 来自 `zcv_assets::BUILTIN_THEMES`）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ThemeChoice {
+/// 主题外观模式：跟随系统外观，或固定使用浅色/深色外观。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
     System,
-    Named(&'static str),
+    Light,
+    Dark,
 }
 
-impl ThemeChoice {
-    /// 设置与面板可选的完整主题列表：跟随系统在前，其后是内置主题。
-    pub fn available() -> impl Iterator<Item = Self> {
-        std::iter::once(Self::System).chain(
-            zcv_assets::BUILTIN_THEMES
-                .iter()
-                .map(|(id, _)| Self::Named(id)),
-        )
-    }
+macro_rules! define_theme_id {
+    ($(#[$meta:meta])* $name:ident, $appearance:expr, $err_prefix:literal) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct $name(&'static str);
 
-    /// 写回设置文件时使用的稳定名称。
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::Named(id) => id,
+        impl $name {
+            pub fn available() -> impl Iterator<Item = Self> {
+                zcv_assets::builtin_themes()
+                    .iter()
+                    .filter(|theme| theme.appearance == $appearance)
+                    .map(|theme| Self(theme.id))
+            }
+
+            pub fn id(self) -> &'static str {
+                self.0
+            }
+
+            /// 主题文件自描述的展示名（单一数据源来自对应 TOML 文件的 `name` 字段）。
+            pub fn label(self) -> &'static str {
+                zcv_assets::builtin_themes()
+                    .iter()
+                    .find(|theme| theme.id == self.0)
+                    .map(|theme| theme.name.as_str())
+                    .expect("已校验的主题 id 必须存在于内置主题元数据中")
+            }
+
+            pub fn from_config(s: &str) -> Result<Self, String> {
+                Self::available()
+                    .find(|theme| theme.0 == s)
+                    .ok_or_else(|| format!("{}{s}", $err_prefix))
+            }
         }
-    }
 
-    /// 显式具名主题的 id；跟随系统外观时返回 `None`。
-    pub fn named_id(self) -> Option<&'static str> {
-        match self {
-            Self::System => None,
-            Self::Named(id) => Some(id),
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where
+                D: Deserializer<'de>,
+            {
+                let name = String::deserialize(deserializer)?;
+                Self::from_config(&name).map_err(D::Error::custom)
+            }
         }
-    }
 
-    /// 从设置字符串解析；未知 id 是配置错误。
-    pub fn from_config(s: &str) -> Result<Self, String> {
-        match s {
-            "system" => Ok(Self::System),
-            _ => zcv_assets::BUILTIN_THEMES
-                .iter()
-                .find_map(|(id, _)| (*id == s).then_some(Self::Named(id)))
-                .ok_or_else(|| format!("未知主题：{s}")),
+        impl Serialize for $name {
+            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+            where
+                S: Serializer,
+            {
+                serializer.serialize_str(self.0)
+            }
+        }
+    };
+}
+
+define_theme_id!(
+    /// 已校验的浅色内置主题 id（来自 `zcv_assets::builtin_themes` 中 `ThemeAppearance::Light` 项）。
+    LightThemeId,
+    zcv_assets::ThemeAppearance::Light,
+    "未知浅色主题："
+);
+
+define_theme_id!(
+    /// 已校验的深色内置主题 id（来自 `zcv_assets::builtin_themes` 中 `ThemeAppearance::Dark` 项）。
+    DarkThemeId,
+    zcv_assets::ThemeAppearance::Dark,
+    "未知深色主题："
+);
+
+/// 合并后的运行时主题配置：外观模式 + 浅色/深色各自对应的内置主题。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThemeSettings {
+    pub mode: ThemeMode,
+    pub light: LightThemeId,
+    pub dark: DarkThemeId,
+}
+
+impl ThemeSettings {
+    /// 根据当前外观模式与系统是否为深色外观，解析应激活的内置主题 id。
+    pub fn resolve(self, system_is_dark: bool) -> &'static str {
+        match self.mode {
+            ThemeMode::System if system_is_dark => self.dark.id(),
+            ThemeMode::System => self.light.id(),
+            ThemeMode::Light => self.light.id(),
+            ThemeMode::Dark => self.dark.id(),
         }
     }
 }
 
-impl<'de> Deserialize<'de> for ThemeChoice {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let name = String::deserialize(deserializer)?;
-        Self::from_config(&name).map_err(D::Error::custom)
+/// 用户配置中的主题覆写对象：可只覆写 `mode`、`light`、`dark` 中任意子字段。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeSettingsContent {
+    #[serde(
+        default,
+        deserialize_with = "deserialize_non_null_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mode: Option<ThemeMode>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_non_null_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub light: Option<LightThemeId>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_non_null_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub dark: Option<DarkThemeId>,
+}
+
+impl ThemeSettingsContent {
+    pub(crate) fn merge(self, defaults: BuiltinThemeSettings) -> ThemeSettings {
+        ThemeSettings {
+            mode: self.mode.unwrap_or(defaults.mode),
+            light: self.light.unwrap_or(defaults.light),
+            dark: self.dark.unwrap_or(defaults.dark),
+        }
     }
 }
 
-impl Serialize for ThemeChoice {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_str(self.id())
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BuiltinThemeSettings {
+    pub(crate) mode: ThemeMode,
+    pub(crate) light: LightThemeId,
+    pub(crate) dark: DarkThemeId,
+}
+
+impl BuiltinThemeSettings {
+    pub(crate) fn into_runtime(self) -> ThemeSettings {
+        ThemeSettings {
+            mode: self.mode,
+            light: self.light,
+            dark: self.dark,
+        }
     }
 }
 
@@ -150,7 +236,7 @@ pub struct CursorAnimationSettingsContent {
 #[serde(deny_unknown_fields)]
 pub(crate) struct BuiltinSettingsContent {
     pub(crate) logging: zcv_log::Policy,
-    pub(crate) theme: ThemeChoice,
+    pub(crate) theme: BuiltinThemeSettings,
     pub(crate) content_font_size: f32,
     pub(crate) ui_font_size: f32,
     pub(crate) content_line_height: f32,
@@ -327,7 +413,7 @@ pub struct UserSettingsContent {
         deserialize_with = "deserialize_non_null_option",
         skip_serializing_if = "Option::is_none"
     )]
-    pub theme: Option<ThemeChoice>,
+    pub theme: Option<ThemeSettingsContent>,
     #[serde(
         default,
         deserialize_with = "deserialize_non_null_option",

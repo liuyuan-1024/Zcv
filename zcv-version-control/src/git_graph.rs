@@ -1011,7 +1011,7 @@ fn draw_commit_circle(center_x: Pixels, center_y: Pixels, color: Rgba, window: &
 fn graph_column(width: Pixels, colors: &ThemeColors, with_right_border: bool) -> Div {
     let mut column = div().w(width).h_full().flex().items_center().flex_none();
     if with_right_border {
-        column = column.border_r_1().border_color(colors.border);
+        column = column.border_r_1().border_color(colors.border_variant);
     }
     column
 }
@@ -1354,7 +1354,7 @@ fn render_sha_column(oid: &str, colors: &ThemeColors, width: Pixels) -> Div {
                     div()
                         .overflow_hidden()
                         .truncate()
-                        .text_color(colors.text_disabled)
+                        .text_color(colors.text_muted)
                         .font(typography::content_font())
                         .child(short_sha),
                 ),

@@ -30,11 +30,11 @@ static THEMES: OnceLock<Vec<ThemeData>> = OnceLock::new();
 
 pub(crate) fn themes() -> &'static [ThemeData] {
     THEMES.get_or_init(|| {
-        zcv_assets::BUILTIN_THEMES
+        zcv_assets::builtin_themes()
             .iter()
-            .map(|(id, path)| {
-                let source = zcv_assets::text(path).expect("内嵌主题文件应存在");
-                build_theme(id, &source)
+            .map(|entry| {
+                let source = zcv_assets::text(&entry.path).expect("内嵌主题文件应存在");
+                build_theme(entry.id, &source)
             })
             .collect()
     })
@@ -106,7 +106,9 @@ fn parse_colors(colors: &toml::Table, appearance: WindowAppearance) -> Option<Th
         text_placeholder: parse("text.placeholder")?,
         icon: parse("icon")?,
         icon_muted: parse("icon.muted")?,
-        icon_on_accent: parse("icon.on_accent")?,
+        accent: parse("accent")?,
+        accent_hover: parse("accent.hover")?,
+        text_on_accent: parse("text.on_accent")?,
         icon_accent: parse("icon.accent")?,
         status_success: status_green,
         status_warning: status_yellow,
@@ -208,7 +210,7 @@ fn parse_syntax_table(root: &toml::Table) -> Option<BTreeMap<&'static str, Highl
     let mut out: BTreeMap<&'static str, HighlightStyle> = BTreeMap::new();
     for (key, value) in root {
         // 主题元数据段不参与语法规则解析（防未来 [palette] 出现同名颜色名时误入语法表）。
-        if matches!(key.as_str(), "palette" | "colors" | "appearance") {
+        if matches!(key.as_str(), "name" | "palette" | "colors" | "appearance") {
             continue;
         }
         let (color_token, modifiers): (Option<&str>, &[toml::Value]) = match value {

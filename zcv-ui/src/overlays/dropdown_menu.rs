@@ -118,8 +118,7 @@ impl RenderOnce for DropdownMenu {
                     .child(div().text_color(colors.text).child(self.value))
                     .child(
                         SvgIcon::new("icons/chevron_up_down.svg")
-                            .size(scale::to_pixels(scale::S12, window))
-                            .color(colors.icon_muted),
+                            .size(scale::to_pixels(scale::S12, window)),
                     ),
             )
             .render_root(cx)

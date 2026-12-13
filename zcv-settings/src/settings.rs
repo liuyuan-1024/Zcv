@@ -21,9 +21,10 @@ pub use file::ensure_user_settings_file;
 pub use merge::UserSettings;
 pub use reload::init;
 pub use schema::{
-    AutoIndentMode, AutosaveSetting, CursorAnimationSettingsContent, CursorShape,
-    IndentGuideSettings, IndentGuideSettingsContent, LanguageOverrideContent, SoftWrapMode,
-    TabConfig, TerminalCursorShape, TerminalShellSetting, ThemeChoice, UserSettingsContent,
+    AutoIndentMode, AutosaveSetting, CursorAnimationSettingsContent, CursorShape, DarkThemeId,
+    IndentGuideSettings, IndentGuideSettingsContent, LanguageOverrideContent, LightThemeId,
+    SoftWrapMode, TabConfig, TerminalCursorShape, TerminalShellSetting, ThemeMode, ThemeSettings,
+    ThemeSettingsContent, UserSettingsContent,
 };
 pub use store::{
     GlobalSettingsErrorReporter, SettingsError, SettingsErrorReporter, SettingsStore,

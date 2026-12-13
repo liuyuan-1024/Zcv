@@ -69,3 +69,18 @@ fn default_ui_size_matches_settings_file() {
         "构建期生成的默认字号必须与设置文件解析结果一致"
     );
 }
+
+/// UI 排版阶梯保持整像素单调递增，并随基准字号缩放。
+#[test]
+fn ui_typography_scale_is_monotonic_and_integer() {
+    let base = px(14.0);
+    let xs = ui_xs(base);
+    let sm = ui_sm(base);
+    assert_eq!(xs, px(11.0));
+    assert_eq!(sm, px(12.0));
+    assert!(xs < sm && sm < base);
+
+    let zoomed = px(28.0);
+    assert!(ui_xs(zoomed) > xs);
+    assert!(ui_sm(zoomed) > sm);
+}

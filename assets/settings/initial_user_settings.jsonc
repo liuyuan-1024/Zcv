@@ -15,8 +15,15 @@
     "repeat_interval_ms": 1000
   },
 
-  // 可用值："system"（跟随系统）、"dark"、"light"；未知主题名会报错。
-  "theme": "system",
+  // 主题配置对象：mode 决定外观模式，light / dark 分别指定浅色与深色外观使用的内置主题。
+  "theme": {
+    // 可用值："system"（跟随系统）、"light"（固定浅色）、"dark"（固定深色）。
+    "mode": "system",
+    // 浅色外观使用的内置主题："light"、"warm-light"。
+    "light": "light",
+    // 深色外观使用的内置主题："dark"、"warm-dark"。
+    "dark": "dark"
+  },
 
   // 大于 0 的数字，单位为像素。
   "content_font_size": 16,

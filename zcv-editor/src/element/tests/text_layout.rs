@@ -844,7 +844,7 @@ fn ellipsis_render_reads_theme_at_call_time(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let window = cx.add_window(|_, _| Empty);
     window
-        .update(cx, |_, window, cx| {
+        .update(cx, |_, _window, cx| {
             let snapshot = Buffer::from_text(
                 "anchor\nhidden one\ntail".to_owned(),
                 BufferConfig::default(),
@@ -868,7 +868,7 @@ fn ellipsis_render_reads_theme_at_call_time(cx: &mut TestAppContext) {
             let mut dark_color = None;
             let mut light_color = None;
             for (theme_id, slot) in [("dark", &mut dark_color), ("light", &mut light_color)] {
-                zcv_theme::apply_theme(Some(theme_id), cx, window.appearance());
+                zcv_theme::apply_theme(theme_id, cx);
                 *slot = Some(zcv_theme::color::current(cx).text_placeholder);
                 let mut element = (renderer.render)(cx);
                 assert!(

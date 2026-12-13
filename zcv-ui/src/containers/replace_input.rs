@@ -7,7 +7,9 @@ use std::rc::Rc;
 use gpui::{AnyElement, App, SharedString, ViewElement, Window, prelude::*};
 use zcv_actions::{ReplaceAll, ReplaceNext};
 
-use crate::{button::Button, input_shell::InputShell, tooltip::ShortcutResolver};
+use crate::{Button, ShortcutResolver};
+
+use super::input_shell::InputShell;
 
 /// 替换动作回调。
 type ActionHandler = Rc<dyn Fn(&mut Window, &mut App)>;

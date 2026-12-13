@@ -1,7 +1,9 @@
 use gpui::{App, ElementId, Window, div, prelude::*};
 use zcv_theme::{color, radius, scale};
 
-use crate::{Clickable, clickable::keyboard_focus};
+use crate::Clickable;
+
+use super::clickable::keyboard_focus;
 
 const SWITCH_HIT_GROUP: &str = "switch-hit-target";
 
@@ -39,13 +41,12 @@ impl RenderOnce for Switch {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = *color::current(cx);
         let (track, border, hover_track, hover_border, thumb) = if self.checked {
-            let hovered = colors.icon_accent.opacity(0.9);
             (
-                colors.icon_accent,
-                colors.icon_accent,
-                hovered,
-                hovered,
-                colors.editor_background,
+                colors.accent,
+                colors.accent,
+                colors.accent_hover,
+                colors.accent_hover,
+                colors.text_on_accent,
             )
         } else {
             (

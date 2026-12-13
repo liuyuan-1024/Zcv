@@ -6,9 +6,9 @@ use crate::{
     tests::support::{display_only_terminal, write_output},
 };
 use gpui::{
-    ClipboardItem, Context, Entity, EntityInputHandler, IntoElement, KeyBinding, Modifiers,
-    MouseButton, Render, TestAppContext, VisualTestContext, Window, div, point, prelude::*, px,
-    size,
+    BorrowAppContext as _, ClipboardItem, Context, Entity, EntityInputHandler, IntoElement,
+    KeyBinding, Modifiers, MouseButton, Render, TestAppContext, VisualTestContext, Window, div,
+    point, prelude::*, px, size,
 };
 use zcv_actions::{Copy, Interrupt, Paste};
 use zcv_settings::{SettingsStore, UserSettings};
@@ -470,4 +470,76 @@ async fn ctrl_c_interrupts_without_selection(cx: &mut TestAppContext) {
         "无选区时 ctrl-c 应分发 Interrupt，其用户输入语义滚回底部"
     );
     assert!(clipboard.is_none(), "无选区时 ctrl-c 不应写剪贴板");
+}
+
+/// 修改设置后，已打开的所有终端都应更新默认光标，不依赖 PTY 输出。
+#[gpui::test]
+fn terminal_cursor_configuration_updates_open_sessions(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let terminals = [build_terminal(cx), build_terminal(cx)];
+    for (setting, expected) in [
+        ("underline", CursorShape::Underline),
+        ("bar", CursorShape::Beam),
+        ("hollow", CursorShape::HollowBlock),
+        ("block", CursorShape::Block),
+    ] {
+        cx.update(|cx| {
+            cx.update_global::<SettingsStore, _>(|store, _| {
+                store
+                    .set_user_settings(&format!(r#"{{"terminal_cursor_shape":"{setting}"}}"#))
+                    .unwrap();
+            });
+        });
+        cx.run_until_parked();
+        for terminal in &terminals {
+            terminal.update(cx, |terminal, cx| {
+                terminal.sync(cx);
+                assert_eq!(terminal.last_content().cursor.shape, expected);
+            });
+        }
+    }
+}
+
+/// 程序指定的光标和隐藏状态优先；恢复默认样式时使用最新用户设置。
+#[gpui::test]
+fn terminal_cursor_configuration_preserves_program_cursor_style(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let terminal = build_terminal(cx);
+    terminal.update(cx, |terminal, cx| {
+        write_output(terminal, b"\x1b[3 q", cx);
+    });
+    cx.update(|cx| {
+        cx.update_global::<SettingsStore, _>(|store, _| {
+            store
+                .set_user_settings(r#"{"terminal_cursor_shape":"bar"}"#)
+                .unwrap();
+        });
+    });
+    cx.run_until_parked();
+    terminal.update(cx, |terminal, cx| {
+        terminal.sync(cx);
+        assert_eq!(terminal.last_content().cursor.shape, CursorShape::Underline);
+        write_output(terminal, b"\x1b[0 q", cx);
+        terminal.sync(cx);
+        assert_eq!(terminal.last_content().cursor.shape, CursorShape::Beam);
+        write_output(terminal, b"\x1b[?25l", cx);
+    });
+    cx.update(|cx| {
+        cx.update_global::<SettingsStore, _>(|store, _| {
+            store
+                .set_user_settings(r#"{"terminal_cursor_shape":"hollow"}"#)
+                .unwrap();
+        });
+    });
+    cx.run_until_parked();
+    terminal.update(cx, |terminal, cx| {
+        terminal.sync(cx);
+        assert_eq!(terminal.last_content().cursor.shape, CursorShape::Hidden);
+        write_output(terminal, b"\x1b[?25h", cx);
+        terminal.sync(cx);
+        assert_eq!(
+            terminal.last_content().cursor.shape,
+            CursorShape::HollowBlock
+        );
+    });
 }

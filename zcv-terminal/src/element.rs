@@ -8,10 +8,11 @@ use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 use alacritty_terminal::vte::ansi::{Color, CursorShape};
 use gpui::{
-    App, Bounds, ContentMask, DispatchPhase, Element, ElementId, Entity, Font, GlobalElementId,
-    HighlightStyle, Hsla, InspectorElementId, InteractiveElement, Interactivity, IntoElement,
-    LayoutId, Pixels, Point, Rgba, ShapedLine, StatefulInteractiveElement, StrikethroughStyle,
-    TextAlign, TextRun, UnderlineStyle, Window, fill, px, relative, size,
+    App, BorderStyle, Bounds, ContentMask, DispatchPhase, Element, ElementId, Entity, Font,
+    GlobalElementId, HighlightStyle, Hsla, InspectorElementId, InteractiveElement, Interactivity,
+    IntoElement, LayoutId, PaintQuad, Pixels, Point, Rgba, ShapedLine, StatefulInteractiveElement,
+    StrikethroughStyle, TextAlign, TextRun, UnderlineStyle, Window, fill, outline, px, relative,
+    size,
 };
 use unicode_width::UnicodeWidthChar;
 use zcv_theme::{color, typography};
@@ -38,10 +39,25 @@ struct LayoutRect {
 
 /// 光标渲染数据。
 struct CursorLayout {
-    bounds: Bounds<Pixels>,
-    color: Rgba,
+    quad: PaintQuad,
     /// Block 光标格内绘制的字符与其颜色。
     text: Option<(String, Rgba)>,
+}
+
+impl CursorLayout {
+    fn new(
+        shape: CursorShape,
+        bounds: Bounds<Pixels>,
+        color: Rgba,
+        text: Option<(String, Rgba)>,
+    ) -> Self {
+        let quad = if shape == CursorShape::HollowBlock {
+            outline(bounds, color, BorderStyle::Solid)
+        } else {
+            fill(bounds, color)
+        };
+        Self { quad, text }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -427,7 +443,7 @@ impl Element for TerminalElement {
 
         // 输入法组合预览：在光标处绘制 marked 文本（下划线 + 选区背景）。
         let ime_marked_text = layout.ime_marked_text.as_deref();
-        let ime_cursor_bounds = layout.cursor.as_ref().map(|cursor| cursor.bounds);
+        let ime_cursor_bounds = layout.cursor.as_ref().map(|cursor| cursor.quad.bounds);
 
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             window.paint_quad(fill(bounds, layout.background));
@@ -510,7 +526,9 @@ impl Element for TerminalElement {
             if ime_marked_text.is_none()
                 && let Some(cursor) = &layout.cursor
             {
-                window.paint_quad(fill(shifted(cursor.bounds, offset), cursor.color));
+                let mut quad = cursor.quad.clone();
+                quad.bounds = shifted(quad.bounds, offset);
+                window.paint_quad(quad);
                 if let Some((text, color)) = &cursor.text {
                     let run = TextRun {
                         len: text.len(),
@@ -528,7 +546,7 @@ impl Element for TerminalElement {
                     );
                     if shaped
                         .paint(
-                            cursor.bounds.origin,
+                            cursor.quad.bounds.origin,
                             layout.line_height,
                             TextAlign::Left,
                             None,
@@ -1043,7 +1061,7 @@ fn layout_cursor(
         layout.origin.y + cell_origin.y,
     );
     let color = color::current(cx).editor_cursor;
-    match cursor.shape {
+    let (bounds, text) = match cursor.shape {
         CursorShape::Block => {
             // 光标宽度取光标字符的 shaped 宽度（至少 1 格）：宽字符（中文等）光标
             // 覆盖整个字符，避免只盖半格造成错位感。
@@ -1073,38 +1091,23 @@ fn layout_cursor(
             let bounds = Bounds::new(origin, size(cursor_width, layout.line_height));
             // 光标格内字符用终端背景色绘制，保证对比。
             let text = (cursor_char != ' ').then(|| (cursor_char.to_string(), layout.background));
-            Some(CursorLayout {
-                bounds,
-                color,
-                text,
-            })
+            (bounds, text)
         }
-        CursorShape::Beam => {
-            let bounds = Bounds::new(origin, size(Pixels::from(2.), layout.line_height));
-            Some(CursorLayout {
-                bounds,
-                color,
-                text: None,
-            })
-        }
-        CursorShape::Underline => {
-            let bounds = Bounds::new(origin, size(layout.cell_width, Pixels::from(2.)));
-            Some(CursorLayout {
-                bounds,
-                color,
-                text: None,
-            })
-        }
-        CursorShape::HollowBlock => {
-            let bounds = Bounds::new(origin, size(layout.cell_width, layout.line_height));
-            Some(CursorLayout {
-                bounds,
-                color,
-                text: None,
-            })
-        }
-        CursorShape::Hidden => None,
-    }
+        CursorShape::Beam => (
+            Bounds::new(origin, size(Pixels::from(2.), layout.line_height)),
+            None,
+        ),
+        CursorShape::Underline => (
+            Bounds::new(origin, size(layout.cell_width, Pixels::from(2.))),
+            None,
+        ),
+        CursorShape::HollowBlock => (
+            Bounds::new(origin, size(layout.cell_width, layout.line_height)),
+            None,
+        ),
+        CursorShape::Hidden => return None,
+    };
+    Some(CursorLayout::new(cursor.shape, bounds, color, text))
 }
 
 /// 单元格背景色：逆显时交换为前景色。

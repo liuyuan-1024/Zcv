@@ -26,6 +26,7 @@ use crate::{
     SelectionSide, SelectionType, TerminalBounds, pty_info::ProcessIdGetter,
 };
 
+pub(super) type AlacrittyTermConfig = Config;
 pub(super) type AlacrittyTerm = Term<TerminalListener>;
 pub(super) type AlacrittyTermLock = FairMutex<AlacrittyTerm>;
 pub(super) type AlacrittyCell = AlacCell;
@@ -115,6 +116,18 @@ pub(super) fn pty_term_config(scrolling_history: usize, cursor_shape: CursorShap
         semantic_escape_chars: format!("{SEMANTIC_ESCAPE_CHARS}─"),
         osc52: Osc52::OnlyCopy,
         ..Config::default()
+    }
+}
+
+/// 更新默认样式，保留终端程序通过控制序列指定的光标样式。
+pub(super) fn update_cursor_shape(
+    term: &AlacrittyTermLock,
+    config: &mut AlacrittyTermConfig,
+    shape: CursorShape,
+) {
+    if config.default_cursor_style.shape != shape {
+        config.default_cursor_style.shape = shape;
+        term.lock().set_options(config.clone());
     }
 }
 

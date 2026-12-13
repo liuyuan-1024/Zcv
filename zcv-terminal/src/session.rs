@@ -24,7 +24,7 @@ use gpui::{
 use zcv_settings::{SettingsStore, TerminalCursorShape, UserSettings};
 
 use crate::{
-    alacritty::{self, AlacrittyTermLock, PtySender},
+    alacritty::{self, AlacrittyTermConfig, AlacrittyTermLock, PtySender},
     mappings::mouse::{grid_point_and_side, mouse_button_report, mouse_moved_report},
     palette,
     pty_info::PtyProcessInfo,
@@ -544,6 +544,7 @@ impl TerminalBuilder {
 
         Ok(PreparedTerminal(Terminal {
             term,
+            term_config: config,
             pty_resources: PtyResources::Active(pty_tx),
             events: Default::default(),
             events_rx: Some(events_rx),
@@ -614,6 +615,7 @@ impl PtyResources {
 /// 终端状态机：持有 alacritty 模拟器、PTY 运行资源与主线程事件队列。
 pub(crate) struct Terminal {
     pub(crate) term: Arc<AlacrittyTermLock>,
+    term_config: AlacrittyTermConfig,
     pty_resources: PtyResources,
     events: VecDeque<InternalEvent>,
     events_rx: Option<Receiver<PtyEvent>>,
@@ -638,9 +640,16 @@ pub(crate) struct Terminal {
 
 impl Terminal {
     fn start(&mut self, cx: &mut Context<Self>) {
-        cx.observe_global::<SettingsStore>(|_, cx| cx.notify())
+        self.settings_changed(cx);
+        cx.observe_global::<SettingsStore>(|terminal, cx| terminal.settings_changed(cx))
             .detach();
         self.spawn_event_loop(cx);
+    }
+
+    fn settings_changed(&mut self, cx: &mut Context<Self>) {
+        let settings = self.settings(cx);
+        alacritty::update_cursor_shape(&self.term, &mut self.term_config, settings.cursor_shape);
+        cx.notify();
     }
 
     pub(crate) fn settings(&self, cx: &App) -> TerminalSettings {

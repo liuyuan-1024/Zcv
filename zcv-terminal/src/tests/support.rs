@@ -25,13 +25,10 @@ pub(crate) fn display_only_terminal(
 ) -> Terminal {
     let settings = TerminalSettings::load(cx, None);
     let bounds = TerminalBounds::default();
-    let (events_tx, _) = unbounded();
-    let term = alacritty::new_term(
-        &alacritty::pty_term_config(settings.max_scroll_history_lines, settings.cursor_shape),
-        &bounds,
-        &events_tx,
-        settings.alternate_scroll,
-    );
+    let (events_tx, events_rx) = unbounded();
+    let config =
+        alacritty::pty_term_config(settings.max_scroll_history_lines, settings.cursor_shape);
+    let term = alacritty::new_term(&config, &bounds, &events_tx, settings.alternate_scroll);
     let initial_content = alacritty::make_content(&term.lock(), None);
 
     // unix 上传无效 tty fd 作哨兵；Windows 无前台进程组查询，仅回退 pid。
@@ -40,11 +37,12 @@ pub(crate) fn display_only_terminal(
     #[cfg(windows)]
     let pid_getter = ProcessIdGetter::new(0);
 
-    Terminal {
+    let mut terminal = Terminal {
         term,
+        term_config: config,
         pty_resources: PtyResources::Released,
         events: Default::default(),
-        events_rx: None,
+        events_rx: Some(events_rx),
         event_loop_task: None,
         last_content: initial_content,
         title: None,
@@ -58,7 +56,9 @@ pub(crate) fn display_only_terminal(
         mouse_gesture: None,
         selection_drag: None,
         selection_autoscroll_task: None,
-    }
+    };
+    terminal.start(cx);
+    terminal
 }
 
 /// 把字节直接写入模拟器网格，绕过 PTY。

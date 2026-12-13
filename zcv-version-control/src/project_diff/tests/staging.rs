@@ -99,58 +99,6 @@ fn hunk_actions_keep_the_source_after_display_indices_change(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn restoring_all_files_updates_every_assembled_source(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let base = b"before\nold\nafter\n";
-    let (_directory, root) = repository_with_files(&[("a.rs", base), ("b.rs", base)]);
-    for name in ["a.rs", "b.rs"] {
-        fs::write(root.join(name), "before\nnew\nafter\n").unwrap();
-    }
-    let (project, events) = project_with_file_events(root.clone(), cx);
-    let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
-    cx.run_until_parked();
-    let sources = view.read_with(cx, |view, cx| view.document.file_buffers(cx));
-    assert_eq!(sources.len(), 2);
-    view.update(cx, |view, cx| {
-        assert_eq!(view.document.diffs().count(), 2);
-        view.restore_all(cx);
-    });
-    cx.run_until_parked();
-    for name in ["a.rs", "b.rs"] {
-        assert_eq!(
-            fs::read(root.join(name)).unwrap(),
-            base,
-            "重做全部应覆盖每个已装配文件"
-        );
-    }
-    events
-        .unbounded_send(
-            ["a.rs", "b.rs"]
-                .map(|name| {
-                    zcv_fs_watch::PathEvent::new(
-                        root.join(name),
-                        Some(zcv_fs_watch::PathEventKind::Changed),
-                    )
-                    .unwrap()
-                })
-                .to_vec(),
-        )
-        .unwrap();
-    cx.run_until_parked();
-    for (source, _) in sources {
-        source.read_with(cx, |source, _| {
-            let snapshot = source.text_snapshot();
-            let range = zcv_text::TextRange::new(ByteOffset::ZERO, snapshot.len_bytes()).unwrap();
-            assert_eq!(
-                snapshot.slice_text(range).unwrap().as_str().as_bytes(),
-                base,
-                "重做全部必须同步仍存活的源文档"
-            );
-        });
-    }
-}
-
-#[gpui::test]
 fn created_file_and_pure_deletion_targets_stage_and_unstage_without_display_lookup(
     cx: &mut TestAppContext,
 ) {

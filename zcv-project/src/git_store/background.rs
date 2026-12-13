@@ -281,7 +281,7 @@ pub(super) async fn execute_job(
 }
 
 /// 远程操作中断后的状态确认。推送需要执行有时限的远端同步，因为远端引用可能已更新，但本地进程尚未收到成功响应；
-/// 同步和合并拉取只需探测本地状态，随后由存储层安排全量扫描。
+/// 获取远程更新和合并拉取只需探测本地状态，随后由存储层安排全量扫描。
 pub(super) fn reconcile_cancelled_operation(
     operation: GitOperationKind,
     repository: Option<Arc<dyn GitRepository>>,

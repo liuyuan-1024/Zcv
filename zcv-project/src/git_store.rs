@@ -161,7 +161,7 @@ pub struct RemoteOperationState {
     pub ahead: usize,
     /// 本地落后 upstream 的提交数（可拉取数）。
     pub behind: usize,
-    /// 当前远程操作及其阶段；存在时同步、拉取、推送入口全部禁用。
+    /// 当前远程操作及其阶段；存在时获取远程更新、拉取、推送入口全部禁用。
     pub operation: Option<GitOperationKind>,
     pub phase: Option<ActivityPhase>,
 }

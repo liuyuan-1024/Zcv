@@ -165,7 +165,7 @@ impl Render for VersionControlPanel {
 // ═══ 私有渲染辅助函数 ═══════════════════════════════════════════
 
 /// 仓库标题行：项目名按钮打开仓库选择器，分支名按钮打开当前仓库分支选择器，
-/// 右侧依次是拉取、推送、同步入口。
+/// 右侧依次是拉取、推送、获取远程更新入口。
 fn render_repository_header(
     repository_picker: Entity<RepositoryPicker>,
     branch_picker: Entity<BranchPicker>,
@@ -228,7 +228,7 @@ fn render_repository_header(
         })
 }
 
-/// 拉取、推送、同步按钮：只对活动仓库的远程状态生效。
+/// 拉取、推送、获取远程更新按钮：只对活动仓库的远程状态生效。
 fn render_remote_operations(
     state: RemoteOperationState,
     weak: WeakEntity<VersionControlPanel>,
@@ -276,8 +276,8 @@ fn render_remote_operations(
     }
     let weak = weak;
     buttons.child(
-        Button::icon("version-control-git-sync", "icons/arrow_circle.svg")
-            .label(operation_label.unwrap_or("同步"))
+        Button::icon("version-control-git-fetch", "icons/arrow_circle.svg")
+            .label(operation_label.unwrap_or("获取远程更新"))
             .disabled(busy)
             .on_click(move |_, window, cx| {
                 if let Some(panel) = weak.upgrade() {
@@ -293,12 +293,12 @@ fn remote_operation_label(state: &RemoteOperationState) -> Option<&'static str> 
     let operation = state.operation?;
     Some(match state.phase.unwrap_or(ActivityPhase::Queued) {
         ActivityPhase::Queued => match operation {
-            GitOperationKind::Fetch => "等待同步…",
+            GitOperationKind::Fetch => "等待获取远程更新…",
             GitOperationKind::Pull => "等待拉取…",
             GitOperationKind::Push => "等待推送…",
         },
         ActivityPhase::Running => match operation {
-            GitOperationKind::Fetch => "正在同步…",
+            GitOperationKind::Fetch => "正在获取远程更新…",
             GitOperationKind::Pull => "正在拉取…",
             GitOperationKind::Push => "正在推送…",
         },

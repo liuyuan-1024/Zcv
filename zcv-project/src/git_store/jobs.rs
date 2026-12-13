@@ -46,7 +46,7 @@ impl GitOperationKind {
     /// 任务进度与完成提示共用，避免同一操作在不同界面产生歧义。
     pub fn display_name(self) -> &'static str {
         match self {
-            Self::Fetch => "同步",
+            Self::Fetch => "获取远程更新",
             Self::Pull => "合并拉取",
             Self::Push => "推送",
         }

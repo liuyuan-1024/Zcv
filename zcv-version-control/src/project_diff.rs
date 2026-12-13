@@ -26,7 +26,7 @@ use zcv_project::{FileSaveConflictPolicy, GitStoreEvent, Project, ProjectDiffKin
 use zcv_search::{SearchBar, SearchBarBinding, SearchBarConfig, SearchBarPresentation};
 use zcv_text::Snapshot;
 use zcv_theme::{color, scale};
-use zcv_ui::{Button, ButtonSize, ButtonStyle, Checkbox, Surface, SvgIcon};
+use zcv_ui::{Button, ButtonSize, Checkbox, Surface, SvgIcon};
 use zcv_workspace::{
     DefaultPage, Item, ItemEvent, ItemHandle, SearchableItemHandle, SerializedItemProvider,
     SerializedPaneItem, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView, Workspace,
@@ -324,7 +324,7 @@ struct DiffView {
 
 /// 项目差异的工具栏视图。
 ///
-/// 作为 Pane 工具项存在：活动 Item 是本差异视图时显示文件操作和集合搜索，否则隐藏；
+/// 作为 Pane 工具项存在：活动 Item 是本差异视图时显示文件折叠和集合搜索，否则隐藏；
 /// 搜索目标解析为差异视图暴露的内层编辑器。
 pub(crate) struct ProjectDiffToolbar {
     active_view: Option<Entity<DiffView>>,
@@ -387,25 +387,6 @@ impl Render for ProjectDiffToolbar {
         };
         let folding =
             zcv_editor::file_folding_button("project-diff-expansion", &view.read(cx).editor, cx);
-        // 重做全部属于未暂存集合的文件操作。
-        let external = (view.read(cx).kind == ProjectDiffKind::Unstaged).then(|| {
-            let weak = view.downgrade();
-            Button::text("project-diff-operation", "重做全部")
-                .size(ButtonSize::Compact)
-                .style(ButtonStyle::Solid)
-                .label("双击还原所有未暂存修改")
-                .on_click(move |event, _, cx| {
-                    // 危险操作：仅鼠标双击确认，单击不生效。
-                    if !matches!(event, gpui::ClickEvent::Mouse(event) if event.down.click_count >= 2)
-                    {
-                        return;
-                    }
-                    if let Some(view) = weak.upgrade() {
-                        view.update(cx, |view, cx| view.restore_all(cx));
-                    }
-                })
-                .into_any_element()
-        });
         let search_bar = view.read(cx).search_bar.clone();
         div()
             .debug_selector(|| "project-diff-file-tools".into())
@@ -422,7 +403,6 @@ impl Render for ProjectDiffToolbar {
                     .debug_selector(|| "collection-search-region".into())
                     .child(search_bar.update(cx, |bar, cx| bar.render(window, cx))),
             )
-            .children(external)
             .into_any_element()
     }
 }
@@ -446,38 +426,6 @@ impl DiffView {
         }
         self.document.sync_conflict_projection(cx);
         cx.notify();
-    }
-
-    /// 重做全部文件：先按文件聚合、解析出全部源 hunk，再逐个文件一次性提交。
-    ///
-    /// 逐个 hunk 应用会因投影重建让后续 hunk 的显示坐标失配，且同一文件的 pending 会互相覆盖，结果只重做了第一个文件的一部分。
-    fn restore_all(&mut self, cx: &mut Context<Self>) {
-        let grouped = self
-            .document
-            .diffs()
-            .filter_map(|subscription| {
-                let diff = subscription.diff.read(cx);
-                // 新增文件没有可还原的旧侧内容，重做会清空文件。
-                if diff.is_created() {
-                    return None;
-                }
-                let ranges = diff
-                    .snapshot()
-                    .visible_hunks(&diff.working().read(cx).text_snapshot())
-                    .iter()
-                    .map(|hunk| hunk.buffer_range.clone())
-                    .collect::<Vec<_>>();
-                Some((subscription.diff.clone(), ranges))
-            })
-            .collect::<Vec<_>>();
-        for (diff, ranges) in grouped {
-            let Some(operations) = diff.read(cx).operations() else {
-                continue;
-            };
-            if operations.supports_restore() {
-                operations.restore(diff, ranges, cx);
-            }
-        }
     }
 
     fn new(kind: ProjectDiffKind, project: Entity<Project>, cx: &mut Context<Self>) -> Self {

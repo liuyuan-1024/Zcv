@@ -258,8 +258,11 @@ impl Workspace {
         let dock_layout_subscriptions: Vec<Subscription> = [&left_dock, &right_dock, &bottom_dock]
             .iter()
             .map(|dock| {
-                cx.subscribe_in(dock, window, |this, _, _: &DockEvent, window, cx| {
-                    this.schedule_layout_save(window, cx);
+                cx.subscribe_in(dock, window, |this, _, event: &DockEvent, window, cx| {
+                    if matches!(event, DockEvent::OpenChanged | DockEvent::SizeChanged) {
+                        this.schedule_layout_save(window, cx);
+                    }
+                    cx.notify();
                 })
             })
             .collect();
@@ -338,6 +341,11 @@ impl Workspace {
                 this.defer_autosave_focus(window, cx);
             })
         });
+        let center_focus_subscription = cx.on_focus_in(
+            &pane.read(cx).focus_handle(),
+            window,
+            |workspace, window, cx| workspace.reveal_center_pane(window, cx),
+        );
         let status_bar = cx.new(|cx| StatusBar::new(pane.clone(), cx));
         let toast_layer = cx.new(|_| ToastLayer::default());
 
@@ -371,6 +379,7 @@ impl Workspace {
                     typography_settings,
                 ])
                 .chain(autosave_focus)
+                .chain(iter::once(center_focus_subscription))
                 .collect(),
             workspace_actions: Vec::new(),
             layout_directory,
@@ -683,7 +692,7 @@ impl Workspace {
 
     /// 注册面板：类型擦除后加入对应 Dock，并接线面板生命周期事件。
     ///
-    /// `Close` 折叠所属 Dock；`StateChanged` 触发工作区布局保存。
+    /// `Close` 隐藏所属 Dock，`StateChanged` 保存布局，`ToggleMaximized` 请求切换展示模式。
     /// 接线随注册一起完成，任何注册路径都不会遗漏事件处理。
     pub fn register_panel<P: Panel>(
         &mut self,
@@ -706,6 +715,11 @@ impl Workspace {
                     }
                 }
                 PanelEvent::StateChanged => workspace.schedule_layout_save(window, cx),
+                PanelEvent::ToggleMaximized => {
+                    let dock = workspace.dock(position).clone();
+                    dock.update(cx, |dock, cx| dock.toggle_maximized(cx));
+                    workspace.show_panel(dock.clone(), panel_index, window, cx);
+                }
             },
         );
         self._subscriptions.push(subscription);
@@ -791,7 +805,16 @@ impl Workspace {
         }
     }
 
+    fn reveal_center_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.bottom_dock.read(cx).is_open() && self.bottom_dock.read(cx).is_maximized() {
+            self.bottom_dock
+                .update(cx, |dock, cx| dock.set_open(false, window, cx));
+            cx.notify();
+        }
+    }
+
     pub(crate) fn focus_center_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reveal_center_pane(window, cx);
         let focus = self.center_pane_focus_handle(cx);
         window.focus(&focus, cx);
     }
@@ -982,7 +1005,7 @@ impl Render for Workspace {
         root.child(render_frame(
             top_bar,
             &self.status_bar,
-            render_body(&pane, left_dock, right_dock, bottom_dock),
+            render_body(&pane, left_dock, right_dock, bottom_dock, cx),
             &self.toast_layer,
             cx,
         ))

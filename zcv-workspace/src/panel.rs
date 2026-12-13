@@ -14,6 +14,8 @@ pub enum PanelEvent {
     Close,
     /// 面板自持状态变化（如终端会话增删），宿主应保存布局。
     StateChanged,
+    /// 底部面板请求切换主显示区内的最大化模式。
+    ToggleMaximized,
 }
 
 // ═══ Panel trait ═══════════════════════════════════════════════════

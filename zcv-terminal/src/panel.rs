@@ -8,14 +8,15 @@ use std::{
 };
 
 use gpui::{
-    App, ClickEvent, Context, Entity, EntityId, EventEmitter, FocusHandle, IntoElement, Render,
-    Subscription, WeakEntity, Window, div, prelude::*,
+    App, Context, Entity, EntityId, EventEmitter, FocusHandle, IntoElement, Render, Subscription,
+    WeakEntity, Window, div, prelude::*,
 };
 use serde::{Deserialize, Serialize};
 use zcv_actions::NewTerminal;
 use zcv_project::Project;
+use zcv_theme::scale;
 use zcv_ui::{Button, ToastKind};
-use zcv_workspace::{DockPosition, Pane, PaneEvent, Panel, PanelEvent, Workspace};
+use zcv_workspace::{Dock, DockPosition, Pane, PaneEvent, Panel, PanelEvent, Workspace};
 
 /// 终端会话快照：重建 PTY 所需的最小信息。
 #[derive(Debug, Serialize, Deserialize)]
@@ -31,7 +32,7 @@ struct TerminalPanel {
     workspace: WeakEntity<Workspace>,
     pane: Entity<Pane>,
     focus: FocusHandle,
-    _pane_subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<PanelEvent> for TerminalPanel {}
@@ -45,7 +46,8 @@ pub fn install(
 ) {
     let project = workspace.project().clone();
     let owner = cx.weak_entity();
-    let panel = cx.new(|cx| TerminalPanel::new(project, owner, cx));
+    let dock = workspace.dock(position).clone();
+    let panel = cx.new(|cx| TerminalPanel::new(project, owner, &dock, cx));
     let command_panel = panel.clone();
     workspace.register_action(move |workspace, _: &NewTerminal, window, cx| {
         if command_panel.update(cx, |panel, cx| panel.new_terminal(window, cx)) {
@@ -59,32 +61,69 @@ impl TerminalPanel {
     fn new(
         project: Entity<Project>,
         workspace: WeakEntity<Workspace>,
+        dock: &Entity<Dock>,
         cx: &mut Context<Self>,
     ) -> Self {
         let pane = cx.new(|cx| Pane::new(project.clone(), cx));
         let focus = cx.focus_handle();
         let weak = cx.weak_entity();
-        let workspace_for_button = workspace.clone();
+        let dock_for_button = dock.downgrade();
         pane.update(cx, |pane, _| {
             pane.set_tab_bar_trailing(move |cx: &App| {
-                let weak_for_click = weak.clone();
-                let workspace_for_click = workspace_for_button.clone();
-                Button::icon(("terminal-new-terminal", 0usize), "icons/plus.svg")
-                    .label("新建终端")
-                    .shortcut(zcv_keymap::display_shortcut(&NewTerminal, cx))
-                    .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                        if let Some(panel) = weak_for_click.upgrade() {
-                            let created =
-                                panel.update(cx, |panel, cx| panel.new_terminal(window, cx));
-                            if created && let Some(workspace) = workspace_for_click.upgrade() {
-                                workspace.update(cx, |workspace, cx| {
-                                    workspace.open_panel("terminal", window, cx);
-                                });
-                            }
-                        }
+                let maximize_panel = weak.clone();
+                let new_terminal =
+                    Button::icon(("terminal-new-terminal", 0usize), "icons/plus.svg")
+                        .label("新建终端")
+                        .shortcut(zcv_keymap::display_shortcut(&NewTerminal, cx))
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(NewTerminal), cx);
+                        });
+                let dock = dock_for_button
+                    .upgrade()
+                    .expect("终端面板的所属 Dock 应在面板释放后销毁");
+                let maximized = dock.read(cx).is_maximized();
+                let maximize = Button::icon(
+                    "terminal-toggle-maximized",
+                    if maximized {
+                        "icons/minimize.svg"
+                    } else {
+                        "icons/maximize.svg"
+                    },
+                )
+                .label(if maximized { "还原" } else { "最大化" })
+                .on_click(move |_, _, cx| {
+                    if let Some(panel) = maximize_panel.upgrade() {
+                        panel.update(cx, |_, cx| cx.emit(PanelEvent::ToggleMaximized));
+                    }
+                });
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(scale::S2)
+                    .child(
+                        div()
+                            .debug_selector(|| "terminal-new".into())
+                            .child(new_terminal),
+                    )
+                    .when(dock.read(cx).position() == DockPosition::Bottom, |tools| {
+                        tools.child(
+                            div()
+                                .debug_selector(move || {
+                                    if maximized {
+                                        "terminal-restore"
+                                    } else {
+                                        "terminal-maximize"
+                                    }
+                                    .into()
+                                })
+                                .child(maximize),
+                        )
                     })
                     .into_any_element()
             });
+        });
+        let dock_subscription = cx.observe(dock, |panel, _, cx| {
+            panel.pane.update(cx, |_, cx| cx.notify());
         });
         let pane_subscription = cx.subscribe(&pane, |panel, pane, event, cx| match event {
             PaneEvent::AddItem { .. } | PaneEvent::ItemsChanged => {
@@ -104,7 +143,7 @@ impl TerminalPanel {
             workspace,
             pane,
             focus,
-            _pane_subscription: pane_subscription,
+            _subscriptions: [pane_subscription, dock_subscription],
         }
     }
 

@@ -21,6 +21,8 @@ use crate::{pane::Pane, panel::PanelHandle};
 pub(crate) enum DockEvent {
     /// 开合状态实际变化（折叠/展开）。
     OpenChanged,
+    /// 展示模式变化；只影响当前会话布局。
+    DisplayModeChanged,
     /// 尺寸被重置/调整（双击手柄重置、程序化调整）。
     SizeChanged,
 }
@@ -84,10 +86,17 @@ impl Render for DraggedDock {
 
 // ═══ Dock Entity ═════════════════════════════════════════════════
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DockDisplayMode {
+    Normal,
+    Maximized,
+}
+
 /// Dock 容器：相邻窗口边缘，可折叠，同一时间只显示一个 panel。
 pub struct Dock {
     position: DockPosition,
     is_open: bool,
+    display_mode: DockDisplayMode,
     size: Pixels,
     active_panel_index: Option<usize>,
     panels: Vec<Arc<dyn PanelHandle>>,
@@ -119,6 +128,7 @@ impl Dock {
         Self {
             position,
             is_open: false,
+            display_mode: DockDisplayMode::Normal,
             size: initial_size,
             active_panel_index,
             panels,
@@ -194,6 +204,20 @@ impl Dock {
 
     pub fn is_open(&self) -> bool {
         self.is_open && self.active_panel_index.is_some()
+    }
+
+    /// 最大化偏好独立于开合状态，隐藏时仍然保留。
+    pub fn is_maximized(&self) -> bool {
+        self.display_mode == DockDisplayMode::Maximized
+    }
+
+    pub(crate) fn toggle_maximized(&mut self, cx: &mut Context<Self>) {
+        self.display_mode = match self.display_mode {
+            DockDisplayMode::Normal => DockDisplayMode::Maximized,
+            DockDisplayMode::Maximized => DockDisplayMode::Normal,
+        };
+        cx.emit(DockEvent::DisplayModeChanged);
+        cx.notify();
     }
 
     /// 当前可见面板。
@@ -373,7 +397,9 @@ impl Render for Dock {
             None => placeholder_div(cx).into_any_element(),
         };
 
+        let position = self.position;
         let frame = div()
+            .debug_selector(move || format!("workspace-dock-{position:?}"))
             .relative()
             .flex()
             .flex_col()
@@ -398,7 +424,11 @@ impl Render for Dock {
                 .when(is_open, |this| this.border_l_1())
                 .border_color(color::current(cx).border),
             DockPosition::Bottom => frame
-                .h(if is_open { self.size } else { Pixels::ZERO })
+                .when_else(
+                    is_open && self.is_maximized(),
+                    |frame| frame.flex_1().min_h_0(),
+                    |frame| frame.h(if is_open { self.size } else { Pixels::ZERO }),
+                )
                 .w_full()
                 .when(is_open, |this| this.border_t_1())
                 .border_color(color::current(cx).border),
@@ -448,7 +478,7 @@ impl Render for Dock {
             }
         };
 
-        frame.child(handle)
+        frame.when(is_open && !self.is_maximized(), |frame| frame.child(handle))
     }
 }
 
@@ -478,32 +508,42 @@ pub(crate) fn render_body(
     left_dock: Entity<Dock>,
     right_dock: Entity<Dock>,
     bottom_dock: Entity<Dock>,
+    cx: &App,
 ) -> Div {
-    let mut row = div()
-        .flex_1()
-        .flex()
-        .flex_row()
-        .size_full()
-        .overflow_hidden()
-        .relative();
-
-    row = row.child(left_dock);
-
-    let mut center_col = div()
+    let bottom = bottom_dock.read(cx);
+    let maximized = bottom.is_open() && bottom.is_maximized();
+    let center_col = div()
         .flex_1()
         .flex()
         .flex_col()
         .size_full()
         .overflow_hidden()
         .relative()
-        .min_w(scale::S16);
-    center_col = center_col.child(div().flex_1().min_h(scale::S16).child(center.clone()));
+        .min_w(scale::S16)
+        // 保留 Pane 的焦点子树，中心内容取得焦点时由 Workspace 揭示编辑区。
+        .child(
+            div()
+                .debug_selector(|| "workspace-center-pane".into())
+                .overflow_hidden()
+                .when_else(
+                    maximized,
+                    |frame| frame.h(Pixels::ZERO).flex_shrink_0(),
+                    |frame| frame.flex_1().min_h(scale::S16),
+                )
+                .child(center.clone()),
+        )
+        .child(bottom_dock);
 
-    center_col = center_col.child(bottom_dock);
-    row = row.child(center_col);
-
-    row = row.child(right_dock);
-    row
+    div()
+        .flex_1()
+        .flex()
+        .flex_row()
+        .size_full()
+        .overflow_hidden()
+        .relative()
+        .child(left_dock)
+        .child(center_col)
+        .child(right_dock)
 }
 
 #[cfg(test)]

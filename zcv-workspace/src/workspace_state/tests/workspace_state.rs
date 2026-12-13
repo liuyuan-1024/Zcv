@@ -1,13 +1,14 @@
 use std::{
     cell::{Cell, RefCell},
+    fs,
     path::PathBuf,
     rc::Rc,
     sync::Arc,
 };
 
 use gpui::{
-    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Modifiers, Render, Task,
-    TestAppContext, Window, div, prelude::*, px,
+    App, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Modifiers, Render, Task,
+    TestAppContext, Window, div, point, prelude::*, px, size,
 };
 
 use super::super::{DockPosition, LAYOUT_SAVE_THROTTLE, Workspace};
@@ -42,7 +43,7 @@ impl gpui::Focusable for ConflictItem {
 
 impl Render for ConflictItem {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        div().track_focus(&self.focus)
     }
 }
 
@@ -510,12 +511,7 @@ fn dock_resize_and_reset_save_layout(cx: &mut TestAppContext) {
     workspace.update_in(cx, |workspace, window, cx| {
         let bounds = window.bounds();
         workspace.bottom_dock.update(cx, |dock, cx| {
-            dock.resize_to(
-                gpui::point(bounds.size.width / 2.0, px(0.0)),
-                bounds,
-                window,
-                cx,
-            );
+            dock.resize_to(point(bounds.size.width / 2.0, px(0.0)), bounds, window, cx);
         });
     });
     cx.executor().advance_clock(LAYOUT_SAVE_THROTTLE);
@@ -752,7 +748,7 @@ fn failed_panel_restoration_preserves_layout_snapshot(cx: &mut TestAppContext) {
         ..Default::default()
     };
     layout_state::save(&path, &layout).unwrap();
-    let original = std::fs::read(&path).unwrap();
+    let original = fs::read(&path).unwrap();
     let value = Rc::new(Cell::new(0));
     let (owner, visual) = cx.add_window_view(|window, cx| {
         let project = empty_project(test_languages(), cx);
@@ -780,6 +776,177 @@ fn failed_panel_restoration_preserves_layout_snapshot(cx: &mut TestAppContext) {
             super::super::LayoutCommit::Preserved
         )
     });
-    assert_eq!(std::fs::read(path).unwrap(), original);
+    assert_eq!(fs::read(path).unwrap(), original);
     assert_eq!(value.get(), 0);
+}
+
+/// 最大化只改变主显示区的分配，侧栏和普通高度保持原值。
+#[gpui::test]
+fn maximized_bottom_panel_preserves_sidebars_and_normal_height(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let panels: [Entity<TestPanel>; 3] = std::array::from_fn(|_| {
+        cx.new(|cx| TestPanel {
+            focus: cx.focus_handle(),
+            activation_focus: cx.focus_handle(),
+        })
+    });
+    let bottom = panels[2].clone();
+    let (workspace, cx) = cx.add_window_view(move |window, cx| {
+        let mut workspace = empty_workspace(test_languages(), window, cx);
+        for (panel, position) in panels.into_iter().zip([
+            DockPosition::Left,
+            DockPosition::Right,
+            DockPosition::Bottom,
+        ]) {
+            workspace.register_panel(panel, position, window, cx);
+            workspace.toggle_panel_visibility_from_button(position, 0, window, cx);
+        }
+        workspace
+    });
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    let left = cx.debug_bounds("workspace-dock-Left").unwrap();
+    let right = cx.debug_bounds("workspace-dock-Right").unwrap();
+    let normal = cx.debug_bounds("workspace-dock-Bottom").unwrap();
+    assert!(
+        cx.debug_bounds("workspace-center-pane")
+            .unwrap()
+            .size
+            .height
+            > px(0.)
+    );
+
+    bottom.update(cx, |_, cx| cx.emit(PanelEvent::ToggleMaximized));
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    let expanded = cx.debug_bounds("workspace-dock-Bottom").unwrap();
+    assert_eq!(cx.debug_bounds("workspace-dock-Left").unwrap(), left);
+    assert_eq!(cx.debug_bounds("workspace-dock-Right").unwrap(), right);
+    assert_eq!(expanded.size.width, normal.size.width);
+    assert!(expanded.size.height > normal.size.height);
+    assert_eq!(
+        cx.debug_bounds("workspace-center-pane")
+            .unwrap()
+            .size
+            .height,
+        px(0.)
+    );
+    cx.read_entity(&workspace, |workspace, cx| {
+        assert_eq!(
+            workspace.bottom_dock.read(cx).capture_state().size,
+            Some(f32::from(normal.size.height))
+        );
+    });
+
+    bottom.update(cx, |_, cx| cx.emit(PanelEvent::ToggleMaximized));
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    assert_eq!(cx.debug_bounds("workspace-dock-Bottom").unwrap(), normal);
+    assert!(
+        cx.debug_bounds("workspace-center-pane")
+            .unwrap()
+            .size
+            .height
+            > px(0.)
+    );
+}
+
+/// 隐藏、重新打开和中心区域导航都不改写最大化偏好及普通高度。
+#[gpui::test]
+fn maximized_bottom_panel_survives_hiding_and_center_focus(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let panel = cx.new(|cx| TestPanel {
+        focus: cx.focus_handle(),
+        activation_focus: cx.focus_handle(),
+    });
+    let registered = panel.clone();
+    let (workspace, cx) = cx.add_window_view(move |window, cx| {
+        let mut workspace = empty_workspace(test_languages(), window, cx);
+        workspace.register_panel(registered, DockPosition::Bottom, window, cx);
+        workspace.open_panel("test-panel", window, cx);
+        workspace.bottom_dock.update(cx, |dock, cx| {
+            dock.resize_to(
+                point(px(100.), px(420.)),
+                Bounds::new(point(px(0.), px(0.)), size(px(800.), px(600.))),
+                window,
+                cx,
+            );
+        });
+        workspace
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    panel.update(cx, |_, cx| cx.emit(PanelEvent::ToggleMaximized));
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    let center_focus = cx.read_entity(&workspace, |workspace, cx| {
+        workspace.pane.read(cx).focus_handle()
+    });
+    // 从面板生命周期请求关闭，与底栏按钮使用同一隐藏路径。
+    panel.update(cx, |_, cx| cx.emit(PanelEvent::Close));
+    cx.run_until_parked();
+    cx.read_entity(&workspace, |workspace, cx| {
+        let dock = workspace.bottom_dock.read(cx);
+        assert!(!dock.is_open());
+        assert!(dock.is_maximized());
+        assert_eq!(dock.capture_state().size, Some(180.));
+    });
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.open_panel("test-panel", window, cx);
+    });
+    cx.refresh().unwrap();
+    cx.read_entity(&workspace, |workspace, cx| {
+        assert!(workspace.bottom_dock.read(cx).is_open());
+        assert!(workspace.bottom_dock.read(cx).is_maximized());
+    });
+    // 直接聚焦中心 Pane，覆盖绕过 focus_center_pane 的文档打开与导航入口。
+    cx.update(|window, cx| window.focus(&center_focus, cx));
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    cx.read_entity(&workspace, |workspace, cx| {
+        let dock = workspace.bottom_dock.read(cx);
+        assert!(!dock.is_open());
+        assert!(dock.is_maximized());
+        assert_eq!(dock.capture_state().size, Some(180.));
+    });
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.open_panel("test-panel", window, cx);
+    });
+    let item = cx.new(|cx| ConflictItem {
+        focus: cx.focus_handle(),
+        path: PathBuf::from("center.txt"),
+        conflicted: Rc::new(Cell::new(false)),
+        saves: Rc::new(RefCell::new(Vec::new())),
+        restores: Rc::new(Cell::new(0)),
+    });
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.open_item(Box::new(item), window, cx);
+    });
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    cx.read_entity(&workspace, |workspace, cx| {
+        let dock = workspace.bottom_dock.read(cx);
+        assert!(!dock.is_open(), "新打开的中心 Item 必须可见");
+        assert!(dock.is_maximized());
+    });
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.open_panel("test-panel", window, cx);
+    });
+    panel.update(cx, |_, cx| cx.emit(PanelEvent::ToggleMaximized));
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    cx.read_entity(&workspace, |workspace, cx| {
+        assert!(!workspace.bottom_dock.read(cx).is_maximized());
+        assert_eq!(
+            workspace.bottom_dock.read(cx).capture_state().size,
+            Some(180.)
+        );
+    });
+    assert_eq!(
+        cx.debug_bounds("workspace-dock-Bottom")
+            .unwrap()
+            .size
+            .height,
+        px(180.)
+    );
 }

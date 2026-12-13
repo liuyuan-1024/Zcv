@@ -51,16 +51,6 @@ impl PickerDelegate for TallDelegate {
             .subtitle("超长路径文本，用于验证换行后列表高度受限于容器：".repeat(30))
             .into_any_element()
     }
-
-    fn render_footer(&self, _window: &mut Window, _cx: &mut App) -> Option<AnyElement> {
-        Some(
-            div()
-                .debug_selector(|| "picker-footer".into())
-                .h(px(30.0))
-                .child("打开本地目录")
-                .into_any_element(),
-        )
-    }
 }
 
 /// 模拟最近项目的浮层形态：deferred + anchored + auto 高度容器，与 recent_projects/view.rs 的真实浮层结构一致。
@@ -88,9 +78,9 @@ impl Render for PopoverWrapper {
     }
 }
 
-/// 换行后列表内容高于容器时，列表必须收缩在可用空间内滚动，footer 保持可见且不被列表遮挡。
+/// 换行后列表内容高于容器时，列表必须收缩在可用空间内滚动，不超出浮层高度。
 #[gpui::test]
-fn footer_stays_visible_with_tall_rows(cx: &mut TestAppContext) {
+fn tall_rows_stay_within_picker_bounds(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let (_, cx) = cx.add_window_view(|window, cx| {
@@ -114,17 +104,9 @@ fn footer_stays_visible_with_tall_rows(cx: &mut TestAppContext) {
         list.size.height > px(0.0),
         "自适应浮层中的列表高度应大于 0，实际 {list:?}"
     );
+    assert!(list.bottom() <= PICKER_MAX_HEIGHT, "列表超出浮层 {list:?}");
     cx.debug_bounds("picker-match-0")
         .expect("自适应浮层中的第一条列表项应被渲染");
-    let footer = cx.debug_bounds("picker-footer").expect("footer 应参与布局");
-    assert!(
-        footer.origin.y >= list.bottom(),
-        "footer 被列表遮挡：列表 {list:?}，footer {footer:?}"
-    );
-    assert!(
-        footer.bottom() <= PICKER_MAX_HEIGHT,
-        "footer 超出浮层 {footer:?}"
-    );
 }
 
 actions!(picker_tests, [EditorDelete, PickerDelete]);
@@ -369,16 +351,6 @@ impl PickerDelegate for ScrollDelegate {
             )
             .into_any_element()
     }
-
-    fn render_footer(&self, _: &mut Window, _: &mut App) -> Option<AnyElement> {
-        Some(
-            div()
-                .h(px(30.0))
-                .debug_selector(|| "picker-footer".into())
-                .child("打开本地目录")
-                .into_any_element(),
-        )
-    }
 }
 
 #[gpui::test]
@@ -510,7 +482,6 @@ fn assert_picker_scrollbar_drags(cx: &mut TestAppContext, results_only: bool) {
     let picker = cx.read_entity(&view, |view, _| view.picker.clone());
     let state = cx.read_entity(&picker, |picker, _| picker.list_state.clone());
     let bounds = cx.debug_bounds("picker-list").expect("结果区应可见");
-    let footer = cx.debug_bounds("picker-footer").expect("底部应可见");
     assert!(bounds.size.height <= PICKER_MAX_HEIGHT);
     assert!(state.max_offset_for_scrollbar().y > Pixels::ZERO);
     let thumb = point(bounds.right() - px(6.0), bounds.top() + px(10.0));
@@ -532,16 +503,15 @@ fn assert_picker_scrollbar_drags(cx: &mut TestAppContext, results_only: bool) {
         offset.item_ix > 0 || offset.offset_in_item > Pixels::ZERO,
         "拖动统一滚动条应改变结果列表的滚动位置"
     );
-    assert_eq!(cx.debug_bounds("picker-footer"), Some(footer));
 }
 
 #[gpui::test]
-fn picker_scrollbar_drags_results_without_moving_footer(cx: &mut TestAppContext) {
+fn picker_scrollbar_drags_results(cx: &mut TestAppContext) {
     assert_picker_scrollbar_drags(cx, false);
 }
 
 #[gpui::test]
-fn results_only_scrollbar_drags_results_without_moving_footer(cx: &mut TestAppContext) {
+fn results_only_scrollbar_drags_results(cx: &mut TestAppContext) {
     assert_picker_scrollbar_drags(cx, true);
 }
 
@@ -735,12 +705,9 @@ fn picker_list_scrolls_inside_host_overlay(cx: &mut TestAppContext) {
     let list_bounds = cx.debug_bounds("picker-list").expect("列表容器应参与布局");
     let list_state = cx.read_entity(&picker, |picker, _| picker.list_state.clone());
     assert_eq!(list_state.viewport_bounds(), list_bounds);
-    let footer = cx
-        .debug_bounds("picker-footer")
-        .expect("小窗口内 footer 应可见");
     assert!(
-        footer.bottom() <= px(300.0),
-        "浮层不能超出小窗口：{footer:?}"
+        list_bounds.bottom() <= px(300.0),
+        "浮层不能超出小窗口：{list_bounds:?}"
     );
 
     cx.simulate_event(ScrollEvent {
@@ -760,11 +727,6 @@ fn picker_list_scrolls_inside_host_overlay(cx: &mut TestAppContext) {
         .bounds_for_item(top)
         .expect("浮层内滚动后应绘制新行");
     assert!(visible.top() < list_bounds.bottom() && visible.bottom() > list_bounds.top());
-    assert_eq!(
-        cx.debug_bounds("picker-footer")
-            .expect("滚动后 footer 仍可见"),
-        footer
-    );
 }
 
 /// 窗口不够宽时选择器浮层收缩到窗口内：固定宽内容由面板外观裁剪，不溢出窗口。

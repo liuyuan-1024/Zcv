@@ -375,8 +375,12 @@ fn current_project_is_selected_by_path_and_check_stays_after_its_name(cx: &mut T
 
     picker.update(cx, |picker, cx| picker.set_query("/tmp/other", cx));
     assert_eq!(
-        cx.read_entity(&picker, |picker, _| picker.delegate().match_count()),
+        cx.read_entity(&picker, |picker, _| picker.delegate().filtered.len()),
         1
+    );
+    assert_eq!(
+        cx.read_entity(&picker, |picker, _| picker.delegate().match_count()),
+        1 + LocalAction::ALL.len()
     );
     assert!(
         cx.debug_bounds("current-project-check").is_none(),

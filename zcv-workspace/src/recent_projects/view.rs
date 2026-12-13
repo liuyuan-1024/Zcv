@@ -21,11 +21,11 @@ use zcv_actions::{
 };
 use zcv_fuzzy::Matcher;
 use zcv_keymap::display_shortcut;
-use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, picker_divider, toggle_picker};
+use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, toggle_picker};
 use zcv_project::{GitStoreEvent, Project, ProjectEvent};
 use zcv_theme::{color, scale, typography};
 use zcv_ui::{
-    Button, Clickable, ListItem, PopoverHost, PopoverLayer, Shortcut, SvgIcon, ToastKind,
+    Button, Clickable, Divider, ListItem, PopoverHost, PopoverLayer, Shortcut, SvgIcon, ToastKind,
     TooltipSpec,
 };
 
@@ -81,6 +81,57 @@ fn project_button_parts(project: &Project, cx: &App) -> (String, Option<String>)
 }
 
 // ═══ 数据源 ═══════════════════════════════════════════════════════
+
+/// 最近项目列表尾部的固定本地操作项，与项目条目共享同一套选中与键盘导航状态。
+#[derive(Clone, Copy)]
+enum LocalAction {
+    OpenFile,
+    OpenDirectory,
+    AddDirectory,
+}
+
+impl LocalAction {
+    const ALL: [Self; 3] = [Self::OpenFile, Self::OpenDirectory, Self::AddDirectory];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::OpenFile => "open-local-file",
+            Self::OpenDirectory => "open-local-directory",
+            Self::AddDirectory => "add-directory-to-project",
+        }
+    }
+
+    fn debug_selector(self) -> &'static str {
+        match self {
+            Self::OpenFile => "open-local-file-footer",
+            Self::OpenDirectory => "open-local-directory-footer",
+            Self::AddDirectory => "add-directory-to-project-footer",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::OpenFile => "打开本地文件",
+            Self::OpenDirectory => "打开本地目录",
+            Self::AddDirectory => "添加目录到项目",
+        }
+    }
+
+    fn shortcut(self, cx: &App) -> Option<String> {
+        match self {
+            Self::OpenDirectory => display_shortcut(&OpenLocalDirectory, cx),
+            Self::OpenFile | Self::AddDirectory => None,
+        }
+    }
+
+    fn dispatch(self, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::OpenFile => window.dispatch_action(OpenLocalFile.boxed_clone(), cx),
+            Self::OpenDirectory => window.dispatch_action(OpenLocalDirectory.boxed_clone(), cx),
+            Self::AddDirectory => window.dispatch_action(AddDirectoryToProject.boxed_clone(), cx),
+        }
+    }
+}
 
 /// 最近项目数据源。
 struct RecentProjectsDelegate {
@@ -189,12 +240,18 @@ impl RecentProjectsDelegate {
         }
         self.selected_index = self
             .selected_index
-            .min(self.filtered.len().saturating_sub(1));
+            .min(self.total_row_count().saturating_sub(1));
+    }
+
+    fn total_row_count(&self) -> usize {
+        self.filtered.len() + LocalAction::ALL.len()
     }
 
     /// 移除 filtered 索引对应的最近项目；当前项目提示后保留，落盘失败时不改动内存列表。
     fn remove_project(&mut self, ix: usize, cx: &mut App) -> anyhow::Result<bool> {
-        let project_ix = self.filtered[ix];
+        let Some(&project_ix) = self.filtered.get(ix) else {
+            return Ok(false);
+        };
         if self.is_current_project(&self.projects[project_ix], cx) {
             (self.on_error)("不允许删除当前项目".into(), cx);
             return Ok(false);
@@ -223,7 +280,7 @@ impl RecentProjectsDelegate {
 
 impl PickerDelegate for RecentProjectsDelegate {
     fn match_count(&self) -> usize {
-        self.filtered.len()
+        self.total_row_count()
     }
 
     fn selected_index(&self) -> usize {
@@ -240,14 +297,21 @@ impl PickerDelegate for RecentProjectsDelegate {
     }
 
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Picker<Self>>) {
-        if self.filtered.is_empty() {
+        if let Some(&project_ix) = self.filtered.get(self.selected_index) {
+            let entry = &self.projects[project_ix];
+            // 由回调（Workspace::switch_project）负责持久化最近项目
+            let cb = self.on_selected.clone();
+            cb(entry.paths.iter().map(PathBuf::from).collect(), window, cx);
+            cx.emit(DismissEvent);
             return;
         }
-        let entry = &self.projects[self.filtered[self.selected_index]];
-        // 由回调（Workspace::switch_project）负责持久化最近项目
-        let cb = self.on_selected.clone();
-        cb(entry.paths.iter().map(PathBuf::from).collect(), window, cx);
-        cx.emit(DismissEvent);
+        if let Some(action) = LocalAction::ALL
+            .get(self.selected_index.saturating_sub(self.filtered.len()))
+            .copied()
+        {
+            action.dispatch(window, cx);
+            cx.emit(DismissEvent);
+        }
     }
 
     fn render_match(
@@ -256,6 +320,29 @@ impl PickerDelegate for RecentProjectsDelegate {
         is_selected: bool,
         cx: &mut Context<Picker<Self>>,
     ) -> AnyElement {
+        if let Some(action_index) = index.checked_sub(self.filtered.len()) {
+            let action = LocalAction::ALL[action_index];
+            let show_divider = action_index == 0 && !self.filtered.is_empty();
+            let item = ListItem::new(action.id())
+                .rounded()
+                .toggle_state(is_selected)
+                .child(action.label())
+                .when_some(action.shortcut(cx), |item, text| {
+                    item.end_slot(Shortcut::new(text))
+                });
+            let row = div()
+                .debug_selector(move || action.debug_selector().into())
+                .child(item);
+            if show_divider {
+                return div()
+                    .flex()
+                    .flex_col()
+                    .child(div().py(scale::S4).child(Divider::horizontal(cx)))
+                    .child(row)
+                    .into_any_element();
+            }
+            return row.into_any_element();
+        }
         let entry = &self.projects[self.filtered[index]];
         let is_current = self.is_current_project(entry, cx);
         let on_error = self.on_error.clone();
@@ -318,50 +405,6 @@ impl PickerDelegate for RecentProjectsDelegate {
 
     fn placeholder_text(&self) -> &str {
         "搜索..."
-    }
-    fn render_footer(&self, _window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-        let hover_background = color::current(cx).element_hover;
-        let shortcut = display_shortcut(&OpenLocalDirectory, cx);
-        let directory_item = ListItem::new("open-local-directory")
-            .child("打开本地目录")
-            .when_some(shortcut, |item, text| item.end_slot(Shortcut::new(text)));
-        let footer_row = |id: &'static str, item: ListItem, action: Box<dyn gpui::Action>| {
-            div()
-                .id(id)
-                .debug_selector(move || id.into())
-                .rounded(ListItem::CORNER_RADIUS)
-                .hover(move |style| style.bg(hover_background))
-                .child(item)
-                .on_click(move |_, window, cx| {
-                    window.dispatch_action(action.boxed_clone(), cx);
-                })
-        };
-        Some(
-            div()
-                .child(picker_divider(cx))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .p(scale::S4)
-                        .child(footer_row(
-                            "open-local-file-footer",
-                            ListItem::new("open-local-file").child("打开本地文件"),
-                            OpenLocalFile.boxed_clone(),
-                        ))
-                        .child(footer_row(
-                            "open-local-directory-footer",
-                            directory_item,
-                            OpenLocalDirectory.boxed_clone(),
-                        ))
-                        .child(footer_row(
-                            "add-directory-to-project-footer",
-                            ListItem::new("add-directory-to-project").child("添加目录到项目"),
-                            AddDirectoryToProject.boxed_clone(),
-                        )),
-                )
-                .into_any_element(),
-        )
     }
 }
 

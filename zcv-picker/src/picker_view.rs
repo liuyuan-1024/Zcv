@@ -48,10 +48,6 @@ pub trait PickerDelegate: 'static + Sized {
                 .into_any_element(),
         )
     }
-
-    fn render_footer(&self, _window: &mut Window, _cx: &mut App) -> Option<AnyElement> {
-        None
-    }
 }
 
 pub struct Picker<D: PickerDelegate> {
@@ -314,9 +310,6 @@ impl<D: PickerDelegate> Picker<D> {
             .overflow_hidden()
             .when_some(no_match, |el, n| el.child(n))
             .child(results)
-            .when_some(self.delegate.render_footer(window, cx), |el, f| {
-                el.child(div().flex_none().child(f))
-            })
             .into_any_element()
     }
 }

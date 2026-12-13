@@ -179,6 +179,7 @@ fn main() {
         zcv_version_control::init(cx);
         zcv_keymap::init(cx).expect("内置快捷键应能注册");
         workspace::install_open_actions(Arc::clone(&languages), Arc::clone(&watcher_factory), cx);
+        cx.on_action(|_: &zcv_actions::Quit, cx| zcv_workspace::Workspace::request_quit(cx));
         app_menus::install(cx);
         settings_window::install(cx, Arc::clone(&languages), Arc::clone(&watcher_factory));
         auto_update::init(cx, update_error);

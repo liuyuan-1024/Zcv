@@ -13,7 +13,7 @@ use zcv_actions::{
     MoveDown, MoveUp, PickerCancel, PickerConfirm, PickerSelectNext, PickerSelectPrev,
 };
 use zcv_theme::{color, scale};
-use zcv_ui::{Divider, EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, Scrollbar, search_box};
+use zcv_ui::{EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, Scrollbar, search_box};
 
 use super::PICKER_MAX_HEIGHT;
 
@@ -329,11 +329,6 @@ impl<D: PickerDelegate> Render for Picker<D> {
             .child(search_box(self.search_input.render(), window, cx))
             .child(div().flex().flex_col().flex_1().min_h_0().child(results))
     }
-}
-
-/// 分隔线。
-pub fn picker_divider(cx: &App) -> gpui::Div {
-    Divider::horizontal(cx)
 }
 
 #[cfg(test)]

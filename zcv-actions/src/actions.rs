@@ -147,7 +147,8 @@ described_actions!(
     APP_COMMANDS,
     [
         About => ("关于 Zcv", "查看当前应用版本"),
-        CheckForUpdates => ("检查更新", "检查是否有新的 Zcv 版本")
+        CheckForUpdates => ("检查更新", "检查是否有新的 Zcv 版本"),
+        Quit => ("退出 Zcv", "退出整个应用")
     ]
 );
 
@@ -235,7 +236,7 @@ described_actions!(
     window_controls,
     WINDOW_COMMANDS,
     [
-        QuitWindow => ("关闭窗口", "关闭当前应用窗口"),
+        CloseWindow => ("关闭窗口", "关闭当前应用窗口"),
         MinimizeWindow => ("最小化窗口", "将当前窗口缩到任务栏或 Dock"),
         ToggleMaximizeWindow => ("切换窗口最大化", "最大化或恢复当前窗口")
     ]

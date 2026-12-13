@@ -363,6 +363,13 @@
   },
 
   {
+    "context": "SettingsWindow",
+    "bindings": {
+      "cmd-w": "window_controls::CloseWindow"
+    }
+  },
+
+  {
     "bindings": {
       // =========================
       // 文件
@@ -428,7 +435,7 @@
       // 窗口
       // =========================
 
-      "cmd-q": "window_controls::QuitWindow",
+      "cmd-q": "app::Quit",
       "cmd-m": "window_controls::MinimizeWindow",
       "ctrl-cmd-f": "window_controls::ToggleMaximizeWindow",
 

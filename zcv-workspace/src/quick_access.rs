@@ -14,13 +14,13 @@ use gpui::{
 };
 use zcv_actions::{CommandMetadata, FocusQuickAccess, commands};
 use zcv_fuzzy::{MatchScore, Matcher};
-use zcv_picker::{Picker, PickerDelegate, picker_divider};
+use zcv_picker::{Picker, PickerDelegate};
 use zcv_project::{Project, ProjectEvent, owning_workspace_root};
 use zcv_theme::{FileIcons, color, fixed, radius, scale};
 use zcv_title_bar::TitleBar;
 use zcv_ui::{
-    ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Shortcut, Surface, SvgIcon,
-    overlay,
+    Divider, ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Shortcut, Surface,
+    SvgIcon, Text, TextSize, TextTone, overlay,
 };
 
 use crate::{ItemHandle, OpenOptions, Pane, Workspace, typography_for_window};
@@ -436,15 +436,10 @@ impl PickerDelegate for QuickAccessDelegate {
                 );
                 if !command.description.is_empty() {
                     content = content.child(
-                        zcv_ui::Text::at(
-                            zcv_ui::TextSize::Sm,
-                            zcv_ui::TextTone::Placeholder,
-                            ui_size,
-                            cx,
-                        )
-                        .min_w_0()
-                        .truncate()
-                        .child(command.description),
+                        Text::at(TextSize::Sm, TextTone::Placeholder, ui_size, cx)
+                            .min_w_0()
+                            .truncate()
+                            .child(command.description),
                     );
                 }
                 let mut item = ListItem::new(("quick-access-command", index))
@@ -469,15 +464,10 @@ impl PickerDelegate for QuickAccessDelegate {
                 );
                 if !file.parent.is_empty() {
                     content = content.child(
-                        zcv_ui::Text::at(
-                            zcv_ui::TextSize::Sm,
-                            zcv_ui::TextTone::Placeholder,
-                            ui_size,
-                            cx,
-                        )
-                        .min_w_0()
-                        .truncate()
-                        .child(file.parent.clone()),
+                        Text::at(TextSize::Sm, TextTone::Placeholder, ui_size, cx)
+                            .min_w_0()
+                            .truncate()
+                            .child(file.parent.clone()),
                     );
                 }
                 ListItem::new(("quick-access-file", index))
@@ -794,7 +784,7 @@ impl QuickAccess {
                             .child(SvgIcon::new(mode_icon).color(colors.icon_accent))
                             .child(div().flex_1().min_w_0().child(input)),
                     )
-                    .child(picker_divider(cx).debug_selector(|| "quick-access-divider".into()))
+                    .child(Divider::horizontal(cx).debug_selector(|| "quick-access-divider".into()))
                     .child(results),
             )
             .into_any_element()

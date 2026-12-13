@@ -310,7 +310,7 @@ pub(super) fn render_row(
         };
         tree_row_label(name)
             .when(row.is_ignored, |element| {
-                element.text_color(colors.text_placeholder)
+                element.text_color(colors.text_disabled)
             })
             .when_some(status_color, |element, status_color| {
                 element.text_color(status_color)

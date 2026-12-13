@@ -176,10 +176,11 @@ impl Workspace {
         })
     }
 
-    pub(super) fn request_quit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    /// 应用级退出入口：等待全部工作区完成未保存确认后退出整个应用。
+    pub fn request_quit(cx: &mut App) {
         let prepare = Self::prepare_to_quit(cx);
         // 退出请求属于应用生命周期，等待各窗口后才结束应用。
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |cx| {
             if prepare.await {
                 cx.update(|cx| cx.quit());
             }

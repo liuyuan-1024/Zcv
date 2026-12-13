@@ -4,8 +4,8 @@ use gpui::{App, Menu, MenuItem, OsAction};
 use zcv_actions::{
     About, CheckForUpdates, CloseTab, Copy, Cut, DeployFind, DeployProjectSearch, DeployReplace,
     FocusCommands, FocusLineColumn, FocusQuickAccess, MinimizeWindow, OpenLocalDirectory,
-    OpenLocalFile, OpenLogsDirectory, OpenSettings, OpenSettingsFile, Paste, QuitWindow, Redo,
-    Save, SelectAll, ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow, Undo,
+    OpenLocalFile, OpenLogsDirectory, OpenSettings, OpenSettingsFile, Paste, Quit, Redo, Save,
+    SelectAll, ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow, Undo,
 };
 
 pub(crate) fn install(cx: &App) {
@@ -18,7 +18,7 @@ pub(crate) fn install(cx: &App) {
             MenuItem::action("打开设置文件", OpenSettingsFile),
             MenuItem::action("打开日志文件夹", OpenLogsDirectory),
             MenuItem::separator(),
-            MenuItem::action("退出 Zcv", QuitWindow),
+            MenuItem::action("退出 Zcv", Quit),
         ]),
         Menu::new("文件").items([
             MenuItem::action("打开本地文件…", OpenLocalFile),

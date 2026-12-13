@@ -384,3 +384,16 @@ fn assert_right_aligned_controls(
         assert_eq!(control.right(), *edge, "控件应沿右侧对齐");
     }
 }
+
+#[gpui::test]
+fn close_window_action_closes_settings_window(cx: &mut gpui::TestAppContext) {
+    let visual = open_settings_page(cx, 14.0, SettingsPage::Appearance);
+    assert_eq!(visual.windows().len(), 1);
+    visual.update(|window, cx| {
+        window.dispatch_action(Box::new(CloseWindow), cx);
+    });
+    assert!(
+        cx.windows().is_empty(),
+        "SettingsWindow 收到 CloseWindow 后应关闭当前窗口"
+    );
+}

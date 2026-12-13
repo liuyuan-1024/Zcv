@@ -6,7 +6,7 @@
 mod picker_view;
 
 use gpui::{App, Entity, Pixels, Window, px};
-pub use picker_view::{Picker, PickerDelegate, picker_divider};
+pub use picker_view::{Picker, PickerDelegate};
 use zcv_ui::PopoverHost;
 
 /// 选择器打开时聚焦搜索输入，浮层范围仍由选择器自身标识。

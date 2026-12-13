@@ -371,6 +371,13 @@
   },
 
   {
+    "context": "SettingsWindow",
+    "bindings": {
+      "ctrl-w": "window_controls::CloseWindow"
+    }
+  },
+
+  {
     "bindings": {
       // =========================
       // 文件
@@ -436,7 +443,7 @@
       // 窗口
       // =========================
 
-      "alt-f4": "window_controls::QuitWindow",
+      "alt-f4": "app::Quit",
       "f11": "window_controls::ToggleMaximizeWindow",
 
       // =========================

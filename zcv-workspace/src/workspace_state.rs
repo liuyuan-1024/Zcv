@@ -19,9 +19,9 @@ use gpui::{
     Render, SharedString, Stateful, Subscription, Task, Window, div, prelude::*,
 };
 use zcv_actions::{
-    Cancel, CopyPath, CopyRelativePath, DecreaseContentZoom, DecreaseUiZoom, FocusOrHidePanel,
-    IncreaseContentZoom, IncreaseUiZoom, MinimizeWindow, QuitWindow, ResetContentZoom, ResetUiZoom,
-    ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow,
+    Cancel, CloseWindow, CopyPath, CopyRelativePath, DecreaseContentZoom, DecreaseUiZoom,
+    FocusOrHidePanel, IncreaseContentZoom, IncreaseUiZoom, MinimizeWindow, ResetContentZoom,
+    ResetUiZoom, ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow,
 };
 use zcv_project::{
     FileSaveConflictPolicy, FileWatcherError, FileWatcherOperation, Project, ProjectEvent,
@@ -962,23 +962,6 @@ impl Workspace {
         }
     }
 
-    fn handle_quit(&mut self, _: &QuitWindow, window: &mut Window, cx: &mut Context<Self>) {
-        self.request_quit(window, cx);
-    }
-
-    pub(crate) fn toggle_maximize(&mut self, window: &mut Window, _cx: &mut Context<Self>) {
-        window.zoom_window();
-    }
-
-    fn handle_toggle_maximize(
-        &mut self,
-        _: &ToggleMaximizeWindow,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_maximize(window, cx);
-    }
-
     fn handle_copy_path(&mut self, _: &CopyPath, _: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.pane.read(cx).active_path(cx) else {
             return;
@@ -1036,9 +1019,11 @@ impl Render for Workspace {
             &self.toast_layer,
             cx,
         ))
-        .on_action(cx.listener(Self::handle_quit))
+        .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
+            this.close_window(window, cx);
+        }))
         .on_action(|_: &MinimizeWindow, window, _| window.minimize_window())
-        .on_action(cx.listener(Self::handle_toggle_maximize))
+        .on_action(|_: &ToggleMaximizeWindow, window, _| window.zoom_window())
         .on_action(cx.listener(Self::handle_save))
         .on_action(cx.listener(Self::handle_copy_path))
         .on_action(cx.listener(Self::handle_copy_relative_path))

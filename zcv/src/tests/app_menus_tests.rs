@@ -32,7 +32,7 @@ fn application_menus_expose_existing_editor_commands(cx: &mut TestAppContext) {
                 "workspace::OpenSettings",
                 "workspace::OpenSettingsFile",
                 "workspace::OpenLogsDirectory",
-                "window_controls::QuitWindow"
+                "app::Quit"
             ]
         );
         assert_eq!(

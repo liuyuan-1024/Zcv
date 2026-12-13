@@ -11,7 +11,7 @@ use gpui::{
     Modifiers, Pixels, Render, ScrollHandle, Size, Subscription, TitlebarOptions, Window,
     WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
-use zcv_actions::OpenSettingsFile;
+use zcv_actions::{CloseWindow, MinimizeWindow, OpenSettingsFile, ToggleMaximizeWindow};
 use zcv_settings::{
     AutosaveSetting, CursorShape, DarkThemeId, IndentGuideSettingsContent, LightThemeId,
     SettingsStore, SoftWrapMode, TerminalCursorShape, ThemeMode, UserSettingsContent,
@@ -678,7 +678,11 @@ impl Render for SettingsWindow {
             .font(typography::ui_font())
             .line_height(typography.ui_line())
             .text_size(typography.ui_size())
+            .key_context("SettingsWindow")
             .track_focus(&self.focus)
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(|_: &MinimizeWindow, window, _| window.minimize_window())
+            .on_action(|_: &ToggleMaximizeWindow, window, _| window.zoom_window())
             .on_key_down(|event, window, cx| {
                 let stroke = &event.keystroke;
                 if stroke.key == "tab"

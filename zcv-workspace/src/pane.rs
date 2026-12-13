@@ -15,13 +15,13 @@ use std::{
 use anyhow::Context as _;
 
 use gpui::{
-    AnyElement, App, Context, Entity, EntityId, EventEmitter, Fill, FocusHandle, IntoElement,
-    Pixels, Point, PromptLevel, Render, ScrollHandle, StyleRefinement, Subscription, Task, Window,
-    div, prelude::*, px,
+    AnyElement, AnyView, App, Context, Entity, EntityId, EventEmitter, Fill, FocusHandle,
+    IntoElement, Pixels, Point, PromptLevel, Render, ScrollHandle, StyleRefinement, Subscription,
+    Task, Window, div, prelude::*, px,
 };
 use zcv_actions::{CloseTab, NextTab, PrevTab};
 use zcv_project::Project;
-use zcv_theme::{FileIcons, color};
+use zcv_theme::{FileIcons, color, scale};
 use zcv_ui::{Button, ContextMenu, ContextMenuEntry, ContextMenuHost, SvgIcon, Tab, TabBar};
 
 use crate::{
@@ -132,6 +132,8 @@ pub struct Pane {
     scroll_handle: ScrollHandle,
     /// 面板注入的标签栏右侧插槽构建器；每次渲染时构建元素并交给 TabBar。
     tab_bar_trailing: Option<TabBarTrailing>,
+    /// 宿主提供的标签栏控件，与功能模块自有操作组合显示。
+    tab_bar_controls: Option<AnyView>,
     /// 顶部工具区；工具项由装配层注册，Pane 只负责随活动项同步。
     toolbar: Entity<Toolbar>,
     /// 标签页右键菜单宿主。
@@ -151,6 +153,7 @@ impl Pane {
             transient_items: HashSet::new(),
             scroll_handle: ScrollHandle::new(),
             tab_bar_trailing: None,
+            tab_bar_controls: None,
             toolbar: cx.new(|_| Toolbar::new()),
         }
     }
@@ -161,6 +164,11 @@ impl Pane {
         F: Fn(&App) -> AnyElement + 'static,
     {
         self.tab_bar_trailing = Some(Rc::new(build));
+    }
+
+    pub(crate) fn set_tab_bar_controls(&mut self, controls: AnyView, cx: &mut Context<Self>) {
+        self.tab_bar_controls = Some(controls);
+        cx.notify();
     }
 
     /// 序列化固定标签；临时源码与临时预览不持久化。
@@ -810,6 +818,8 @@ impl Render for Pane {
         let active_item = self.active_item();
         let pane_entity = cx.entity();
         let trailing = self.tab_bar_trailing.clone();
+        let show_tab_bar =
+            active_item_id.is_some() || trailing.is_some() || self.tab_bar_controls.is_some();
 
         div()
             .track_focus(&self.focus)
@@ -824,7 +834,7 @@ impl Render for Pane {
             .on_action(cx.listener(Self::handle_close_tab))
             .on_action(cx.listener(Self::handle_next_tab))
             .on_action(cx.listener(Self::handle_prev_tab))
-            .when(active_item_id.is_some(), |pane| {
+            .when(show_tab_bar, |pane| {
                 pane.child(render_tab_bar(
                     TabBarRenderParams {
                         tabs: &self.tabs,
@@ -833,6 +843,7 @@ impl Render for Pane {
                         pane_entity,
                         scroll_handle: &self.scroll_handle,
                         trailing,
+                        tab_bar_controls: self.tab_bar_controls.clone(),
                     },
                     window,
                     cx,
@@ -859,6 +870,7 @@ struct TabBarRenderParams<'a> {
     pane_entity: Entity<Pane>,
     scroll_handle: &'a ScrollHandle,
     trailing: Option<TabBarTrailing>,
+    tab_bar_controls: Option<AnyView>,
 }
 
 fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> impl IntoElement {
@@ -886,8 +898,15 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
 
     let handle = params.scroll_handle.clone();
     let mut tab_bar = TabBar::new().track_scroll(params.scroll_handle);
-    if let Some(trailing) = params.trailing {
-        tab_bar = tab_bar.with_trailing(trailing(cx));
+    if params.trailing.is_some() || params.tab_bar_controls.is_some() {
+        tab_bar = tab_bar.with_trailing(
+            div()
+                .flex()
+                .items_center()
+                .gap(scale::S2)
+                .children(params.trailing.map(|trailing| trailing(cx)))
+                .children(params.tab_bar_controls),
+        );
     }
 
     let tab_bar = tab_bar.render(cx, window, children);

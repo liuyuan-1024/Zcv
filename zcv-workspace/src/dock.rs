@@ -1,28 +1,25 @@
-//! 布局系统 —— Dock + 单一中心 Pane。
+//! 停靠容器：拥有面板集合、活动关系、开合与普通尺寸。
 //!
-//! 布局控制分两类区域：
-//!
-//! - **Dock**（左/右/底）：可折叠，同一时间一个 panel 可见，用 PanelStack 切换。每个 Dock 是独立 Entity。
-//! - **中心编辑区**：单一 Pane。
+//! 放大偏好由具体 Panel 持有；工作区负责区域组合与跨 Dock 尺寸约束。
 
 use std::sync::Arc;
 
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, MouseButton, Pixels, Point,
-    Render, Subscription, WeakEntity, Window, deferred, div, prelude::*, px,
+    App, Context, Div, EventEmitter, FocusHandle, Focusable, MouseButton, Pixels, Render,
+    Subscription, Window, deferred, div, prelude::*, px,
 };
 use serde::{Deserialize, Serialize};
 use zcv_theme::{color, scale};
 
-use crate::{pane::Pane, panel::PanelHandle};
+use crate::panel::PanelHandle;
 
 /// Dock 对外发出的事件。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DockEvent {
     /// 开合状态实际变化（折叠/展开）。
     OpenChanged,
-    /// 展示模式变化；只影响当前会话布局。
-    DisplayModeChanged,
+    /// 请求宿主按工作区可用空间重置尺寸。
+    ResetSizeRequested,
     /// 尺寸被重置/调整（双击手柄重置、程序化调整）。
     SizeChanged,
 }
@@ -70,7 +67,7 @@ impl DockPosition {
 }
 
 /// dock 和编辑区的最小尺寸，防止 dock 拖拽完全挤占编辑区；随窗口 UI 字号缩放。
-fn min_size(window: &Window) -> Pixels {
+pub(crate) fn min_size(window: &Window) -> Pixels {
     scale::to_pixels(scale::S16, window)
 }
 
@@ -86,25 +83,16 @@ impl Render for DraggedDock {
 
 // ═══ Dock Entity ═════════════════════════════════════════════════
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DockDisplayMode {
-    Normal,
-    Maximized,
-}
-
 /// Dock 容器：相邻窗口边缘，可折叠，同一时间只显示一个 panel。
 pub struct Dock {
     position: DockPosition,
     is_open: bool,
-    display_mode: DockDisplayMode,
     size: Pixels,
     active_panel_index: Option<usize>,
     panels: Vec<Arc<dyn PanelHandle>>,
     /// 允许布局先于具体 panel 注册载入；每次 add_panel 后重试恢复。
     serialized_dock: Option<DockData>,
     focus: FocusHandle,
-    /// 左右 dock 互为 sibling，拖拽时协调尺寸。
-    sibling: Option<WeakEntity<Dock>>,
     _focus_subscription: Subscription,
 }
 
@@ -128,20 +116,13 @@ impl Dock {
         Self {
             position,
             is_open: false,
-            display_mode: DockDisplayMode::Normal,
             size: initial_size,
             active_panel_index,
             panels,
             serialized_dock,
             focus,
-            sibling: None,
             _focus_subscription: focus_subscription,
         }
-    }
-
-    /// 设置 sibling dock（左右耦合）。
-    pub(crate) fn set_sibling(&mut self, sibling: WeakEntity<Dock>) {
-        self.sibling = Some(sibling);
     }
 
     /// 追加面板；空 dock 自动激活第一个面板。
@@ -161,7 +142,6 @@ impl Dock {
 
     // ── 状态查询 ─────────────────────────────────────────────────
 
-    /// Dock 是否展开且含有激活面板。
     /// Dock 所在位置。
     pub fn position(&self) -> DockPosition {
         self.position
@@ -204,20 +184,6 @@ impl Dock {
 
     pub fn is_open(&self) -> bool {
         self.is_open && self.active_panel_index.is_some()
-    }
-
-    /// 最大化偏好独立于开合状态，隐藏时仍然保留。
-    pub fn is_maximized(&self) -> bool {
-        self.display_mode == DockDisplayMode::Maximized
-    }
-
-    pub(crate) fn toggle_maximized(&mut self, cx: &mut Context<Self>) {
-        self.display_mode = match self.display_mode {
-            DockDisplayMode::Normal => DockDisplayMode::Maximized,
-            DockDisplayMode::Maximized => DockDisplayMode::Normal,
-        };
-        cx.emit(DockEvent::DisplayModeChanged);
-        cx.notify();
     }
 
     /// 当前可见面板。
@@ -275,11 +241,15 @@ impl Dock {
         if panel_index >= self.panels.len() || self.active_panel_index == Some(panel_index) {
             return false;
         }
-        if let Some(old_panel) = self.active_panel().cloned() {
+        if self.is_open
+            && let Some(old_panel) = self.active_panel().cloned()
+        {
             old_panel.set_active(false, window, cx);
         }
         self.active_panel_index = Some(panel_index);
-        if let Some(new_panel) = self.active_panel().cloned() {
+        if self.is_open
+            && let Some(new_panel) = self.active_panel().cloned()
+        {
             new_panel.set_active(true, window, cx);
         }
         cx.notify();
@@ -327,72 +297,29 @@ impl Dock {
         }
     }
 
-    // ── 面板切换 ─────────────────────────────────────────────────
-
-    // ── 拖拽调整大小 ─────────────────────────────────────────────
-
-    /// 拖拽到指定光标位置，更新 dock 尺寸。
-    ///
-    /// 采用绝对坐标模型：直接按光标相对参考区域边缘的距离计算新尺寸，不依赖拖拽起点——避免 delta 模型在跨坐标系事件（handle 本地坐标 vs 窗口坐标）下的基准漂移。
-    pub(crate) fn resize_to(
-        &mut self,
-        cursor: Point<Pixels>,
-        bounds: gpui::Bounds<Pixels>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let min_size = min_size(window);
-        let raw = match self.position {
-            DockPosition::Left => cursor.x - bounds.left(),
-            DockPosition::Right => bounds.right() - cursor.x,
-            DockPosition::Bottom => bounds.bottom() - cursor.y,
-        };
-        let max_size = match self.position {
-            DockPosition::Left | DockPosition::Right => bounds.size.width - min_size - min_size,
-            DockPosition::Bottom => bounds.size.height - min_size,
-        };
-        let new_size = raw.clamp(min_size, max_size);
-        self.size = new_size;
-
-        // 左右 dock 耦合：调整 sibling 的尺寸
-        if (self.position == DockPosition::Left || self.position == DockPosition::Right)
-            && let Some(sibling) = self.sibling.as_ref().and_then(|s| s.upgrade())
-        {
-            sibling.update(cx, |sib, _| {
-                let other_max = bounds.size.width - new_size - min_size;
-                if sib.size > other_max {
-                    sib.size = other_max.max(min_size);
-                }
-            });
-        }
-
-        cx.emit(DockEvent::SizeChanged);
-        cx.notify();
+    pub(crate) fn size(&self) -> Pixels {
+        self.size
     }
 
-    /// 重置为默认尺寸。
-    pub(crate) fn reset_size(
-        &mut self,
-        window_size: gpui::Size<Pixels>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let min_size = min_size(window);
-        let default = self.position.default_size();
-        let max_size = match self.position {
-            DockPosition::Left | DockPosition::Right => window_size.width - min_size,
-            DockPosition::Bottom => window_size.height - min_size,
-        };
-        self.size = default.clamp(min_size, max_size);
-        cx.emit(DockEvent::SizeChanged);
-        cx.notify();
+    /// 尺寸约束由 Workspace 计算，Dock 只提交自身的普通尺寸。
+    pub(crate) fn set_size(&mut self, size: Pixels, cx: &mut Context<Self>) {
+        if self.size != size {
+            self.size = size;
+            cx.emit(DockEvent::SizeChanged);
+            cx.notify();
+        }
     }
 }
 
 impl Render for Dock {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_open = self.is_open();
-        let panel_view: gpui::AnyElement = match self.visible_panel() {
+        let expanded = self.position == DockPosition::Bottom
+            && self
+                .visible_panel()
+                .and_then(|panel| panel.maximization(cx))
+                .is_some_and(|state| state.read(cx).is_maximized());
+        let is_open = self.is_open() && !expanded;
+        let panel_view: gpui::AnyElement = match self.visible_panel().filter(|_| is_open) {
             Some(handle) => handle.to_any().into_any_element(),
             None => placeholder_div(cx).into_any_element(),
         };
@@ -424,11 +351,7 @@ impl Render for Dock {
                 .when(is_open, |this| this.border_l_1())
                 .border_color(color::current(cx).border),
             DockPosition::Bottom => frame
-                .when_else(
-                    is_open && self.is_maximized(),
-                    |frame| frame.flex_1().min_h_0(),
-                    |frame| frame.h(if is_open { self.size } else { Pixels::ZERO }),
-                )
+                .h(if is_open { self.size } else { Pixels::ZERO })
                 .w_full()
                 .when(is_open, |this| this.border_t_1())
                 .border_color(color::current(cx).border),
@@ -455,11 +378,9 @@ impl Render for Dock {
             })
             .on_mouse_up(MouseButton::Left, {
                 let dock_entity = dock_entity.clone();
-                move |event, window, cx| {
+                move |event, _window, cx| {
                     if event.click_count >= 2 {
-                        let win_size = window.bounds().size;
-                        dock_entity.update(cx, |d, cx| d.reset_size(win_size, window, cx));
-                        window.refresh();
+                        dock_entity.update(cx, |_, cx| cx.emit(DockEvent::ResetSizeRequested));
                     }
                     cx.stop_propagation();
                 }
@@ -478,7 +399,7 @@ impl Render for Dock {
             }
         };
 
-        frame.when(is_open && !self.is_maximized(), |frame| frame.child(handle))
+        frame.when(is_open, |frame| frame.child(handle))
     }
 }
 
@@ -496,54 +417,6 @@ fn placeholder_div(cx: &App) -> Div {
         .justify_center()
         .text_color(color::current(cx).text_placeholder)
         .child("")
-}
-
-// ═══ 布局渲染 ═════════════════════════════════════════════════
-
-/// 渲染 workbench 主体（不包含顶栏和底栏）。
-///
-/// 三个 Dock 始终挂载；关闭时由 Dock 自身收缩为零，确保 focus/action 生命周期稳定。
-pub(crate) fn render_body(
-    center: &Entity<Pane>,
-    left_dock: Entity<Dock>,
-    right_dock: Entity<Dock>,
-    bottom_dock: Entity<Dock>,
-    cx: &App,
-) -> Div {
-    let bottom = bottom_dock.read(cx);
-    let maximized = bottom.is_open() && bottom.is_maximized();
-    let center_col = div()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .size_full()
-        .overflow_hidden()
-        .relative()
-        .min_w(scale::S16)
-        // 保留 Pane 的焦点子树，中心内容取得焦点时由 Workspace 揭示编辑区。
-        .child(
-            div()
-                .debug_selector(|| "workspace-center-pane".into())
-                .overflow_hidden()
-                .when_else(
-                    maximized,
-                    |frame| frame.h(Pixels::ZERO).flex_shrink_0(),
-                    |frame| frame.flex_1().min_h(scale::S16),
-                )
-                .child(center.clone()),
-        )
-        .child(bottom_dock);
-
-    div()
-        .flex_1()
-        .flex()
-        .flex_row()
-        .size_full()
-        .overflow_hidden()
-        .relative()
-        .child(left_dock)
-        .child(center_col)
-        .child(right_dock)
 }
 
 #[cfg(test)]

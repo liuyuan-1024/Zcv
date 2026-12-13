@@ -14,7 +14,7 @@ use gpui::{
 use super::super::{DockPosition, LAYOUT_SAVE_THROTTLE, Workspace};
 use crate::{
     Item, Panel, WindowZoom, ZoomChange, ZoomTarget,
-    dock::DockData,
+    dock::{DockData, DockEvent},
     layout_state,
     panel::PanelEvent,
     test_support::{empty_project, empty_workspace},
@@ -213,13 +213,29 @@ fn empty_workspace_with_layout(
 }
 
 struct TestPanel {
+    maximization: Entity<crate::PanelMaximization>,
+    activations: Vec<bool>,
     focus: FocusHandle,
     activation_focus: FocusHandle,
+}
+
+impl TestPanel {
+    fn is_maximized(&self, cx: &App) -> bool {
+        self.maximization.read(cx).is_maximized()
+    }
 }
 
 impl EventEmitter<PanelEvent> for TestPanel {}
 
 impl Panel for TestPanel {
+    fn set_active(&mut self, active: bool, _window: &mut Window, _cx: &mut Context<Self>) {
+        self.activations.push(active);
+    }
+
+    fn maximization(&self, _cx: &App) -> Option<Entity<crate::PanelMaximization>> {
+        Some(self.maximization.clone())
+    }
+
     fn icon() -> &'static str {
         "icons/list_tree.svg"
     }
@@ -463,6 +479,8 @@ fn dock_open_change_saves_layout(cx: &mut TestAppContext) {
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let mut workspace = empty_workspace(test_languages(), window, cx);
         let panel = cx.new(|cx| TestPanel {
+            maximization: cx.new(|_| crate::PanelMaximization::default()),
+            activations: Vec::new(),
             focus: cx.focus_handle(),
             activation_focus: cx.focus_handle(),
         });
@@ -488,7 +506,7 @@ fn dock_open_change_saves_layout(cx: &mut TestAppContext) {
     assert!(saved.docks.bottom.visible, "dock 开合应触发保存");
 }
 
-/// 回归：dock 尺寸变化（拖拽 resize_to / 双击重置 reset_size）应经 DockEvent 触发布局保存。
+/// 拖拽与双击重置由工作区约束尺寸，并经 Dock 状态变化触发布局保存。
 #[gpui::test]
 fn dock_resize_and_reset_save_layout(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
@@ -497,6 +515,8 @@ fn dock_resize_and_reset_save_layout(cx: &mut TestAppContext) {
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let mut workspace = empty_workspace(test_languages(), window, cx);
         let panel = cx.new(|cx| TestPanel {
+            maximization: cx.new(|_| crate::PanelMaximization::default()),
+            activations: Vec::new(),
             focus: cx.focus_handle(),
             activation_focus: cx.focus_handle(),
         });
@@ -510,9 +530,13 @@ fn dock_resize_and_reset_save_layout(cx: &mut TestAppContext) {
     // 拖拽调整：尺寸应落盘。
     workspace.update_in(cx, |workspace, window, cx| {
         let bounds = window.bounds();
-        workspace.bottom_dock.update(cx, |dock, cx| {
-            dock.resize_to(point(bounds.size.width / 2.0, px(0.0)), bounds, window, cx);
-        });
+        workspace.resize_dock_to(
+            DockPosition::Bottom,
+            point(bounds.size.width / 2.0, px(0.0)),
+            bounds,
+            window,
+            cx,
+        );
     });
     cx.executor().advance_clock(LAYOUT_SAVE_THROTTLE);
     cx.run_until_parked();
@@ -523,10 +547,10 @@ fn dock_resize_and_reset_save_layout(cx: &mut TestAppContext) {
     assert_ne!(dragged, f32::from(DockPosition::Bottom.default_size()));
 
     // 双击重置：恢复默认尺寸并同样落盘。
-    workspace.update_in(cx, |workspace, window, cx| {
-        workspace.bottom_dock.update(cx, |dock, cx| {
-            dock.reset_size(window.bounds().size, window, cx);
-        });
+    workspace.update_in(cx, |workspace, _window, cx| {
+        workspace
+            .bottom_dock
+            .update(cx, |_, cx| cx.emit(DockEvent::ResetSizeRequested));
     });
     cx.executor().advance_clock(LAYOUT_SAVE_THROTTLE);
     cx.run_until_parked();
@@ -548,6 +572,8 @@ fn closed_dock_stays_in_action_lifecycle_and_can_reopen(cx: &mut TestAppContext)
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let mut workspace = empty_workspace_with_layout(layout_path.clone(), window, cx);
         let panel = cx.new(|cx| TestPanel {
+            maximization: cx.new(|_| crate::PanelMaximization::default()),
+            activations: Vec::new(),
             focus: cx.focus_handle(),
             activation_focus: cx.focus_handle(),
         });
@@ -649,6 +675,8 @@ fn later_workspace_navigation_keeps_the_latest_focus(cx: &mut TestAppContext) {
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let mut workspace = empty_workspace_with_layout(layout_path, window, cx);
         let panel = cx.new(|cx| TestPanel {
+            maximization: cx.new(|_| crate::PanelMaximization::default()),
+            activations: Vec::new(),
             focus: cx.focus_handle(),
             activation_focus: cx.focus_handle(),
         });
@@ -674,6 +702,8 @@ fn closing_focused_panel_returns_focus_to_the_center_pane(cx: &mut TestAppContex
     let directory = tempfile::tempdir().expect("应创建临时布局目录");
     let layout_path = crate::layout_state::path_in(directory.path(), &[]);
     let panel = cx.new(|cx| TestPanel {
+        maximization: cx.new(|_| crate::PanelMaximization::default()),
+        activations: Vec::new(),
         focus: cx.focus_handle(),
         activation_focus: cx.focus_handle(),
     });
@@ -704,10 +734,14 @@ fn closing_focused_panel_returns_focus_to_the_center_pane(cx: &mut TestAppContex
 fn closing_inactive_panel_preserves_active_panel_focus(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let inactive = cx.new(|cx| TestPanel {
+        maximization: cx.new(|_| crate::PanelMaximization::default()),
+        activations: Vec::new(),
         focus: cx.focus_handle(),
         activation_focus: cx.focus_handle(),
     });
     let active = cx.new(|cx| TestPanel {
+        maximization: cx.new(|_| crate::PanelMaximization::default()),
+        activations: Vec::new(),
         focus: cx.focus_handle(),
         activation_focus: cx.focus_handle(),
     });
@@ -786,6 +820,8 @@ fn maximized_bottom_panel_preserves_sidebars_and_normal_height(cx: &mut TestAppC
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let panels: [Entity<TestPanel>; 3] = std::array::from_fn(|_| {
         cx.new(|cx| TestPanel {
+            maximization: cx.new(|_| crate::PanelMaximization::default()),
+            activations: Vec::new(),
             focus: cx.focus_handle(),
             activation_focus: cx.focus_handle(),
         })
@@ -816,10 +852,12 @@ fn maximized_bottom_panel_preserves_sidebars_and_normal_height(cx: &mut TestAppC
             > px(0.)
     );
 
-    bottom.update(cx, |_, cx| cx.emit(PanelEvent::ToggleMaximized));
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.toggle_panel_maximized(bottom.entity_id(), window, cx)
+    });
     cx.run_until_parked();
     cx.refresh().unwrap();
-    let expanded = cx.debug_bounds("workspace-dock-Bottom").unwrap();
+    let expanded = cx.debug_bounds("workspace-maximized-panel").unwrap();
     assert_eq!(cx.debug_bounds("workspace-dock-Left").unwrap(), left);
     assert_eq!(cx.debug_bounds("workspace-dock-Right").unwrap(), right);
     assert_eq!(expanded.size.width, normal.size.width);
@@ -838,7 +876,9 @@ fn maximized_bottom_panel_preserves_sidebars_and_normal_height(cx: &mut TestAppC
         );
     });
 
-    bottom.update(cx, |_, cx| cx.emit(PanelEvent::ToggleMaximized));
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.toggle_panel_maximized(bottom.entity_id(), window, cx)
+    });
     cx.run_until_parked();
     cx.refresh().unwrap();
     assert_eq!(cx.debug_bounds("workspace-dock-Bottom").unwrap(), normal);
@@ -856,6 +896,8 @@ fn maximized_bottom_panel_preserves_sidebars_and_normal_height(cx: &mut TestAppC
 fn maximized_bottom_panel_survives_hiding_and_center_focus(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let panel = cx.new(|cx| TestPanel {
+        maximization: cx.new(|_| crate::PanelMaximization::default()),
+        activations: Vec::new(),
         focus: cx.focus_handle(),
         activation_focus: cx.focus_handle(),
     });
@@ -864,19 +906,20 @@ fn maximized_bottom_panel_survives_hiding_and_center_focus(cx: &mut TestAppConte
         let mut workspace = empty_workspace(test_languages(), window, cx);
         workspace.register_panel(registered, DockPosition::Bottom, window, cx);
         workspace.open_panel("test-panel", window, cx);
-        workspace.bottom_dock.update(cx, |dock, cx| {
-            dock.resize_to(
-                point(px(100.), px(420.)),
-                Bounds::new(point(px(0.), px(0.)), size(px(800.), px(600.))),
-                window,
-                cx,
-            );
-        });
+        workspace.resize_dock_to(
+            DockPosition::Bottom,
+            point(px(100.), px(420.)),
+            Bounds::new(point(px(0.), px(0.)), size(px(800.), px(600.))),
+            window,
+            cx,
+        );
         workspace
     });
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
-    panel.update(cx, |_, cx| cx.emit(PanelEvent::ToggleMaximized));
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.toggle_panel_maximized(panel.entity_id(), window, cx)
+    });
     cx.run_until_parked();
     cx.refresh().unwrap();
     let center_focus = cx.read_entity(&workspace, |workspace, cx| {
@@ -888,7 +931,7 @@ fn maximized_bottom_panel_survives_hiding_and_center_focus(cx: &mut TestAppConte
     cx.read_entity(&workspace, |workspace, cx| {
         let dock = workspace.bottom_dock.read(cx);
         assert!(!dock.is_open());
-        assert!(dock.is_maximized());
+        assert!(panel.read(cx).is_maximized(cx));
         assert_eq!(dock.capture_state().size, Some(180.));
     });
     workspace.update_in(cx, |workspace, window, cx| {
@@ -897,7 +940,7 @@ fn maximized_bottom_panel_survives_hiding_and_center_focus(cx: &mut TestAppConte
     cx.refresh().unwrap();
     cx.read_entity(&workspace, |workspace, cx| {
         assert!(workspace.bottom_dock.read(cx).is_open());
-        assert!(workspace.bottom_dock.read(cx).is_maximized());
+        assert!(panel.read(cx).is_maximized(cx));
     });
     // 直接聚焦中心 Pane，覆盖绕过 focus_center_pane 的文档打开与导航入口。
     cx.update(|window, cx| window.focus(&center_focus, cx));
@@ -906,7 +949,7 @@ fn maximized_bottom_panel_survives_hiding_and_center_focus(cx: &mut TestAppConte
     cx.read_entity(&workspace, |workspace, cx| {
         let dock = workspace.bottom_dock.read(cx);
         assert!(!dock.is_open());
-        assert!(dock.is_maximized());
+        assert!(panel.read(cx).is_maximized(cx));
         assert_eq!(dock.capture_state().size, Some(180.));
     });
     workspace.update_in(cx, |workspace, window, cx| {
@@ -927,16 +970,18 @@ fn maximized_bottom_panel_survives_hiding_and_center_focus(cx: &mut TestAppConte
     cx.read_entity(&workspace, |workspace, cx| {
         let dock = workspace.bottom_dock.read(cx);
         assert!(!dock.is_open(), "新打开的中心 Item 必须可见");
-        assert!(dock.is_maximized());
+        assert!(panel.read(cx).is_maximized(cx));
     });
     workspace.update_in(cx, |workspace, window, cx| {
         workspace.open_panel("test-panel", window, cx);
     });
-    panel.update(cx, |_, cx| cx.emit(PanelEvent::ToggleMaximized));
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.toggle_panel_maximized(panel.entity_id(), window, cx)
+    });
     cx.run_until_parked();
     cx.refresh().unwrap();
     cx.read_entity(&workspace, |workspace, cx| {
-        assert!(!workspace.bottom_dock.read(cx).is_maximized());
+        assert!(!panel.read(cx).is_maximized(cx));
         assert_eq!(
             workspace.bottom_dock.read(cx).capture_state().size,
             Some(180.)
@@ -949,4 +994,131 @@ fn maximized_bottom_panel_survives_hiding_and_center_focus(cx: &mut TestAppConte
             .height,
         px(180.)
     );
+}
+
+/// 放大状态跟随面板身份，切换到同一 Dock 中的另一个面板不会继承它。
+#[gpui::test]
+fn maximized_panels_keep_independent_preferences_in_one_dock(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let panels: [Entity<TestPanel>; 2] = std::array::from_fn(|_| {
+        cx.new(|cx| TestPanel {
+            maximization: cx.new(|_| crate::PanelMaximization::default()),
+            activations: Vec::new(),
+            focus: cx.focus_handle(),
+            activation_focus: cx.focus_handle(),
+        })
+    });
+    let [first, second] = panels.clone();
+    let (workspace, cx) = cx.add_window_view(move |window, cx| {
+        let mut workspace = empty_workspace(test_languages(), window, cx);
+        for panel in panels {
+            workspace.register_panel(panel, DockPosition::Bottom, window, cx);
+        }
+        workspace
+    });
+    cx.run_until_parked();
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.toggle_panel_maximized(first.entity_id(), window, cx);
+    });
+    cx.refresh().unwrap();
+    assert!(cx.debug_bounds("workspace-maximized-panel").is_some());
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.toggle_panel_visibility_from_button(DockPosition::Bottom, 1, window, cx);
+    });
+    cx.refresh().unwrap();
+    assert!(cx.debug_bounds("workspace-maximized-panel").is_none());
+    assert!(
+        cx.debug_bounds("workspace-center-pane")
+            .unwrap()
+            .size
+            .height
+            > px(0.)
+    );
+    assert!(cx.read_entity(&first, |panel, cx| panel.is_maximized(cx)));
+    assert!(!cx.read_entity(&second, |panel, cx| panel.is_maximized(cx)));
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.toggle_panel_maximized(second.entity_id(), window, cx);
+    });
+    second.update(cx, |_, cx| cx.emit(PanelEvent::Close));
+    cx.run_until_parked();
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.toggle_panel_visibility_from_button(DockPosition::Bottom, 0, window, cx);
+    });
+    cx.refresh().unwrap();
+    cx.read_entity(&workspace, |workspace, cx| {
+        assert_eq!(
+            workspace.maximized_panel(cx).unwrap().panel_id(),
+            first.entity_id()
+        );
+    });
+    assert!(cx.read_entity(&second, |panel, cx| panel.is_maximized(cx)));
+}
+
+/// 隐藏期间切换活动面板只改变选择，真正打开后才开始其激活生命周期。
+#[gpui::test]
+fn switching_hidden_panels_defers_activation_until_opened(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let panels: [Entity<TestPanel>; 2] = std::array::from_fn(|_| {
+        cx.new(|cx| TestPanel {
+            maximization: cx.new(|_| crate::PanelMaximization::default()),
+            activations: Vec::new(),
+            focus: cx.focus_handle(),
+            activation_focus: cx.focus_handle(),
+        })
+    });
+    let [first, second] = panels.clone();
+    let (workspace, cx) = cx.add_window_view(move |window, cx| {
+        let mut workspace = empty_workspace(test_languages(), window, cx);
+        for panel in panels {
+            workspace.register_panel(panel, DockPosition::Bottom, window, cx);
+        }
+        workspace
+    });
+    cx.run_until_parked();
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.bottom_dock.update(cx, |dock, cx| {
+            dock.activate_panel(1, window, cx);
+        });
+    });
+    assert!(cx.read_entity(&first, |panel, _| panel.activations.is_empty()));
+    assert!(cx.read_entity(&second, |panel, _| panel.activations.is_empty()));
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.toggle_panel_visibility_from_button(DockPosition::Bottom, 1, window, cx);
+    });
+    second.update(cx, |_, cx| cx.emit(PanelEvent::Close));
+    cx.run_until_parked();
+    cx.read_entity(&second, |panel, _| {
+        assert_eq!(panel.activations, [true, false])
+    });
+    assert!(cx.read_entity(&first, |panel, _| panel.activations.is_empty()));
+}
+
+/// 左右区域的共享空间约束由 Workspace 执行，Dock 不再直接修改对方。
+#[gpui::test]
+fn dock_resize_coordinates_opposite_sizes_in_the_workspace(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| empty_workspace(test_languages(), window, cx));
+    workspace.update_in(cx, |workspace, window, cx| {
+        let bounds = window.bounds();
+        workspace.resize_dock_to(
+            DockPosition::Left,
+            bounds.bottom_right(),
+            bounds,
+            window,
+            cx,
+        );
+        let minimum = crate::dock::min_size(window);
+        assert!(
+            workspace.left_dock.read(cx).size() + workspace.right_dock.read(cx).size()
+                <= bounds.size.width - minimum
+        );
+        assert!(workspace.right_dock.read(cx).size() >= minimum);
+        workspace.resize_dock_to(DockPosition::Right, bounds.origin, bounds, window, cx);
+        assert!(
+            workspace.left_dock.read(cx).size() + workspace.right_dock.read(cx).size()
+                <= bounds.size.width - minimum
+        );
+        assert!(workspace.left_dock.read(cx).size() >= minimum);
+    });
 }

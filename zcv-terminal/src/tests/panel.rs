@@ -62,7 +62,7 @@ fn new_terminal_uses_the_project_root_as_working_directory(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn terminal_creation_failure_keeps_panel_empty(cx: &mut TestAppContext) {
+fn terminal_creation_failure_keeps_panel_empty_and_controls_available(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let temporary_directory = tempfile::tempdir().expect("应创建临时项目目录");
     let project = cx.new(|cx| {
@@ -81,16 +81,34 @@ fn terminal_creation_failure_keeps_panel_empty(cx: &mut TestAppContext) {
             Workspace::new_with_project(project, WindowZoom::default(), window, cx, |_, _, _| {})
         }
     });
-    let dock = cx.read_entity(&workspace, |workspace, _| {
-        workspace.dock(DockPosition::Bottom).clone()
-    });
-    let panel = cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), &dock, cx));
+    let panel = cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), cx));
     std::fs::remove_dir(temporary_directory.path()).expect("应移除已创建的项目目录");
 
     cx.update(|window, cx| {
         assert!(!panel.update(cx, |panel, cx| panel.new_terminal(window, cx)));
         assert!(panel.read(cx).pane.read(cx).is_empty());
+        workspace.update(cx, |workspace, cx| {
+            workspace.register_panel(panel.clone(), DockPosition::Bottom, window, cx);
+            workspace.open_panel("terminal", window, cx);
+        });
     });
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    let maximize = cx
+        .debug_bounds("panel-maximize-terminal")
+        .expect("空面板仍应提供布局控件");
+    cx.simulate_click(maximize.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    let restore = cx
+        .debug_bounds("panel-restore-terminal")
+        .expect("创建失败的放大面板仍应可以还原");
+    cx.simulate_click(restore.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    assert!(!cx.read_entity(&panel, |panel, cx| {
+        panel.maximization.read(cx).is_maximized()
+    }));
 }
 
 #[gpui::test]
@@ -113,10 +131,7 @@ fn opening_hidden_terminal_panel_focuses_the_active_terminal(cx: &mut TestAppCon
             Workspace::new_with_project(project, WindowZoom::default(), window, cx, |_, _, _| {})
         }
     });
-    let dock = cx.read_entity(&workspace, |workspace, _| {
-        workspace.dock(DockPosition::Bottom).clone()
-    });
-    let panel = cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), &dock, cx));
+    let panel = cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), cx));
     let terminal = cx.new(|cx| display_only_terminal(&TerminalBuilder::new(), cx));
     let view = cx.new(|cx| TerminalView::new(terminal.clone(), cx));
     let terminal_focus = cx.update(|_, cx| view.read(cx).focus_handle());
@@ -127,7 +142,7 @@ fn opening_hidden_terminal_panel_focuses_the_active_terminal(cx: &mut TestAppCon
                 pane.open_item(Box::new(view), false, window, cx)
             });
         });
-        workspace.register_panel(panel, DockPosition::Bottom, window, cx);
+        workspace.register_panel(panel.clone(), DockPosition::Bottom, window, cx);
         assert!(workspace.open_panel("terminal", window, cx));
     });
 
@@ -159,10 +174,7 @@ fn closing_terminal_tabs_activates_the_remaining_tab_then_hides_the_panel(cx: &m
             Workspace::new_with_project(project, WindowZoom::default(), window, cx, |_, _, _| {})
         }
     });
-    let dock = cx.read_entity(&workspace, |workspace, _| {
-        workspace.dock(DockPosition::Bottom).clone()
-    });
-    let panel = cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), &dock, cx));
+    let panel = cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), cx));
     let pane = cx.read_entity(&panel, |panel, _| panel.pane.clone());
     let [first, second] = std::array::from_fn(|_| {
         let terminal = cx.new(|cx| display_only_terminal(&TerminalBuilder::new(), cx));
@@ -175,12 +187,12 @@ fn closing_terminal_tabs_activates_the_remaining_tab_then_hides_the_panel(cx: &m
             pane.open_item(Box::new(first), false, window, cx);
             pane.open_item(Box::new(second), false, window, cx);
         });
-        workspace.register_panel(panel, DockPosition::Bottom, window, cx);
+        workspace.register_panel(panel.clone(), DockPosition::Bottom, window, cx);
         assert!(workspace.open_panel("terminal", window, cx));
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
-    let maximize = cx.debug_bounds("terminal-maximize").unwrap();
+    let maximize = cx.debug_bounds("panel-maximize-terminal").unwrap();
     cx.simulate_click(maximize.center(), Modifiers::default());
     cx.run_until_parked();
     cx.refresh().unwrap();
@@ -209,7 +221,7 @@ fn closing_terminal_tabs_activates_the_remaining_tab_then_hides_the_panel(cx: &m
     assert!(cx.read_entity(&pane, |pane, _| pane.is_empty()));
     assert!(cx.read_entity(&workspace, |workspace, cx| {
         let dock = workspace.dock(DockPosition::Bottom).read(cx);
-        !dock.is_open() && dock.is_maximized()
+        !dock.is_open() && panel.read(cx).maximization.read(cx).is_maximized()
     }));
 }
 
@@ -219,7 +231,7 @@ fn init_test_storage(cx: &mut TestAppContext) {
     cx.on_quit(move || drop(directory));
 }
 
-/// 按钮切换展示模式时复用原终端会话，并跟随 Dock 状态切换为还原按钮。
+/// 宿主控件切换面板放大状态时复用原终端会话，并显示对应的还原按钮。
 #[gpui::test]
 fn terminal_maximize_button_preserves_the_session(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
@@ -237,10 +249,7 @@ fn terminal_maximize_button_preserves_the_session(cx: &mut TestAppContext) {
             Workspace::new_with_project(project, WindowZoom::default(), window, cx, |_, _, _| {})
         }
     });
-    let dock = cx.read_entity(&workspace, |workspace, _| {
-        workspace.dock(DockPosition::Bottom).clone()
-    });
-    let panel = cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), &dock, cx));
+    let panel = cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), cx));
     let pane = cx.read_entity(&panel, |panel, _| panel.pane.clone());
     let terminal = cx.new(|cx| display_only_terminal(&TerminalBuilder::new(), cx));
     let view = cx.new(|cx| TerminalView::new(terminal.clone(), cx));
@@ -252,14 +261,14 @@ fn terminal_maximize_button_preserves_the_session(cx: &mut TestAppContext) {
         pane.update(cx, |pane, cx| {
             pane.open_item(Box::new(view), false, window, cx)
         });
-        workspace.register_panel(panel, DockPosition::Bottom, window, cx);
+        workspace.register_panel(panel.clone(), DockPosition::Bottom, window, cx);
         workspace.open_panel("terminal", window, cx);
     });
     cx.run_until_parked();
     cx.refresh().unwrap();
     let normal = cx.debug_bounds("workspace-dock-Bottom").unwrap();
     let maximize = cx
-        .debug_bounds("terminal-maximize")
+        .debug_bounds("panel-maximize-terminal")
         .expect("新建终端右侧应提供最大化按钮");
     let new_terminal = cx.debug_bounds("terminal-new").unwrap();
     assert!(
@@ -272,16 +281,20 @@ fn terminal_maximize_button_preserves_the_session(cx: &mut TestAppContext) {
     cx.simulate_click(maximize.center(), Modifiers::default());
     cx.run_until_parked();
     cx.refresh().unwrap();
-    assert!(cx.read_entity(&dock, |dock, _| dock.is_maximized()));
+    assert!(cx.read_entity(&panel, |panel, cx| {
+        panel.maximization.read(cx).is_maximized()
+    }));
     let restore = cx
-        .debug_bounds("terminal-restore")
+        .debug_bounds("panel-restore-terminal")
         .expect("最大化后应提供还原按钮");
     cx.simulate_click(restore.center(), Modifiers::default());
     cx.run_until_parked();
     cx.refresh().unwrap();
     assert_eq!(cx.debug_bounds("workspace-dock-Bottom").unwrap(), normal);
-    assert!(cx.debug_bounds("terminal-maximize").is_some());
-    assert!(!cx.read_entity(&dock, |dock, _| dock.is_maximized()));
+    assert!(cx.debug_bounds("panel-maximize-terminal").is_some());
+    assert!(!cx.read_entity(&panel, |panel, cx| {
+        panel.maximization.read(cx).is_maximized()
+    }));
     cx.read_entity(&pane, |pane, cx| {
         assert_eq!(pane.tabs().len(), 1);
         let active = pane.active_item().unwrap();
@@ -289,4 +302,42 @@ fn terminal_maximize_button_preserves_the_session(cx: &mut TestAppContext) {
         let view = active.act_as::<TerminalView>(cx).unwrap();
         assert_eq!(view.read(cx).terminal, terminal);
     });
+}
+
+/// 即使面板提供放大能力，侧边停靠位置也不安装底部区域的放大控件。
+#[gpui::test]
+fn side_panel_does_not_receive_maximization_controls(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init_test_storage(cx);
+    let project = cx.new(|cx| {
+        Project::empty_with_watcher(
+            Arc::new(LanguageRegistry::new()),
+            Arc::new(PassiveWatcher::new()),
+            cx,
+        )
+    });
+    let (workspace, cx) = cx.add_window_view({
+        let project = project.clone();
+        move |window, cx| {
+            Workspace::new_with_project(project, WindowZoom::default(), window, cx, |_, _, _| {})
+        }
+    });
+    let panel = cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), cx));
+    let terminal = cx.new(|cx| display_only_terminal(&TerminalBuilder::new(), cx));
+    let view = cx.new(|cx| TerminalView::new(terminal, cx));
+    workspace.update_in(cx, |workspace, window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.pane.update(cx, |pane, cx| {
+                pane.open_item(Box::new(view), false, window, cx)
+            });
+        });
+        workspace.register_panel(panel, DockPosition::Left, window, cx);
+        workspace.open_panel("terminal", window, cx);
+    });
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    assert!(cx.debug_bounds("terminal-new").is_some());
+    assert!(cx.debug_bounds("panel-maximize-terminal").is_none());
+    assert!(cx.debug_bounds("panel-restore-terminal").is_none());
+    assert!(cx.debug_bounds("workspace-maximized-panel").is_none());
 }

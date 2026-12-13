@@ -3,7 +3,29 @@
 //! - `Panel` trait 定义面板接口
 //! - `PanelHandle` trait object 抹消具体类型，使 Dock 能统一管理异构面板
 
-use gpui::{AnyView, App, Context, Entity, EventEmitter, FocusHandle, Render, Window};
+use gpui::{AnyView, App, Context, Entity, EntityId, EventEmitter, FocusHandle, Render, Window};
+
+mod controls;
+pub(crate) use controls::PanelControls;
+
+use crate::Pane;
+
+/// 面板按需提供的放大能力；状态随面板存活，不随 Dock 显隐而重置。
+#[derive(Default)]
+pub struct PanelMaximization {
+    maximized: bool,
+}
+
+impl PanelMaximization {
+    pub fn is_maximized(&self) -> bool {
+        self.maximized
+    }
+
+    pub(crate) fn toggle(&mut self, cx: &mut Context<Self>) {
+        self.maximized = !self.maximized;
+        cx.notify();
+    }
+}
 
 // ═══ 面板事件 ═════════════════════════════════════════════════════
 
@@ -14,8 +36,6 @@ pub enum PanelEvent {
     Close,
     /// 面板自持状态变化（如终端会话增删），宿主应保存布局。
     StateChanged,
-    /// 底部面板请求切换主显示区内的最大化模式。
-    ToggleMaximized,
 }
 
 // ═══ Panel trait ═══════════════════════════════════════════════════
@@ -37,6 +57,16 @@ pub trait Panel: Render + Sized + EventEmitter<PanelEvent> {
     /// 面板激活时接收焦点的目标，必须位于焦点根的子树内。
     fn activation_focus_handle(&self, cx: &App) -> FocusHandle {
         self.focus_handle(cx)
+    }
+
+    /// 放大是显式可选能力；当前仅由底部面板消费，普通侧边面板不提供。
+    fn maximization(&self, _cx: &App) -> Option<Entity<PanelMaximization>> {
+        None
+    }
+
+    /// 面板持有的标签容器，宿主在其标签栏组合布局控件。
+    fn pane(&self, _cx: &App) -> Option<Entity<Pane>> {
+        None
     }
 
     /// 激活/停用回调。
@@ -62,6 +92,8 @@ pub trait Panel: Render + Sized + EventEmitter<PanelEvent> {
 
 /// 抹消具体类型的面板句柄，供 Dock 统一存储和管理异构面板。
 pub trait PanelHandle: Send + Sync {
+    fn panel_id(&self) -> EntityId;
+    fn maximization(&self, cx: &App) -> Option<Entity<PanelMaximization>>;
     fn icon(&self) -> &'static str;
     fn label(&self) -> &'static str;
     fn persistent_name(&self) -> &'static str;
@@ -83,6 +115,14 @@ pub trait PanelHandle: Send + Sync {
 
 /// 桥接：任何 `Entity<T: Panel>` 自动实现 `PanelHandle`。
 impl<T: Panel + 'static> PanelHandle for Entity<T> {
+    fn panel_id(&self) -> EntityId {
+        self.entity_id()
+    }
+
+    fn maximization(&self, cx: &App) -> Option<Entity<PanelMaximization>> {
+        self.read(cx).maximization(cx)
+    }
+
     fn icon(&self) -> &'static str {
         T::icon()
     }

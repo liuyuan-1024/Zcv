@@ -32,14 +32,15 @@ use zcv_ui::{ToastAction, ToastId, ToastKind, ToastLayer};
 
 use crate::{
     ItemHandle, WindowZoom, ZoomChange, ZoomTarget,
-    dock::{Dock, DockEvent, DockPosition, DockStructure, DraggedDock, render_body},
+    dock::{Dock, DockEvent, DockPosition, DockStructure, DraggedDock},
     layout_state::{self, PanelState, WorkspaceLayout},
     pane::{Pane, PaneEvent},
-    panel::{Panel, PanelEvent, PanelHandle},
+    panel::{Panel, PanelControls, PanelEvent, PanelHandle},
     status_bar::StatusBar,
     window_bounds,
 };
 
+mod layout;
 mod opening;
 
 pub(super) mod saving;
@@ -251,16 +252,19 @@ impl Workspace {
                 cx,
             )
         });
-        left_dock.update(cx, |d, _| d.set_sibling(right_dock.downgrade()));
-        right_dock.update(cx, |d, _| d.set_sibling(left_dock.downgrade()));
 
         // dock 开合变化时节流保存布局（覆盖所有打开/折叠路径）。
         let dock_layout_subscriptions: Vec<Subscription> = [&left_dock, &right_dock, &bottom_dock]
             .iter()
             .map(|dock| {
-                cx.subscribe_in(dock, window, |this, _, event: &DockEvent, window, cx| {
-                    if matches!(event, DockEvent::OpenChanged | DockEvent::SizeChanged) {
-                        this.schedule_layout_save(window, cx);
+                cx.subscribe_in(dock, window, |this, dock, event: &DockEvent, window, cx| {
+                    match event {
+                        DockEvent::OpenChanged | DockEvent::SizeChanged => {
+                            this.schedule_layout_save(window, cx)
+                        }
+                        DockEvent::ResetSizeRequested => {
+                            this.reset_dock_size(dock.read(cx).position(), window, cx)
+                        }
                     }
                     cx.notify();
                 })
@@ -330,21 +334,13 @@ impl Workspace {
                 this.pending_focus_saves.clear();
             }
         });
-        let autosave_focus = [
-            pane.read(cx).focus_handle(),
-            left_dock.read(cx).focus_handle(cx),
-            right_dock.read(cx).focus_handle(cx),
-            bottom_dock.read(cx).focus_handle(cx),
-        ]
-        .map(|focus| {
-            cx.on_focus_in(&focus, window, |this, window, cx| {
-                this.defer_autosave_focus(window, cx);
-            })
-        });
         let center_focus_subscription = cx.on_focus_in(
             &pane.read(cx).focus_handle(),
             window,
-            |workspace, window, cx| workspace.reveal_center_pane(window, cx),
+            |workspace, window, cx| {
+                workspace.reveal_center_pane(window, cx);
+                workspace.defer_autosave_focus(window, cx);
+            },
         );
         let status_bar = cx.new(|cx| StatusBar::new(pane.clone(), cx));
         let toast_layer = cx.new(|_| ToastLayer::default());
@@ -378,7 +374,6 @@ impl Workspace {
                     autosave_settings,
                     typography_settings,
                 ])
-                .chain(autosave_focus)
                 .chain(iter::once(center_focus_subscription))
                 .collect(),
             workspace_actions: Vec::new(),
@@ -692,7 +687,7 @@ impl Workspace {
 
     /// 注册面板：类型擦除后加入对应 Dock，并接线面板生命周期事件。
     ///
-    /// `Close` 隐藏所属 Dock，`StateChanged` 保存布局，`ToggleMaximized` 请求切换展示模式。
+    /// `Close` 隐藏所属 Dock，`StateChanged` 保存布局；宿主为面板组合布局控件。
     /// 接线随注册一起完成，任何注册路径都不会遗漏事件处理。
     pub fn register_panel<P: Panel>(
         &mut self,
@@ -715,14 +710,30 @@ impl Workspace {
                     }
                 }
                 PanelEvent::StateChanged => workspace.schedule_layout_save(window, cx),
-                PanelEvent::ToggleMaximized => {
-                    let dock = workspace.dock(position).clone();
-                    dock.update(cx, |dock, cx| dock.toggle_maximized(cx));
-                    workspace.show_panel(dock.clone(), panel_index, window, cx);
-                }
             },
         );
         self._subscriptions.push(subscription);
+        let panel_focus = cx.on_focus_in(
+            &entity.read(cx).focus_handle(cx),
+            window,
+            |workspace, window, cx| {
+                workspace.defer_autosave_focus(window, cx);
+            },
+        );
+        self._subscriptions.push(panel_focus);
+        if position == DockPosition::Bottom
+            && let Some(maximization) = entity.read(cx).maximization(cx)
+        {
+            let presentation = cx.observe(&maximization, |_, _, cx| cx.notify());
+            self._subscriptions.push(presentation);
+            if let Some(pane) = entity.read(cx).pane(cx) {
+                let owner = cx.weak_entity();
+                let controls = cx.new(|cx| PanelControls::new(owner, &entity, maximization, cx));
+                pane.update(cx, |pane, cx| {
+                    pane.set_tab_bar_controls(controls.into(), cx)
+                });
+            }
+        }
         dock.update(cx, |dock, cx| dock.add_panel(handle, window, cx));
         cx.notify();
     }
@@ -806,11 +817,37 @@ impl Workspace {
     }
 
     fn reveal_center_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.bottom_dock.read(cx).is_open() && self.bottom_dock.read(cx).is_maximized() {
+        if self.maximized_panel(cx).is_some() {
             self.bottom_dock
                 .update(cx, |dock, cx| dock.set_open(false, window, cx));
             cx.notify();
         }
+    }
+
+    fn maximized_panel(&self, cx: &App) -> Option<Arc<dyn PanelHandle>> {
+        let panel = self.bottom_dock.read(cx).visible_panel()?;
+        let maximization = panel.maximization(cx)?;
+        maximization.read(cx).is_maximized().then(|| panel.clone())
+    }
+
+    pub(crate) fn toggle_panel_maximized(
+        &mut self,
+        panel_id: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dock = self.bottom_dock.clone();
+        let index = dock
+            .read(cx)
+            .panels()
+            .iter()
+            .position(|panel| panel.panel_id() == panel_id)
+            .expect("放大目标必须是已注册的底部面板");
+        let maximization = dock.read(cx).panels()[index]
+            .maximization(cx)
+            .expect("目标面板必须提供放大能力");
+        maximization.update(cx, |state, cx| state.toggle(cx));
+        self.show_panel(dock, index, window, cx);
     }
 
     pub(crate) fn focus_center_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -973,16 +1010,6 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pane = self.pane.clone();
-
-        let left_dock = self.left_dock.clone();
-        let right_dock = self.right_dock.clone();
-        let bottom_dock = self.bottom_dock.clone();
-
-        let left_dock_entity = self.left_dock.clone();
-        let right_dock_entity = self.right_dock.clone();
-        let bottom_dock_entity = self.bottom_dock.clone();
-
         let top_bar = self.top_bar.as_ref();
         let typography = self.typography;
 
@@ -1005,7 +1032,7 @@ impl Render for Workspace {
         root.child(render_frame(
             top_bar,
             &self.status_bar,
-            render_body(&pane, left_dock, right_dock, bottom_dock, cx),
+            self.render_body(cx),
             &self.toast_layer,
             cx,
         ))
@@ -1034,18 +1061,18 @@ impl Render for Workspace {
                 cx.propagate();
             }
         }))
-        .on_drag_move(move |event: &DragMoveEvent<DraggedDock>, window, cx| {
-            let area = event.drag(cx).0;
-            let dock = match area {
-                DockPosition::Left => &left_dock_entity,
-                DockPosition::Right => &right_dock_entity,
-                DockPosition::Bottom => &bottom_dock_entity,
-            };
-            dock.update(cx, |dock, cx| {
-                dock.resize_to(event.event.position, event.bounds, window, cx);
-            });
-            window.refresh();
-        })
+        .on_drag_move(cx.listener(
+            |workspace, event: &DragMoveEvent<DraggedDock>, window, cx| {
+                workspace.resize_dock_to(
+                    event.drag(cx).0,
+                    event.event.position,
+                    event.bounds,
+                    window,
+                    cx,
+                );
+                window.refresh();
+            },
+        ))
     }
 }
 

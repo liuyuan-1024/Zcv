@@ -50,7 +50,7 @@ pub use item_provider::{
 };
 pub use layout_state::SerializedPaneItem;
 pub use pane::{Pane, PaneEvent};
-pub use panel::{Panel, PanelEvent, PanelHandle};
+pub use panel::{Panel, PanelEvent, PanelHandle, PanelMaximization};
 pub use panel_buttons::PanelButtons;
 pub use persistence::WorkspaceStorage;
 pub use preview::{

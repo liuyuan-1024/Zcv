@@ -1,8 +1,11 @@
 //! 历史材料维护独立于当前日志写入，由应用在后台显式调用。
-use crate::{Policy, SessionLease};
+use crate::{
+    Policy,
+    session::{ClosedSession, MaintenanceSession},
+};
 use anyhow::{Context as _, Result};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, DirEntry, File, Metadata, OpenOptions},
     io,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
@@ -26,13 +29,12 @@ fn maintenance_lock(root: &Path) -> Result<File> {
     Ok(file)
 }
 
-/// 清理非活跃会话；日志与事故预算分开，最近事故始终保留。
+/// 清理已结束会话的材料；日志与事故预算分开，最近事故始终保留。
 pub fn cleanup(root: &Path, policy: &Policy) -> Result<()> {
     let _maintenance = maintenance_lock(root)?;
-    let mut sessions = Vec::new();
-    let mut active_logs = 0u64;
-    let mut active_crashes = 0u64;
-    let mut latest_active_incident = None;
+    let mut inventory = Inventory::default();
+    let mut closed = Vec::new();
+
     for entry in
         fs::read_dir(root).with_context(|| format!("读取日志根目录失败：{}", root.display()))?
     {
@@ -40,113 +42,160 @@ pub fn cleanup(root: &Path, policy: &Policy) -> Result<()> {
         if !entry.file_type()?.is_dir() {
             continue;
         }
-        let directory = entry.path();
-        if directory
-            .join("retired")
-            .try_exists()
-            .with_context(|| format!("检查已撤销会话失败：{}", directory.display()))?
-        {
-            if let Some(lease) = SessionLease::acquire(&directory)? {
-                withdraw_manifest(&directory)?;
-                drop(lease);
-                fs::remove_dir_all(&directory)
-                    .with_context(|| format!("回收已撤销会话失败：{}", directory.display()))?;
+        match MaintenanceSession::inspect(entry.path())? {
+            Some(MaintenanceSession::Active(directory)) => inventory.scan(&directory, true)?,
+            Some(MaintenanceSession::Closed(session)) => {
+                inventory.scan(session.directory(), false)?;
+                closed.push(session);
             }
-            continue;
+            None => {}
         }
-        // session.json 是发布标记；创建者在发布前已经持有共享保护。
-        match fs::metadata(directory.join("session.json")) {
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => {
-                return Err(error)
-                    .with_context(|| format!("检查会话发布状态失败：{}", directory.display()));
-            }
-        }
+    }
 
-        let Some(lease) = SessionLease::acquire(&directory)? else {
-            for entry in fs::read_dir(&directory)
-                .with_context(|| format!("读取日志会话目录失败：{}", directory.display()))?
-            {
-                let entry = entry?;
-                if entry
-                    .path()
-                    .extension()
-                    .is_some_and(|extension| extension == "log")
-                {
-                    active_logs += entry
-                        .metadata()
-                        .with_context(|| {
-                            format!("读取诊断材料元数据失败：{}", entry.path().display())
-                        })?
-                        .len();
-                } else if entry.file_name() == "incident" && has_incident(&entry.path())? {
-                    active_crashes += tree_size(&entry.path())?;
-                    let time = entry
-                        .metadata()
-                        .with_context(|| {
-                            format!("读取诊断材料元数据失败：{}", entry.path().display())
-                        })?
-                        .modified()?;
-                    latest_active_incident = Some(
-                        latest_active_incident
-                            .map_or(time, |previous: SystemTime| previous.max(time)),
-                    );
-                }
-            }
-            continue;
-        };
-        sessions.push((directory, lease));
-    }
-    let mut logs = Vec::new();
-    let mut crashes = Vec::new();
-    for (directory, _) in &sessions {
-        for entry in fs::read_dir(directory)
-            .with_context(|| format!("读取诊断材料目录失败：{}", directory.display()))?
-        {
-            let entry = entry?;
-            let meta = entry
-                .metadata()
-                .with_context(|| format!("读取诊断材料元数据失败：{}", entry.path().display()))?;
-            if entry.file_name() == "incident" && meta.is_dir() && has_incident(&entry.path())? {
-                crashes.push((entry.path(), tree_size(&entry.path())?, meta.modified()?));
-            } else if entry.path().extension().is_some_and(|ext| ext == "log") {
-                logs.push((entry.path(), meta.len(), meta.modified()?));
-            }
-        }
-    }
-    let keep_latest = latest_active_incident
-        .is_none_or(|active| crashes.iter().any(|(_, _, time)| *time > active));
-    prune_materials(
-        logs,
-        policy.log_budget_bytes.saturating_sub(active_logs),
-        policy.log_days,
-        false,
-    )?;
-    prune_materials(
-        crashes,
-        policy.crash_budget_bytes.saturating_sub(active_crashes),
-        policy.crash_days,
-        keep_latest,
-    )?;
-    for (directory, lease) in sessions {
-        let has_logs = fs::read_dir(&directory)
-            .with_context(|| format!("读取日志会话目录失败：{}", directory.display()))?
-            .collect::<io::Result<Vec<_>>>()?
-            .iter()
-            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "log"));
-        if !has_logs && !has_incident(&directory.join("incident"))? {
-            // 先记录不可逆的回收状态并撤销发布，再关闭会话句柄和删除目录。
-            // 加入者在共享锁内检查发布和回收状态，不依赖全局维护锁。
-            crate::create_file(&directory.join("retired"))?;
-            withdraw_manifest(&directory)?;
-            drop(lease);
-            fs::remove_dir_all(&directory)
-                .with_context(|| format!("回收日志会话失败：{}", directory.display()))?;
-        }
+    inventory.prune(policy)?;
+    for session in closed {
+        reclaim_if_empty(session)?;
     }
     Ok(())
 }
+
+#[derive(Default)]
+struct Inventory {
+    logs: Materials,
+    incidents: Materials,
+    latest_active_incident: Option<SystemTime>,
+}
+
+impl Inventory {
+    fn scan(&mut self, directory: &Path, active: bool) -> Result<()> {
+        for entry in fs::read_dir(directory)
+            .with_context(|| format!("读取日志会话目录失败：{}", directory.display()))?
+        {
+            let entry = entry?;
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "log") {
+                let Some(meta) = material_metadata(&entry, active)? else {
+                    continue;
+                };
+                self.logs.record(path, meta.len(), meta.modified()?, active);
+            } else if entry.file_name() == "incident"
+                && entry.file_type()?.is_dir()
+                && has_incident(&path)?
+            {
+                let Some(meta) = material_metadata(&entry, active)? else {
+                    continue;
+                };
+                let time = meta.modified()?;
+                let size = tree_size(&path, active)?;
+                self.incidents.record(path, size, time, active);
+                if active {
+                    self.latest_active_incident = self.latest_active_incident.max(Some(time));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn prune(self, policy: &Policy) -> Result<()> {
+        let now = SystemTime::now();
+        let keep_latest = self.latest_active_incident.is_none_or(|active| {
+            self.incidents
+                .history
+                .iter()
+                .any(|entry| entry.modified > active)
+        });
+        let logs = self
+            .logs
+            .expired(policy.log_budget_bytes, policy.log_days, now, false);
+        let incidents = self.incidents.expired(
+            policy.crash_budget_bytes,
+            policy.crash_days,
+            now,
+            keep_latest,
+        );
+
+        for path in logs {
+            fs::remove_file(&path)
+                .with_context(|| format!("删除过期日志文件失败：{}", path.display()))?;
+        }
+        for path in incidents {
+            fs::remove_dir_all(&path)
+                .with_context(|| format!("删除过期事故材料失败：{}", path.display()))?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Materials {
+    active_bytes: u64,
+    history: Vec<Material>,
+}
+
+struct Material {
+    path: PathBuf,
+    size: u64,
+    modified: SystemTime,
+}
+
+impl Materials {
+    fn record(&mut self, path: PathBuf, size: u64, modified: SystemTime, active: bool) {
+        if active {
+            self.active_bytes += size;
+        } else {
+            self.history.push(Material {
+                path,
+                size,
+                modified,
+            });
+        }
+    }
+
+    fn expired(
+        mut self,
+        budget: u64,
+        days: u32,
+        now: SystemTime,
+        keep_latest: bool,
+    ) -> impl Iterator<Item = PathBuf> {
+        self.history.sort_unstable_by(|a, b| {
+            a.modified
+                .cmp(&b.modified)
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        let budget = budget.saturating_sub(self.active_bytes);
+        let mut total: u64 = self.history.iter().map(|entry| entry.size).sum();
+        if keep_latest {
+            self.history.pop();
+        }
+        let lifetime = Duration::from_secs(u64::from(days) * 86400);
+        self.history.into_iter().filter_map(move |entry| {
+            let age = now.duration_since(entry.modified).unwrap_or(Duration::ZERO);
+            if total > budget || age > lifetime {
+                total -= entry.size;
+                Some(entry.path)
+            } else {
+                None
+            }
+        })
+    }
+}
+
+fn reclaim_if_empty(session: ClosedSession) -> Result<()> {
+    let directory = session.directory();
+    for entry in fs::read_dir(directory)
+        .with_context(|| format!("读取日志会话目录失败：{}", directory.display()))?
+    {
+        if entry?.path().extension().is_some_and(|ext| ext == "log") {
+            return Ok(());
+        }
+    }
+    if !has_incident(&directory.join("incident"))? {
+        session.reclaim()?;
+    }
+    Ok(())
+}
+
 fn has_incident(directory: &Path) -> Result<bool> {
     for name in [
         "panic.txt",
@@ -168,60 +217,33 @@ fn has_incident(directory: &Path) -> Result<bool> {
     }
     Ok(false)
 }
-fn tree_size(path: &Path) -> Result<u64> {
+fn tree_size(path: &Path, active: bool) -> Result<u64> {
     let mut size = 0;
-    for entry in
-        fs::read_dir(path).with_context(|| format!("读取诊断材料目录失败：{}", path.display()))?
-    {
-        let entry = entry?;
-        let meta = entry
-            .metadata()
-            .with_context(|| format!("读取诊断材料元数据失败：{}", entry.path().display()))?;
-        size += if meta.is_dir() {
-            tree_size(&entry.path())?
-        } else {
-            meta.len()
-        };
+    let mut directories = vec![path.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        for entry in fs::read_dir(&directory)
+            .with_context(|| format!("读取诊断材料目录失败：{}", directory.display()))?
+        {
+            let entry = entry?;
+            let Some(meta) = material_metadata(&entry, active)? else {
+                continue;
+            };
+            if meta.is_dir() {
+                directories.push(entry.path());
+            } else {
+                size += meta.len();
+            }
+        }
     }
     Ok(size)
 }
-fn prune_materials(
-    mut entries: Vec<(PathBuf, u64, SystemTime)>,
-    budget: u64,
-    days: u32,
-    keep_latest: bool,
-) -> Result<()> {
-    entries.sort_by_key(|(_, _, time)| *time);
-    let last = entries.last().map(|(path, _, _)| path.clone());
-    let mut total: u64 = entries.iter().map(|(_, size, _)| size).sum();
-    for (path, size, time) in entries {
-        if keep_latest && Some(&path) == last.as_ref() {
-            continue;
-        }
-        if total > budget
-            || time.elapsed().unwrap_or(Duration::ZERO)
-                > Duration::from_secs(u64::from(days) * 86400)
-        {
-            if path.is_dir() {
-                fs::remove_dir_all(&path)
-                    .with_context(|| format!("删除过期事故材料失败：{}", path.display()))?;
-            } else {
-                fs::remove_file(&path)
-                    .with_context(|| format!("删除过期日志文件失败：{}", path.display()))?;
-            }
-            total -= size;
-        }
-    }
-    Ok(())
-}
 
-fn withdraw_manifest(directory: &Path) -> Result<()> {
-    let manifest = directory.join("session.json");
-    match fs::remove_file(&manifest) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => {
-            Err(error).with_context(|| format!("撤销会话发布失败：{}", manifest.display()))
-        }
+fn material_metadata(entry: &DirEntry, active: bool) -> Result<Option<Metadata>> {
+    match entry.metadata() {
+        Ok(meta) => Ok(Some(meta)),
+        // 日志轮转和事故发布可能移除活跃会话中刚枚举到的路径。
+        Err(error) if active && error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error)
+            .with_context(|| format!("读取诊断材料元数据失败：{}", entry.path().display())),
     }
 }

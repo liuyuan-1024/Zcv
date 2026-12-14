@@ -5,6 +5,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
+    io,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -26,15 +27,14 @@ impl SessionLease {
                 directory.display()
             )
         })?;
-        // 打开句柄不代表加入成功；共享锁内仍须确认会话没有被撤销发布。
-        ensure!(
-            !directory
-                .join("retired")
-                .try_exists()
-                .with_context(|| format!("读取会话回收状态失败：{}", directory.display()))?,
-            "会话已经撤销发布：{}",
-            directory.display()
-        );
+        // 迟到的采集器可能在维护释放独占锁后才取得共享锁。
+        for marker in ["closed", "retired"] {
+            ensure!(
+                !has_marker(directory, marker)?,
+                "会话已经结束：{}",
+                directory.display()
+            );
+        }
         fs::metadata(directory.join("session.json"))
             .with_context(|| format!("会话尚未发布或已经回收：{}", directory.display()))?;
         Ok(Self { _file: file })
@@ -56,7 +56,7 @@ impl SessionLease {
             .with_context(|| format!("取得会话共享锁失败：{}", directory.display()))?;
         Ok(Self { _file: file })
     }
-    pub(super) fn acquire(directory: &Path) -> Result<Option<Self>> {
+    fn acquire(directory: &Path) -> Result<Option<Self>> {
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -75,6 +75,72 @@ impl SessionLease {
             Err(fs::TryLockError::Error(error)) => Err(error).context("取得会话清理锁失败"),
         }
     }
+}
+
+pub(super) enum MaintenanceSession {
+    Active(PathBuf),
+    Closed(ClosedSession),
+}
+
+impl MaintenanceSession {
+    /// 调用方持有根维护锁，串行推进历史会话的生命周期。
+    pub(super) fn inspect(directory: PathBuf) -> Result<Option<Self>> {
+        if has_marker(&directory, "retired")? {
+            if let Some(lease) = SessionLease::acquire(&directory)? {
+                withdraw_manifest(&directory)?;
+                drop(lease);
+                remove_session(&directory)?;
+            }
+            return Ok(None);
+        }
+        if !has_marker(&directory, "session.json")? {
+            return Ok(None);
+        }
+        if !has_marker(&directory, "closed")? {
+            let Some(_lease) = SessionLease::acquire(&directory)? else {
+                return Ok(Some(Self::Active(directory)));
+            };
+            create_file(&directory.join("closed"))?;
+        }
+        Ok(Some(Self::Closed(ClosedSession(directory))))
+    }
+}
+
+/// 会话结束后，只有持有根维护锁的维护者可以修改其材料。
+pub(super) struct ClosedSession(PathBuf);
+
+impl ClosedSession {
+    pub(super) fn directory(&self) -> &Path {
+        &self.0
+    }
+
+    pub(super) fn reclaim(self) -> Result<()> {
+        create_file(&self.0.join("retired"))?;
+        withdraw_manifest(&self.0)?;
+        remove_session(&self.0)
+    }
+}
+
+fn has_marker(directory: &Path, name: &str) -> Result<bool> {
+    let path = directory.join(name);
+    path.try_exists()
+        .with_context(|| format!("检查会话标记失败：{}", path.display()))
+}
+
+fn withdraw_manifest(directory: &Path) -> Result<()> {
+    let manifest = directory.join("session.json");
+    match fs::remove_file(&manifest) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => {
+            Err(error).with_context(|| format!("撤销会话发布失败：{}", manifest.display()))
+        }
+    }
+}
+
+fn remove_session(directory: &Path) -> Result<()> {
+    fs::remove_dir_all(directory)
+        .with_context(|| format!("回收日志会话失败：{}", directory.display()))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

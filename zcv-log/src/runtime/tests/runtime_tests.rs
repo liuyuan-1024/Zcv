@@ -67,18 +67,13 @@ fn bounded_utf8_events_rotate_without_control_characters() {
     assert!(size <= 2048);
 }
 #[test]
-fn sessions_cannot_share_a_lease_and_cleanup_protects_active_files() {
+fn retention_protects_active_logs_until_session_ends() {
     let temp = tempfile::tempdir().unwrap();
     let runtime = Runtime::start(
         PreparedSession::new(temp.path(), &Session::new("1", "c", "b")).unwrap(),
         policy(),
     )
     .unwrap();
-    assert!(
-        SessionLease::acquire(runtime.directory())
-            .unwrap()
-            .is_none()
-    );
     let path = runtime.directory().join("app-old.log");
     fs::write(&path, vec![0; 3000]).unwrap();
     cleanup(temp.path(), &policy()).unwrap();
@@ -306,7 +301,31 @@ fn retention_keeps_the_latest_incident_and_protects_shared_collectors() {
     drop(lease);
     cleanup(temp.path(), &policy()).unwrap();
     assert!(!directory.join("incident").exists());
-    assert!(temp.path().join("new/incident/dump.dmp").exists());
+    let retained = temp.path().join("new");
+    assert!(retained.join("incident/dump.dmp").exists());
+    assert!(retained.join("session.json").exists());
+    assert!(SessionLease::protect(&retained).is_err());
+}
+
+#[test]
+fn retention_reclaims_hundreds_of_historical_sessions() {
+    let temp = tempfile::tempdir().unwrap();
+    let active = PreparedSession::new(temp.path(), &Session::new("1", "c", "b")).unwrap();
+    let active_log = active.directory().join("app-000000.log");
+    fs::write(&active_log, vec![0; 2048]).unwrap();
+
+    let history: Vec<_> = (0..300)
+        .map(|_| {
+            let session = PreparedSession::new(temp.path(), &Session::new("1", "c", "b")).unwrap();
+            fs::write(session.directory().join("app-000000.log"), "历史日志").unwrap();
+            session.directory().to_path_buf()
+        })
+        .collect();
+
+    cleanup(temp.path(), &policy()).unwrap();
+
+    assert!(active_log.exists());
+    assert!(history.iter().all(|directory| !directory.exists()));
 }
 #[test]
 fn non_directory_root_fails_explicitly() {

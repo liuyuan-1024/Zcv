@@ -1,21 +1,22 @@
 //! 工作区默认内容：空工作区入口、无法预览的文件及状态提示共用同一呈现与操作边界。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{
-    Action, App, IntoElement, RenderOnce, SharedString, ViewElement, Window, div, prelude::*,
+    Action, App, Div, ElementId, Entity, IntoElement, RenderOnce, SharedString, Stateful,
+    ViewElement, Window, div, prelude::*,
 };
 use zcv_actions::{
-    DeployProjectSearch, FocusCommands, FocusQuickAccess, OpenLocalDirectory, OpenLocalFile,
-    OpenSettings,
+    DeployProjectSearch, FocusQuickAccess, OpenLocalDirectory, OpenLocalFile, OpenSettings,
 };
 use zcv_keymap::display_shortcut;
 use zcv_theme::{color, radius, scale, typography};
-use zcv_ui::{Button, ButtonSize, ButtonStyle, Shortcut};
+use zcv_ui::{Button, ButtonSize, ButtonStyle, Divider, Shortcut, SvgIcon};
 
-use crate::typography_for_window;
+use crate::{Workspace, recent_projects::valid_project_paths, typography_for_window};
 
-const SHORTCUT_LIST_WIDTH: gpui::DefiniteLength = scale::structural(240.0);
+const EMPTY_LIST_WIDTH: gpui::DefiniteLength = scale::structural(340.0);
+const MAX_RECENT_PROJECTS: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum DefaultPageKind {
@@ -82,31 +83,7 @@ impl RenderOnce for DefaultPage {
             .map(|content| match self.kind {
                 DefaultPageKind::Empty => content
                     .debug_selector(|| "default-page-empty".into())
-                    .gap(scale::S12)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(scale::S6)
-                            .child(
-                                Button::text("default-page-open-directory", "打开本地目录")
-                                    .size(ButtonSize::Loose)
-                                    .style(ButtonStyle::Solid)
-                                    .shortcut(display_shortcut(&OpenLocalDirectory, cx))
-                                    .on_click(|_, window, cx| {
-                                        window.dispatch_action(Box::new(OpenLocalDirectory), cx)
-                                    }),
-                            )
-                            .child(
-                                Button::text("default-page-open-file", "打开本地文件")
-                                    .size(ButtonSize::Loose)
-                                    .style(ButtonStyle::Solid)
-                                    .on_click(|_, window, cx| {
-                                        window.dispatch_action(Box::new(OpenLocalFile), cx)
-                                    }),
-                            ),
-                    )
-                    .child(empty_shortcut_entries(cx)),
+                    .child(empty_home_list(window, cx)),
                 DefaultPageKind::UnsupportedFile(path) => content
                     .debug_selector(|| "unsupported-file-content".into())
                     .map(|content| {
@@ -130,56 +107,180 @@ impl RenderOnce for DefaultPage {
     }
 }
 
-fn empty_shortcut_entries(cx: &App) -> impl IntoElement {
+fn empty_home_list(window: &Window, cx: &App) -> impl IntoElement {
+    let recent = recent_project_entries(window, cx);
+    let has_recent = recent.is_some();
+
     div()
-        .w(SHORTCUT_LIST_WIDTH)
+        .w(EMPTY_LIST_WIDTH)
         .flex()
         .flex_col()
         .gap(scale::S2)
-        .child(shortcut_entry(
+        .children(recent)
+        .when(has_recent, |list| {
+            list.child(div().py(scale::S4).child(Divider::horizontal(cx)))
+        })
+        .child(action_entry(
+            "open-directory",
+            "打开本地目录",
+            OpenLocalDirectory,
+            cx,
+        ))
+        .child(action_entry("open-file", "打开本地文件", OpenLocalFile, cx))
+        .child(div().py(scale::S4).child(Divider::horizontal(cx)))
+        .child(action_entry(
             "quick-access",
-            "快速打开",
+            "快速访问",
             FocusQuickAccess,
             cx,
         ))
-        .child(shortcut_entry("commands", "命令面板", FocusCommands, cx))
-        .child(shortcut_entry(
+        .child(action_entry(
             "project-search",
             "搜索项目",
             DeployProjectSearch,
             cx,
         ))
-        .child(shortcut_entry("settings", "打开设置", OpenSettings, cx))
+        .child(action_entry("settings", "打开设置", OpenSettings, cx))
 }
 
-fn shortcut_entry(
+fn recent_project_entries(window: &Window, cx: &App) -> Option<impl IntoElement> {
+    let workspace = window.root::<Workspace>().flatten()?;
+    let current_roots: Vec<PathBuf> = workspace
+        .read(cx)
+        .project()
+        .read(cx)
+        .roots()
+        .map(Path::to_path_buf)
+        .collect();
+    let entries: Vec<(String, String, Vec<PathBuf>)> = workspace
+        .read(cx)
+        .recent_projects()
+        .iter()
+        .filter_map(|entry| {
+            let paths = valid_project_paths(entry)?;
+            if !current_roots.is_empty() && paths == current_roots {
+                return None;
+            }
+            let display_path = paths
+                .first()
+                .map(|path| compact_path(path))
+                .unwrap_or_default();
+            Some((entry.label(), display_path, paths))
+        })
+        .take(MAX_RECENT_PROJECTS)
+        .collect();
+
+    if entries.is_empty() {
+        return None;
+    }
+
+    let colors = *color::current(cx);
+    Some(
+        div()
+            .debug_selector(|| "default-page-recent-projects".into())
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(scale::S2)
+            .child(
+                div()
+                    .px(scale::S8)
+                    .pb(scale::S2)
+                    .text_color(colors.text_placeholder)
+                    .child("最近项目"),
+            )
+            .children(
+                entries
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, (label, path_text, paths))| {
+                        recent_project_row(ix, label, path_text, paths, workspace.clone(), cx)
+                    }),
+            ),
+    )
+}
+
+fn home_list_row(id: impl Into<ElementId>, selector: String, cx: &App) -> Stateful<Div> {
+    let colors = *color::current(cx);
+    div()
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(scale::S8)
+        .px(scale::S8)
+        .py(scale::S4)
+        .rounded(radius::R4)
+        .cursor_pointer()
+        .hover(move |style| style.bg(colors.element_hover).text_color(colors.text))
+}
+
+fn recent_project_row(
+    ix: usize,
+    label: String,
+    path_text: String,
+    paths: Vec<PathBuf>,
+    workspace: Entity<Workspace>,
+    cx: &App,
+) -> impl IntoElement {
+    let colors = *color::current(cx);
+    home_list_row(
+        ("default-page-recent-project", ix),
+        format!("default-page-recent-project-{ix}"),
+        cx,
+    )
+    .on_click(move |_, window, cx| {
+        if let Some(open_project) = workspace.read(cx).project_opener() {
+            open_project(paths.clone(), window, cx);
+        }
+    })
+    .child(
+        div()
+            .flex()
+            .items_center()
+            .gap(scale::S6)
+            .flex_shrink_0()
+            .child(SvgIcon::new("icons/folder.svg").color(colors.icon_muted))
+            .child(label),
+    )
+    .child(
+        div()
+            .min_w_0()
+            .truncate()
+            .text_color(colors.text_placeholder)
+            .child(path_text),
+    )
+}
+
+fn compact_path(path: &Path) -> String {
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        if let Ok(rest) = path.strip_prefix(&home) {
+            return format!("~/{}", rest.display());
+        }
+    }
+    path.display().to_string()
+}
+
+fn action_entry(
     id: &'static str,
     label: &'static str,
     action: impl Action + Clone + 'static,
     cx: &App,
 ) -> impl IntoElement {
-    let hover_bg = color::current(cx).element_hover;
     let shortcut = display_shortcut(&action, cx);
-    let mut row = div()
-        .id(SharedString::from(format!("default-page-entry-{id}")))
-        .debug_selector(move || format!("default-page-entry-{id}"))
-        .w_full()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(scale::S12)
-        .px(scale::S8)
-        .py(scale::S4)
-        .rounded(radius::R4)
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover_bg))
-        .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
-        .child(label);
-    if let Some(shortcut) = shortcut {
-        row = row
-            .child(Shortcut::new(shortcut).debug_selector(format!("default-page-shortcut-{id}")));
-    }
-    row
+    home_list_row(
+        SharedString::from(format!("default-page-entry-{id}")),
+        format!("default-page-entry-{id}"),
+        cx,
+    )
+    .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+    .child(label)
+    .when_some(shortcut, |row, shortcut| {
+        row.child(Shortcut::new(shortcut).debug_selector(format!("default-page-shortcut-{id}")))
+    })
 }
 
 #[cfg(test)]

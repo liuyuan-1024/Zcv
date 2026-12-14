@@ -79,3 +79,70 @@ fn empty_default_page_renders_shortcuts_and_dispatches_actions(cx: &mut TestAppC
     visual.run_until_parked();
     assert!(quick_access_triggered.load(Ordering::SeqCst));
 }
+
+#[gpui::test]
+fn empty_default_page_lists_valid_recent_projects_and_opens_on_click(cx: &mut TestAppContext) {
+    use std::{cell::RefCell, fs, path::PathBuf, rc::Rc};
+    use zcv_language::LanguageRegistry;
+    use zcv_path::AbsolutePathBuf;
+
+    let temp = tempfile::tempdir().unwrap();
+    let project_a = temp.path().join("alpha");
+    let missing = temp.path().join("deleted");
+    fs::create_dir(&project_a).unwrap();
+    let project_a = AbsolutePathBuf::canonicalize(&project_a)
+        .unwrap()
+        .into_path_buf();
+
+    let storage_dir = temp.path().join("storage");
+    fs::create_dir(&storage_dir).unwrap();
+    cx.update(|cx| {
+        cx.set_global(SettingsStore::new(UserSettings::default()));
+        cx.set_global(crate::WorkspaceStorage::new(storage_dir));
+        crate::add_to_recent(std::slice::from_ref(&missing), cx).unwrap();
+        crate::add_to_recent(std::slice::from_ref(&project_a), cx).unwrap();
+    });
+
+    let selected: Rc<RefCell<Option<Vec<PathBuf>>>> = Rc::new(RefCell::new(None));
+    let selected_cb = selected.clone();
+    let languages = Arc::new(LanguageRegistry::new());
+    let (workspace, visual) = cx.add_window_view(|window, cx| {
+        let project = crate::test_support::empty_project(languages, cx);
+        crate::Workspace::new_with_project(
+            project,
+            crate::WindowZoom::default(),
+            window,
+            cx,
+            |ws, _, _| {
+                ws.set_project_opener(Rc::new(move |paths, _, _| {
+                    *selected_cb.borrow_mut() = Some(paths);
+                }));
+            },
+        )
+    });
+    let _ = workspace;
+    visual.run_until_parked();
+
+    assert!(
+        visual
+            .debug_bounds("default-page-recent-projects")
+            .is_some(),
+        "存在有效最近项目时应展示最近项目列表"
+    );
+    let first_bounds = visual
+        .debug_bounds("default-page-recent-project-0")
+        .expect("应展示首个有效最近项目");
+    assert!(
+        visual
+            .debug_bounds("default-page-recent-project-1")
+            .is_none(),
+        "失效目录不应出现在首页最近项目列表中"
+    );
+
+    visual.simulate_click(first_bounds.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(
+        selected.borrow().as_deref(),
+        Some(std::slice::from_ref(&project_a))
+    );
+}

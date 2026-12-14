@@ -32,9 +32,11 @@ pub(super) fn assemble_workspace(
     // ═══ 顶栏注入 ═══════════════════════════════════════════════════
 
     let workspace_handle = cx.weak_entity();
+    let on_project_selected = switch_project_callback(languages, watcher_factory);
+    workspace.set_project_opener(on_project_selected.clone());
     let top_bar = cx.new(|cx| {
         TopBar::new(
-            switch_project_callback(languages, watcher_factory),
+            on_project_selected,
             workspace_handle.clone(),
             workspace.project().clone(),
             workspace.active_pane().clone(),

@@ -90,7 +90,7 @@ pub fn most_recent_valid_project(cx: &App) -> Option<Vec<PathBuf>> {
 }
 
 /// 条目中仍有效的根集合；全部失效时条目视为失效。
-fn valid_project_paths(entry: &ProjectEntry) -> Option<Vec<PathBuf>> {
+pub(crate) fn valid_project_paths(entry: &ProjectEntry) -> Option<Vec<PathBuf>> {
     let paths = entry
         .paths
         .iter()

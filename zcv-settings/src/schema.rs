@@ -16,6 +16,8 @@ use serde::{
     de::{Error as _, Visitor},
 };
 
+use super::{LoggingSettingsContent, merge::UserSettings};
+
 /// 主题外观模式：跟随系统外观，或固定使用浅色/深色外观。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -407,7 +409,7 @@ pub struct UserSettingsContent {
         deserialize_with = "deserialize_non_null_option",
         skip_serializing_if = "Option::is_none"
     )]
-    pub logging: Option<super::LoggingSettingsContent>,
+    pub logging: Option<LoggingSettingsContent>,
     #[serde(
         default,
         deserialize_with = "deserialize_non_null_option",
@@ -689,9 +691,7 @@ pub(crate) fn parse_user_settings(content: &str) -> Result<UserSettingsContent> 
 
 /// 用户文件与面板写入共用同一套值校验；解析只负责 JSON 结构与类型。
 pub(crate) fn validate_user_settings(settings: &UserSettingsContent) -> Result<()> {
-    super::merge::UserSettings::merge(settings.clone())
-        .logging
-        .validate()?;
+    UserSettings::merge(settings.clone()).logging.validate()?;
     validate_positive_numbers(&[
         ("content_font_size", settings.content_font_size),
         ("ui_font_size", settings.ui_font_size),

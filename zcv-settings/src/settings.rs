@@ -12,6 +12,7 @@ mod logging;
 pub use logging::{LoggingSettingsContent, startup_logging_policy};
 mod jsonc;
 mod merge;
+mod migrate;
 mod paths;
 mod reload;
 mod schema;

@@ -1,64 +1,68 @@
 //! 日志策略属于启动配置；修改后在下次运行生效。
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use log::LevelFilter;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use zcv_log::Policy;
+
+use super::{
+    merge::UserSettings, migrate::load_user_settings_text, schema::deserialize_non_null_option,
+};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct LoggingSettingsContent {
     #[serde(
         default,
-        deserialize_with = "super::schema::deserialize_non_null_option",
+        deserialize_with = "deserialize_non_null_option",
         skip_serializing_if = "Option::is_none"
     )]
     pub repeat_interval_ms: Option<u64>,
     #[serde(
         default,
-        deserialize_with = "super::schema::deserialize_non_null_option",
+        deserialize_with = "deserialize_non_null_option",
         skip_serializing_if = "Option::is_none"
     )]
     pub level: Option<LevelFilter>,
     #[serde(
         default,
-        deserialize_with = "super::schema::deserialize_non_null_option",
+        deserialize_with = "deserialize_non_null_option",
         skip_serializing_if = "Option::is_none"
     )]
     pub modules: Option<BTreeMap<String, LevelFilter>>,
     #[serde(
         default,
-        deserialize_with = "super::schema::deserialize_non_null_option",
+        deserialize_with = "deserialize_non_null_option",
         skip_serializing_if = "Option::is_none"
     )]
     pub file_bytes: Option<u64>,
     #[serde(
         default,
-        deserialize_with = "super::schema::deserialize_non_null_option",
+        deserialize_with = "deserialize_non_null_option",
         skip_serializing_if = "Option::is_none"
     )]
     pub event_bytes: Option<usize>,
     #[serde(
         default,
-        deserialize_with = "super::schema::deserialize_non_null_option",
+        deserialize_with = "deserialize_non_null_option",
         skip_serializing_if = "Option::is_none"
     )]
     pub log_budget_bytes: Option<u64>,
     #[serde(
         default,
-        deserialize_with = "super::schema::deserialize_non_null_option",
+        deserialize_with = "deserialize_non_null_option",
         skip_serializing_if = "Option::is_none"
     )]
     pub log_days: Option<u32>,
     #[serde(
         default,
-        deserialize_with = "super::schema::deserialize_non_null_option",
+        deserialize_with = "deserialize_non_null_option",
         skip_serializing_if = "Option::is_none"
     )]
     pub crash_budget_bytes: Option<u64>,
     #[serde(
         default,
-        deserialize_with = "super::schema::deserialize_non_null_option",
+        deserialize_with = "deserialize_non_null_option",
         skip_serializing_if = "Option::is_none"
     )]
     pub crash_days: Option<u32>,
@@ -85,10 +89,32 @@ impl LoggingSettingsContent {
         }
     }
 }
-/// 在图形平台创建前严格解析完整设置，不用默认值掩盖用户文件损坏。
+/// 启动期仅提取 `logging` 子树，避免非日志设置的旧键或非法值阻断应用启动。
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct StartupLoggingEnvelope {
+    #[serde(default, deserialize_with = "deserialize_non_null_option")]
+    logging: Option<LoggingSettingsContent>,
+}
+
+/// 在图形平台创建前先执行配置迁移，并仅解析与校验 `logging` 启动策略。
+/// 非日志设置的问题留给应用初始化后的 `SettingsErrorReporter` 上报，不阻断启动。
 pub fn startup_logging_policy() -> Result<Policy> {
-    let content = super::file::read_user_settings_file_at(super::file::settings_file())?;
-    let user = super::schema::parse_user_settings(&content)?;
-    let settings = super::merge::UserSettings::merge(user);
-    Ok(settings.logging)
+    let content = load_user_settings_text()?;
+    parse_startup_logging_policy(&content)
+}
+
+pub(crate) fn parse_startup_logging_policy(content: &str) -> Result<Policy> {
+    let defaults = UserSettings::default().logging;
+    if content.trim().is_empty() {
+        return Ok(defaults);
+    }
+    let envelope: StartupLoggingEnvelope =
+        serde_json_lenient::from_str(content).context("不是合法的 settings JSONC")?;
+    let policy = match envelope.logging {
+        Some(logging) => logging.merge(&defaults),
+        None => defaults,
+    };
+    policy.validate()?;
+    Ok(policy)
 }

@@ -19,6 +19,7 @@ use super::{
     config_dir,
     file::{ensure_user_settings_file, settings_file},
     merge::UserSettings,
+    migrate::load_user_settings_text,
     store::{GlobalSettingsErrorReporter, SettingsErrorReporter, SettingsStore},
 };
 
@@ -37,7 +38,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(GlobalSettingsErrorReporter(error_reporter.clone()));
     let mut store = SettingsStore::new(UserSettings::default());
     let load_result = ensure_user_settings_file()
-        .and_then(|path| fs::read_to_string(path).map_err(Into::into))
+        .and_then(|_| load_user_settings_text())
         .and_then(|content| store.set_user_settings(&content));
     if let Err(error) = load_result {
         error_reporter.update(cx, |reporter, cx| {

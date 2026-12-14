@@ -18,12 +18,16 @@ pub(crate) fn update_text(
     if previous == next {
         return Ok(text.to_owned());
     }
+    let old_value = serde_json::to_value(previous)?;
+    let new_value = serde_json::to_value(next)?;
+    update_value(text, &old_value, &new_value)
+}
+
+pub(crate) fn update_value(text: &str, previous: &Value, next: &Value) -> Result<String> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_json::LANGUAGE.into())
         .expect("JSON 语法版本必须与 Tree-sitter 兼容");
-    let old_value = serde_json::to_value(previous)?;
-    let new_value = serde_json::to_value(next)?;
     let mut result = if text.trim().is_empty() {
         format!("{text}{{}}\n")
     } else {
@@ -37,7 +41,7 @@ pub(crate) fn update_text(
         .find(|node| node.kind() == "object")
         .context("设置文本缺少根对象")?;
     let mut edits = Vec::new();
-    edit_value(object, &result, &old_value, &new_value, &mut edits)?;
+    edit_value(object, &result, previous, next, &mut edits)?;
     edits.sort_by_key(|(range, _)| (range.start, range.end));
     for (range, replacement) in edits.into_iter().rev() {
         result.replace_range(range, &replacement);

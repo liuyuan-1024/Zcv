@@ -741,3 +741,37 @@ fn logging_builtin_nested_fields_are_required() {
         );
     }
 }
+
+#[test]
+fn startup_logging_policy_ignores_invalid_non_logging_settings() {
+    let content = r#"{
+        "theme": "legacy_string",
+        "removed_old_setting": true,
+        "tab_size": "invalid_type",
+        "logging": { "level": "DEBUG", "log_days": 7 }
+    }"#;
+    let policy = logging::parse_startup_logging_policy(content)
+        .expect("非日志设置的旧键或非法值不应阻断启动日志策略解析");
+    assert_eq!(policy.level, log::LevelFilter::Debug);
+    assert_eq!(policy.log_days, 7);
+
+    assert_eq!(
+        logging::parse_startup_logging_policy("  ").expect("空文本应返回默认日志策略"),
+        UserSettings::default().logging
+    );
+}
+
+#[test]
+fn startup_logging_policy_still_rejects_invalid_logging_section() {
+    for content in [
+        r#"{"logging": null}"#,
+        r#"{"logging": {"unknown_key": 1}}"#,
+        r#"{"logging": {"level": "INVALID"}}"#,
+        r#"{"logging": {"log_days": 0}}"#,
+    ] {
+        assert!(
+            logging::parse_startup_logging_policy(content).is_err(),
+            "日志配置本身非法应拒绝：{content}"
+        );
+    }
+}

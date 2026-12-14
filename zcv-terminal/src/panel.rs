@@ -92,7 +92,10 @@ impl TerminalPanel {
                 }
             }
             PaneEvent::ItemError { message } => panel.report_error(message.clone(), cx),
-            PaneEvent::ActivateItem { .. } => {}
+            PaneEvent::ActivateItem { .. }
+            | PaneEvent::SplitRequested { .. }
+            | PaneEvent::MoveItemToPane { .. }
+            | PaneEvent::DropItemToSplit { .. } => {}
         });
         TerminalPanel {
             maximization: cx.new(|_| PanelMaximization::default()),

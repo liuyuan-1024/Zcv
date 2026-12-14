@@ -8,6 +8,7 @@ use std::{
     io, iter, mem,
     ops::Range,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -15,13 +16,15 @@ use std::{
 use futures::{FutureExt as _, future::Shared};
 
 use gpui::{
-    Action, AnyView, App, Context, Div, DragMoveEvent, Entity, EntityId, FocusHandle, Focusable,
-    Render, SharedString, Stateful, Subscription, Task, Window, div, prelude::*,
+    Action, AnyView, App, Context, Div, DragMoveEvent, Entity, EntityId, EventEmitter, FocusHandle,
+    Focusable, Render, SharedString, Stateful, Subscription, Task, Window, div, prelude::*,
 };
 use zcv_actions::{
-    Cancel, CloseWindow, CopyPath, CopyRelativePath, DecreaseContentZoom, DecreaseUiZoom,
-    FocusOrHidePanel, IncreaseContentZoom, IncreaseUiZoom, MinimizeWindow, ResetContentZoom,
-    ResetUiZoom, ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow,
+    ActivateNextPane, ActivatePaneDown, ActivatePaneLeft, ActivatePaneRight, ActivatePaneUp,
+    ActivatePrevPane, Cancel, CloseWindow, CopyPath, CopyRelativePath, DecreaseContentZoom,
+    DecreaseUiZoom, FocusOrHidePanel, IncreaseContentZoom, IncreaseUiZoom, MinimizeWindow,
+    ResetContentZoom, ResetPaneSizes, ResetUiZoom, SplitDown, SplitLeft, SplitRight, SplitUp,
+    ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow,
 };
 use zcv_project::{
     FileSaveConflictPolicy, FileWatcherError, FileWatcherOperation, Project, ProjectEvent,
@@ -33,8 +36,9 @@ use zcv_ui::{ToastAction, ToastId, ToastKind, ToastLayer};
 use crate::{
     ItemHandle, WindowZoom, ZoomChange, ZoomTarget,
     dock::{Dock, DockEvent, DockPosition, DockStructure, DraggedDock},
-    layout_state::{self, PanelState, WorkspaceLayout},
+    layout_state::{self, PanelState, SerializedPaneGroup, WorkspaceLayout},
     pane::{Pane, PaneEvent},
+    pane_group::{Member, PaneAxis, PaneGroup, SplitDirection},
     panel::{Panel, PanelControls, PanelEvent, PanelHandle},
     status_bar::StatusBar,
     window_bounds,
@@ -53,6 +57,18 @@ const LAYOUT_SAVE_THROTTLE: Duration = Duration::from_millis(200);
 const WINDOW_BOUNDS_SAVE_THROTTLE: Duration = Duration::from_millis(100);
 
 type WorkspaceAction = Box<dyn Fn(Stateful<Div>, &mut Context<Workspace>) -> Stateful<Div>>;
+type PaneInitializer = Rc<dyn Fn(&Entity<Pane>, &mut Window, &mut Context<Workspace>)>;
+
+/// 工作区对外发出的多 Pane 与活动项事件。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkspaceEvent {
+    PaneAdded(Entity<Pane>),
+    PaneRemoved(EntityId),
+    ActivePaneChanged { pane: Entity<Pane> },
+    ActiveItemChanged { pane: Entity<Pane> },
+}
+
+impl EventEmitter<WorkspaceEvent> for Workspace {}
 
 /// 打开文件时的窗口交互策略；焦点与临时标签互不推导。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,7 +120,10 @@ pub struct Workspace {
     preparing_to_close: bool,
     close_task: Option<Task<()>>,
     focus: FocusHandle,
-    pane: Entity<Pane>,
+    center: PaneGroup,
+    active_pane: Entity<Pane>,
+    pane_subscriptions: HashMap<EntityId, Vec<Subscription>>,
+    pane_initializers: Vec<PaneInitializer>,
     status_bar: Entity<StatusBar>,
     toast_layer: Entity<ToastLayer>,
     conflict_toasts: HashMap<EntityId, ToastId>,
@@ -183,7 +202,6 @@ impl Workspace {
             });
 
         let pane = cx.new(|cx| Pane::new(project.clone(), cx));
-        let preview_subscription = crate::preview::observe_pane(&pane, cx);
         let roots = project
             .read(cx)
             .roots()
@@ -195,43 +213,8 @@ impl Workspace {
             Ok(None) => (WorkspaceLayout::default(), Vec::new()),
             Err(error) => (WorkspaceLayout::default(), vec![format!("{error:#}")]),
         };
-        let restored_pane = restored_layout.pane;
+        let restored_center = restored_layout.center;
         let restored_panels = restored_layout.panels;
-        // 标签变化时节流保存布局（订阅带 window：调度保存需要 window）。
-        let pane_for_layout = pane.clone();
-        let layout_subscription =
-            cx.subscribe_in(&pane_for_layout, window, |this, _, event, window, cx| {
-                if let PaneEvent::ItemError { message } = event {
-                    this.show_toast(
-                        ToastKind::Error,
-                        message.clone(),
-                        vec![],
-                        Some(Duration::from_secs(5)),
-                        cx,
-                    );
-                }
-                match *event {
-                    PaneEvent::AddItem { item_id } => {
-                        this.observe_autosave_item(item_id, window, cx)
-                    }
-                    PaneEvent::RemovedItem { item_id } => this.remove_autosave_item(item_id),
-                    _ => {}
-                }
-                if let PaneEvent::RemovedItem { item_id } = event
-                    && let Some(id) = this.conflict_toasts.remove(item_id)
-                {
-                    this.dismiss_toast(id, cx);
-                }
-                if matches!(
-                    event,
-                    PaneEvent::AddItem { .. }
-                        | PaneEvent::ActivateItem { .. }
-                        | PaneEvent::RemovedItem { .. }
-                        | PaneEvent::ItemsChanged
-                ) {
-                    this.schedule_layout_save(window, cx);
-                }
-            });
         // 三个空 Dock；面板由宿主经 register_panel 注册。
         let left_dock = cx.new(|cx| {
             Dock::new(
@@ -330,9 +313,12 @@ impl Workspace {
             }
 
             if let ProjectEvent::PathsDeleted { paths } = event {
-                for path in paths {
-                    this.pane
-                        .update(cx, |pane, cx| pane.remove_path(path, window, cx));
+                for pane in this.center.panes() {
+                    pane.update(cx, |pane, cx| {
+                        for path in paths {
+                            pane.remove_path(path, window, cx);
+                        }
+                    });
                 }
             }
         })
@@ -345,14 +331,6 @@ impl Workspace {
                 this.pending_focus_saves.clear();
             }
         });
-        let center_focus_subscription = cx.on_focus_in(
-            &pane.read(cx).focus_handle(),
-            window,
-            |workspace, window, cx| {
-                workspace.reveal_center_pane(window, cx);
-                workspace.defer_autosave_focus(window, cx);
-            },
-        );
         let status_bar = cx.new(|cx| StatusBar::new(pane.clone(), cx));
         let toast_layer = cx.new(|_| ToastLayer::default());
 
@@ -362,7 +340,10 @@ impl Workspace {
             preparing_to_close: false,
             close_task: None,
             focus,
-            pane,
+            center: PaneGroup::new(pane.clone()),
+            active_pane: pane.clone(),
+            pane_subscriptions: HashMap::new(),
+            pane_initializers: Vec::new(),
             status_bar,
             toast_layer,
             conflict_toasts: HashMap::new(),
@@ -374,9 +355,8 @@ impl Workspace {
             right_dock,
             bottom_dock,
             top_bar: None,
-            _subscriptions: [layout_subscription, preview_subscription]
+            _subscriptions: dock_layout_subscriptions
                 .into_iter()
-                .chain(dock_layout_subscriptions)
                 .chain(iter::once(focus_lost_subscription))
                 .chain(iter::once(window_bounds_subscription))
                 .chain([
@@ -385,7 +365,6 @@ impl Workspace {
                     autosave_settings,
                     typography_settings,
                 ])
-                .chain(iter::once(center_focus_subscription))
                 .collect(),
             workspace_actions: Vec::new(),
             layout_directory,
@@ -396,6 +375,7 @@ impl Workspace {
             typography,
             zoom_toast: None,
         };
+        workspace.attach_pane(&pane, window, cx);
         workspace.register_action(|workspace, _: &IncreaseContentZoom, window, cx| {
             workspace.change_zoom(ZoomTarget::Content, ZoomChange::Increase, window, cx);
         });
@@ -417,12 +397,52 @@ impl Workspace {
         workspace.register_action(|workspace, _: &zcv_actions::TogglePreview, window, cx| {
             workspace.toggle_preview(window, cx);
         });
+        workspace.register_action(|workspace, _: &SplitRight, window, cx| {
+            let pane = workspace.active_pane.clone();
+            workspace.split_pane(pane, SplitDirection::Right, window, cx);
+        });
+        workspace.register_action(|workspace, _: &SplitDown, window, cx| {
+            let pane = workspace.active_pane.clone();
+            workspace.split_pane(pane, SplitDirection::Down, window, cx);
+        });
+        workspace.register_action(|workspace, _: &SplitLeft, window, cx| {
+            let pane = workspace.active_pane.clone();
+            workspace.split_pane(pane, SplitDirection::Left, window, cx);
+        });
+        workspace.register_action(|workspace, _: &SplitUp, window, cx| {
+            let pane = workspace.active_pane.clone();
+            workspace.split_pane(pane, SplitDirection::Up, window, cx);
+        });
+        workspace.register_action(|workspace, _: &ActivatePaneLeft, window, cx| {
+            workspace.activate_pane_in_direction(SplitDirection::Left, window, cx);
+        });
+        workspace.register_action(|workspace, _: &ActivatePaneRight, window, cx| {
+            workspace.activate_pane_in_direction(SplitDirection::Right, window, cx);
+        });
+        workspace.register_action(|workspace, _: &ActivatePaneUp, window, cx| {
+            workspace.activate_pane_in_direction(SplitDirection::Up, window, cx);
+        });
+        workspace.register_action(|workspace, _: &ActivatePaneDown, window, cx| {
+            workspace.activate_pane_in_direction(SplitDirection::Down, window, cx);
+        });
+        workspace.register_action(|workspace, _: &ActivateNextPane, window, cx| {
+            workspace.activate_next_pane(1, window, cx);
+        });
+        workspace.register_action(|workspace, _: &ActivatePrevPane, window, cx| {
+            workspace.activate_next_pane(-1, window, cx);
+        });
+        workspace.register_action(|workspace, _: &ResetPaneSizes, window, cx| {
+            workspace.reset_pane_sizes(window, cx);
+        });
         assemble(&mut workspace, window, cx);
         workspace.restoration = Restoration::Running(
             cx.spawn_in(window, async move |workspace, cx| {
                 let Ok((task, panel_errors)) = workspace.update_in(cx, |workspace, window, cx| {
                     let errors = workspace.restore_panels(&restored_panels, window, cx);
-                    (workspace.restore_pane(&restored_pane, window, cx), errors)
+                    (
+                        workspace.restore_center(&restored_center, window, cx),
+                        errors,
+                    )
                 }) else {
                     return;
                 };
@@ -510,8 +530,416 @@ impl Workspace {
 
     // ═══ 访问器与宿主注入 ═════════════════════════════════════════
 
-    pub fn pane(&self) -> &Entity<Pane> {
-        &self.pane
+    /// 当前活跃的中心 Pane（单一权威）。
+    pub fn active_pane(&self) -> &Entity<Pane> {
+        &self.active_pane
+    }
+
+    /// 中心布局树中的所有 Pane（按树遍历顺序）。
+    pub fn panes(&self) -> Vec<Entity<Pane>> {
+        self.center.panes()
+    }
+
+    pub fn is_active_pane(&self, pane: &Entity<Pane>) -> bool {
+        self.active_pane == *pane
+    }
+
+    pub fn pane_count(&self) -> usize {
+        self.center.pane_count()
+    }
+
+    /// 注册 Pane 装配回调：立即对当前已有 Pane 执行，并在后续分屏创建新 Pane 时自动执行。
+    pub fn on_pane_added(
+        &mut self,
+        initializer: impl Fn(&Entity<Pane>, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let initializer: PaneInitializer = Rc::new(initializer);
+        for pane in self.center.panes() {
+            initializer(&pane, window, cx);
+        }
+        self.pane_initializers.push(initializer);
+    }
+
+    /// 创建一个新 Pane 并挂载所有工作区级订阅与装配回调。
+    pub(crate) fn create_pane(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Pane> {
+        let project = self.project.clone();
+        let pane = cx.new(|cx| Pane::new(project, cx));
+        self.attach_pane(&pane, window, cx);
+        let initializers = self.pane_initializers.clone();
+        for initializer in initializers {
+            initializer(&pane, window, cx);
+        }
+        cx.emit(WorkspaceEvent::PaneAdded(pane.clone()));
+        pane
+    }
+
+    fn attach_pane(&mut self, pane: &Entity<Pane>, window: &mut Window, cx: &mut Context<Self>) {
+        let pane_id = pane.entity_id();
+        let pane_event_subscription =
+            cx.subscribe_in(pane, window, |this, pane, event, window, cx| {
+                this.handle_pane_event(pane, event, window, cx);
+            });
+        let pane_for_focus = pane.clone();
+        let focus_subscription = cx.on_focus_in(
+            &pane.read(cx).focus_handle(),
+            window,
+            move |workspace, window, cx| {
+                workspace.set_active_pane(pane_for_focus.clone(), cx);
+                workspace.reveal_center_pane(window, cx);
+                workspace.defer_autosave_focus(window, cx);
+            },
+        );
+        self.pane_subscriptions
+            .insert(pane_id, vec![pane_event_subscription, focus_subscription]);
+    }
+
+    fn handle_pane_event(
+        &mut self,
+        pane: &Entity<Pane>,
+        event: &PaneEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            PaneEvent::ItemError { message } => {
+                self.show_toast(
+                    ToastKind::Error,
+                    message.clone(),
+                    vec![],
+                    Some(Duration::from_secs(5)),
+                    cx,
+                );
+            }
+            PaneEvent::AddItem { item_id } => {
+                self.observe_autosave_item(pane, *item_id, window, cx);
+                if self.active_pane == *pane {
+                    cx.emit(WorkspaceEvent::ActiveItemChanged { pane: pane.clone() });
+                }
+                self.schedule_layout_save(window, cx);
+            }
+            PaneEvent::ActivateItem { .. } => {
+                if self.active_pane == *pane {
+                    cx.emit(WorkspaceEvent::ActiveItemChanged { pane: pane.clone() });
+                }
+                self.schedule_layout_save(window, cx);
+            }
+            PaneEvent::ItemsChanged => {
+                self.schedule_layout_save(window, cx);
+            }
+            PaneEvent::RemovedItem { item_id } => {
+                self.remove_autosave_item(*item_id);
+                if let Some(id) = self.conflict_toasts.remove(item_id) {
+                    self.dismiss_toast(id, cx);
+                }
+                if pane.read(cx).is_empty() && self.center.pane_count() > 1 {
+                    self.remove_pane(pane, window, cx);
+                } else if self.active_pane == *pane {
+                    cx.emit(WorkspaceEvent::ActiveItemChanged { pane: pane.clone() });
+                }
+                self.schedule_layout_save(window, cx);
+            }
+            PaneEvent::SplitRequested { item_id, direction } => {
+                if let Some(item_id) = item_id {
+                    self.split_pane_with_item(pane.clone(), *item_id, *direction, true, window, cx);
+                } else {
+                    self.split_pane(pane.clone(), *direction, window, cx);
+                }
+            }
+            PaneEvent::MoveItemToPane {
+                from_pane,
+                item_id,
+                target_index,
+            } => {
+                self.move_item_to_pane(
+                    from_pane.clone(),
+                    *item_id,
+                    pane.clone(),
+                    *target_index,
+                    window,
+                    cx,
+                );
+            }
+            PaneEvent::DropItemToSplit {
+                from_pane,
+                item_id,
+                direction,
+            } => {
+                self.drop_item_to_split(
+                    from_pane.clone(),
+                    *item_id,
+                    pane.clone(),
+                    *direction,
+                    window,
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// 切换活跃 Pane 权威状态，并同步通知状态栏与订阅方。
+    pub(crate) fn set_active_pane(&mut self, pane: Entity<Pane>, cx: &mut Context<Self>) {
+        if self.active_pane == pane || !self.center.contains(&pane) {
+            return;
+        }
+        let previous = mem::replace(&mut self.active_pane, pane.clone());
+        self.status_bar
+            .update(cx, |bar, cx| bar.set_active_pane(pane.clone(), cx));
+        // 触发新旧两个 Pane 重绘，更新活跃/非活跃标签视觉层次。
+        previous.update(cx, |_, cx| cx.notify());
+        pane.update(cx, |_, cx| cx.notify());
+        cx.emit(WorkspaceEvent::ActivePaneChanged { pane: pane.clone() });
+        cx.emit(WorkspaceEvent::ActiveItemChanged { pane });
+        cx.notify();
+    }
+
+    /// 激活指定 Pane 并将键盘焦点移入该 Pane 的活动标签或根焦点。
+    pub fn activate_pane(
+        &mut self,
+        pane: Entity<Pane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.center.contains(&pane) {
+            return;
+        }
+        self.set_active_pane(pane.clone(), cx);
+        let focus = self.pane_focus_handle(&pane, cx);
+        window.focus(&focus, cx);
+    }
+
+    /// 按空间方向切换到相邻 Pane。
+    pub fn activate_pane_in_direction(
+        &mut self,
+        direction: SplitDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(target) = self
+            .center
+            .find_pane_in_direction(&self.active_pane, direction)
+        {
+            self.activate_pane(target, window, cx);
+        }
+    }
+
+    /// 按树序循环切换活跃 Pane（`delta = 1` 下一个，`-1` 上一个）。
+    pub fn activate_next_pane(
+        &mut self,
+        delta: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panes = self.center.panes();
+        if panes.len() <= 1 {
+            return;
+        }
+        let current = panes
+            .iter()
+            .position(|pane| *pane == self.active_pane)
+            .unwrap_or(0);
+        let next = (current as isize + delta).rem_euclid(panes.len() as isize) as usize;
+        self.activate_pane(panes[next].clone(), window, cx);
+    }
+
+    /// 向指定方向拆分当前 Pane：优先克隆活动标签（`clone_on_split`），不支持克隆时移动原标签。
+    pub fn split_pane(
+        &mut self,
+        pane: Entity<Pane>,
+        direction: SplitDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Pane>> {
+        let active_item_id = pane.read(cx).active_item().map(|item| item.item_id());
+        if let Some(item_id) = active_item_id {
+            self.split_pane_with_item(pane, item_id, direction, true, window, cx)
+        } else {
+            let new_pane = self.create_pane(window, cx);
+            self.center.split(&pane, &new_pane, direction);
+            self.activate_pane(new_pane.clone(), window, cx);
+            self.schedule_layout_save(window, cx);
+            Some(new_pane)
+        }
+    }
+
+    /// 以指定标签页为内容在目标方向拆分 `source_pane`。
+    /// `prefer_clone` 为 true 时优先调用 `clone_on_split`，否则直接移动该标签页。
+    pub fn split_pane_with_item(
+        &mut self,
+        source_pane: Entity<Pane>,
+        item_id: EntityId,
+        direction: SplitDirection,
+        prefer_clone: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Pane>> {
+        if !self.center.contains(&source_pane) {
+            return None;
+        }
+        let cloned = if prefer_clone {
+            source_pane
+                .read(cx)
+                .item_for_id(item_id)
+                .map(|item| item.boxed_clone())
+                .and_then(|item| item.clone_on_split(window, cx))
+        } else {
+            None
+        };
+
+        let (item, is_transient) = if let Some(cloned) = cloned {
+            (cloned, false)
+        } else {
+            // 原 Pane 只有这一个标签时，无法“移出到空分屏再保留两个分屏”，直接无操作。
+            if source_pane.read(cx).tabs().count() <= 1 {
+                return None;
+            }
+            source_pane.update(cx, |pane, cx| pane.take_item(item_id, window, cx))?
+        };
+
+        let new_pane = self.create_pane(window, cx);
+        self.center.split(&source_pane, &new_pane, direction);
+        let focus = new_pane.update(cx, |pane, cx| {
+            pane.open_item(item, is_transient, window, cx)
+        });
+        self.set_active_pane(new_pane.clone(), cx);
+        window.focus(&focus, cx);
+        self.schedule_layout_save(window, cx);
+        Some(new_pane)
+    }
+
+    /// 将任意 Pane 中的标签页拖放到 `target_pane` 的边缘方向创建新分屏。
+    pub fn drop_item_to_split(
+        &mut self,
+        from_pane: Entity<Pane>,
+        item_id: EntityId,
+        target_pane: Entity<Pane>,
+        direction: SplitDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.center.contains(&from_pane) || !self.center.contains(&target_pane) {
+            return;
+        }
+        // 同 Pane 内只有单个标签页时，拖到自身边缘拆分没有意义。
+        if from_pane == target_pane && from_pane.read(cx).tabs().count() <= 1 {
+            return;
+        }
+        let Some((item, is_transient)) =
+            from_pane.update(cx, |pane, cx| pane.take_item(item_id, window, cx))
+        else {
+            return;
+        };
+        let new_pane = self.create_pane(window, cx);
+        self.center.split(&target_pane, &new_pane, direction);
+        let focus = new_pane.update(cx, |pane, cx| {
+            pane.open_item(item, is_transient, window, cx)
+        });
+        // 如果原 Pane 因移出最后一个标签变空，先安全移除。
+        if from_pane.read(cx).is_empty() && self.center.pane_count() > 1 {
+            self.remove_pane(&from_pane, window, cx);
+        }
+        self.set_active_pane(new_pane, cx);
+        window.focus(&focus, cx);
+        self.schedule_layout_save(window, cx);
+    }
+
+    /// 跨 Pane 移动标签页到目标 Pane（可选指定插入下标）。
+    pub fn move_item_to_pane(
+        &mut self,
+        from_pane: Entity<Pane>,
+        item_id: EntityId,
+        to_pane: Entity<Pane>,
+        target_index: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if from_pane == to_pane
+            || !self.center.contains(&from_pane)
+            || !self.center.contains(&to_pane)
+        {
+            return;
+        }
+        let Some((item, is_transient)) =
+            from_pane.update(cx, |pane, cx| pane.take_item(item_id, window, cx))
+        else {
+            return;
+        };
+        let focus = to_pane.update(cx, |pane, cx| {
+            pane.insert_item(item, target_index, is_transient, window, cx)
+        });
+        if from_pane.read(cx).is_empty() && self.center.pane_count() > 1 {
+            self.remove_pane(&from_pane, window, cx);
+        }
+        self.set_active_pane(to_pane, cx);
+        window.focus(&focus, cx);
+        self.schedule_layout_save(window, cx);
+    }
+
+    /// 查找指定方向的相邻 Pane；若不存在则在当前 Pane 该方向新建一个分屏。
+    pub(crate) fn find_or_create_adjacent_pane(
+        &mut self,
+        from_pane: &Entity<Pane>,
+        direction: SplitDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Pane> {
+        if let Some(adjacent) = self.center.find_pane_in_direction(from_pane, direction) {
+            return adjacent;
+        }
+        // 在无布局几何信息的测试环境中，若同轴已有其他分屏也尽量复用非当前 Pane。
+        let panes = self.center.panes();
+        if panes.len() > 1 {
+            let current_ix = panes.iter().position(|pane| pane == from_pane).unwrap_or(0);
+            let candidate_ix = if direction.increasing() {
+                (current_ix + 1).min(panes.len() - 1)
+            } else {
+                current_ix.saturating_sub(1)
+            };
+            if candidate_ix != current_ix {
+                return panes[candidate_ix].clone();
+            }
+        }
+        let new_pane = self.create_pane(window, cx);
+        self.center.split(from_pane, &new_pane, direction);
+        self.schedule_layout_save(window, cx);
+        new_pane
+    }
+
+    /// 移除一个已空的分屏 Pane，并在必要时转移活跃状态与焦点。
+    fn remove_pane(&mut self, pane: &Entity<Pane>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.center.pane_count() <= 1 || !self.center.contains(pane) {
+            return;
+        }
+        let panes_before = self.center.panes();
+        let removed_ix = panes_before.iter().position(|p| p == pane).unwrap_or(0);
+        if !self.center.remove(pane) {
+            return;
+        }
+        let pane_id = pane.entity_id();
+        self.pane_subscriptions.remove(&pane_id);
+        cx.emit(WorkspaceEvent::PaneRemoved(pane_id));
+
+        if self.active_pane == *pane {
+            let remaining = self.center.panes();
+            let fallback_ix = removed_ix.saturating_sub(1).min(remaining.len() - 1);
+            let next = remaining[fallback_ix].clone();
+            self.activate_pane(next, window, cx);
+        } else {
+            cx.notify();
+        }
+        self.schedule_layout_save(window, cx);
+    }
+
+    pub fn reset_pane_sizes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.center.reset_pane_sizes();
+        self.schedule_layout_save(window, cx);
+        window.refresh();
+        cx.notify();
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {
@@ -598,8 +1026,8 @@ impl Workspace {
         }
     }
 
-    /// 节流调度一次布局保存（宿主装配层响应面板事件时调用）。
-    fn schedule_layout_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// 节流调度一次布局保存（宿主装配层响应面板事件或分屏拖拽时调用）。
+    pub(crate) fn schedule_layout_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.layout_writes_allowed(cx) || self._layout_save_task.is_some() {
             return;
         }
@@ -691,7 +1119,7 @@ impl Workspace {
         WorkspaceLayout {
             version: layout_state::LAYOUT_VERSION,
             docks: self.capture_dock_state(cx),
-            pane: self.pane.read(cx).serialized(cx),
+            center: serialize_member(&self.center.root, cx),
             panels,
         }
     }
@@ -819,7 +1247,11 @@ impl Workspace {
 
     /// 聚焦回编辑区。
     fn center_pane_focus_handle(&self, cx: &App) -> FocusHandle {
-        let pane = self.pane.read(cx);
+        self.pane_focus_handle(&self.active_pane, cx)
+    }
+
+    fn pane_focus_handle(&self, pane: &Entity<Pane>, cx: &App) -> FocusHandle {
+        let pane = pane.read(cx);
         if let Some(item) = pane.active_item() {
             item.item_focus_handle(cx)
         } else {
@@ -974,7 +1406,7 @@ impl Workspace {
     }
 
     fn handle_copy_path(&mut self, _: &CopyPath, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.pane.read(cx).active_path(cx) else {
+        let Some(path) = self.active_pane.read(cx).active_path(cx) else {
             return;
         };
         if let Some(resolved) = crate::ResolvedFilePath::from_project(&path, self.project.read(cx))
@@ -989,7 +1421,7 @@ impl Workspace {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(path) = self.pane.read(cx).active_path(cx) else {
+        let Some(path) = self.active_pane.read(cx).active_path(cx) else {
             return;
         };
         if let Some(relative) = crate::ResolvedFilePath::from_project(&path, self.project.read(cx))
@@ -1000,12 +1432,32 @@ impl Workspace {
     }
 }
 
+fn serialize_member(member: &Member, cx: &App) -> SerializedPaneGroup {
+    match member {
+        Member::Pane(pane) => SerializedPaneGroup::Pane(pane.read(cx).serialized(cx)),
+        Member::Axis(PaneAxis {
+            axis,
+            members,
+            flexes,
+            ..
+        }) => SerializedPaneGroup::Axis {
+            axis: (*axis).into(),
+            members: members
+                .iter()
+                .map(|child| serialize_member(child, cx))
+                .collect(),
+            flexes: flexes.lock().expect("PaneAxis flexes 锁中毒").clone(),
+        },
+    }
+}
+
 // ═══ 渲染 ═════════════════════════════════════════════════════════
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let top_bar = self.top_bar.as_ref();
         let typography = self.typography;
+        let body = self.render_body(window, cx);
 
         let mut root = div()
             .id("app-view")
@@ -1026,7 +1478,7 @@ impl Render for Workspace {
         root.child(render_frame(
             top_bar,
             &self.status_bar,
-            self.render_body(cx),
+            body,
             &self.toast_layer,
             cx,
         ))

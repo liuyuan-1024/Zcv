@@ -879,7 +879,7 @@ pub(crate) fn deploy_at(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    let pane = workspace.pane().clone();
+    let pane = workspace.active_pane().clone();
     let existing = pane
         .read(cx)
         .tabs()

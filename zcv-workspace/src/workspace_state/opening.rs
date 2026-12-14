@@ -109,7 +109,7 @@ impl Workspace {
             } => self.execute_open_paths(paths, options, navigation, window, cx),
             OpenRequest::Item(item) => {
                 let focus = self
-                    .pane
+                    .active_pane
                     .update(cx, |pane, cx| pane.open_item(item, false, window, cx));
                 window.focus(&focus, cx);
             }
@@ -150,7 +150,7 @@ impl Workspace {
             let task = load_file(path.clone(), self.project.clone(), cx);
             tasks.push((path, task));
         }
-        let pane = self.pane.clone();
+        let pane = self.active_pane.clone();
         cx.spawn_in(window, async move |workspace, cx| {
             let mut navigation = navigation;
             for (path, task) in tasks {

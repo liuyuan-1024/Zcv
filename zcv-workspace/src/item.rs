@@ -32,6 +32,8 @@ pub enum ItemEvent {
     UpdateBreadcrumbs,
     /// 文档内容被编辑。
     Edit,
+    /// 用户主动滚动导致视口阅读位置变化（被动同步跟随不发射此事件）。
+    ScrollChanged,
     /// 用户主动操作失败，需要由工作区向用户展示。
     Error(String),
 }
@@ -193,6 +195,16 @@ pub trait Item: Focusable + EventEmitter<Self::Event> + Render + Sized + 'static
         Task::ready(Err(anyhow::anyhow!("该标签页不支持还原冲突文件")))
     }
 
+    /// 分屏时克隆当前 Item 视图（如共享底层文档模型的独立 Editor）。
+    /// 不支持克隆的 Item 返回 `None`，由工作区将原 Item 移动到新分屏。
+    fn clone_on_split(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Box<dyn ItemHandle>> {
+        None
+    }
+
     fn act_as_type(
         &self,
         type_id: TypeId,
@@ -243,6 +255,7 @@ pub trait ItemHandle: Send + 'static {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<anyhow::Result<()>>;
+    fn clone_on_split(&self, window: &mut Window, cx: &mut App) -> Option<Box<dyn ItemHandle>>;
     fn act_as_type(&self, type_id: TypeId, cx: &App) -> Option<AnyEntity>;
     fn subscribe_to_item_events(&self, cx: &mut App, handler: ItemEventHandler) -> Subscription;
     fn breadcrumbs(
@@ -384,6 +397,10 @@ impl<T: Item> ItemHandle for Entity<T> {
         self.update(cx, |item, cx| {
             item.reload_conflicted_files(project, window, cx)
         })
+    }
+
+    fn clone_on_split(&self, window: &mut Window, cx: &mut App) -> Option<Box<dyn ItemHandle>> {
+        self.update(cx, |item, cx| item.clone_on_split(window, cx))
     }
 
     fn act_as_type(&self, type_id: TypeId, cx: &App) -> Option<AnyEntity> {

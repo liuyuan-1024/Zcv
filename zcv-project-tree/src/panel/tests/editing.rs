@@ -108,7 +108,7 @@ fn space_edits_the_name_instead_of_activating_the_row_while_renaming(cx: &mut Te
         assert_eq!(tree.entry_name_editor.read(cx).text(cx), " .txt");
     });
     cx.read_entity(&workspace, |workspace, cx| {
-        assert!(workspace.pane().read(cx).is_empty())
+        assert!(workspace.active_pane().read(cx).is_empty())
     });
 }
 
@@ -303,7 +303,7 @@ fn creating_file_leaves_focus_in_the_opened_editor(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     cx.update(|window, cx| {
-        let pane = workspace.read(cx).pane().read(cx);
+        let pane = workspace.read(cx).active_pane().read(cx);
         let item = pane.active_item().expect("创建后应打开标签");
         assert_eq!(item.item_path(cx).unwrap().file_name().unwrap(), "new.txt");
         assert!(item.item_focus_handle(cx).contains_focused(window, cx));

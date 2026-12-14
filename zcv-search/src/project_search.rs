@@ -183,7 +183,8 @@ impl ProjectSearchView {
                     }
                     EditorEvent::PathChanged
                     | EditorEvent::DocumentChanged
-                    | EditorEvent::SelectionsChanged => {}
+                    | EditorEvent::SelectionsChanged
+                    | EditorEvent::Scrolled => {}
                     EditorEvent::DiffHunksExpandedChanged | EditorEvent::BufferFoldChanged => {}
                     EditorEvent::Error(_) => {}
                 },
@@ -576,7 +577,7 @@ pub(crate) fn deploy(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    let pane = workspace.pane().clone();
+    let pane = workspace.active_pane().clone();
     let existing = pane
         .read(cx)
         .tabs()

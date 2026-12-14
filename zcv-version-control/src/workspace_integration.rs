@@ -97,15 +97,20 @@ pub fn install(
     workspace.register_action(|workspace, _: &GitPush, _, cx| {
         run_git_operation(workspace, GitOperationKind::Push, cx)
     });
-    let pane = workspace.pane().clone();
-    let diff = cx.new(ProjectDiffToolbar::new);
-    let graph = cx.new(GitGraphToolbar::new);
-    pane.update(cx, |pane, cx| {
-        pane.toolbar().update(cx, |toolbar, cx| {
-            toolbar.add_item(diff, window, cx);
-            toolbar.add_item(graph, window, cx);
-        })
-    });
+    workspace.on_pane_added(
+        |pane, window, cx| {
+            let diff = cx.new(ProjectDiffToolbar::new);
+            let graph = cx.new(GitGraphToolbar::new);
+            pane.update(cx, |pane, cx| {
+                pane.toolbar().update(cx, |toolbar, cx| {
+                    toolbar.add_item(diff, window, cx);
+                    toolbar.add_item(graph, window, cx);
+                });
+            });
+        },
+        window,
+        cx,
+    );
     panel
 }
 

@@ -8,7 +8,7 @@ mod render;
 
 use std::{
     any::TypeId,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
@@ -18,9 +18,10 @@ use gpui::{
     AnyEntity, App, Bounds, Context, CursorStyle, DispatchPhase, Entity, EventEmitter, FocusHandle,
     Focusable, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     Render, ScrollHandle, SharedString, Subscription, Task, Window, canvas, div, point, prelude::*,
+    px,
 };
 use zcv_actions::{Copy, SelectAll, SelectDown, SelectLeft, SelectRight, SelectUp};
-use zcv_editor::{Editor, EditorEvent};
+use zcv_editor::Editor;
 use zcv_multi_buffer::{MultiBuffer, MultiBufferAnchor, MultiBufferEvent};
 use zcv_project::Project;
 use zcv_text::Affinity;
@@ -65,12 +66,15 @@ pub(crate) struct MarkdownPreviewView {
     layout: Rc<PreviewLayout>,
     /// 待执行的滚动揭示请求。以源码锚点保存，重解析或 debounce 后仍能按当前快照解析。
     pending_reveal: Rc<RefCell<Option<MultiBufferAnchor>>>,
+    /// 是否锁定与源码的双向滚动同步（默认锁定）。
+    scroll_sync_enabled: bool,
+    /// 最近一次已对齐或已同步的垂直滚动偏移，用于区分用户主动滚动与被动跟随。
+    last_scroll_y: Rc<Cell<Pixels>>,
     document: DocumentPipeline,
     media: MediaRenderer,
     images: PreviewImageStore,
     interaction: SelectionController,
     _document_subscription: Subscription,
-    _editor_subscription: Option<Subscription>,
     _item_subscription: Subscription,
 }
 
@@ -87,15 +91,6 @@ impl MarkdownPreviewView {
             if matches!(event, MultiBufferEvent::TextChanged) {
                 view.document.schedule_refresh(cx);
             }
-        });
-        let editor_subscription = source_item.act_as::<Editor>(cx).map(|editor| {
-            cx.subscribe(&editor, |view, editor, event: &EditorEvent, cx| {
-                if matches!(event, EditorEvent::SelectionsChanged) {
-                    let anchor = editor.read(cx).cursor_anchor();
-                    *view.pending_reveal.borrow_mut() = Some(anchor);
-                    cx.notify();
-                }
-            })
         });
         let item_subscription =
             zcv_workspace::subscribe_to_preview_source(source_item.as_ref(), cx, |_, _, _| {});
@@ -114,12 +109,13 @@ impl MarkdownPreviewView {
             scroll_handle,
             layout: Rc::new(PreviewLayout::default()),
             pending_reveal: Rc::new(RefCell::new(None)),
+            scroll_sync_enabled: true,
+            last_scroll_y: Rc::new(Cell::new(Pixels::ZERO)),
             document: DocumentPipeline::new(),
             media: MediaRenderer::new(language_registry),
             images: PreviewImageStore::default(),
             interaction: SelectionController::new(cx),
             _document_subscription: document_subscription,
-            _editor_subscription: editor_subscription,
             _item_subscription: item_subscription,
         };
         view.refresh(cx);
@@ -150,7 +146,7 @@ impl MarkdownPreviewView {
         cx.notify();
     }
 
-    /// 当前视口顶部最近的根块所对应的源码锚点；无布局信息时返回 None。
+    /// 当前视口顶部对应的源码锚点（支持块内连续比例插值）；无布局信息时返回 None。
     fn top_visible_source_anchor(&self, cx: &mut App) -> Option<MultiBufferAnchor> {
         let offset = {
             let blocks = self.layout.blocks.borrow();
@@ -165,10 +161,24 @@ impl MarkdownPreviewView {
                     _ => best = Some(geometry),
                 }
             }
-            best.map(|geometry| geometry.source.start)?
+            let geometry = best?;
+            if geometry.bounds.size.height > Pixels::ZERO
+                && viewport_top > geometry.bounds.top()
+                && geometry.source.end > geometry.source.start
+            {
+                let fraction = ((viewport_top - geometry.bounds.top())
+                    / geometry.bounds.size.height)
+                    .clamp(0.0, 1.0);
+                let span = (geometry.source.end - geometry.source.start) as f32;
+                geometry.source.start + (span * fraction) as usize
+            } else {
+                geometry.source.start
+            }
         };
         Some(self.multi_buffer.update(cx, |buffer, cx| {
-            buffer.snapshot(cx).anchor_at(offset, Affinity::Before)
+            let snapshot = buffer.snapshot(cx);
+            let clamped = offset.min(snapshot.len_bytes().get());
+            snapshot.anchor_at(clamped, Affinity::Before)
         }))
     }
 
@@ -399,9 +409,28 @@ impl Render for MarkdownPreviewView {
                     .on_children_prepainted({
                         let layout = Rc::clone(&self.layout);
                         let scroll_handle = self.scroll_handle.clone();
-                        move |_bounds, window, _cx| {
+                        let last_scroll_y = Rc::clone(&self.last_scroll_y);
+                        let view = cx.weak_entity();
+                        move |_bounds, window, cx| {
                             if let Some(offset) = reveal_offset {
-                                reveal_offset_in_layout(&layout, &scroll_handle, offset, window);
+                                reveal_offset_in_layout(
+                                    &layout,
+                                    &scroll_handle,
+                                    &last_scroll_y,
+                                    offset,
+                                    window,
+                                );
+                            } else {
+                                let current_y = scroll_handle.offset().y;
+                                if (current_y - last_scroll_y.get()).abs() > px(0.5) {
+                                    last_scroll_y.set(current_y);
+                                    let view = view.clone();
+                                    cx.defer(move |cx| {
+                                        let _ = view.update(cx, |_, cx| {
+                                            cx.emit(ItemEvent::ScrollChanged);
+                                        });
+                                    });
+                                }
                             }
                         }
                     })
@@ -424,12 +453,13 @@ impl Render for MarkdownPreviewView {
     }
 }
 
-/// 把源码偏移换算为预览滚动位移，使命中块的顶边对齐到视口顶部。
+/// 把源码偏移按块内比例换算为预览滚动位移，使命中位置对齐到视口顶部。
 ///
-/// 只消费一次布局结果；若偏移落在块间隙，取其后最近块，末尾则取最后一块。
+/// 同步写入 `last_scroll_y`，确保被动跟随不会被下一帧误判为用户主动滚动。
 fn reveal_offset_in_layout(
     layout: &PreviewLayout,
     scroll_handle: &ScrollHandle,
+    last_scroll_y: &Cell<Pixels>,
     offset: usize,
     window: &mut Window,
 ) {
@@ -448,11 +478,21 @@ fn reveal_offset_in_layout(
     let Some(geometry) = geometry else {
         return;
     };
+    let fraction = if geometry.source.end > geometry.source.start && offset >= geometry.source.start
+    {
+        ((offset - geometry.source.start) as f32
+            / (geometry.source.end - geometry.source.start) as f32)
+            .clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let target_top = geometry.bounds.top() + geometry.bounds.size.height * fraction;
     let current = scroll_handle.offset();
     let scroll_top = scroll_handle.bounds().top();
-    let target = current.y + scroll_top - geometry.bounds.top();
     let max = scroll_handle.max_offset().y;
-    scroll_handle.set_offset(point(current.x, target.clamp(-max, Pixels::ZERO)));
+    let target_y = (current.y + scroll_top - target_top).clamp(-max, Pixels::ZERO);
+    last_scroll_y.set(target_y);
+    scroll_handle.set_offset(point(current.x, target_y));
     window.refresh();
 }
 
@@ -509,7 +549,15 @@ impl Item for MarkdownPreviewView {
         column: usize,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.source_item.navigate_to_line_column(line, column, cx)
+        if !self.source_item.navigate_to_line_column(line, column, cx) {
+            return false;
+        }
+        if let Some(editor) = self.source_item.act_as::<Editor>(cx) {
+            let anchor = editor.read(cx).cursor_anchor();
+            *self.pending_reveal.borrow_mut() = Some(anchor);
+            cx.notify();
+        }
+        true
     }
 
     fn can_navigate_to_line_column(&self, cx: &App) -> bool {
@@ -585,6 +633,30 @@ impl Item for MarkdownPreviewView {
 impl PreviewItem for MarkdownPreviewView {
     fn source_item(&self, _cx: &App) -> Box<dyn ItemHandle> {
         self.source_item.boxed_clone()
+    }
+
+    fn supports_scroll_sync(&self, _cx: &App) -> bool {
+        true
+    }
+
+    fn is_scroll_sync_enabled(&self, _cx: &App) -> bool {
+        self.scroll_sync_enabled
+    }
+
+    fn toggle_scroll_sync(&mut self, cx: &mut Context<Self>) {
+        self.scroll_sync_enabled = !self.scroll_sync_enabled;
+        if self.scroll_sync_enabled {
+            let source = self.source_item.boxed_clone();
+            let preview = cx.weak_entity();
+            cx.defer(move |cx| {
+                if let Some(anchor) = source.visible_source_anchor(cx) {
+                    let _ = preview.update(cx, |view, cx| {
+                        view.reveal_source_anchor(anchor, cx);
+                    });
+                }
+            });
+        }
+        cx.notify();
     }
 }
 

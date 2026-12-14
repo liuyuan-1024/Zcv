@@ -52,7 +52,7 @@ fn installed_tree_follows_workspace_pane_activation(cx: &mut TestAppContext) {
         assert_eq!(tree.active_path.as_deref(), Some(file.as_path()))
     });
     workspace.update_in(visual, |workspace, window, cx| {
-        workspace.pane().update(cx, |pane, cx| {
+        workspace.active_pane().update(cx, |pane, cx| {
             let id = pane.active_item().unwrap().item_id();
             pane.remove_tab(id, window, cx);
         });

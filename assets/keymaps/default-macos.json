@@ -378,7 +378,6 @@
       "cmd-o": "workspace::OpenLocalDirectory",
       "cmd-s": "workspace::Save",
       "cmd-p": "workspace::FocusQuickAccess",
-      "cmd-shift-p": "workspace::FocusCommands",
       "cmd-g": "workspace::FocusLineColumn",
 
       // =========================

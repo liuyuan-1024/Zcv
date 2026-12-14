@@ -51,12 +51,25 @@ impl Workspace {
                 })?;
                 loop {
                     let dirty = workspace.update(cx, |workspace, cx| {
+                        let mut seen = HashSet::new();
                         workspace
-                            .pane
-                            .read(cx)
-                            .tabs()
-                            .filter(|item| item.is_dirty(cx))
-                            .map(|item| item.boxed_clone())
+                            .center
+                            .panes()
+                            .into_iter()
+                            .flat_map(|pane| {
+                                pane.read(cx)
+                                    .tabs()
+                                    .filter(|item| item.is_dirty(cx))
+                                    .map(|item| item.boxed_clone())
+                                    .collect::<Vec<_>>()
+                            })
+                            .filter(|item| {
+                                let key = item
+                                    .item_path(cx)
+                                    .map(|path| path.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| format!("{:?}", item.item_id()));
+                                seen.insert(key)
+                            })
                             .collect::<Vec<_>>()
                     })?;
                     if dirty.is_empty() {

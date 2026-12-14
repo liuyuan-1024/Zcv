@@ -118,6 +118,8 @@ pub enum EditorEvent {
     DiffHunksExpandedChanged,
     /// 文件标题的整文件折叠策略变化。
     BufferFoldChanged,
+    /// 用户主动滚动导致视口位置发生变化（光标自动滚动与被动同步不发射）。
+    Scrolled,
     /// 用户主动操作失败，由宿主工作区负责展示。
     Error(String),
 }

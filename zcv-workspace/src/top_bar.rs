@@ -29,7 +29,7 @@ impl TopBar {
         on_selected: OnProjectSelected,
         workspace: WeakEntity<Workspace>,
         project: Entity<Project>,
-        pane: Entity<Pane>,
+        initial_pane: Entity<Pane>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -45,8 +45,8 @@ impl TopBar {
                 cx,
             )
         });
-        let quick_access =
-            cx.new(|cx| QuickAccess::new(project, pane, workspace, picker_layer, window, cx));
+        let quick_access = cx
+            .new(|cx| QuickAccess::new(project, initial_pane, workspace, picker_layer, window, cx));
         Self {
             recent_projects,
             quick_access,

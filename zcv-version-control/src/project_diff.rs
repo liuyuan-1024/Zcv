@@ -476,6 +476,7 @@ impl DiffView {
                 | EditorEvent::PathChanged
                 | EditorEvent::DirtyChanged
                 | EditorEvent::OpenExcerptsRequested { .. }
+                | EditorEvent::Scrolled
                 | EditorEvent::Error(_) => {}
             }),
             cx.subscribe(&git_store, |view, _, event, cx| match event {
@@ -1006,7 +1007,7 @@ pub(crate) fn deploy_at(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    let pane = workspace.pane().clone();
+    let pane = workspace.active_pane().clone();
     let existing = pane.read(cx).tabs().find_map(|item| {
         item.act_as::<DiffView>(cx)
             .filter(|view| view.read(cx).kind == kind)

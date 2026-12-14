@@ -11,9 +11,7 @@ use zcv_editor::Editor;
 use zcv_keymap::display_shortcut;
 use zcv_language::LanguageRegistry;
 use zcv_ui::Button;
-use zcv_workspace::{
-    ItemHandle, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView, Workspace,
-};
+use zcv_workspace::{ItemHandle, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
 
 use crate::{SearchBar, SearchBarConfig, SearchBarPresentation};
 
@@ -187,12 +185,4 @@ impl DocumentSearchButton {
     ) {
         self.deploy_replace(window, cx);
     }
-}
-
-pub(super) fn install(
-    workspace: &mut Workspace,
-    cx: &mut Context<Workspace>,
-) -> Entity<DocumentSearchButton> {
-    let language_registry = workspace.project().read(cx).language_registry();
-    cx.new(|cx| DocumentSearchButton::new(language_registry, cx))
 }

@@ -72,8 +72,8 @@ fn parameterized_actions_have_distinct_shortcuts(cx: &mut TestAppContext) {
 }
 
 #[test]
-fn quick_access_and_commands_shortcuts_are_bound() {
-    for (source, search_keys, command_keys) in [
+fn quick_access_shortcut_is_bound_without_commands_shortcut() {
+    for (source, search_keys, removed_command_keys) in [
         ("default-macos.json", "cmd-p", "cmd-shift-p"),
         ("default-linux.json", "ctrl-p", "ctrl-shift-p"),
         ("default-windows.json", "ctrl-p", "ctrl-shift-p"),
@@ -88,9 +88,9 @@ fn quick_access_and_commands_shortcuts_are_bound() {
             global.bindings.get(search_keys).map(RawAction::name),
             Some("workspace::FocusQuickAccess")
         );
-        assert_eq!(
-            global.bindings.get(command_keys).map(RawAction::name),
-            Some("workspace::FocusCommands")
+        assert!(
+            !global.bindings.contains_key(removed_command_keys),
+            "{source} 不应继续绑定 {removed_command_keys}"
         );
     }
 }

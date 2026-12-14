@@ -1,14 +1,15 @@
 //! 工作区区域组合与跨 Dock 尺寸约束；不持有面板展示状态的副本。
 
-use gpui::{App, Bounds, Context, Div, Pixels, Point, Window, div, prelude::*};
+use gpui::{Bounds, Context, Div, Pixels, Point, Window, div, prelude::*};
 use zcv_theme::scale;
 
 use super::Workspace;
 use crate::dock::{self, DockPosition};
 
 impl Workspace {
-    pub(super) fn render_body(&self, cx: &App) -> Div {
+    pub(super) fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let maximized = self.maximized_panel(cx);
+        let center_element = self.center.render(cx.weak_entity(), window, cx);
         let center = div()
             .debug_selector(|| "workspace-center-pane".into())
             .overflow_hidden()
@@ -17,7 +18,7 @@ impl Workspace {
                 |frame| frame.h(Pixels::ZERO).flex_shrink_0(),
                 |frame| frame.flex_1().min_h(scale::S16),
             )
-            .child(self.pane.clone());
+            .child(center_element);
         let expanded = maximized.map(|panel| {
             div()
                 .debug_selector(|| "workspace-maximized-panel".into())

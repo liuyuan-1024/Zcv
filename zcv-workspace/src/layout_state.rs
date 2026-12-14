@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{WorkspaceStorage, dock::DockStructure, persistence};
 
-pub(crate) const LAYOUT_VERSION: u32 = 6;
+pub(crate) const LAYOUT_VERSION: u32 = 7;
 
 /// 版本信封独立于布局正文，淘汰旧记录时不解析已经废弃的内部类型。
 #[derive(Deserialize)]
@@ -40,6 +40,76 @@ pub(crate) struct SerializedPane {
     pub(crate) active_item: Option<usize>,
 }
 
+/// 分屏轴方向的可持久化表示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum SerializedAxis {
+    Horizontal,
+    Vertical,
+}
+
+impl From<gpui::Axis> for SerializedAxis {
+    fn from(axis: gpui::Axis) -> Self {
+        match axis {
+            gpui::Axis::Horizontal => Self::Horizontal,
+            gpui::Axis::Vertical => Self::Vertical,
+        }
+    }
+}
+
+impl From<SerializedAxis> for gpui::Axis {
+    fn from(axis: SerializedAxis) -> Self {
+        match axis {
+            SerializedAxis::Horizontal => Self::Horizontal,
+            SerializedAxis::Vertical => Self::Vertical,
+        }
+    }
+}
+
+/// 中心分屏树的持久化快照。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) enum SerializedPaneGroup {
+    Pane(SerializedPane),
+    Axis {
+        axis: SerializedAxis,
+        members: Vec<SerializedPaneGroup>,
+        flexes: Vec<f32>,
+    },
+}
+
+impl Default for SerializedPaneGroup {
+    fn default() -> Self {
+        Self::Pane(SerializedPane::default())
+    }
+}
+
+impl SerializedPaneGroup {
+    fn validate(&self) -> Result<()> {
+        match self {
+            Self::Pane(pane) => {
+                ensure!(
+                    pane.active_item
+                        .is_none_or(|index| index < pane.items.len()),
+                    "工作区布局的活动标签索引越界"
+                );
+                Ok(())
+            }
+            Self::Axis {
+                members, flexes, ..
+            } => {
+                ensure!(!members.is_empty(), "工作区布局的分屏轴不能为空");
+                ensure!(
+                    flexes.is_empty() || flexes.len() == members.len(),
+                    "工作区布局的分屏比例长度不匹配"
+                );
+                for member in members {
+                    member.validate()?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
 /// 面板自持状态（面板经 `Panel::serialized_state` 提供，如终端会话列表）。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PanelState {
@@ -53,7 +123,7 @@ pub(crate) struct PanelState {
 pub(crate) struct WorkspaceLayout {
     pub(crate) version: u32,
     pub(crate) docks: DockStructure,
-    pub(crate) pane: SerializedPane,
+    pub(crate) center: SerializedPaneGroup,
     pub(crate) panels: Vec<PanelState>,
 }
 
@@ -84,13 +154,7 @@ pub(crate) fn load(path: &Path) -> Result<Option<WorkspaceLayout>> {
         LAYOUT_VERSION
     );
     let layout: WorkspaceLayout = serde_json::from_slice(&content).context("解析工作区布局失败")?;
-    ensure!(
-        layout
-            .pane
-            .active_item
-            .is_none_or(|index| index < layout.pane.items.len()),
-        "工作区布局的活动标签索引越界"
-    );
+    layout.center.validate()?;
     Ok(Some(layout))
 }
 

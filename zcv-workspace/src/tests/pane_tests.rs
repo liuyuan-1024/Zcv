@@ -24,7 +24,6 @@ use zcv_settings::{SettingsStore, UserSettings};
 
 fn test_pane(cx: &mut Context<Pane>) -> Pane {
     let project = empty_project(Arc::new(LanguageRegistry::new()), cx);
-    crate::preview::observe_pane(&cx.entity(), cx).detach();
     Pane::new(project, cx)
 }
 
@@ -49,11 +48,6 @@ fn close_tab_in_test(
         window.draw(cx).clear(cx);
         pane.update(cx, |pane, cx| pane.close_tab(item_id, window, cx))
     })
-}
-
-thread_local! {
-    /// 记录假预览最近一次收到的源码锚点，用于断言源码→预览滚动交接。
-    static LAST_REVEALED: RefCell<Option<MultiBufferAnchor>> = const { RefCell::new(None) };
 }
 
 /// 辅助视图类型，仅用于测试中创建窗口。
@@ -170,21 +164,66 @@ fn open_transient_file_in_test(
     open_item_in_test(cx, pane, path, multi_buffer, true);
 }
 
+fn toggle_preview_in_pane(
+    pane: &mut Pane,
+    context: &crate::preview::PreviewContext,
+    window: &mut Window,
+    cx: &mut Context<Pane>,
+) -> Option<PathBuf> {
+    let item = pane.active_item()?.boxed_clone();
+    let item_id = item.item_id();
+    let transient = pane.is_transient_item(item_id);
+    if let Some(preview) = item.as_preview_item(cx) {
+        let source = preview.source_item(cx);
+        let source_id = source.item_id();
+        if let Some(index) = pane.index_for_item(source_id) {
+            pane.activate_item_at(index, window, cx);
+        } else {
+            pane.add_item_at(source, None, transient, window, cx);
+        }
+        return None;
+    }
+    match crate::preview::SourcePreview::for_item(item.as_ref(), cx)? {
+        crate::preview::SourcePreview::External { path, .. } => {
+            assert_eq!(item.item_path(cx).as_deref(), Some(path.as_path()));
+            Some(path)
+        }
+        crate::preview::SourcePreview::Tab { provider, path } => {
+            let existing = pane.tabs().position(|tab| {
+                tab.as_preview_item(cx).is_some()
+                    && tab.item_path(cx).as_deref() == Some(path.as_path())
+            });
+            if let Some(index) = existing {
+                pane.activate_item_at(index, window, cx);
+            } else {
+                let index = pane.index_for_item(item_id)?;
+                let preview = provider.create(
+                    crate::PreviewDocument {
+                        path,
+                        multi_buffer: item.multi_buffer(cx)?,
+                        source_item: item,
+                        project: context.project.clone(),
+                        open_path: context.open_path.clone(),
+                    },
+                    cx,
+                );
+                pane.add_item_at(preview, Some(index + 1), transient, window, cx);
+            }
+            None
+        }
+    }
+}
+
 fn toggle_preview_in_test(cx: &mut TestAppContext, pane: &Entity<Pane>) -> Option<PathBuf> {
     let mut external_path = None;
     cx.add_window_view(|window, cx| {
-        external_path = pane
-            .update(cx, |pane, cx| {
-                let context = crate::preview::PreviewContext {
-                    project: pane.project.clone(),
-                    open_path: None,
-                };
-                crate::preview::toggle_preview(pane, &context, window, cx)
-            })
-            .map(|(_, item, path)| {
-                assert_eq!(item.item_path(cx).as_deref(), Some(path.as_path()));
-                path
-            });
+        external_path = pane.update(cx, |pane, cx| {
+            let context = crate::preview::PreviewContext {
+                project: pane.project.clone(),
+                open_path: None,
+            };
+            toggle_preview_in_pane(pane, &context, window, cx)
+        });
         TestView
     });
     external_path
@@ -376,11 +415,6 @@ impl Item for FakePreviewItem {
         _cx: &App,
     ) -> Option<Box<dyn PreviewItemHandle>> {
         Some(Box::new(self_handle.clone()))
-    }
-
-    fn reveal_source_anchor(&mut self, anchor: MultiBufferAnchor, _cx: &mut Context<Self>) -> bool {
-        LAST_REVEALED.with(|cell| *cell.borrow_mut() = Some(anchor));
-        true
     }
 }
 
@@ -884,7 +918,7 @@ async fn showing_source_from_an_orphaned_preview_appends_a_tab(cx: &mut TestAppC
                 project: pane.project.clone(),
                 open_path: None,
             };
-            crate::preview::toggle_preview(pane, &context, window, cx);
+            toggle_preview_in_pane(pane, &context, window, cx);
         });
         TestView
     });
@@ -1120,23 +1154,6 @@ fn clicking_empty_pane_area_moves_focus_to_pane(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn toggling_preview_hands_off_the_reading_anchor(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    init_previews(cx);
-    LAST_REVEALED.with(|cell| *cell.borrow_mut() = None);
-    let buffer = test_buffer(cx, r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#);
-    let pane = cx.new(test_pane);
-    open_file_in_test(cx, &pane, PathBuf::from("handoff.svg"), buffer);
-    toggle_preview_in_test(cx, &pane);
-
-    assert_eq!(
-        LAST_REVEALED.with(|cell| *cell.borrow()),
-        Some(MultiBufferAnchor::Max),
-        "从源码切到预览时，应把源码阅读锚点交给预览"
-    );
-}
-
-#[gpui::test]
 fn external_preview_opens_only_on_explicit_toggle(cx: &mut TestAppContext) {
     struct ExternalPreview;
 
@@ -1316,11 +1333,10 @@ fn tab_right_click_context_menu_supports_path_copy_and_batch_close(cx: &mut Test
         "右键非活动标签不应切换当前活动标签"
     );
 
-    // 对 a.rs：启用项顺序为 0=关闭当前标签，1=关闭其他标签，2=关闭右侧所有标签（左侧禁用），3=复制绝对路径...
-    cx.dispatch_action(zcv_actions::menu::SelectNext);
-    cx.dispatch_action(zcv_actions::menu::SelectNext);
-    cx.dispatch_action(zcv_actions::menu::SelectNext);
-    cx.dispatch_action(zcv_actions::menu::SelectNext);
+    // 对 a.rs：启用项顺序为 0=向右分屏，1=向下分屏，2=关闭当前标签，3=关闭其他标签，4=关闭右侧所有标签（左侧禁用），5=复制绝对路径...
+    for _ in 0..6 {
+        cx.dispatch_action(zcv_actions::menu::SelectNext);
+    }
     cx.dispatch_action(zcv_actions::menu::Confirm);
     cx.run_until_parked();
     assert!(!pane.read_with(cx, |pane, _| pane.context_menu.is_open()));
@@ -1329,14 +1345,14 @@ fn tab_right_click_context_menu_supports_path_copy_and_batch_close(cx: &mut Test
         Some("/workspace/a.rs".to_owned())
     );
 
-    // 对 b.rs 选“关闭右侧所有标签”：启用项 0=关闭当前标签，1=关闭其他标签，2=关闭左侧所有标签，3=关闭右侧所有标签。
+    // 对 b.rs 选“关闭右侧所有标签”：启用项 0=向右分屏，1=向下分屏，2=关闭当前标签，3=关闭其他标签，4=关闭左侧所有标签，5=关闭右侧所有标签。
     cx.update(|window, cx| {
         pane.update(cx, |pane, cx| {
             pane.deploy_tab_context_menu(b_id, gpui::point(px(80.0), px(12.0)), window, cx);
         });
     });
     cx.run_until_parked();
-    for _ in 0..4 {
+    for _ in 0..6 {
         cx.dispatch_action(zcv_actions::menu::SelectNext);
     }
     cx.dispatch_action(zcv_actions::menu::Confirm);
@@ -1354,7 +1370,7 @@ fn tab_right_click_context_menu_supports_path_copy_and_batch_close(cx: &mut Test
         });
     });
     cx.run_until_parked();
-    for _ in 0..3 {
+    for _ in 0..5 {
         cx.dispatch_action(zcv_actions::menu::SelectNext);
     }
     cx.dispatch_action(zcv_actions::menu::Confirm);
@@ -1370,8 +1386,9 @@ fn tab_right_click_context_menu_supports_path_copy_and_batch_close(cx: &mut Test
         });
     });
     cx.run_until_parked();
-    cx.dispatch_action(zcv_actions::menu::SelectNext);
-    cx.dispatch_action(zcv_actions::menu::SelectNext);
+    for _ in 0..4 {
+        cx.dispatch_action(zcv_actions::menu::SelectNext);
+    }
     cx.dispatch_action(zcv_actions::menu::Confirm);
     cx.run_until_parked();
     let remaining: Vec<_> =

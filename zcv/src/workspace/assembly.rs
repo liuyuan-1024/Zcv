@@ -37,7 +37,7 @@ pub(super) fn assemble_workspace(
             switch_project_callback(languages, watcher_factory),
             workspace_handle.clone(),
             workspace.project().clone(),
-            workspace.pane().clone(),
+            workspace.active_pane().clone(),
             window,
             cx,
         )
@@ -83,13 +83,11 @@ pub(super) fn assemble_workspace(
     });
     crate::auto_update::install_workspace(workspace);
 
-    let outline = cx.new(|cx| {
-        OutlinePanel::new(
-            workspace.pane().clone(),
-            workspace.project().read(cx).language_registry(),
-            cx,
-        )
-    });
+    let workspace_entity = cx.entity();
+    let initial_pane = workspace.active_pane().clone();
+    let language_registry = workspace.project().read(cx).language_registry();
+    let outline =
+        cx.new(|cx| OutlinePanel::new(workspace_entity, initial_pane, language_registry, cx));
     workspace.register_panel(outline, DockPosition::Left, window, cx);
     zcv_terminal::install(workspace, DockPosition::Bottom, window, cx);
 
@@ -114,14 +112,20 @@ pub(super) fn assemble_workspace(
         });
     });
 
-    let pane = workspace.pane();
-    let toolbar = pane.read(cx).toolbar().clone();
-    let breadcrumbs = cx.new(|cx| Breadcrumbs::new(workspace.project().clone(), cx));
-    let preview_button = cx.new(|_| PreviewButton::default());
-    toolbar.update(cx, |toolbar, cx| {
-        toolbar.add_item(breadcrumbs, window, cx);
-        toolbar.add_item(preview_button, window, cx);
-    });
+    let project_for_breadcrumbs = workspace.project().clone();
+    workspace.on_pane_added(
+        move |pane, window, cx| {
+            let toolbar = pane.read(cx).toolbar().clone();
+            let breadcrumbs = cx.new(|cx| Breadcrumbs::new(project_for_breadcrumbs.clone(), cx));
+            let preview_button = cx.new(|_| PreviewButton::default());
+            toolbar.update(cx, |toolbar, cx| {
+                toolbar.add_item(breadcrumbs, window, cx);
+                toolbar.add_item(preview_button, window, cx);
+            });
+        },
+        window,
+        cx,
+    );
     // 预览类工具项排在文件搜索按钮之前。
     zcv_search::install(workspace, window, cx);
     let project = workspace.project().clone();

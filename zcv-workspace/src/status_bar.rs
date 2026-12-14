@@ -58,20 +58,42 @@ impl StatusBar {
     // ═══ 构造与生命周期 ═══════════════════════════════════════════
 
     pub fn new(pane: Entity<Pane>, cx: &mut Context<Self>) -> Self {
-        let pane_subscription = cx.observe(&pane, |this, pane, cx| {
-            let item = pane.read(cx).active_item().map(|item| item.boxed_clone());
-            for handle in this.left_items.iter().chain(&this.right_items) {
-                handle.set_active_pane_item(item.as_deref(), cx);
-            }
-            // 活动标签变化会改变各 item 的内容，必须重绘。
-            cx.notify();
-        });
+        let pane_subscription = Self::observe_pane(&pane, cx);
         Self {
             left_items: Vec::new(),
             right_items: Vec::new(),
             pane,
             _pane_subscription: pane_subscription,
         }
+    }
+
+    /// 切换状态栏跟随的活跃 Pane，并向全部状态项推送新 Pane 的当前活动标签。
+    pub(crate) fn set_active_pane(&mut self, pane: Entity<Pane>, cx: &mut Context<Self>) {
+        if self.pane == pane {
+            return;
+        }
+        self._pane_subscription = Self::observe_pane(&pane, cx);
+        self.pane = pane;
+        let item = self
+            .pane
+            .read(cx)
+            .active_item()
+            .map(|item| item.boxed_clone());
+        for handle in self.left_items.iter().chain(&self.right_items) {
+            handle.set_active_pane_item(item.as_deref(), cx);
+        }
+        cx.notify();
+    }
+
+    fn observe_pane(pane: &Entity<Pane>, cx: &mut Context<Self>) -> Subscription {
+        cx.observe(pane, |this, pane, cx| {
+            let item = pane.read(cx).active_item().map(|item| item.boxed_clone());
+            for handle in this.left_items.iter().chain(&this.right_items) {
+                handle.set_active_pane_item(item.as_deref(), cx);
+            }
+            // 活动标签变化会改变各 item 的内容，必须重绘。
+            cx.notify();
+        })
     }
 
     // ═══ 注册 item ════════════════════════════════════════════════

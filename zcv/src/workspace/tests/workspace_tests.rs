@@ -138,7 +138,7 @@ fn opening_files_from_settings_window_uses_the_workspaces_pane(cx: &mut TestAppC
     });
     cx.run_until_parked();
     cx.read_entity(&workspace, |workspace, cx| {
-        let pane = workspace.pane().read(cx);
+        let pane = workspace.active_pane().read(cx);
         assert_eq!(
             pane.active_item().and_then(|item| item.item_path(cx)),
             Some(path)
@@ -185,7 +185,7 @@ fn unsupported_files_open_as_tabs_without_a_toast(cx: &mut TestAppContext) {
         });
         visual.run_until_parked();
         visual.read_entity(&workspace, |workspace, cx| {
-            let pane = workspace.pane().read(cx);
+            let pane = workspace.active_pane().read(cx);
             let active = pane.active_item().expect("应打开文件标签");
             assert_eq!(active.item_path(cx).as_deref(), Some(path.as_path()));
             assert!(active.multi_buffer(cx).is_none());
@@ -199,7 +199,7 @@ fn unsupported_files_open_as_tabs_without_a_toast(cx: &mut TestAppContext) {
         assert!(visual.debug_bounds("toast-0").is_none());
     }
     visual.read_entity(&workspace, |workspace, cx| {
-        assert_eq!(workspace.pane().read(cx).tabs().len(), 2);
+        assert_eq!(workspace.active_pane().read(cx).tabs().len(), 2);
     });
 }
 
@@ -512,7 +512,7 @@ fn open_local_file_action_opens_file_outside_current_project(cx: &mut TestAppCon
         assert_eq!(workspace.project().read(cx).main_root(), None);
         assert_eq!(
             workspace
-                .pane()
+                .active_pane()
                 .read(cx)
                 .active_item()
                 .and_then(|item| item.item_path(cx)),
@@ -574,7 +574,7 @@ fn finder_open_event_opens_html_in_active_workspace(cx: &mut TestAppContext) {
     cx.read_entity(&workspace, |workspace, cx| {
         assert_eq!(
             workspace
-                .pane()
+                .active_pane()
                 .read(cx)
                 .active_item()
                 .and_then(|item| item.item_path(cx)),
@@ -622,7 +622,7 @@ fn finder_open_event_creates_workspace_when_no_window_exists(cx: &mut TestAppCon
                 let workspace = workspace.read(cx);
                 assert_eq!(
                     workspace
-                        .pane()
+                        .active_pane()
                         .read(cx)
                         .active_item()
                         .and_then(|item| item.item_path(cx)),
@@ -715,7 +715,7 @@ fn switching_projects_can_be_cancelled_before_creating_a_new_watcher(cx: &mut Te
     visual.run_until_parked();
     let editor = visual.read_entity(&workspace, |workspace, cx| {
         workspace
-            .pane()
+            .active_pane()
             .read(cx)
             .active_item()
             .unwrap()
@@ -909,7 +909,7 @@ fn closing_file_with_autosave_conflict_waits_for_discard(cx: &mut TestAppContext
     visual.run_until_parked();
     assert!(visual.read_entity(&workspace, |workspace, cx| {
         workspace
-            .pane()
+            .active_pane()
             .read(cx)
             .active_item()
             .unwrap()
@@ -921,7 +921,7 @@ fn closing_file_with_autosave_conflict_waits_for_discard(cx: &mut TestAppContext
     visual.simulate_prompt_answer("放弃编辑");
     visual.run_until_parked();
     assert!(visual.read_entity(&workspace, |workspace, cx| {
-        workspace.pane().read(cx).is_empty()
+        workspace.active_pane().read(cx).is_empty()
     }));
     assert_eq!(fs::read_to_string(&path).unwrap(), "外部修改\n");
 }
@@ -987,7 +987,7 @@ fn change_tree_context_menu_opens_working_file_without_reentrant_panel_updates(
     visual.read_entity(&workspace, |workspace, cx| {
         assert_eq!(
             workspace
-                .pane()
+                .active_pane()
                 .read(cx)
                 .active_item()
                 .and_then(|item| item.item_path(cx)),
@@ -1028,7 +1028,7 @@ fn confirming_a_file_result_opens_the_workspace_document(cx: &mut TestAppContext
     visual.dispatch_action(zcv_actions::PickerConfirm);
     visual.run_until_parked();
     visual.read_entity(&workspace, |workspace, cx| {
-        let pane = workspace.pane().read(cx);
+        let pane = workspace.active_pane().read(cx);
         let active = pane.active_item().expect("确认文件后应打开标签");
         assert_eq!(active.item_path(cx), Some(file));
         assert!(active.act_as::<zcv_editor::Editor>(cx).is_some());
@@ -1155,7 +1155,7 @@ fn local_file_action_from_settings_window_routes_to_workspace(cx: &mut TestAppCo
     settings_visual.simulate_path_prompt_response(|_| Some(vec![path.clone()]));
     cx.run_until_parked();
     cx.read_entity(&workspace, |workspace, cx| {
-        let pane = workspace.pane().read(cx);
+        let pane = workspace.active_pane().read(cx);
         assert_eq!(
             pane.active_item().and_then(|item| item.item_path(cx)),
             Some(path)

@@ -359,7 +359,7 @@ async fn restored_project_search_tab_opens_excerpt_files(cx: &mut TestAppContext
 
     let view = cx.read_entity(&workspace, |workspace, cx| {
         workspace
-            .pane()
+            .active_pane()
             .read(cx)
             .tabs()
             .find_map(|item| item.act_as::<ProjectSearchView>(cx))
@@ -392,7 +392,7 @@ async fn restored_project_search_tab_opens_excerpt_files(cx: &mut TestAppContext
 
     cx.read_entity(&workspace, |workspace, cx| {
         let opened: Vec<_> = workspace
-            .pane()
+            .active_pane()
             .read(cx)
             .tabs()
             .filter_map(|item| item.item_path(cx))
@@ -565,7 +565,7 @@ async fn cmd_f_in_project_search_results_reuses_project_query(cx: &mut TestAppCo
 
 fn project_search_view(workspace: &Workspace, cx: &App) -> Entity<ProjectSearchView> {
     workspace
-        .pane()
+        .active_pane()
         .read(cx)
         .tabs()
         .find_map(|item| item.act_as::<ProjectSearchView>(cx))

@@ -25,7 +25,7 @@ use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
 use zcv_project::{GitStoreEvent, Project, ProjectEvent, WorktreeEntry, translate_path};
 use zcv_theme::{color, fixed, scale};
 use zcv_ui::{ConfirmOverlay, ContextMenuHost, Scrollbar, Text, ToastKind, TreeState};
-use zcv_workspace::{DockPosition, OpenOptions, PaneEvent, Panel, PanelEvent, Workspace};
+use zcv_workspace::{DockPosition, OpenOptions, Panel, PanelEvent, Workspace};
 
 mod actions;
 mod context_menu;
@@ -126,21 +126,26 @@ pub fn install(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    let pane = workspace.pane().clone();
+    let workspace_entity = cx.entity();
     let project = workspace.project().clone();
     let owner = cx.weak_entity();
     let tree = cx.new(|cx| ProjectTreePanel::new(project, owner, cx));
+    let initial_path = workspace.active_pane().read(cx).active_path(cx);
     tree.update(cx, |tree, cx| {
-        cx.subscribe(&pane, |tree, pane, event, cx| {
-            if matches!(
-                event,
-                PaneEvent::ActivateItem { .. } | PaneEvent::RemovedItem { .. }
-            ) {
-                tree.reveal_active_path(pane.read(cx).active_path(cx), cx);
-            }
-        })
+        cx.subscribe(
+            &workspace_entity,
+            |tree, _workspace, event: &zcv_workspace::WorkspaceEvent, cx| match event {
+                zcv_workspace::WorkspaceEvent::ActivePaneChanged { pane }
+                | zcv_workspace::WorkspaceEvent::ActiveItemChanged { pane } => {
+                    let path = pane.read(cx).active_path(cx);
+                    tree.reveal_active_path(path, cx);
+                }
+                zcv_workspace::WorkspaceEvent::PaneAdded(_)
+                | zcv_workspace::WorkspaceEvent::PaneRemoved(_) => {}
+            },
+        )
         .detach();
-        tree.reveal_active_path(pane.read(cx).active_path(cx), cx);
+        tree.reveal_active_path(initial_path, cx);
     });
     workspace.register_panel(tree, position, window, cx);
 }

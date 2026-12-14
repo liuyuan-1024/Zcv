@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gpui::{AnyEntity, App, Context, Entity, SharedString, Task, Window};
+use gpui::{AnyEntity, App, AppContext, Context, Entity, SharedString, Task, Window};
 use zcv_multi_buffer::{MultiBuffer, MultiBufferAnchor};
 use zcv_project::{FileSaveConflictPolicy, Project};
 use zcv_workspace::{Item, ItemEvent, SearchableItemHandle};
@@ -39,6 +39,7 @@ impl Item for Editor {
             }
             EditorEvent::DirtyChanged => emit(ItemEvent::UpdateTab),
             EditorEvent::Edited { .. } => emit(ItemEvent::Edit),
+            EditorEvent::Scrolled => emit(ItemEvent::ScrollChanged),
             EditorEvent::OpenExcerptsRequested { .. } => {}
             EditorEvent::DocumentChanged
             | EditorEvent::SelectionsChanged
@@ -175,6 +176,24 @@ impl Item for Editor {
         project.update(cx, |project, cx| {
             project.reload_conflicted_file_buffers(buffers, cx)
         })
+    }
+
+    fn clone_on_split(
+        &self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Box<dyn zcv_workspace::ItemHandle>> {
+        if self.is_single_default_page(cx) {
+            return None;
+        }
+        let multi_buffer = self.multi_buffer();
+        let scroll_anchor = self.scroll_anchor_multibuffer();
+        let cloned = cx.new(|cx| {
+            let mut editor = Editor::for_multi_buffer(multi_buffer, cx);
+            editor.reveal_scroll_anchor(scroll_anchor, cx);
+            editor
+        });
+        Some(Box::new(cloned))
     }
 
     fn act_as_type(

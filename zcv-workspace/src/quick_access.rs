@@ -428,7 +428,7 @@ struct QuickAccessDelegate {
     state: FileSearchState,
     symbols: SymbolSearchState,
     workspace: WeakEntity<Workspace>,
-    pane: Entity<Pane>,
+    active_pane: Entity<Pane>,
     commands: Vec<&'static CommandMetadata>,
     recent_commands: Vec<&'static str>,
     results: Vec<SearchResult>,
@@ -438,12 +438,13 @@ struct QuickAccessDelegate {
     scan_task: Option<Task<()>>,
     symbol_task: Option<Task<()>>,
     _project_subscription: Subscription,
+    _workspace_subscription: Option<Subscription>,
 }
 
 impl QuickAccessDelegate {
     fn new(
         project: Entity<Project>,
-        pane: Entity<Pane>,
+        active_pane: Entity<Pane>,
         workspace: WeakEntity<Workspace>,
         window: &mut Window,
         cx: &mut Context<Picker<Self>>,
@@ -466,11 +467,18 @@ impl QuickAccessDelegate {
                     }
                 }
             });
+        let workspace_subscription = workspace.upgrade().map(|workspace| {
+            cx.subscribe(&workspace, |picker, _, event: &crate::WorkspaceEvent, _| {
+                if let crate::WorkspaceEvent::ActivePaneChanged { pane } = event {
+                    picker.delegate_mut().active_pane = pane.clone();
+                }
+            })
+        });
         Self {
             state: FileSearchState::new(),
             symbols: SymbolSearchState::new(),
             workspace,
-            pane,
+            active_pane,
             commands: commands().collect(),
             recent_commands: Vec::new(),
             results: Vec::new(),
@@ -480,7 +488,12 @@ impl QuickAccessDelegate {
             scan_task: None,
             symbol_task: None,
             _project_subscription: project_subscription,
+            _workspace_subscription: workspace_subscription,
         }
+    }
+
+    fn active_pane(&self) -> &Entity<Pane> {
+        &self.active_pane
     }
 
     fn invalidate_files(&mut self) {
@@ -513,7 +526,7 @@ impl QuickAccessDelegate {
     }
 
     fn active_item_supports_line_column(&self, cx: &App) -> bool {
-        self.pane
+        self.active_pane()
             .read(cx)
             .active_item()
             .is_some_and(|item| item.can_navigate_to_line_column(cx))
@@ -521,7 +534,7 @@ impl QuickAccessDelegate {
 
     fn ensure_symbols_loaded(&mut self, cx: &mut Context<Picker<Self>>) {
         let active = self
-            .pane
+            .active_pane()
             .read(cx)
             .active_item()
             .map(|item| (item.item_id(), item.multi_buffer(cx)));
@@ -649,7 +662,7 @@ impl PickerDelegate for QuickAccessDelegate {
             }
             SearchResult::LineColumn { line, column } => {
                 let Some(target) = self
-                    .pane
+                    .active_pane()
                     .read(cx)
                     .active_item()
                     .map(|item| item.boxed_clone())
@@ -662,7 +675,7 @@ impl PickerDelegate for QuickAccessDelegate {
             }
             SearchResult::Symbol { symbol, .. } => {
                 let Some(target) = self
-                    .pane
+                    .active_pane()
                     .read(cx)
                     .active_item()
                     .map(|item| item.boxed_clone())
@@ -856,7 +869,7 @@ impl QuickAccessDelegate {
             .roots()
             .map(Path::to_path_buf)
             .collect();
-        self.pane
+        self.active_pane()
             .read(cx)
             .recent_file_paths(cx)
             .into_iter()
@@ -1041,14 +1054,15 @@ pub(crate) struct QuickAccess {
 impl QuickAccess {
     pub(crate) fn new(
         project: Entity<Project>,
-        pane: Entity<Pane>,
+        initial_pane: Entity<Pane>,
         workspace: WeakEntity<Workspace>,
         picker_layer: PopoverLayer,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let picker = cx.new(|cx| {
-            let delegate = QuickAccessDelegate::new(project, pane, workspace.clone(), window, cx);
+            let delegate =
+                QuickAccessDelegate::new(project, initial_pane, workspace.clone(), window, cx);
             Picker::new(
                 delegate,
                 scale::to_pixels(PREFERRED_WIDTH, window),

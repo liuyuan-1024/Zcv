@@ -17,7 +17,7 @@ fn current_layout_round_trip_and_newer_version_guard() {
             },
             ..DockStructure::default()
         },
-        pane: SerializedPane {
+        center: SerializedPaneGroup::Pane(SerializedPane {
             items: vec![
                 SerializedPaneItem::File(PathBuf::from("a.txt")),
                 SerializedPaneItem::Preview(PathBuf::from("b.txt")),
@@ -28,7 +28,7 @@ fn current_layout_round_trip_and_newer_version_guard() {
                 },
             ],
             active_item: Some(2),
-        },
+        }),
         panels: Vec::new(),
     };
     save(&path, &layout).unwrap();
@@ -53,10 +53,10 @@ fn invalid_active_item_index_is_reported_without_treating_layout_as_absent() {
     let path = directory.path().join("layout.json");
     let layout = WorkspaceLayout {
         version: LAYOUT_VERSION,
-        pane: SerializedPane {
+        center: SerializedPaneGroup::Pane(SerializedPane {
             items: Vec::new(),
             active_item: Some(0),
-        },
+        }),
         ..Default::default()
     };
     save(&path, &layout).unwrap();
@@ -91,7 +91,7 @@ fn current_layout_with_unknown_item_type_is_corrupt_instead_of_obsolete() {
         ..Default::default()
     })
     .unwrap();
-    corrupt["pane"]["items"] = serde_json::json!([{ "Source": "/old/document.txt" }]);
+    corrupt["center"]["Pane"]["items"] = serde_json::json!([{ "Source": "/old/document.txt" }]);
     fs::write(&path, serde_json::to_vec(&corrupt).unwrap()).unwrap();
     assert!(load(&path).is_err());
 }

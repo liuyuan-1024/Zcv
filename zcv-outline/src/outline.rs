@@ -13,7 +13,7 @@ use zcv_editor::{Editor, EditorEvent, OutlineEntry, OutlineVersion};
 use zcv_language::LanguageRegistry;
 use zcv_theme::color;
 use zcv_ui::{Scrollbar, bar_height, search_box, tree_vertical_inset};
-use zcv_workspace::{Pane, PaneEvent, Panel, PanelEvent};
+use zcv_workspace::{Pane, Panel, PanelEvent, Workspace, WorkspaceEvent};
 
 mod outline_item;
 mod outline_tree;
@@ -22,12 +22,12 @@ use outline_tree::{OutlineRow, OutlineRowKey, OutlineRowKind, has_multiple_files
 /// 当前活动编辑器的大纲面板。
 pub struct OutlinePanel {
     focus: FocusHandle,
-    pane: Entity<Pane>,
+    active_pane: Entity<Pane>,
     active_editor: Option<Entity<Editor>>,
     editor_subscription: Option<Subscription>,
     search_input: Entity<Editor>,
     _search_subscription: Subscription,
-    _pane_subscription: Subscription,
+    _workspace_subscription: Subscription,
     /// 当前查询筛选后的可见大纲行。
     rows: Vec<OutlineRow>,
     /// 已安装版本上的未过滤条目；查询变化只在其上重建行。
@@ -55,7 +55,8 @@ fn outline_refresh_needed(active: bool, version_changed: bool) -> bool {
 
 impl OutlinePanel {
     pub fn new(
-        pane: Entity<Pane>,
+        workspace: Entity<Workspace>,
+        initial_pane: Entity<Pane>,
         language_registry: Arc<LanguageRegistry>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -70,25 +71,26 @@ impl OutlinePanel {
                     panel.apply_filter(cx);
                 }
             });
-        let pane_subscription = cx.subscribe(&pane, |panel, pane, event: &PaneEvent, cx| {
-            if matches!(
-                event,
-                PaneEvent::AddItem { .. }
-                    | PaneEvent::ActivateItem { .. }
-                    | PaneEvent::RemovedItem { .. }
-            ) {
-                panel.refresh_active_editor(&pane, cx);
-            }
-        });
+        let workspace_subscription = cx.subscribe(
+            &workspace,
+            |panel, _workspace, event: &WorkspaceEvent, cx| match event {
+                WorkspaceEvent::ActivePaneChanged { pane }
+                | WorkspaceEvent::ActiveItemChanged { pane } => {
+                    panel.active_pane = pane.clone();
+                    panel.refresh_active_editor(pane, cx);
+                }
+                WorkspaceEvent::PaneAdded(_) | WorkspaceEvent::PaneRemoved(_) => {}
+            },
+        );
         let scroll_handle = UniformListScrollHandle::default();
         let mut panel = Self {
             focus: cx.focus_handle(),
             active_editor: None,
             editor_subscription: None,
-            pane,
+            active_pane: initial_pane.clone(),
             search_input,
             _search_subscription: search_subscription,
-            _pane_subscription: pane_subscription,
+            _workspace_subscription: workspace_subscription,
             rows: Vec::new(),
             source_entries: Vec::new(),
             outline_version: None,
@@ -98,8 +100,7 @@ impl OutlinePanel {
             scrollbar: Scrollbar::vertical(scroll_handle.clone()),
             scroll_handle,
         };
-        let pane = panel.pane.clone();
-        panel.refresh_active_editor(&pane, cx);
+        panel.refresh_active_editor(&initial_pane, cx);
         panel
     }
 
@@ -249,7 +250,7 @@ impl Render for OutlinePanel {
         let visible_rows = self.visible_rows();
         let rows_len = visible_rows.len();
         let active_editor = self.active_editor.clone();
-        let pane = self.pane.clone();
+        let pane = self.active_pane.clone();
         let weak_panel = cx.weak_entity();
         let weak_panel_for_toggle = weak_panel.clone();
         let list = uniform_list("outline-items", rows_len, move |range, window, cx| {

@@ -12,7 +12,7 @@ use zcv_multi_buffer::MultiBuffer;
 use zcv_project::Project;
 
 use crate::{
-    Item, ItemEvent, ItemHandle, LoadedFile, Pane, PaneEvent, Workspace,
+    Item, ItemEvent, ItemHandle, LoadedFile, Pane, SplitDirection, Workspace,
     provider_registry::ProviderRegistry,
 };
 
@@ -33,16 +33,47 @@ pub struct PreviewDocument {
 pub trait PreviewItemHandle: Send + 'static {
     /// 预览持有的源码 Item。
     fn source_item(&self, cx: &App) -> Box<dyn ItemHandle>;
+
+    /// 当前预览格式是否支持与源码双向滚动同步。
+    fn supports_scroll_sync(&self, cx: &App) -> bool;
+
+    /// 当前预览是否已锁定与源码的双向滚动同步。
+    fn is_scroll_sync_enabled(&self, cx: &App) -> bool;
+
+    /// 切换预览与源码的双向滚动同步锁定状态。
+    fn toggle_scroll_sync(&self, cx: &mut App);
 }
 
 /// 源码派生视图的协议。源码由预览持有，关闭源码标签不会销毁它。
 pub trait PreviewItem: Item {
     fn source_item(&self, cx: &App) -> Box<dyn ItemHandle>;
+
+    fn supports_scroll_sync(&self, _cx: &App) -> bool {
+        false
+    }
+
+    fn is_scroll_sync_enabled(&self, _cx: &App) -> bool {
+        false
+    }
+
+    fn toggle_scroll_sync(&mut self, _cx: &mut Context<Self>) {}
 }
 
 impl<T: PreviewItem> PreviewItemHandle for Entity<T> {
     fn source_item(&self, cx: &App) -> Box<dyn ItemHandle> {
         self.read(cx).source_item(cx)
+    }
+
+    fn supports_scroll_sync(&self, cx: &App) -> bool {
+        self.read(cx).supports_scroll_sync(cx)
+    }
+
+    fn is_scroll_sync_enabled(&self, cx: &App) -> bool {
+        self.read(cx).is_scroll_sync_enabled(cx)
+    }
+
+    fn toggle_scroll_sync(&self, cx: &mut App) {
+        self.update(cx, |preview, cx| preview.toggle_scroll_sync(cx));
     }
 }
 
@@ -191,12 +222,78 @@ impl Workspace {
     }
 
     pub(crate) fn toggle_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let context = self.preview_context(cx);
-        let external = self
-            .pane()
-            .update(cx, |pane, cx| toggle_preview(pane, &context, window, cx));
-        if let Some((provider, item, path)) = external {
-            provider.open(self, item, path, window, cx);
+        let source_pane = self.active_pane().clone();
+        let Some(item) = source_pane
+            .read(cx)
+            .active_item()
+            .map(ItemHandle::boxed_clone)
+        else {
+            return;
+        };
+        let item_id = item.item_id();
+        let transient = source_pane.read(cx).is_transient_item(item_id);
+
+        if let Some(preview) = item.as_preview_item(cx) {
+            let source = preview.source_item(cx);
+            let source_id = source.item_id();
+            // 优先聚焦已打开该源码的任意 Pane（如左侧源码分屏）。
+            for pane in self.panes() {
+                if let Some(index) = pane.read(cx).index_for_item(source_id) {
+                    let focus =
+                        pane.update(cx, |pane, cx| pane.activate_item_at(index, window, cx));
+                    self.set_active_pane(pane, cx);
+                    window.focus(&focus, cx);
+                    window.refresh();
+                    return;
+                }
+            }
+            let focus = source_pane.update(cx, |pane, cx| {
+                pane.add_item_at(source, None, transient, window, cx)
+            });
+            window.focus(&focus, cx);
+            window.refresh();
+            return;
+        }
+
+        let Some(source_preview) = SourcePreview::for_item(item.as_ref(), cx) else {
+            return;
+        };
+        match source_preview {
+            SourcePreview::External { provider, path } => {
+                provider.open(self, item, path, window, cx);
+            }
+            SourcePreview::Tab { provider, path } => {
+                // 若已有分屏打开了该文件的预览，直接激活该预览。
+                for pane in self.panes() {
+                    if let Some(index) = preview_index(pane.read(cx), &path, cx) {
+                        let focus =
+                            pane.update(cx, |pane, cx| pane.activate_item_at(index, window, cx));
+                        self.set_active_pane(pane, cx);
+                        window.focus(&focus, cx);
+                        window.refresh();
+                        return;
+                    }
+                }
+                let anchor = item.visible_source_anchor(cx);
+                let context = self.preview_context(cx);
+                let preview = context.create(item, provider.as_ref(), cx);
+                if let Some(anchor) = anchor {
+                    preview.reveal_source_anchor(anchor, cx);
+                }
+                // 默认在右侧分屏打开预览（若右侧已有相邻分屏则复用）。
+                let target_pane = self.find_or_create_adjacent_pane(
+                    &source_pane,
+                    SplitDirection::Right,
+                    window,
+                    cx,
+                );
+                let focus = target_pane.update(cx, |pane, cx| {
+                    pane.add_item_at(preview, None, transient, window, cx)
+                });
+                self.set_active_pane(target_pane, cx);
+                window.focus(&focus, cx);
+                window.refresh();
+            }
         }
     }
 }
@@ -294,107 +391,73 @@ pub(crate) fn open_persistent_preview(
     Some(pane.add_item_at(preview, None, false, window, cx))
 }
 
-pub(crate) type PendingExternalPreview = (
-    Arc<dyn ExternalPreviewProvider>,
-    Box<dyn ItemHandle>,
-    PathBuf,
-);
-
-pub(crate) fn toggle_preview(
-    pane: &mut Pane,
-    context: &PreviewContext,
-    window: &mut Window,
-    cx: &mut Context<Pane>,
-) -> Option<PendingExternalPreview> {
-    let item = pane.active_item()?.boxed_clone();
-    let item_id = item.item_id();
-    let transient = pane.is_transient_item(item_id);
-    let focus = if let Some(preview) = item.as_preview_item(cx) {
-        let source = preview.source_item(cx);
-        let source_id = source.item_id();
-        if let Some(index) = pane.index_for_item(source_id) {
-            pane.activate_item_at(index, window, cx)
-        } else {
-            pane.add_item_at(source, None, transient, window, cx)
-        }
-    } else {
-        match SourcePreview::for_item(item.as_ref(), cx)? {
-            SourcePreview::External { provider, path } => {
-                return Some((provider, item, path));
-            }
-            SourcePreview::Tab { provider, path } => {
-                if let Some(index) = preview_index(pane, &path, cx) {
-                    pane.activate_item_at(index, window, cx)
-                } else {
-                    let index = pane.index_for_item(item_id)?;
-                    let preview = context.create(item, provider.as_ref(), cx);
-                    pane.add_item_at(preview, Some(index + 1), transient, window, cx)
-                }
-            }
-        }
-    };
-    window.focus(&focus, cx);
-    window.refresh();
-    None
-}
-
-/// 阅读位置交接消费激活事件，不在标签容器中保存源码或预览位置。
-pub(crate) fn observe_pane(pane: &Entity<Pane>, cx: &mut App) -> Subscription {
-    cx.subscribe(pane, |pane, event, cx| {
-        let PaneEvent::ActivateItem {
-            item_id,
-            previous_item_id: Some(previous),
-        } = event
-        else {
-            return;
-        };
-        let outgoing = pane
-            .read(cx)
-            .tabs()
-            .find(|item| item.item_id() == *previous)
-            .map(ItemHandle::boxed_clone);
-        let incoming = pane
-            .read(cx)
-            .tabs()
-            .find(|item| item.item_id() == *item_id)
-            .map(ItemHandle::boxed_clone);
-        if let (Some(outgoing), Some(incoming)) = (outgoing, incoming) {
-            let path = outgoing.item_path(cx);
-            if path.is_some()
-                && path == incoming.item_path(cx)
-                && let Some(anchor) = outgoing.visible_source_anchor(cx)
-            {
-                incoming.reveal_source_anchor(anchor, cx);
-            }
-        }
-    })
-}
-
-/// 源元数据和编辑事实沿同一订阅传到派生视图，资源更新由格式实现处理。
-pub fn subscribe_to_preview_source<T: Item<Event = ItemEvent>>(
+/// 源元数据、编辑与双向视口滚动同步统一由此订阅转发。
+///
+/// 只有用户主动滚动发射的 `ItemEvent::ScrollChanged` 会触发同步，被动对齐不回传事件，
+/// 天然避免双向回弹循环；同步行为与 Pane/分屏拓扑无关。
+pub fn subscribe_to_preview_source<T: PreviewItem<Event = ItemEvent>>(
     source: &dyn ItemHandle,
     cx: &mut Context<T>,
     update: impl Fn(&mut T, &ItemEvent, &mut Context<T>) + Send + 'static,
 ) -> Subscription {
     let preview = cx.weak_entity();
-    source.subscribe_to_item_events(
+    let source_for_scroll = source.boxed_clone();
+    let source_sub = source.subscribe_to_item_events(
         cx,
-        Box::new(move |event, cx| {
-            if matches!(
-                event,
-                ItemEvent::PathChanged
-                    | ItemEvent::UpdateTab
-                    | ItemEvent::UpdateBreadcrumbs
-                    | ItemEvent::Edit
-            ) {
+        Box::new(move |event, cx| match event {
+            ItemEvent::PathChanged
+            | ItemEvent::UpdateTab
+            | ItemEvent::UpdateBreadcrumbs
+            | ItemEvent::Edit => {
                 let _ = preview.update(cx, |view, cx| {
                     update(view, &event, cx);
                     cx.emit(event);
                     cx.notify();
                 });
             }
+            ItemEvent::ScrollChanged => {
+                let preview = preview.clone();
+                let source = source_for_scroll.boxed_clone();
+                cx.defer(move |cx| {
+                    let Some(preview) = preview.upgrade() else {
+                        return;
+                    };
+                    if !preview.read(cx).is_scroll_sync_enabled(cx) {
+                        return;
+                    }
+                    if let Some(anchor) = source.visible_source_anchor(cx) {
+                        preview.update(cx, |view, cx| {
+                            view.reveal_source_anchor(anchor, cx);
+                        });
+                    }
+                });
+            }
+            ItemEvent::Error(_) => {}
         }),
-    )
+    );
+
+    let source_for_reverse = source.boxed_clone();
+    let preview_self = cx.entity();
+    let reverse_sub = cx.subscribe(&preview_self, move |view, preview, event, cx| {
+        if *event != ItemEvent::ScrollChanged || !view.is_scroll_sync_enabled(cx) {
+            return;
+        }
+        let preview = preview.downgrade();
+        let source = source_for_reverse.boxed_clone();
+        cx.defer(move |cx| {
+            let Some(preview) = preview.upgrade() else {
+                return;
+            };
+            if !preview.read(cx).is_scroll_sync_enabled(cx) {
+                return;
+            }
+            if let Some(anchor) = preview.update(cx, |view, cx| view.visible_source_anchor(cx)) {
+                source.reveal_source_anchor(anchor, cx);
+            }
+        });
+    });
+
+    Subscription::join(source_sub, reverse_sub)
 }
 
 #[cfg(test)]

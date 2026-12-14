@@ -15,9 +15,9 @@ use std::{
 use anyhow::Context as _;
 
 use gpui::{
-    AnyElement, AnyView, App, Context, Entity, EntityId, EventEmitter, Fill, FocusHandle,
-    IntoElement, Pixels, Point, PromptLevel, Render, ScrollHandle, StyleRefinement, Subscription,
-    Task, Window, div, prelude::*, px,
+    AnyElement, AnyView, App, Bounds, Context, DragMoveEvent, Entity, EntityId, EventEmitter, Fill,
+    FocusHandle, IntoElement, Pixels, Point, PromptLevel, Render, ScrollHandle, StyleRefinement,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 use zcv_actions::{CloseTab, NextTab, PrevTab};
 use zcv_project::Project;
@@ -25,7 +25,8 @@ use zcv_theme::{FileIcons, color, scale};
 use zcv_ui::{Button, ContextMenu, ContextMenuEntry, ContextMenuHost, SvgIcon, Tab, TabBar};
 
 use crate::{
-    DefaultPage, ItemEvent, ItemHandle, ResolvedFilePath, Toolbar, append_path_menu_entries,
+    DefaultPage, ItemEvent, ItemHandle, ResolvedFilePath, SplitDirection, Toolbar, Workspace,
+    append_path_menu_entries,
     layout_state::SerializedPane,
     shortcut_label_entry,
     workspace_state::saving::{SaveIntent, SaveOutcome, save_item},
@@ -51,6 +52,23 @@ pub enum PaneEvent {
     RemovedItem {
         item_id: EntityId,
     },
+    /// 请求以指定标签（或当前活动标签）向目标方向分屏。
+    SplitRequested {
+        item_id: Option<EntityId>,
+        direction: SplitDirection,
+    },
+    /// 跨 Pane 拖拽标签到当前 Pane 的标签栏或内容区。
+    MoveItemToPane {
+        from_pane: Entity<Pane>,
+        item_id: EntityId,
+        target_index: Option<usize>,
+    },
+    /// 拖拽标签到当前 Pane 的边缘热区触发分屏。
+    DropItemToSplit {
+        from_pane: Entity<Pane>,
+        item_id: EntityId,
+        direction: SplitDirection,
+    },
     ItemError {
         message: String,
     },
@@ -63,9 +81,7 @@ const TAB_HOVER_GROUP: &str = "pane.tab";
 // ═══ DraggedTab —— 拖拽载荷 + 幽灵视图 ═════════════════════════════
 
 /// 拖拽过程中传递的数据，同时也是拖拽时跟随鼠标的幽灵视图。
-///
-/// 仅支持同 Pane 内拖拽（drop 目标绑定在当前 Pane 的标签容器上）。
-/// `pane` 引用只用于幽灵视图读取标签数据，不参与 drop 的跨 Pane 判断（跨 Pane 拖拽暂不支持）。
+/// 支持同 Pane 重排、跨 Pane 移动，以及拖到内容区边缘触发分屏。
 #[derive(Clone)]
 struct DraggedTab {
     pane: Entity<Pane>,
@@ -138,6 +154,8 @@ pub struct Pane {
     toolbar: Entity<Toolbar>,
     /// 标签页右键菜单宿主。
     context_menu: ContextMenuHost,
+    /// 拖拽标签经过内容区边缘热区时的分屏落点预览方向。
+    drag_split_direction: Option<SplitDirection>,
 }
 
 impl Pane {
@@ -155,6 +173,7 @@ impl Pane {
             tab_bar_trailing: None,
             tab_bar_controls: None,
             toolbar: cx.new(|_| Toolbar::new()),
+            drag_split_direction: None,
         }
     }
 
@@ -234,6 +253,7 @@ impl Pane {
                         cx.notify();
                     }
                     ItemEvent::PathChanged | ItemEvent::UpdateBreadcrumbs => cx.notify(),
+                    ItemEvent::ScrollChanged => {}
                 });
             }),
         );
@@ -528,8 +548,27 @@ impl Pane {
             let close_others_weak = weak.clone();
             let close_left_weak = weak.clone();
             let close_right_weak = weak.clone();
+            let split_right_weak = weak.clone();
+            let split_down_weak = weak.clone();
 
             let mut menu = menu
+                .entry(ContextMenuEntry::new("向右分屏").handler(move |_, _, cx| {
+                    let _ = split_right_weak.update(cx, |_, cx| {
+                        cx.emit(PaneEvent::SplitRequested {
+                            item_id: Some(item_id),
+                            direction: SplitDirection::Right,
+                        });
+                    });
+                }))
+                .entry(ContextMenuEntry::new("向下分屏").handler(move |_, _, cx| {
+                    let _ = split_down_weak.update(cx, |_, cx| {
+                        cx.emit(PaneEvent::SplitRequested {
+                            item_id: Some(item_id),
+                            direction: SplitDirection::Down,
+                        });
+                    });
+                }))
+                .separator()
                 .entry(shortcut_label_entry("关闭当前标签", &CloseTab, cx).handler(
                     move |_, window, cx| {
                         let _ = close_weak.update(cx, |pane, cx| {
@@ -705,6 +744,60 @@ impl Pane {
                 .is_some_and(|item| item.item_focus_handle(cx).contains_focused(window, cx))
     }
 
+    /// 按 ID 查找本 Pane 中的标签句柄。
+    pub(crate) fn item_for_id(&self, item_id: EntityId) -> Option<&dyn ItemHandle> {
+        self.tabs
+            .iter()
+            .find(|item| item.item_id() == item_id)
+            .map(|item| item.as_ref())
+    }
+
+    /// 将标签页从本 Pane 移出（不销毁 Item），用于跨 Pane 移动或不支持克隆时的分屏。
+    pub(crate) fn take_item(
+        &mut self,
+        item_id: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(Box<dyn ItemHandle>, bool)> {
+        let pos = self
+            .tabs
+            .iter()
+            .position(|item| item.item_id() == item_id)?;
+        let was_transient = self.transient_items.remove(&item_id);
+        self.activation_history.retain(|&id| id != item_id);
+        let entry = self.tabs.remove(pos);
+        if self.active == Some(item_id) {
+            if !self.tabs.is_empty() {
+                self.activate_item_at(pos.min(self.tabs.len() - 1), window, cx);
+            } else {
+                self.active = None;
+                self.update_toolbar(window, cx);
+            }
+        }
+        cx.emit(PaneEvent::RemovedItem { item_id });
+        cx.notify();
+        Some((entry.item, was_transient))
+    }
+
+    /// 跨 Pane 接收移入的标签页：若已存在同 ID 标签则直接激活，否则插入指定位置。
+    pub(crate) fn insert_item(
+        &mut self,
+        item: Box<dyn ItemHandle>,
+        target_index: Option<usize>,
+        transient: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FocusHandle {
+        let item_id = item.item_id();
+        if let Some(index) = self.index_for_item(item_id) {
+            if !transient {
+                self.promote_transient_tab(item_id, cx);
+            }
+            return self.activate_item_at(index, window, cx);
+        }
+        self.add_item_at(item, target_index, transient, window, cx)
+    }
+
     /// 当前活动标签的 ItemHandle。
     pub fn active_item(&self) -> Option<&dyn ItemHandle> {
         let item_id = self.active?;
@@ -773,7 +866,7 @@ impl Pane {
         self.tabs.insert(to_ix.min(self.tabs.len()), tab);
     }
 
-    /// 处理标签拖拽放置（drop 目标在本 Pane 内，天然同 Pane）。
+    /// 处理标签拖拽放置：同 Pane 内重排，跨 Pane 时通知 Workspace 转移标签。
     fn handle_tab_drop(
         &mut self,
         dragged: &DraggedTab,
@@ -781,10 +874,78 @@ impl Pane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.drag_split_direction = None;
+        if dragged.pane != cx.entity() {
+            cx.emit(PaneEvent::MoveItemToPane {
+                from_pane: dragged.pane.clone(),
+                item_id: dragged.item_id,
+                target_index: Some(target_ix),
+            });
+            return;
+        }
         self.move_tab(dragged.ix, target_ix);
         self.activate_tab(dragged.item_id, window, cx);
         cx.emit(PaneEvent::ItemsChanged);
         cx.notify();
+    }
+
+    fn handle_content_drag_move(
+        &mut self,
+        event: &DragMoveEvent<DraggedTab>,
+        cx: &mut Context<Self>,
+    ) {
+        let dragged = event.drag(cx);
+        let can_split = dragged.pane != cx.entity() || self.tabs.len() > 1;
+        let next = if can_split && event.bounds.contains(&event.event.position) {
+            edge_split_direction(event.event.position, event.bounds)
+        } else {
+            None
+        };
+        if self.drag_split_direction != next {
+            self.drag_split_direction = next;
+            cx.notify();
+        }
+    }
+
+    fn handle_content_drop(&mut self, dragged: &DraggedTab, cx: &mut Context<Self>) {
+        let direction = self.drag_split_direction.take();
+        if let Some(direction) = direction {
+            cx.emit(PaneEvent::DropItemToSplit {
+                from_pane: dragged.pane.clone(),
+                item_id: dragged.item_id,
+                direction,
+            });
+        } else if dragged.pane != cx.entity() {
+            cx.emit(PaneEvent::MoveItemToPane {
+                from_pane: dragged.pane.clone(),
+                item_id: dragged.item_id,
+                target_index: None,
+            });
+        }
+        cx.notify();
+    }
+}
+
+/// 根据鼠标在内容区中的相对位置判断是否落入边缘分屏热区（边缘 25% 区域）。
+fn edge_split_direction(position: Point<Pixels>, bounds: Bounds<Pixels>) -> Option<SplitDirection> {
+    let width = bounds.size.width;
+    let height = bounds.size.height;
+    if width <= Pixels::ZERO || height <= Pixels::ZERO {
+        return None;
+    }
+    let rx = (position.x - bounds.left()) / width;
+    let ry = (position.y - bounds.top()) / height;
+    const EDGE: f32 = 0.25;
+    if rx < EDGE {
+        Some(SplitDirection::Left)
+    } else if rx > 1.0 - EDGE {
+        Some(SplitDirection::Right)
+    } else if ry < EDGE {
+        Some(SplitDirection::Up)
+    } else if ry > 1.0 - EDGE {
+        Some(SplitDirection::Down)
+    } else {
+        None
     }
 }
 
@@ -814,6 +975,13 @@ impl Pane {
 
 impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 无标签拖拽进行时清空残留的分屏预览。
+        let drag_split_direction = if cx.has_active_drag() {
+            self.drag_split_direction
+        } else {
+            self.drag_split_direction = None;
+            None
+        };
         let active_item_id = self.active;
         let transient_items = &self.transient_items;
         let active_item = self.active_item();
@@ -821,6 +989,14 @@ impl Render for Pane {
         let trailing = self.tab_bar_trailing.clone();
         let show_tab_bar =
             active_item_id.is_some() || trailing.is_some() || self.tab_bar_controls.is_some();
+        let is_inactive_split = window
+            .root::<Workspace>()
+            .flatten()
+            .is_some_and(|workspace| {
+                let workspace = workspace.read(cx);
+                workspace.pane_count() > 1 && !workspace.is_active_pane(&pane_entity)
+            });
+        let pane_focus = self.focus.clone();
 
         div()
             .track_focus(&self.focus)
@@ -832,26 +1008,53 @@ impl Render for Pane {
             .overflow_hidden()
             .size_full()
             .bg(color::current(cx).editor_background)
+            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                if !pane_focus.contains_focused(window, cx) {
+                    window.focus(&pane_focus, cx);
+                }
+            })
             .on_action(cx.listener(Self::handle_close_tab))
             .on_action(cx.listener(Self::handle_next_tab))
             .on_action(cx.listener(Self::handle_prev_tab))
             .when(show_tab_bar, |pane| {
-                pane.child(render_tab_bar(
-                    TabBarRenderParams {
-                        tabs: &self.tabs,
-                        active_item_id,
-                        transient_items,
-                        pane_entity,
-                        scroll_handle: &self.scroll_handle,
-                        trailing,
-                        tab_bar_controls: self.tab_bar_controls.clone(),
-                    },
-                    window,
-                    cx,
-                ))
+                pane.child(
+                    div()
+                        .flex_shrink_0()
+                        .when(is_inactive_split, |bar| bar.opacity(0.75))
+                        .child(render_tab_bar(
+                            TabBarRenderParams {
+                                tabs: &self.tabs,
+                                active_item_id,
+                                transient_items,
+                                pane_entity: pane_entity.clone(),
+                                scroll_handle: &self.scroll_handle,
+                                trailing,
+                                tab_bar_controls: self.tab_bar_controls.clone(),
+                            },
+                            window,
+                            cx,
+                        )),
+                )
             })
             .child(self.toolbar.clone())
-            .child(render_content(active_item_id, active_item, cx))
+            .child(
+                div()
+                    .id(("pane-content", pane_entity.entity_id()))
+                    .relative()
+                    .flex_1()
+                    .flex()
+                    .overflow_hidden()
+                    .child(render_content(active_item_id, active_item, cx))
+                    .on_drag_move(
+                        cx.listener(|pane, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                            pane.handle_content_drag_move(event, cx);
+                        }),
+                    )
+                    .on_drop(cx.listener(|pane, dragged: &DraggedTab, _, cx| {
+                        pane.handle_content_drop(dragged, cx);
+                    }))
+                    .children(drag_split_direction.map(|dir| render_split_drop_overlay(dir, cx))),
+            )
             .children(self.context_menu.render_right_click(window))
     }
 }
@@ -993,14 +1196,15 @@ fn render_tab(
             },
             |tab, _, _, cx| cx.new(|_| tab.clone()),
         )
-        .drag_over::<DraggedTab>(
+        .drag_over::<DraggedTab>({
+            let pane = pane_entity.clone();
             move |mut tab: StyleRefinement, dragged: &DraggedTab, _, cx| {
-                if ix != dragged.ix {
+                if dragged.pane != pane || ix != dragged.ix {
                     tab.background = Some(Fill::from(color::current(cx).element_hover));
                 }
                 tab
-            },
-        )
+            }
+        })
         .on_drop({
             let pane = pane_entity.clone();
             move |dragged: &DraggedTab, window, cx| {
@@ -1148,6 +1352,23 @@ fn tab_end_button(
                 .child(close_button(pane_entity, item_id, cx)),
         )
         .into_any_element()
+}
+
+/// 拖拽标签到内容区四边热区时的半透明分屏落点预览。
+fn render_split_drop_overlay(direction: SplitDirection, cx: &App) -> AnyElement {
+    let accent = color::current(cx).accent;
+    let overlay = div()
+        .absolute()
+        .bg(accent.opacity(0.14))
+        .border_1()
+        .border_color(accent.opacity(0.65));
+    match direction {
+        SplitDirection::Left => overlay.top_0().bottom_0().left_0().w(gpui::relative(0.5)),
+        SplitDirection::Right => overlay.top_0().bottom_0().right_0().w(gpui::relative(0.5)),
+        SplitDirection::Up => overlay.top_0().left_0().right_0().h(gpui::relative(0.5)),
+        SplitDirection::Down => overlay.bottom_0().left_0().right_0().h(gpui::relative(0.5)),
+    }
+    .into_any_element()
 }
 
 // ── Editor Content ────────────────────────────────────────────────────

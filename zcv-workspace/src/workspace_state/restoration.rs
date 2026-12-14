@@ -1,14 +1,15 @@
 //! 布局恢复的结果、源项复用和原记录保护；状态由 Workspace 持有。
 
-use gpui::{App, Context, Task, Window};
+use gpui::{App, Context, Entity, Task, Window};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use zcv_ui::{ToastAction, ToastKind};
 
 use super::{Restoration, Workspace};
 use crate::{
-    ItemHandle,
+    ItemHandle, Pane,
     item_provider::{load_file, serialized_item_provider_for_kind},
-    layout_state::{self, PanelState, SerializedPane, SerializedPaneItem},
+    layout_state::{self, PanelState, SerializedPane, SerializedPaneGroup, SerializedPaneItem},
+    pane_group::{Member, PaneAxis, PaneGroup},
     panel::PanelHandle,
     preview,
 };
@@ -74,14 +75,78 @@ impl Workspace {
         Ok(())
     }
 
-    pub(super) fn restore_pane(
+    pub(super) fn restore_center(
         &mut self,
+        state: &SerializedPaneGroup,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<Vec<String>> {
+        let mut initial_pane = Some(self.active_pane.clone());
+        let mut pane_states = Vec::new();
+        let root =
+            self.build_restored_member(state, &mut initial_pane, &mut pane_states, window, cx);
+        self.center = PaneGroup::with_root(root);
+
+        let tasks: Vec<Task<Vec<String>>> = pane_states
+            .into_iter()
+            .map(|(pane, pane_state)| self.restore_pane(pane, &pane_state, window, cx))
+            .collect();
+        cx.spawn(async move |_, _| {
+            let mut errors = Vec::new();
+            for task in tasks {
+                errors.extend(task.await);
+            }
+            errors
+        })
+    }
+
+    fn build_restored_member(
+        &mut self,
+        state: &SerializedPaneGroup,
+        initial_pane: &mut Option<Entity<Pane>>,
+        pane_states: &mut Vec<(Entity<Pane>, SerializedPane)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Member {
+        match state {
+            SerializedPaneGroup::Pane(serialized) => {
+                let pane = initial_pane
+                    .take()
+                    .unwrap_or_else(|| self.create_pane(window, cx));
+                pane_states.push((pane.clone(), serialized.clone()));
+                Member::Pane(pane)
+            }
+            SerializedPaneGroup::Axis {
+                axis,
+                members,
+                flexes,
+            } => {
+                let built: Vec<Member> = members
+                    .iter()
+                    .map(|child| {
+                        self.build_restored_member(child, initial_pane, pane_states, window, cx)
+                    })
+                    .collect();
+                if built.len() == 1 {
+                    return built.into_iter().next().unwrap();
+                }
+                Member::Axis(PaneAxis::load(
+                    (*axis).into(),
+                    built,
+                    (!flexes.is_empty()).then(|| flexes.clone()),
+                ))
+            }
+        }
+    }
+
+    fn restore_pane(
+        &mut self,
+        pane: Entity<Pane>,
         state: &SerializedPane,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<Vec<String>> {
         let project = self.project.clone();
-        let pane = self.pane.clone();
         let items = state.items.clone();
         let mut files = HashMap::new();
         let mut custom = Vec::new();

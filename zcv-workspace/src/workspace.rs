@@ -16,6 +16,7 @@ mod item;
 mod item_provider;
 mod layout_state;
 mod pane;
+mod pane_group;
 mod panel;
 mod panel_buttons;
 mod persistence;
@@ -50,6 +51,7 @@ pub use item_provider::{
 };
 pub use layout_state::SerializedPaneItem;
 pub use pane::{Pane, PaneEvent};
+pub use pane_group::{Member, PaneAxis, PaneGroup, SplitDirection};
 pub use panel::{Panel, PanelEvent, PanelHandle, PanelMaximization};
 pub use panel_buttons::PanelButtons;
 pub use persistence::WorkspaceStorage;
@@ -69,7 +71,7 @@ pub use toolbar::{Toolbar, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemVie
 pub use top_bar::TopBar;
 pub use window_bounds::load_window_bounds;
 pub use window_zoom::{WindowZoom, ZoomChange, ZoomTarget};
-pub use workspace_state::{OpenOptions, Workspace, lifecycle::CloseIntent};
+pub use workspace_state::{OpenOptions, Workspace, WorkspaceEvent, lifecycle::CloseIntent};
 
 /// 读取窗口根工作区的排版快照。
 ///

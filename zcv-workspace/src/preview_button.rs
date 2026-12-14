@@ -2,6 +2,7 @@
 
 use gpui::{App, Context, EventEmitter, Render, Subscription, Window, div, prelude::*};
 use zcv_actions::TogglePreview;
+use zcv_theme::scale;
 use zcv_ui::Button;
 
 use crate::{
@@ -87,6 +88,35 @@ impl ToolbarItemView for PreviewButton {
 
 impl Render for PreviewButton {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sync_button = self
+            .active_item
+            .as_deref()
+            .and_then(|item| item.as_preview_item(cx))
+            .filter(|preview| preview.supports_scroll_sync(cx))
+            .map(|preview| {
+                let locked = preview.is_scroll_sync_enabled(cx);
+                let entity = cx.weak_entity();
+                let icon = if locked {
+                    "icons/lock.svg"
+                } else {
+                    "icons/lock_off.svg"
+                };
+                let label = if locked {
+                    "解除同步滚动"
+                } else {
+                    "锁定同步滚动"
+                };
+                div().debug_selector(|| "preview-scroll-sync".into()).child(
+                    Button::icon("preview-toolbar-scroll-sync", icon)
+                        .label(label)
+                        .selected(locked)
+                        .on_click(move |_, _, cx| {
+                            preview.toggle_scroll_sync(cx);
+                            let _ = entity.update(cx, |_, cx| cx.notify());
+                        }),
+                )
+            });
+
         let button = match self.action {
             Some(PreviewAction::Open(label)) => Button::icon("toolbar-preview", "icons/eye.svg")
                 .label(label)
@@ -98,6 +128,10 @@ impl Render for PreviewButton {
         };
         div()
             .debug_selector(|| "document-preview".into())
+            .flex()
+            .items_center()
+            .gap(scale::S2)
+            .children(sync_button)
             .child(button.on_click(move |_, window, cx| {
                 window.dispatch_action(Box::new(TogglePreview), cx);
             }))

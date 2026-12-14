@@ -122,7 +122,7 @@ fn lost_window_focus_returns_to_the_active_pane(cx: &mut TestAppContext) {
         (host.workspace.clone(), host.temporary.clone())
     });
     let pane_focus = cx.read_entity(&workspace, |workspace, cx| {
-        workspace.pane.read(cx).focus_handle()
+        workspace.active_pane.read(cx).focus_handle()
     });
     cx.run_until_parked();
     cx.update(|window, cx| window.focus(&temporary, cx));
@@ -154,7 +154,7 @@ fn saving_a_conflicted_item_shows_one_persistent_choice_toast(cx: &mut TestAppCo
         restores: restores.clone(),
     });
     workspace.update_in(cx, |workspace, window, cx| {
-        workspace.pane.update(cx, |pane, cx| {
+        workspace.active_pane.update(cx, |pane, cx| {
             pane.open_item(Box::new(item), false, window, cx);
         });
         workspace.handle_save(&Save, window, cx);
@@ -601,7 +601,7 @@ fn closed_dock_stays_in_action_lifecycle_and_can_reopen(cx: &mut TestAppContext)
 
     // 快捷键：panel 可见但未聚焦时，只聚焦，不隐藏。
     let center_focus = cx.read_entity(&workspace, |workspace, cx| {
-        workspace.pane.read(cx).focus_handle()
+        workspace.active_pane.read(cx).focus_handle()
     });
     cx.update(|window, cx| window.focus(&center_focus, cx));
     cx.dispatch_action(FocusOrHidePanel::new("test-panel"));
@@ -684,7 +684,7 @@ fn later_workspace_navigation_keeps_the_latest_focus(cx: &mut TestAppContext) {
         workspace
     });
     let center_focus = cx.read_entity(&workspace, |workspace, cx| {
-        workspace.pane.read(cx).focus_handle()
+        workspace.active_pane.read(cx).focus_handle()
     });
 
     workspace.update_in(cx, |workspace, window, cx| {
@@ -714,7 +714,7 @@ fn closing_focused_panel_returns_focus_to_the_center_pane(cx: &mut TestAppContex
         workspace
     });
     let center_focus = cx.read_entity(&workspace, |workspace, cx| {
-        workspace.pane.read(cx).focus_handle()
+        workspace.active_pane.read(cx).focus_handle()
     });
     workspace.update_in(cx, |workspace, window, cx| {
         assert!(workspace.open_panel("test-panel", window, cx));
@@ -923,7 +923,7 @@ fn maximized_bottom_panel_survives_hiding_and_center_focus(cx: &mut TestAppConte
     cx.run_until_parked();
     cx.refresh().unwrap();
     let center_focus = cx.read_entity(&workspace, |workspace, cx| {
-        workspace.pane.read(cx).focus_handle()
+        workspace.active_pane.read(cx).focus_handle()
     });
     // 从面板生命周期请求关闭，与底栏按钮使用同一隐藏路径。
     panel.update(cx, |_, cx| cx.emit(PanelEvent::Close));

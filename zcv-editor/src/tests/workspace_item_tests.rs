@@ -1,6 +1,6 @@
 use std::{cell::RefCell, fs, rc::Rc, sync::Arc, time::Duration};
 
-use gpui::{AppContext as _, Empty, TestAppContext};
+use gpui::{Empty, TestAppContext};
 use zcv_fs_watch::{FsEventStream, Watcher};
 use zcv_language::{FileDiskState, FileHandle, LanguageRegistry};
 use zcv_multi_buffer::ExcerptRange;

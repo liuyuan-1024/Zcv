@@ -386,7 +386,6 @@
       "ctrl-o": "workspace::OpenLocalDirectory",
       "ctrl-s": "workspace::Save",
       "ctrl-p": "workspace::FocusQuickAccess",
-      "ctrl-shift-p": "workspace::FocusCommands",
       "ctrl-g": "workspace::FocusLineColumn",
 
       // =========================

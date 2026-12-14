@@ -103,7 +103,7 @@ fn first_click_on_unfocused_tree_focuses_and_opens(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.read_entity(&workspace, |workspace, cx| {
         assert_eq!(
-            workspace.pane().read(cx).active_path(cx).as_deref(),
+            workspace.active_pane().read(cx).active_path(cx).as_deref(),
             Some(file.as_path())
         )
     });
@@ -180,7 +180,7 @@ fn clicking_marked_file_activates_clicked_row_and_collapses_selection(cx: &mut T
     cx.run_until_parked();
     cx.read_entity(&workspace, |workspace, cx| {
         assert_eq!(
-            workspace.pane().read(cx).active_path(cx).as_deref(),
+            workspace.active_pane().read(cx).active_path(cx).as_deref(),
             Some(file_a.as_path())
         );
     });
@@ -188,7 +188,7 @@ fn clicking_marked_file_activates_clicked_row_and_collapses_selection(cx: &mut T
     cx.run_until_parked();
     cx.read_entity(&workspace, |workspace, cx| {
         assert_eq!(
-            workspace.pane().read(cx).active_path(cx).as_deref(),
+            workspace.active_pane().read(cx).active_path(cx).as_deref(),
             Some(file_a.as_path())
         )
     });
@@ -217,7 +217,7 @@ fn clicking_marked_file_activates_clicked_row_and_collapses_selection(cx: &mut T
     });
     cx.run_until_parked();
     cx.update(|window, cx| {
-        let pane = workspace.read(cx).pane().read(cx);
+        let pane = workspace.read(cx).active_pane().read(cx);
         assert_eq!(pane.active_path(cx).as_deref(), Some(file_a.as_path()));
         let item = pane.active_item().expect("应激活点击的文件");
         assert!(item.item_focus_handle(cx).contains_focused(window, cx));

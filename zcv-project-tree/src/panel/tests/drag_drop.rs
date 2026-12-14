@@ -359,11 +359,11 @@ fn drag_does_not_open_file_preview_and_keeps_selection(cx: &mut TestAppContext) 
     cx.simulate_click(point(px(10.), row_y(3)), secondary);
     cx.run_until_parked();
     let before = cx.read_entity(&workspace, |workspace, cx| {
-        workspace.pane().read(cx).tabs().len()
+        workspace.active_pane().read(cx).tabs().len()
     });
     simulate_drag(cx, 2, 1);
     cx.read_entity(&workspace, |workspace, cx| {
-        assert_eq!(workspace.pane().read(cx).tabs().len(), before)
+        assert_eq!(workspace.active_pane().read(cx).tabs().len(), before)
     });
     assert!(!file_a.exists() && !file_b.exists());
     assert!(target.join("a.txt").is_file() && target.join("b.txt").is_file());

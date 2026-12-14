@@ -46,6 +46,7 @@ impl Editor {
         let display_snapshot = self.display_snapshot(cx).clone();
         if self.scroll_manager.scroll_by(delta, &display_snapshot) {
             self.input_layout = None;
+            cx.emit(EditorEvent::Scrolled);
             cx.notify();
             true
         } else {
@@ -95,6 +96,7 @@ impl Editor {
         let display_snapshot = self.display_snapshot(cx).clone();
         if self.scroll_manager.scroll_to(scroll_top, &display_snapshot) {
             self.input_layout = None;
+            cx.emit(EditorEvent::Scrolled);
             cx.notify();
             true
         } else {

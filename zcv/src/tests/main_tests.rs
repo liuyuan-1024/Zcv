@@ -99,7 +99,7 @@ fn startup_file_opens_in_empty_workspace(cx: &mut TestAppContext) {
                 assert!(workspace.project().read(cx).main_root().is_none());
                 assert_eq!(
                     workspace
-                        .pane()
+                        .active_pane()
                         .read(cx)
                         .active_item()
                         .and_then(|item| item.item_path(cx)),
@@ -143,7 +143,7 @@ fn incoming_file_reuses_existing_window(cx: &mut TestAppContext) {
                 assert_eq!(
                     workspace
                         .read(cx)
-                        .pane()
+                        .active_pane()
                         .read(cx)
                         .active_item()
                         .and_then(|item| item.item_path(cx))

@@ -35,7 +35,7 @@ fn quick_access_leaves_room_for_top_bar_buttons_at_large_ui_sizes(cx: &mut TestA
     let (host, visual) = cx.add_window_view(|window, cx| {
         let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
         let project = workspace.read(cx).project().clone();
-        let pane = workspace.read(cx).pane().clone();
+        let pane = workspace.read(cx).active_pane().clone();
         let bar = cx.new(|cx| {
             TopBar::new(
                 Rc::new(|_, _, _| {}),

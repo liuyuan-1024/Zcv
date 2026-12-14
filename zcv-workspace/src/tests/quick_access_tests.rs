@@ -100,7 +100,7 @@ fn escape_restores_the_focus_before_quick_access(cx: &mut TestAppContext) {
     let (host, cx) = cx.add_window_view(|window, cx| {
         let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
         let project = workspace.read(cx).project().clone();
-        let pane = workspace.read(cx).pane().clone();
+        let pane = workspace.read(cx).active_pane().clone();
         let search = cx.new(|cx| {
             QuickAccess::new(
                 project,
@@ -155,7 +155,7 @@ fn clicking_quick_access_records_the_focus_before_the_input_takes_it(cx: &mut Te
             search: cx.new(|cx| {
                 QuickAccess::new(
                     project,
-                    workspace.read(cx).pane().clone(),
+                    workspace.read(cx).active_pane().clone(),
                     workspace.downgrade(),
                     PopoverLayer::default(),
                     window,
@@ -205,7 +205,7 @@ fn line_column_entry_reuses_input_and_normal_search_does_not_offer_navigation(
             search: cx.new(|cx| {
                 QuickAccess::new(
                     project,
-                    workspace.read(cx).pane().clone(),
+                    workspace.read(cx).active_pane().clone(),
                     workspace.downgrade(),
                     PopoverLayer::default(),
                     window,
@@ -318,7 +318,7 @@ fn command_confirmation_closes_picker_and_restores_focus_before_dispatch(cx: &mu
             search: cx.new(|cx| {
                 QuickAccess::new(
                     workspace.read(cx).project().clone(),
-                    workspace.read(cx).pane().clone(),
+                    workspace.read(cx).active_pane().clone(),
                     workspace.downgrade(),
                     PopoverLayer::default(),
                     window,
@@ -358,7 +358,7 @@ fn confirming_an_empty_query_keeps_quick_access_open(cx: &mut TestAppContext) {
         let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
         QuickAccess::new(
             workspace.read(cx).project().clone(),
-            workspace.read(cx).pane().clone(),
+            workspace.read(cx).active_pane().clone(),
             workspace.downgrade(),
             PopoverLayer::default(),
             window,
@@ -399,7 +399,7 @@ fn asynchronous_files_refresh_current_picker_query_and_keep_single_input(cx: &mu
         });
         QuickAccess::new(
             project,
-            workspace.read(cx).pane().clone(),
+            workspace.read(cx).active_pane().clone(),
             workspace.downgrade(),
             PopoverLayer::default(),
             window,
@@ -446,7 +446,7 @@ fn line_column_entry_for_unsupported_item_has_no_navigation_result(cx: &mut Test
             search: cx.new(|cx| {
                 QuickAccess::new(
                     project,
-                    workspace.read(cx).pane().clone(),
+                    workspace.read(cx).active_pane().clone(),
                     workspace.downgrade(),
                     PopoverLayer::default(),
                     window,
@@ -704,7 +704,7 @@ fn command_candidates_come_from_described_actions(cx: &mut TestAppContext) {
         let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
         QuickAccess::new(
             workspace.read(cx).project().clone(),
-            workspace.read(cx).pane().clone(),
+            workspace.read(cx).active_pane().clone(),
             workspace.downgrade(),
             PopoverLayer::default(),
             window,
@@ -750,7 +750,7 @@ fn palette_merges_input_and_results_centered_on_trigger(cx: &mut TestAppContext)
             search: cx.new(|cx| {
                 QuickAccess::new(
                     project,
-                    workspace.read(cx).pane().clone(),
+                    workspace.read(cx).active_pane().clone(),
                     workspace.downgrade(),
                     PopoverLayer::default(),
                     window,
@@ -888,7 +888,7 @@ fn command_match_renders_shortcut_only_when_bound(cx: &mut TestAppContext) {
             search: cx.new(|cx| {
                 QuickAccess::new(
                     project,
-                    workspace.read(cx).pane().clone(),
+                    workspace.read(cx).active_pane().clone(),
                     workspace.downgrade(),
                     PopoverLayer::default(),
                     window,
@@ -934,7 +934,7 @@ fn focusing_quick_access_inside_workspace_update_does_not_reenter_workspace(
     let (host, visual) = cx.add_window_view(|window, cx| {
         let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
         let project = workspace.read(cx).project().clone();
-        let pane = workspace.read(cx).pane().clone();
+        let pane = workspace.read(cx).active_pane().clone();
         OffsetQuickAccessHost {
             search: cx.new(|cx| {
                 QuickAccess::new(
@@ -990,7 +990,7 @@ fn palette_layout_and_result_typography_follow_window_zoom(cx: &mut TestAppConte
     let (host, visual) = cx.add_window_view(|window, cx| {
         let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
         let project = workspace.read(cx).project().clone();
-        let pane = workspace.read(cx).pane().clone();
+        let pane = workspace.read(cx).active_pane().clone();
         TitleBarQuickAccessHost {
             title_bar: TitleBar::default(),
             search: cx.new(|cx| {
@@ -1274,7 +1274,7 @@ fn file_with_line_column_opens_file_at_target_location(cx: &mut TestAppContext) 
             .expect("应创建本地项目")
         });
         let workspace = cx.new(|cx| workspace_with_project(project.clone(), window, cx));
-        let pane = workspace.read(cx).pane().clone();
+        let pane = workspace.read(cx).active_pane().clone();
         FocusHost {
             search: cx.new(|cx| {
                 QuickAccess::new(
@@ -1346,7 +1346,7 @@ fn symbol_prefix_lists_filters_and_navigates_active_editor_symbols(cx: &mut Test
             .expect("应创建本地项目")
         });
         let workspace = cx.new(|cx| workspace_with_project(project.clone(), window, cx));
-        let pane = workspace.read(cx).pane().clone();
+        let pane = workspace.read(cx).active_pane().clone();
         FocusHost {
             search: cx.new(|cx| {
                 QuickAccess::new(

@@ -19,7 +19,14 @@ use zcv_path::AbsolutePathBuf;
 use zcv_settings::UserSettings;
 
 use super::super::*;
-use crate::layout_state::{SerializedPane, SerializedPaneItem};
+use crate::layout_state::{SerializedPane, SerializedPaneGroup, SerializedPaneItem};
+
+fn single_pane(center: &SerializedPaneGroup) -> &SerializedPane {
+    match center {
+        SerializedPaneGroup::Pane(pane) => pane,
+        SerializedPaneGroup::Axis { .. } => panic!("预期单 Pane 布局"),
+    }
+}
 
 /// 文件内容由领域模块负责；工作区测试只替换路径到 Item 的创建边界。
 struct FileProvider;
@@ -126,7 +133,7 @@ fn fixed_file_items_survive_layout_round_trip(cx: &mut TestAppContext) {
     });
     visual.run_until_parked();
     workspace.update(visual, |workspace, cx| {
-        let pane = workspace.pane.read(cx);
+        let pane = workspace.active_pane.read(cx);
         let active = pane.active_item().expect("应激活图片");
         assert_eq!(active.item_path(cx), Some(image.clone()));
         assert!(active.as_preview_item(cx).is_none(), "图片是独立文件 Item");
@@ -142,7 +149,7 @@ fn fixed_file_items_survive_layout_round_trip(cx: &mut TestAppContext) {
     let saved = layout_state::load(&layout_path)
         .unwrap()
         .expect("应保存布局");
-    assert_eq!(saved.pane.active_item, Some(1));
+    assert_eq!(single_pane(&saved.center).active_item, Some(1));
 
     let (restored, visual) = cx.add_window_view(|window, cx| {
         crate::test_support::init_test_storage(cx);
@@ -158,9 +165,17 @@ fn fixed_file_items_survive_layout_round_trip(cx: &mut TestAppContext) {
     });
     visual.run_until_parked();
     visual.read_entity(&restored, |workspace, cx| {
-        assert_eq!(workspace.pane.read(cx).serialized(cx), saved.pane);
         assert_eq!(
-            workspace.pane.read(cx).active_item().unwrap().item_path(cx),
+            workspace.active_pane.read(cx).serialized(cx),
+            *single_pane(&saved.center)
+        );
+        assert_eq!(
+            workspace
+                .active_pane
+                .read(cx)
+                .active_item()
+                .unwrap()
+                .item_path(cx),
             Some(image)
         );
     });
@@ -208,7 +223,7 @@ fn transient_file_item_is_not_persisted(cx: &mut TestAppContext) {
     });
     visual.run_until_parked();
     visual.read_entity(&workspace, |workspace, cx| {
-        let pane = workspace.pane.read(cx);
+        let pane = workspace.active_pane.read(cx);
         assert!(pane.active_item().is_some(), "单击应打开图片");
         assert!(pane.serialized(cx).items.is_empty(), "临时图片不能写入布局");
     });
@@ -253,10 +268,10 @@ fn file_open_waits_for_asynchronous_restoration(cx: &mut TestAppContext) {
     let layout_path = crate::layout_state::path_in(directory.path(), &[]);
     let layout = WorkspaceLayout {
         version: layout_state::LAYOUT_VERSION,
-        pane: SerializedPane {
+        center: SerializedPaneGroup::Pane(SerializedPane {
             items: vec![SerializedPaneItem::File(old.clone())],
             active_item: Some(0),
-        },
+        }),
         ..Default::default()
     };
     layout_state::save(&layout_path, &layout).unwrap();
@@ -291,14 +306,14 @@ fn file_open_waits_for_asynchronous_restoration(cx: &mut TestAppContext) {
     visual.run_until_parked();
     visual.read_entity(&owner, |workspace, cx| {
         assert!(
-            workspace.pane.read(cx).is_empty(),
+            workspace.active_pane.read(cx).is_empty(),
             "恢复完成前不能发布后来的打开请求"
         );
     });
     release.send(()).unwrap();
     visual.run_until_parked();
     visual.read_entity(&owner, |workspace, cx| {
-        let pane = workspace.pane.read(cx);
+        let pane = workspace.active_pane.read(cx);
         assert_eq!(
             pane.serialized(cx).items,
             vec![
@@ -370,7 +385,10 @@ fn changed_project_roots_save_and_restore_layout_under_current_identity(cx: &mut
     let saved = layout_state::load(&layout_state::path_in(&layouts, &roots))
         .unwrap()
         .unwrap();
-    assert_eq!(saved.pane.items, [SerializedPaneItem::File(file.clone())]);
+    assert_eq!(
+        single_pane(&saved.center).items,
+        [SerializedPaneItem::File(file.clone())]
+    );
     assert_eq!(
         fs::read(&empty_path).unwrap(),
         empty,
@@ -399,7 +417,10 @@ fn changed_project_roots_save_and_restore_layout_under_current_identity(cx: &mut
     });
     visual.run_until_parked();
     visual.read_entity(&restored, |workspace, cx| {
-        assert_eq!(workspace.pane.read(cx).serialized(cx), saved.pane)
+        assert_eq!(
+            workspace.active_pane.read(cx).serialized(cx),
+            *single_pane(&saved.center)
+        )
     });
     restored.update(visual, |workspace, cx| {
         workspace
@@ -430,8 +451,8 @@ fn changed_project_roots_save_and_restore_layout_under_current_identity(cx: &mut
         layout_state::load(&layout_state::path_in(&layouts, &roots))
             .unwrap()
             .unwrap()
-            .pane,
-        saved.pane,
+            .center,
+        saved.center,
         "后续根变化不能覆盖原根集合的布局"
     );
 }
@@ -496,7 +517,7 @@ fn concurrent_file_opens_reuse_one_item_without_rebuilding_views(cx: &mut TestAp
     visual.run_until_parked();
     assert_eq!(builds.load(Ordering::SeqCst), 1);
     visual.read_entity(&owner, |workspace, cx| {
-        assert_eq!(workspace.pane.read(cx).tabs().len(), 1)
+        assert_eq!(workspace.active_pane.read(cx).tabs().len(), 1)
     });
     owner.update_in(visual, |workspace, window, cx| {
         workspace.open_path(
@@ -547,7 +568,7 @@ fn focus_and_transient_tab_options_are_independent(cx: &mut TestAppContext) {
     });
     visual.run_until_parked();
     owner.update_in(visual, |workspace, window, cx| {
-        let pane = workspace.pane.read(cx);
+        let pane = workspace.active_pane.read(cx);
         assert!(pane.serialized(cx).items.is_empty());
         assert!(
             pane.active_item()
@@ -568,7 +589,7 @@ fn focus_and_transient_tab_options_are_independent(cx: &mut TestAppContext) {
     });
     visual.run_until_parked();
     owner.update_in(visual, |workspace, window, cx| {
-        assert_eq!(workspace.pane.read(cx).serialized(cx).items.len(), 1);
+        assert_eq!(workspace.active_pane.read(cx).serialized(cx).items.len(), 1);
         assert!(
             workspace.focus.is_focused(window),
             "固定标签不应隐式取得焦点"
@@ -606,13 +627,13 @@ fn partial_restoration_preserves_original_layout_until_user_resets_it(cx: &mut T
     let path = layout_state::path_in(directory.path(), &[]);
     let layout = WorkspaceLayout {
         version: layout_state::LAYOUT_VERSION,
-        pane: SerializedPane {
+        center: SerializedPaneGroup::Pane(SerializedPane {
             items: vec![
                 SerializedPaneItem::File(good.clone()),
                 SerializedPaneItem::File(bad),
             ],
             active_item: Some(0),
-        },
+        }),
         ..Default::default()
     };
     layout_state::save(&path, &layout).unwrap();
@@ -637,7 +658,7 @@ fn partial_restoration_preserves_original_layout_until_user_resets_it(cx: &mut T
     });
     visual.run_until_parked();
     owner.update(visual, |workspace, cx| {
-        assert_eq!(workspace.pane.read(cx).tabs().len(), 1);
+        assert_eq!(workspace.active_pane.read(cx).tabs().len(), 1);
         assert_eq!(workspace.flush_layout(cx).unwrap(), LayoutCommit::Preserved);
     });
     assert_eq!(fs::read(&path).unwrap(), original);
@@ -666,7 +687,10 @@ fn partial_restoration_preserves_original_layout_until_user_resets_it(cx: &mut T
         assert_eq!(workspace.flush_layout(cx).unwrap(), LayoutCommit::Written);
     });
     let current = layout_state::load(&path).unwrap().unwrap();
-    assert_eq!(current.pane.items, [SerializedPaneItem::File(good)]);
+    assert_eq!(
+        single_pane(&current.center).items,
+        [SerializedPaneItem::File(good)]
+    );
 }
 
 #[gpui::test]
@@ -704,13 +728,13 @@ fn missing_custom_item_provider_does_not_erase_serialized_item(cx: &mut TestAppC
     let path = layout_state::path_in(directory.path(), &[]);
     let layout = WorkspaceLayout {
         version: layout_state::LAYOUT_VERSION,
-        pane: SerializedPane {
+        center: SerializedPaneGroup::Pane(SerializedPane {
             items: vec![SerializedPaneItem::Custom {
                 kind: "missing-provider".into(),
                 state: serde_json::json!({"value": 42}),
             }],
             active_item: Some(0),
-        },
+        }),
         ..Default::default()
     };
     layout_state::save(&path, &layout).unwrap();
@@ -761,7 +785,7 @@ fn obsolete_layout_resets_silently_and_normal_save_replaces_the_same_file(cx: &m
     });
     visual.run_until_parked();
     owner.update(visual, |workspace, cx| {
-        assert!(workspace.pane.read(cx).is_empty());
+        assert!(workspace.active_pane.read(cx).is_empty());
         assert_eq!(workspace.flush_layout(cx).unwrap(), LayoutCommit::Written);
     });
     assert!(
@@ -770,7 +794,7 @@ fn obsolete_layout_resets_silently_and_normal_save_replaces_the_same_file(cx: &m
     );
     let saved = layout_state::load(&path).unwrap().unwrap();
     assert_eq!(saved.version, layout_state::LAYOUT_VERSION);
-    assert!(saved.pane.items.is_empty());
+    assert!(single_pane(&saved.center).items.is_empty());
     assert_eq!(
         fs::read_dir(&layouts).unwrap().count(),
         1,

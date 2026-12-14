@@ -9,7 +9,6 @@ use gpui::{App, Context, Div, FontWeight, Task, Window, div, prelude::*, px};
 use zcv_path::AbsolutePathBuf;
 use zcv_theme::{FileIcons, color, radius, scale, shadow, typography};
 use zcv_ui::SvgIcon;
-use zcv_workspace::typography_for_window;
 
 use super::{
     ProjectTreePanel,
@@ -152,17 +151,13 @@ impl DraggedEntryView {
 
 impl Render for DraggedEntryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let typography = typography_for_window(window, cx);
         let theme = *color::current(cx);
         let items = self.drag.items();
         let count = items.len();
         if count == 1 {
             // 单项拖影：单行图标 + 名称，无徽标，保持简洁。
-            return entry_card(cx)
-                .child(
-                    SvgIcon::new(entry_icon(&self.drag.active_selection))
-                        .size(typography.ui_size()),
-                )
+            return entry_card(window, cx)
+                .child(SvgIcon::new(entry_icon(&self.drag.active_selection)))
                 .child(self.drag.preview_name.clone());
         }
         // 多选堆叠卡片：后景层绝对定位逐层右下偏移、先挂载（越远越先），顶层卡片常流最后挂载；
@@ -180,23 +175,23 @@ impl Render for DraggedEntryView {
         for (i, path) in back_layers.into_iter().rev().enumerate() {
             let depth = (layer_total - i) as f32;
             stack = stack.child(
-                entry_card(cx)
+                entry_card(window, cx)
                     .border_1()
                     .border_color(theme.border)
                     .absolute()
                     .top(px(LAYER_OFFSET_Y * depth))
                     .left(px(LAYER_OFFSET_X * depth))
                     .text_color(theme.text_muted)
-                    .child(SvgIcon::new(entry_icon(path)).size(typography.ui_size()))
+                    .child(SvgIcon::new(entry_icon(path)))
                     .child(entry_name(path)),
             );
         }
         stack.child(
-            entry_card(cx)
+            entry_card(window, cx)
                 .border_1()
                 .border_color(theme.border)
                 .shadow(shadow::light(cx))
-                .child(SvgIcon::new(entry_icon(active)).size(typography.ui_size()))
+                .child(SvgIcon::new(entry_icon(active)))
                 .child(self.drag.preview_name.clone())
                 // 数量徽标：反色实心圆角胶囊（正文色底 + 底色字），任何主题下都高对比醒目。
                 .child(
@@ -218,14 +213,18 @@ impl Render for DraggedEntryView {
 }
 
 /// 幽灵卡片基调：与面板行同源（一行高、选中色底、图标 + 名称）。
-fn entry_card(cx: &App) -> Div {
+fn entry_card(window: &Window, cx: &App) -> Div {
+    let ui_size = window.rem_size();
+    let line_height = typography::ui_line_at(ui_size, cx);
     div()
         .flex()
         .flex_row()
         .items_center()
         .gap(scale::S6)
         .px(scale::S6)
-        .h(typography::ui_line(cx))
+        .text_size(ui_size)
+        .line_height(line_height)
+        .h(line_height)
         .rounded(radius::R2)
         .bg(color::current(cx).elevated_surface_background)
 }

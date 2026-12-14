@@ -1,4 +1,5 @@
 use super::*;
+use gpui::{HighlightStyle, TestAppContext, UnderlineStyle, px};
 use std::sync::Arc;
 use zcv_language::OutlineItem;
 use zcv_multi_buffer::MultiBufferAnchor;
@@ -26,6 +27,77 @@ fn entry(path: &str, text: &str, depth: usize) -> Arc<OutlineEntry> {
         display_path: std::path::PathBuf::from(path),
         item: item(text, depth),
     })
+}
+
+struct ZoomedOutlineRow(Arc<OutlineEntry>);
+
+impl Render for ZoomedOutlineRow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let highlighted = HighlightStyle {
+            underline: Some(UnderlineStyle {
+                color: None,
+                thickness: px(1.0),
+                wavy: false,
+            }),
+            ..Default::default()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .child(div().debug_selector(|| "zoomed-outline-row".into()).child(
+                outline_item::render(
+                    OutlineRow {
+                        depth: 0,
+                        has_children: false,
+                        kind: OutlineRowKind::Symbol(self.0.clone()),
+                    },
+                    outline_item::OutlineItemFold {
+                        has_children: false,
+                        collapsed: false,
+                    },
+                    vec![(0..self.0.item.text.len(), highlighted)],
+                    window,
+                    cx,
+                    |_, _| {},
+                    |_, _, _, _| {},
+                ),
+            ))
+    }
+}
+
+#[gpui::test]
+fn outline_symbol_text_and_row_follow_window_zoom(cx: &mut TestAppContext) {
+    let (_, visual) =
+        cx.add_window_view(|_, _| ZoomedOutlineRow(entry("src/a.rs", "fn example()", 0)));
+    let [base, larger, smaller] = [14.0, 22.0, 10.0].map(|size| {
+        visual.update(|window, _| {
+            window.set_rem_size(px(size));
+            window.refresh();
+        });
+        let row = visual
+            .debug_bounds("zoomed-outline-row")
+            .expect("应显示大纲符号行");
+        let width = visual.update(|window, cx| {
+            assert_eq!(row.size.height, zcv_ui::row_height(window, cx));
+            window
+                .painted_underlines()
+                .into_iter()
+                .next()
+                .expect("应绘制符号文本下划线")
+                .bounds
+                .size
+                .width
+        });
+        (width, row.size.height)
+    });
+    assert!(
+        smaller.0 < base.0 && base.0 < larger.0,
+        "符号文本应随窗口缩放"
+    );
+    assert!(
+        smaller.1 < base.1 && base.1 < larger.1,
+        "大纲行盒应随窗口缩放"
+    );
 }
 
 fn texts(rows: &[OutlineRow]) -> Vec<&str> {

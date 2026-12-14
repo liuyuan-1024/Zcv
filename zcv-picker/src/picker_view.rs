@@ -32,8 +32,13 @@ pub trait PickerDelegate: 'static + Sized {
     /// 渲染第 `ix` 行。使用 `selected` 标记鼠标与键盘共享的当前项。
     ///
     /// `cx` 是 Picker 自身的 context：行内需要回调 delegate 的交互（例如删除按钮）通过 `cx.listener` 绑定到 Picker 再访问 delegate。
-    fn render_match(&self, ix: usize, selected: bool, cx: &mut Context<Picker<Self>>)
-    -> AnyElement;
+    fn render_match(
+        &self,
+        ix: usize,
+        selected: bool,
+        window: &mut Window,
+        cx: &mut Context<Picker<Self>>,
+    ) -> AnyElement;
 
     fn placeholder_text(&self) -> &str {
         "搜索..."
@@ -58,6 +63,8 @@ pub struct Picker<D: PickerDelegate> {
     width: Pixels,
     list_state: ListState,
     scrollbar: Scrollbar<ListState>,
+    /// 结果测量使用的列表宽度和窗口基准字号。
+    result_measurement_basis: (Pixels, Pixels),
     item_height_hint: Option<Pixels>,
     height_hint_pending: bool,
     _input_subscription: Subscription,
@@ -92,6 +99,7 @@ impl<D: PickerDelegate> Picker<D> {
             width,
             list_state,
             scrollbar,
+            result_measurement_basis: (width, window.rem_size()),
             item_height_hint: None,
             height_hint_pending: false,
             _input_subscription: input_subscription,
@@ -130,17 +138,18 @@ impl<D: PickerDelegate> Picker<D> {
         self.scroll_to_selection();
     }
 
-    /// 调整呈现宽度；宽度变化后丢弃旧行高估计。
+    /// 指定结果呈现宽度，下次绘制时按实际宽度重新测量。
     pub fn set_width(&mut self, width: Pixels) {
-        if self.width != width {
-            self.width = width;
-            self.item_height_hint = None;
-            self.list_state.reset(self.delegate.match_count());
-        }
+        self.width = width;
     }
 
     /// 数据源更新后重建行测量并保留滚动位置，包括行数不变的更新。
     pub fn matches_updated(&mut self, cx: &mut Context<Self>) {
+        self.reset_result_measurements();
+        cx.notify();
+    }
+
+    fn reset_result_measurements(&self) {
         let offset = self.list_state.logical_scroll_top();
         if let Some(height) = self.item_height_hint {
             self.list_state
@@ -149,7 +158,6 @@ impl<D: PickerDelegate> Picker<D> {
             self.list_state.reset(self.delegate.match_count());
         }
         self.list_state.scroll_to(offset);
-        cx.notify();
     }
 
     fn scroll_to_selection(&self) {
@@ -234,6 +242,12 @@ impl<D: PickerDelegate> Picker<D> {
 
     /// 只呈现候选列表，不挂载查询编辑器；列表交互仍由同一个 Picker 处理。
     pub fn render_results(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let measurement_basis = (self.width, window.rem_size());
+        if self.result_measurement_basis != measurement_basis {
+            self.result_measurement_basis = measurement_basis;
+            self.item_height_hint = None;
+            self.reset_result_measurements();
+        }
         let count = self.delegate.match_count();
         if count > 0 && self.item_height_hint.is_none() && !self.height_hint_pending {
             self.height_hint_pending = true;
@@ -259,7 +273,7 @@ impl<D: PickerDelegate> Picker<D> {
         let width = self.width;
         let list = list(
             self.list_state.clone(),
-            cx.processor(move |picker, index, _window, cx| {
+            cx.processor(move |picker, index, window, cx| {
                 let is_first = index == 0;
                 let is_last = index + 1 == count;
                 div()
@@ -281,6 +295,7 @@ impl<D: PickerDelegate> Picker<D> {
                     .child(picker.delegate.render_match(
                         index,
                         index == picker.delegate.selected_index(),
+                        window,
                         cx,
                     ))
                     .into_any_element()

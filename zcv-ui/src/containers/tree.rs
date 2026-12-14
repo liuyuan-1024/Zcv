@@ -3,13 +3,13 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{AnyElement, App, Div, ElementId, Pixels, Window, div, prelude::*};
-use zcv_theme::{FileIcons, color, fixed, scale};
+use zcv_theme::{FileIcons, color, fixed, scale, typography};
 
 use crate::{SvgIcon, content_inset, control_inset, row_height};
 
 /// 通用树列表行框架。
 ///
-/// 只负责所有行共有的几何：行高、层级缩进、行首列、内容槽与行尾槽。
+/// 负责所有行共有的排版与几何：字号、行高、层级缩进、行首列、内容槽与行尾槽。
 /// 纯文本行与 `depth = 0` 树根统一从 [`content_inset`] 起步；
 /// 行首放置交互控件（[`Self::leading_control`]）或行尾放置操作控件时自动切至 [`control_inset`]，使所有图形与文字对齐在同一视觉基准线上。
 #[derive(Default)]
@@ -107,6 +107,8 @@ impl TreeRowFrame {
             .relative()
             .pl(left_padding)
             .pr(right_padding)
+            .text_size(window.rem_size())
+            .line_height(typography::ui_line_at(window.rem_size(), cx))
             .text_color(if self.selected {
                 colors.text
             } else {

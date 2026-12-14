@@ -16,14 +16,14 @@ use zcv_actions::{CommandMetadata, FocusQuickAccess, commands};
 use zcv_fuzzy::{MatchScore, Matcher};
 use zcv_picker::{Picker, PickerDelegate};
 use zcv_project::{Project, ProjectEvent, owning_workspace_root};
-use zcv_theme::{FileIcons, color, fixed, radius, scale};
+use zcv_theme::{FileIcons, color, fixed, radius, scale, typography};
 use zcv_title_bar::TitleBar;
 use zcv_ui::{
     Divider, ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Shortcut, Surface,
     SvgIcon, Text, TextSize, TextTone, overlay,
 };
 
-use crate::{ItemHandle, OpenOptions, Pane, Workspace, typography_for_window};
+use crate::{ItemHandle, OpenOptions, Pane, Workspace};
 
 const SEARCH_WIDTH: gpui::DefiniteLength = scale::structural(420.0);
 const PALETTE_WIDTH: gpui::DefiniteLength = scale::structural(540.0);
@@ -32,7 +32,7 @@ const MIXED_PLACEHOLDER: &str = "搜索文件或命令（> 仅搜索命令）";
 const LINE_COLUMN_PLACEHOLDER: &str = "输入行号或行:列，例如 42:8";
 
 fn search_height(window: &Window, cx: &App) -> Pixels {
-    typography_for_window(window, cx).ui_line() + scale::to_pixels(scale::S4, window) * 2.0
+    typography::ui_line_at(window.rem_size(), cx) + scale::to_pixels(scale::S4, window) * 2.0
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -415,6 +415,7 @@ impl PickerDelegate for QuickAccessDelegate {
         &self,
         index: usize,
         selected: bool,
+        window: &mut Window,
         cx: &mut Context<Picker<Self>>,
     ) -> AnyElement {
         let highlight_query = match input_mode(&self.last_query) {
@@ -423,7 +424,6 @@ impl PickerDelegate for QuickAccessDelegate {
             }
             _ => None,
         };
-        let ui_size = zcv_theme::typography::current(cx).ui_size();
         let item = match &self.results[index] {
             SearchResult::Command(command) => {
                 let command = &self.commands[*command];
@@ -436,7 +436,8 @@ impl PickerDelegate for QuickAccessDelegate {
                 );
                 if !command.description.is_empty() {
                     content = content.child(
-                        Text::at(TextSize::Sm, TextTone::Placeholder, ui_size, cx)
+                        Text::styled(TextSize::Sm, TextTone::Placeholder, window, cx)
+                            .debug_selector(move || format!("quick-access-description-{index}"))
                             .min_w_0()
                             .truncate()
                             .child(command.description),
@@ -464,7 +465,8 @@ impl PickerDelegate for QuickAccessDelegate {
                 );
                 if !file.parent.is_empty() {
                     content = content.child(
-                        Text::at(TextSize::Sm, TextTone::Placeholder, ui_size, cx)
+                        Text::styled(TextSize::Sm, TextTone::Placeholder, window, cx)
+                            .debug_selector(move || format!("quick-access-parent-{index}"))
                             .min_w_0()
                             .truncate()
                             .child(file.parent.clone()),
@@ -741,7 +743,7 @@ impl QuickAccess {
         // 浮层顶边与触发条齐平，输入行高度按标题栏底线反推（扣除浮层顶边框与分隔线各 1px），保证任意 UI 字号下中间分隔线与标题栏底线严格重合。
         let header_height =
             (TitleBar::height(window, cx) - trigger_bounds.top() - fixed::HAIRLINE * 2.0)
-                .max(typography_for_window(window, cx).ui_line());
+                .max(typography::ui_line_at(window.rem_size(), cx));
         let colors = *color::current(cx);
         let weak = cx.weak_entity();
         overlay(window)

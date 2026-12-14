@@ -932,7 +932,7 @@ impl Render for TitleBarQuickAccessHost {
 }
 
 #[gpui::test]
-fn palette_divider_aligns_with_title_bar_bottom_across_ui_sizes(cx: &mut TestAppContext) {
+fn palette_layout_and_result_typography_follow_window_zoom(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let languages = Arc::new(LanguageRegistry::new());
     cx.update(|cx| zcv_editor::init(cx, languages.clone()));
@@ -989,5 +989,33 @@ fn palette_divider_aligns_with_title_bar_bottom_across_ui_sizes(cx: &mut TestApp
             title_bar.bottom(),
             "UI 字号 {ui_size}px 下，快速访问分隔线底边应与标题栏底线严格重合"
         );
+    }
+
+    for (query, selector) in [
+        ("> workspace::Save", "quick-access-description-0"),
+        ("zoom-target", "quick-access-parent-0"),
+    ] {
+        search.update_in(visual, |search, _, cx| {
+            search.picker.update(cx, |picker, cx| {
+                picker.delegate_mut().state.set_files(
+                    vec![PathBuf::from("/project/src/zoom-target.rs")],
+                    &[PathBuf::from("/project")],
+                );
+                picker.set_query(query, cx);
+            });
+        });
+        for size in [14.0, 22.0, 10.0] {
+            let expected = visual.update(|window, cx| {
+                window.set_rem_size(px(size));
+                window.refresh();
+                TextSize::Sm.resolve(window.rem_size(), cx).1
+            });
+            visual.run_until_parked();
+            let metadata = visual.debug_bounds(selector).expect("应显示结果的次级文字");
+            assert_eq!(
+                metadata.size.height, expected,
+                "次级文字行高应随窗口字号变化"
+            );
+        }
     }
 }

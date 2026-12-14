@@ -18,6 +18,41 @@ fn abs(path: impl Into<PathBuf>) -> AbsolutePathBuf {
     AbsolutePathBuf::new(path).expect("测试树路径必须是绝对路径")
 }
 
+#[gpui::test]
+fn drag_preview_cards_follow_window_zoom(cx: &mut gpui::TestAppContext) {
+    let active = abs("active.rs");
+    let (_, visual) = cx.add_window_view(|_, _| {
+        DraggedEntryView::new(TreeDrag {
+            active_selection: active.clone(),
+            marked_selections: Rc::from([active, abs("another.rs")]),
+            preview_name: "active.rs".into(),
+        })
+    });
+    for size in [14.0, 22.0, 10.0] {
+        visual.update(|window, _| {
+            window.set_rem_size(px(size));
+            window.refresh();
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            let background = color::current(cx).elevated_surface_background.into();
+            let line_height = typography::ui_line_at(px(size), cx).scale(window.scale_factor());
+            let cards = window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| quad.background == background)
+                .collect::<Vec<_>>();
+            assert_eq!(cards.len(), 2, "前景和后景应各绘制一张卡片");
+            assert!(
+                cards
+                    .iter()
+                    .all(|card| card.bounds.size.height == line_height),
+                "拖影卡片行高应跟随窗口字号"
+            );
+        });
+    }
+}
+
 #[test]
 fn items_follows_active_membership_in_marked_snapshot() {
     let root = abs("/proj");

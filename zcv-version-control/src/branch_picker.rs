@@ -142,6 +142,7 @@ impl PickerDelegate for BranchPickerDelegate {
         &self,
         index: usize,
         is_selected: bool,
+        _window: &mut Window,
         cx: &mut Context<Picker<Self>>,
     ) -> gpui::AnyElement {
         if index == self.filtered.len() {

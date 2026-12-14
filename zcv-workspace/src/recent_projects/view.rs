@@ -318,6 +318,7 @@ impl PickerDelegate for RecentProjectsDelegate {
         &self,
         index: usize,
         is_selected: bool,
+        _window: &mut Window,
         cx: &mut Context<Picker<Self>>,
     ) -> AnyElement {
         if let Some(action_index) = index.checked_sub(self.filtered.len()) {

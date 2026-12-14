@@ -43,7 +43,8 @@ impl PickerDelegate for TallDelegate {
         &self,
         index: usize,
         selected: bool,
-        _cx: &mut Context<Picker<Self>>,
+        _: &mut Window,
+        _: &mut Context<Picker<Self>>,
     ) -> AnyElement {
         ListItem::new(index)
             .toggle_state(selected)
@@ -181,7 +182,13 @@ impl PickerDelegate for TestDelegate {
 
     fn confirm(&mut self, _: &mut Window, _: &mut Context<Picker<Self>>) {}
 
-    fn render_match(&self, _: usize, _: bool, _: &mut Context<Picker<Self>>) -> AnyElement {
+    fn render_match(
+        &self,
+        _: usize,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Picker<Self>>,
+    ) -> AnyElement {
         div().into_any_element()
     }
 }
@@ -236,7 +243,13 @@ impl PickerDelegate for ConfirmDelegate {
         self.confirmed.set(true);
     }
 
-    fn render_match(&self, _: usize, _: bool, _: &mut Context<Picker<Self>>) -> AnyElement {
+    fn render_match(
+        &self,
+        _: usize,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Picker<Self>>,
+    ) -> AnyElement {
         div().child("项目").into_any_element()
     }
 }
@@ -336,7 +349,8 @@ impl PickerDelegate for ScrollDelegate {
         &self,
         index: usize,
         selected: bool,
-        _cx: &mut Context<Picker<Self>>,
+        _: &mut Window,
+        _: &mut Context<Picker<Self>>,
     ) -> AnyElement {
         ListItem::new(index)
             .toggle_state(selected)
@@ -351,6 +365,43 @@ impl PickerDelegate for ScrollDelegate {
             )
             .into_any_element()
     }
+}
+
+#[gpui::test]
+fn picker_remeasures_rows_at_the_same_scroll_anchor_after_window_zoom(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init(cx);
+    let (picker, visual) = cx.add_window_view(|window, cx| {
+        Picker::new(
+            ScrollDelegate {
+                selected_index: Rc::new(Cell::new(10)),
+            },
+            px(300.0),
+            window,
+            cx,
+        )
+    });
+    visual.simulate_window_resize(visual.windows()[0], size(px(500.0), px(400.0)));
+    let list_state = visual.read_entity(&picker, |picker, _| picker.list_state.clone());
+    let heights = [(14.0, 300.0), (22.0, 340.0), (10.0, 260.0)].map(|(size, width)| {
+        visual.update(|window, cx| {
+            picker.update(cx, |picker, _| picker.set_width(px(width)));
+            window.set_rem_size(px(size));
+            window.refresh();
+        });
+        visual.run_until_parked();
+        assert_eq!(
+            list_state.logical_scroll_top().item_ix,
+            10,
+            "缩放后应保留同一候选行作为滚动锚点"
+        );
+        list_state
+            .bounds_for_item(10)
+            .expect("锚点行应可见")
+            .size
+            .height
+    });
+    assert!(heights[2] < heights[0] && heights[0] < heights[1]);
 }
 
 #[gpui::test]
@@ -833,7 +884,13 @@ impl PickerDelegate for LargeDelegate {
 
     fn confirm(&mut self, _: &mut Window, _: &mut Context<Picker<Self>>) {}
 
-    fn render_match(&self, index: usize, _: bool, _: &mut Context<Picker<Self>>) -> AnyElement {
+    fn render_match(
+        &self,
+        index: usize,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Picker<Self>>,
+    ) -> AnyElement {
         self.rendered.set(self.rendered.get() + 1);
         div()
             .h(px(28.0))

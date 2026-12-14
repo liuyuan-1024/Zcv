@@ -143,6 +143,7 @@ impl PickerDelegate for RepositoryPickerDelegate {
         &self,
         index: usize,
         selected: bool,
+        _window: &mut Window,
         cx: &mut Context<Picker<Self>>,
     ) -> gpui::AnyElement {
         let choice = &self.repositories[self.filtered[index]];

@@ -166,7 +166,7 @@ fn hover_tooltip_survives_row_rebuild(cx: &mut TestAppContext) {
 
     // 触发行重建：暂存第二个文件（空格选中并暂存），行集合变化。
     cx.update(|window, cx| {
-        let focus = panel.read(cx).focus.clone();
+        let focus = panel.read(cx).changes_tree_focus.clone();
         window.focus(&focus, cx);
     });
     cx.simulate_keystrokes("down");
@@ -240,7 +240,7 @@ fn hovering_checked_checkbox_shows_tooltip(cx: &mut TestAppContext) {
 
     // 先暂存文件（空格），行移到已暂存组（带对勾）。
     cx.update(|window, cx| {
-        let focus = panel.read(cx).focus.clone();
+        let focus = panel.read(cx).changes_tree_focus.clone();
         window.focus(&focus, cx);
     });
     cx.simulate_keystrokes("down");

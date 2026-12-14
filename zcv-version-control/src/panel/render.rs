@@ -37,12 +37,6 @@ struct GitPanelRenderContext {
 
 impl Render for VersionControlPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.focus_listeners_initialized {
-            let focus = self.focus.clone();
-            cx.on_focus(&focus, window, |_, _, cx| cx.notify()).detach();
-            cx.on_blur(&focus, window, |_, _, cx| cx.notify()).detach();
-            self.focus_listeners_initialized = true;
-        }
         self.state.borrow_mut().ensure_selected();
         let project = self.project.read(cx);
         let git_store = project.git_store();
@@ -54,27 +48,19 @@ impl Render for VersionControlPanel {
                 let render_context = GitPanelRenderContext {
                     state: Rc::clone(&self.state),
                     rows,
-                    focus: self.focus.clone(),
+                    focus: self.changes_tree_focus.clone(),
                     collapsed: Rc::clone(&self.collapsed_sections),
                     weak: cx.weak_entity(),
                 };
-                // 列表占满剩余高度；底部提交区存在时收缩。
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .child(
-                        render_list(
-                            &self.scroll_handle,
-                            &self.scrollbar,
-                            render_context,
-                            self.changes_tree_is_focused(window),
-                            window,
-                            cx,
-                        )
-                        .into_any_element(),
-                    )
-                    .into_any_element()
+                render_list(
+                    &self.scroll_handle,
+                    &self.scrollbar,
+                    render_context,
+                    self.changes_tree_focus.is_focused(window),
+                    window,
+                    cx,
+                )
+                .into_any_element()
             }
             Some(GitScanState::Pending) => render_centered_message("正在读取 Git 状态…", cx),
             Some(GitScanState::Failed(error)) => render_centered_message(error.clone(), cx),
@@ -89,6 +75,25 @@ impl Render for VersionControlPanel {
                 }
             },
         };
+        // 变更树焦点与树级命令始终挂载在内容区容器上（与底部提交区为兄弟节点）：
+        // 既保证仓库扫描期间聚焦不丢失，又避免点击提交区把焦点抢回变更树。
+        let content = div()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .track_focus(&self.changes_tree_focus)
+            .key_context("ChangesList")
+            .tab_index(0)
+            .on_action(cx.listener(Self::handle_select_prev))
+            .on_action(cx.listener(Self::handle_select_next))
+            .on_action(cx.listener(Self::handle_collapse))
+            .on_action(cx.listener(Self::handle_expand))
+            .on_action(cx.listener(Self::handle_activate))
+            .on_action(cx.listener(Self::handle_toggle_staged))
+            .on_action(cx.listener(Self::handle_discard_changes))
+            .on_action(cx.listener(Self::handle_copy_path))
+            .on_action(cx.listener(Self::handle_copy_relative_path))
+            .child(content);
 
         let mut body = div().size_full().flex().flex_col();
         let mut footer = None;
@@ -131,18 +136,8 @@ impl Render for VersionControlPanel {
         div()
             .size_full()
             .track_focus(&self.focus)
-            .key_context(self.dispatch_context(window, cx))
-            .tab_index(0)
-            .on_action(cx.listener(Self::handle_select_prev))
-            .on_action(cx.listener(Self::handle_select_next))
-            .on_action(cx.listener(Self::handle_collapse))
-            .on_action(cx.listener(Self::handle_expand))
-            .on_action(cx.listener(Self::handle_activate))
+            .key_context("GitPanel")
             .on_action(cx.listener(Self::handle_init_repository))
-            .on_action(cx.listener(Self::handle_toggle_staged))
-            .on_action(cx.listener(Self::handle_discard_changes))
-            .on_action(cx.listener(Self::handle_copy_path))
-            .on_action(cx.listener(Self::handle_copy_relative_path))
             .on_action(cx.listener(Self::handle_commit))
             .on_action(cx.listener(Self::handle_uncommit))
             .child(body)
@@ -637,22 +632,30 @@ fn render_commit_footer(
     // child 接受 'static 内容，&str 借用先转为 owned。
     let last_commit_text = last_commit_message.unwrap_or("暂无提交").to_string();
     let content_pad = content_inset(window);
+    let editor_focus = editor.read(cx).focus_handle();
     div()
         .border_t_1()
         .border_color(Divider::color(DividerTone::Structural, cx))
         .flex()
         .flex_col()
-        // 提交信息编辑器（observe 已让按键即时触发重绘）。
+        // 提交信息编辑区（observe 已让按键即时触发重绘；点击卡片内空白保持焦点在提交编辑器）。
         .child(
             div()
+                .key_context("CommitEditor")
                 .bg(colors.editor_background)
+                .cursor_text()
                 .flex()
                 .flex_col()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    window.focus(&editor_focus, cx);
+                    cx.stop_propagation();
+                })
                 .child(div().pt(content_pad).px(content_pad).child(editor.clone()))
                 // 容器内底部 commit-footer：提交按钮（空消息时淡显，点击由 handler 兜底聚焦回编辑器）。
                 .child(
                     div()
                         .id("version-control-commit-footer")
+                        .debug_selector(|| "version-control-commit-footer".into())
                         .p(content_pad)
                         .flex()
                         .justify_end()

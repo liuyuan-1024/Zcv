@@ -285,7 +285,7 @@ fn version_control_tree_keymap_is_scoped_on_every_platform() {
         let groups = parse_builtin_keymap(source);
         let changes_tree = groups
             .iter()
-            .find(|group| group.context.as_deref() == Some("GitPanel && ChangesList"))
+            .find(|group| group.context.as_deref() == Some("GitPanel > ChangesList"))
             .unwrap_or_else(|| panic!("{source} 缺少版本控制变更树上下文"));
         assert_eq!(
             changes_tree.bindings.get("space").map(RawAction::name),
@@ -546,7 +546,7 @@ fn macos_discard_changes_keymap_is_scoped_to_changes_tree() {
     assert_eq!(bindings.len(), 1);
     assert_eq!(
         bindings[0].context.as_deref(),
-        Some("GitPanel && ChangesList")
+        Some("GitPanel > ChangesList")
     );
 }
 

@@ -95,8 +95,8 @@ fn keyboard_navigation_opens_file_as_active(cx: &mut TestAppContext) {
     let project = test_project(project_root.clone(), cx);
     let (panel, cx) = cx.add_window_view(move |window, cx| {
         cx.bind_keys([
-            KeyBinding::new("down", SelectNext, Some("GitPanel && ChangesList")),
-            KeyBinding::new("enter", Activate, Some("GitPanel && ChangesList")),
+            KeyBinding::new("down", SelectNext, Some("GitPanel > ChangesList")),
+            KeyBinding::new("enter", Activate, Some("GitPanel > ChangesList")),
         ]);
         let panel = VersionControlPanel::new(project, window, cx);
         observe_diff_requests(cx, window, move |_, _, focus_opened_item, _, _| {
@@ -106,7 +106,7 @@ fn keyboard_navigation_opens_file_as_active(cx: &mut TestAppContext) {
         panel
     });
     cx.update(|window, cx| {
-        let focus = panel.read(cx).focus.clone();
+        let focus = panel.read(cx).changes_tree_focus.clone();
         window.focus(&focus, cx);
     });
     cx.run_until_parked();
@@ -225,13 +225,13 @@ fn space_toggles_staging_and_moves_row_between_sections(cx: &mut TestAppContext)
     let project = test_project(project_root.clone(), cx);
     let (panel, cx) = cx.add_window_view(move |window, cx| {
         cx.bind_keys([
-            KeyBinding::new("down", SelectNext, Some("GitPanel && ChangesList")),
-            KeyBinding::new("space", ToggleStaged, Some("GitPanel && ChangesList")),
+            KeyBinding::new("down", SelectNext, Some("GitPanel > ChangesList")),
+            KeyBinding::new("space", ToggleStaged, Some("GitPanel > ChangesList")),
         ]);
         VersionControlPanel::new(project, window, cx)
     });
     cx.update(|window, cx| {
-        let focus = panel.read(cx).focus.clone();
+        let focus = panel.read(cx).changes_tree_focus.clone();
         window.focus(&focus, cx);
     });
     cx.run_until_parked();
@@ -266,7 +266,7 @@ fn selection_border_only_shows_when_changes_tree_is_focused(cx: &mut TestAppCont
     cx.run_until_parked();
     cx.run_until_parked();
 
-    let changes_tree_focus = cx.read_entity(&panel, |panel, _| panel.focus.clone());
+    let changes_tree_focus = cx.read_entity(&panel, |panel, _| panel.changes_tree_focus.clone());
     cx.update(|window, cx| window.focus(&changes_tree_focus, cx));
     cx.run_until_parked();
     let border = cx
@@ -387,7 +387,7 @@ fn context_menu_replaces_target_and_restores_focus(cx: &mut TestAppContext) {
         .detach();
         VersionControlPanel::new(project, window, cx)
     });
-    cx.update(|window, cx| window.focus(&panel.read(cx).focus.clone(), cx));
+    cx.update(|window, cx| window.focus(&panel.read(cx).changes_tree_focus.clone(), cx));
     cx.run_until_parked();
 
     let row_position = |cx: &mut VisualTestContext, name| {
@@ -410,14 +410,18 @@ fn context_menu_replaces_target_and_restores_focus(cx: &mut TestAppContext) {
         cx.update(|window, cx| {
             let panel = panel.read(cx);
             assert!(panel.context_menu.is_open());
-            assert!(window.focused(cx).is_some_and(|focus| focus != panel.focus));
+            assert!(
+                window
+                    .focused(cx)
+                    .is_some_and(|focus| focus != panel.changes_tree_focus)
+            );
         });
     };
     let assert_closed = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
             let panel = panel.read(cx);
             assert!(!panel.context_menu.is_open());
-            assert!(panel.focus.is_focused(window));
+            assert!(panel.changes_tree_focus.is_focused(window));
         });
     };
 
@@ -435,7 +439,7 @@ fn context_menu_replaces_target_and_restores_focus(cx: &mut TestAppContext) {
     assert_closed(cx);
 
     right_click(cx, other);
-    cx.simulate_click(point(px(1.), px(1.)), Modifiers::default());
+    cx.simulate_click(point(px(1.), other.y), Modifiers::default());
     cx.run_until_parked();
     assert_closed(cx);
     assert_eq!(opened.borrow().len(), 1);
@@ -448,7 +452,7 @@ fn discard_shortcut_requires_tree_focus_and_keeps_confirmation(cx: &mut TestAppC
         cx.bind_keys([KeyBinding::new(
             "cmd-backspace",
             DiscardChanges,
-            Some("GitPanel && ChangesList"),
+            Some("GitPanel > ChangesList"),
         )]);
     });
     let (root, _temp) = test_repo();
@@ -476,11 +480,13 @@ fn discard_shortcut_requires_tree_focus_and_keeps_confirmation(cx: &mut TestAppC
             panel.state.borrow_mut().select(key);
             let other_focus = cx.focus_handle();
             window.focus(&other_focus, cx);
-            panel.handle_discard_changes(&DiscardChanges, window, cx);
         })
     });
+    cx.simulate_keystrokes("cmd-backspace");
     assert!(cx.pending_prompt().is_none());
-    cx.update(|window, cx| panel.update(cx, |panel, cx| window.focus(&panel.focus, cx)));
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| window.focus(&panel.changes_tree_focus, cx))
+    });
     cx.simulate_keystrokes("cmd-backspace");
     assert_eq!(cx.pending_prompt().unwrap().0, "放弃未暂存更改");
     assert_eq!(fs::read_to_string(&file).unwrap(), "修改后的内容\n");

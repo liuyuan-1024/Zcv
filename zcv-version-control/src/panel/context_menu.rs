@@ -153,9 +153,6 @@ impl VersionControlPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.changes_tree_is_focused(window) {
-            return;
-        }
         let row = {
             let state = self.state.borrow();
             state
@@ -189,10 +186,6 @@ impl VersionControlPanel {
     }
 
     fn copy_selected_path(&mut self, relative: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.changes_tree_is_focused(window) {
-            cx.propagate();
-            return;
-        }
         let row = {
             let state = self.state.borrow();
             state
@@ -235,7 +228,7 @@ impl VersionControlPanel {
             return;
         }
         let weak = cx.weak_entity();
-        let focus = self.focus.clone();
+        let focus = self.changes_tree_focus.clone();
         let menu = ContextMenu::build(window, cx, move |mut menu, _, cx| {
             menu = menu.context(focus);
             for (index, (label, command, disabled)) in entries.into_iter().enumerate() {

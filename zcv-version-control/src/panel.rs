@@ -22,7 +22,7 @@ use std::{
 };
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, KeyContext, ScrollStrategy, Subscription,
+    App, Context, Entity, EventEmitter, FocusHandle, ScrollStrategy, Subscription,
     UniformListScrollHandle, Window, prelude::*,
 };
 use zcv_actions::{
@@ -350,8 +350,10 @@ fn collect_dirs(
 // ═══ Entity ═══════════════════════════════════════════════════════
 
 pub struct VersionControlPanel {
+    /// 面板根焦点，标识整个面板焦点子树；不代表变更树本体聚焦。
     focus: FocusHandle,
-    focus_listeners_initialized: bool,
+    /// 变更树专属焦点，仅挂载在变更树容器上。
+    changes_tree_focus: FocusHandle,
     project: Entity<Project>,
     state: Rc<RefCell<TreeState<(GitSection, AbsolutePathBuf), GitRow>>>,
     /// 上次重建时存在的目录键，用于区分新目录与已折叠目录。
@@ -385,6 +387,11 @@ impl VersionControlPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
+        let changes_tree_focus = cx.focus_handle();
+        cx.on_focus(&changes_tree_focus, window, |_, _, cx| cx.notify())
+            .detach();
+        cx.on_blur(&changes_tree_focus, window, |_, _, cx| cx.notify())
+            .detach();
         let git_store = project.read(cx).git_store();
         let picker_layer = PopoverLayer::default();
         let panel_weak = cx.weak_entity();
@@ -463,8 +470,8 @@ impl VersionControlPanel {
         .detach();
         let scroll_handle = UniformListScrollHandle::default();
         let mut panel = Self {
-            focus: focus.clone(),
-            focus_listeners_initialized: false,
+            focus,
+            changes_tree_focus: changes_tree_focus.clone(),
             project,
             state: Rc::new(RefCell::new(TreeState::new(row_entry_key))),
             directory_keys: HashSet::new(),
@@ -475,7 +482,7 @@ impl VersionControlPanel {
             commit_states: HashMap::new(),
             repository_picker,
             branch_picker,
-            context_menu: ContextMenuHost::new(focus),
+            context_menu: ContextMenuHost::new(changes_tree_focus),
         };
         panel.rebuild_rows(cx);
         panel
@@ -506,28 +513,6 @@ impl VersionControlPanel {
         cx: &mut Context<Self>,
     ) {
         cx.emit(VersionControlEvent::Remote(operation));
-    }
-
-    /// 快捷键上下文：面板标识 + 按焦点区分的子状态标签。
-    fn dispatch_context(&self, window: &Window, cx: &Context<Self>) -> KeyContext {
-        let mut context = KeyContext::new_with_defaults(cx.platform_info().os);
-        context.add("GitPanel");
-        context.add(
-            if self
-                .commit_states
-                .values()
-                .any(|state| state.editor.read(cx).focus_handle().is_focused(window))
-            {
-                "CommitEditor"
-            } else {
-                "ChangesList"
-            },
-        );
-        context
-    }
-
-    fn changes_tree_is_focused(&self, window: &Window) -> bool {
-        self.focus.is_focused(window)
     }
 
     /// 当前活动仓库工作目录（读取 GitStore 权威状态）。
@@ -828,6 +813,9 @@ impl Panel for VersionControlPanel {
     }
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus.clone()
+    }
+    fn activation_focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.changes_tree_focus.clone()
     }
 }
 

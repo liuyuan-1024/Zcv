@@ -27,14 +27,6 @@ fn space_in_commit_editor_inserts_text_without_toggling_staging(cx: &mut TestApp
     let _ = cx.refresh();
     cx.update(|_, _| {});
 
-    cx.update(|window, cx| {
-        panel.update(cx, |panel, cx| {
-            let context = panel.dispatch_context(window, cx);
-            assert!(context.contains("CommitEditor"));
-            assert!(!context.contains("ChangesList"));
-        });
-    });
-
     let before = cx.read_entity(&panel, |panel, _| section_entries(panel));
     cx.simulate_keystrokes("space");
     cx.run_until_parked();
@@ -347,5 +339,58 @@ fn uncommit_button_restores_message_without_panel_focus(cx: &mut TestAppContext)
             Some("initial"),
             "撤销后上次提交信息应回到 initial"
         );
+    });
+}
+
+#[gpui::test]
+fn clicking_commit_footer_blank_area_focuses_and_keeps_commit_editor(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    let (root, _temp) = test_repo();
+    let project = test_project(root, cx);
+    let (panel, cx) = cx.add_window_view(move |window, cx| {
+        init(cx).expect("应注册内置快捷键");
+        VersionControlPanel::new(project, window, cx)
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+    let _ = cx.refresh();
+    cx.update(|_, _| {});
+
+    let (tree_focus, editor_focus) = cx.read_entity(&panel, |panel, cx| {
+        (
+            panel.changes_tree_focus.clone(),
+            panel.test_commit_editor().read(cx).focus_handle(),
+        )
+    });
+    let footer = cx
+        .debug_bounds("version-control-commit-footer")
+        .expect("提交信息区底部栏应完成布局");
+    let blank_point = gpui::point(footer.left() + gpui::px(12.0), footer.center().y);
+
+    // 场景 1：焦点在提交信息编辑器时，点击下方空白保持在编辑器，不跳回变更树。
+    cx.update(|window, cx| window.focus(&editor_focus, cx));
+    cx.simulate_click(blank_point, Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, _| {
+        assert!(
+            editor_focus.is_focused(window),
+            "点击提交区空白应保持聚焦编辑器"
+        );
+        assert!(
+            !tree_focus.is_focused(window),
+            "点击提交区空白不应把焦点切到变更树"
+        );
+    });
+
+    // 场景 2：焦点在变更树时，点击提交区下方空白应直接聚焦提交信息编辑器。
+    cx.update(|window, cx| window.focus(&tree_focus, cx));
+    cx.simulate_click(blank_point, Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, _| {
+        assert!(
+            editor_focus.is_focused(window),
+            "从变更树点击提交区空白应聚焦编辑器"
+        );
+        assert!(!tree_focus.is_focused(window), "变更树应失焦");
     });
 }

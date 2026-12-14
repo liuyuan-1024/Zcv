@@ -149,6 +149,19 @@ pub trait DiffHunkDelegate {
     }
 }
 
+/// 当前帧文本目标与光标的渲染状态。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CursorState {
+    /// 不在真实文本上（如非文本文件块）：不渲染选区、光标与当前行高亮。
+    NoTextTarget,
+    /// 在真实文本上但未聚焦或窗口失活：保留非空选区高亮，不显示光标与当前行高亮。
+    Unfocused,
+    /// 存在活动光标但当前处于闪烁熄灭期：保留当前行高亮与光标动画，本帧不绘制 caret。
+    BlinkedOff,
+    /// 存在活动光标且本帧可见。
+    Visible,
+}
+
 /// 一帧渲染使用的只读编辑器快照。
 ///
 /// 聚合显示快照、占位显示快照、滚动锚点与显示选项；
@@ -164,7 +177,7 @@ pub(crate) struct EditorSnapshot {
     preferred_line_length: usize,
     scroll_anchor: DisplayPoint,
     scroll_offset: Point<Pixels>,
-    is_focused: bool,
+    cursor_state: CursorState,
 }
 
 impl EditorSnapshot {
@@ -200,9 +213,59 @@ impl EditorSnapshot {
         self.scroll_offset
     }
 
-    /// 当前帧编辑器是否聚焦（含窗口激活）。
-    pub(crate) fn is_focused(&self) -> bool {
-        self.is_focused
+    /// 当前帧交互目标是否落在真实文本上。
+    pub(crate) fn has_active_text_target(&self) -> bool {
+        self.cursor_state != CursorState::NoTextTarget
+    }
+
+    /// 当前帧是否存在活动光标（与闪烁周期无关）。
+    pub(crate) fn has_cursor(&self) -> bool {
+        matches!(
+            self.cursor_state,
+            CursorState::BlinkedOff | CursorState::Visible
+        )
+    }
+
+    /// 当前帧是否应绘制光标。
+    pub(crate) fn show_cursor(&self) -> bool {
+        self.cursor_state == CursorState::Visible
+    }
+
+    /// 返回可见范围内应高亮的当前逻辑行集合；与活动光标强绑定，无光标时为空。
+    pub(crate) fn active_lines_in_range(
+        &self,
+        selections: &SelectionSet,
+        visible: Option<&Range<Line>>,
+    ) -> BTreeSet<Line> {
+        if !self.has_cursor() {
+            return BTreeSet::new();
+        }
+        let Some(visible) = visible else {
+            return BTreeSet::new();
+        };
+        let snapshot = self.display_snapshot.buffer_snapshot();
+        let mut lines = BTreeSet::new();
+        for selection in selections.as_slice() {
+            let range = selection.range();
+            let Ok(start) = snapshot.byte_to_line(range.start()) else {
+                continue;
+            };
+            let Ok(mut end) = snapshot.byte_to_line(range.end()) else {
+                continue;
+            };
+            if !range.is_empty()
+                && end > start
+                && snapshot.line_start_byte(end).ok() == Some(range.end())
+            {
+                end = Line::new(end.get() - 1);
+            }
+            let start = start.max(visible.start);
+            let end = end.min(Line::new(visible.end.get().saturating_sub(1)));
+            if start <= end {
+                lines.extend((start.get()..=end.get()).map(Line::new));
+            }
+        }
+        lines
     }
 }
 
@@ -371,16 +434,6 @@ impl Editor {
 
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
-    }
-
-    /// 聚焦状态由渲染快照提供时，按同一语义决定 caret 是否可见。
-    ///
-    /// 只读 Editor 仍保留稳定可见的 caret，使 MultiBuffer 与普通 Editor 共用同一套定位和选区反馈；
-    /// 可编辑 Editor 才由 BlinkManager 控制闪烁。
-    pub(crate) fn cursor_visible_with_focus(&self, is_focused: bool, cx: &App) -> bool {
-        self.has_active_text_target(cx)
-            && is_focused
-            && (self.is_read_only(cx) || self.blink_manager.read(cx).visible())
     }
 
     /// 窗口激活与编辑器焦点是两个独立条件，统一在这里决定闪烁生命周期。
@@ -987,10 +1040,18 @@ impl Editor {
         self.display_map.read(cx).cached_snapshot()
     }
 
-    /// 构造一帧渲染使用的只读快照；渲染层从它读取显示状态与滚动/显示选项。
-    ///
-    /// 聚焦状态进入快照；光标可见性由渲染层用该状态与闪烁态共同决定。
+    /// 构造一帧渲染使用的只读快照；渲染层从它读取显示状态、光标可见性与滚动/显示选项。
     pub(crate) fn snapshot(&self, window: &Window, cx: &App) -> EditorSnapshot {
+        // 只读 Editor 保留稳定可见的光标；可编辑 Editor 由 BlinkManager 控制闪烁。
+        let cursor_state = if !self.has_active_text_target(cx) {
+            CursorState::NoTextTarget
+        } else if !(window.is_window_active() && self.focus.is_focused(window)) {
+            CursorState::Unfocused
+        } else if self.is_read_only(cx) || self.blink_manager.read(cx).visible() {
+            CursorState::Visible
+        } else {
+            CursorState::BlinkedOff
+        };
         EditorSnapshot {
             display_snapshot: self.display_snapshot(cx),
             placeholder_display_snapshot: self.placeholder_snapshot_if_empty(cx),
@@ -1000,7 +1061,7 @@ impl Editor {
             preferred_line_length: self.preferred_line_length(),
             scroll_anchor: self.scroll_manager.anchor(),
             scroll_offset: self.scroll_manager.offset(),
-            is_focused: window.is_window_active() && self.focus.is_focused(window),
+            cursor_state,
         }
     }
 
@@ -1254,43 +1315,6 @@ impl Editor {
 
     pub(super) fn shows_gutter(&self, cx: &App) -> bool {
         self.mode == EditorMode::Full && !self.has_only_file_blocks(cx)
-    }
-
-    pub(super) fn active_lines_in_range(
-        &self,
-        visible: Option<&Range<Line>>,
-        cx: &App,
-    ) -> Vec<Line> {
-        if !self.has_active_text_target(cx) {
-            return Vec::new();
-        }
-        let Some(visible) = visible else {
-            return Vec::new();
-        };
-        let display_snapshot = self.display_snapshot(cx);
-        let snapshot = display_snapshot.buffer_snapshot();
-        let mut lines = BTreeSet::new();
-        for selection in self.resolved_selections(cx).as_slice() {
-            let range = selection.range();
-            let Ok(start) = snapshot.byte_to_line(range.start()) else {
-                continue;
-            };
-            let Ok(mut end) = snapshot.byte_to_line(range.end()) else {
-                continue;
-            };
-            if !range.is_empty()
-                && end > start
-                && snapshot.line_start_byte(end).ok() == Some(range.end())
-            {
-                end = Line::new(end.get() - 1);
-            }
-            let start = start.max(visible.start);
-            let end = end.min(Line::new(visible.end.get().saturating_sub(1)));
-            if start <= end {
-                lines.extend((start.get()..=end.get()).map(Line::new));
-            }
-        }
-        lines.into_iter().collect()
     }
 
     pub(super) fn set_ime_caret_geometry(

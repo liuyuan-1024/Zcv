@@ -8,8 +8,11 @@ use zcv_theme::{color, radius};
 use crate::{Clickable, SvgIcon, TooltipSpec};
 
 const CHECKBOX_HIT_GROUP: &str = "checkbox-hit-target";
+/// 未勾选边框使用弱化前景色的半透明值，使空心框在深浅主题与选中行上均保持一致对比度。
+const BORDER_OPACITY: f32 = 0.45;
 
 pub struct Checkbox {
+    id: ElementId,
     base: Clickable,
     checked: bool,
 }
@@ -17,8 +20,10 @@ pub struct Checkbox {
 impl Checkbox {
     /// 构造复选框。`id` 需在所在作用域内唯一；`checked` 决定勾选状态。
     pub fn new(id: impl Into<ElementId>, checked: bool) -> Self {
+        let id = id.into();
         Self {
-            base: Clickable::new(id).without_hover_fill(),
+            base: Clickable::new(id.clone()).without_hover_fill(),
+            id,
             checked,
         }
     }
@@ -54,34 +59,40 @@ impl RenderOnce for Checkbox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let ui_size = window.rem_size();
         let colors = *color::current(cx);
-        let (bg, border, hover_border) = if self.checked {
-            (
-                colors.element_selected,
-                colors.border_variant,
-                colors.icon_accent,
-            )
+        let hover_border = if self.checked {
+            colors.icon_accent
         } else {
-            (
-                colors.panel_background,
-                colors.border_variant,
-                colors.icon_muted,
-            )
+            colors.icon_muted
         };
+        let hover_bg = (!self.checked).then_some(colors.element_hover);
+        let active_bg = colors.element_active;
 
         self.base
             .render_compact_target(window, cx)
             .group(CHECKBOX_HIT_GROUP)
             .child(
                 div()
+                    .id((self.id, "box"))
                     .debug_selector(|| "checkbox-box".into())
                     .size(ui_size)
                     .rounded(radius::R2)
-                    .border_1()
-                    .bg(bg)
-                    .border_color(border)
-                    .group_hover(CHECKBOX_HIT_GROUP, move |style| {
-                        style.border_color(hover_border)
+                    .when_else(
+                        self.checked,
+                        |el| el.bg(colors.element_selected),
+                        |el| {
+                            el.border_1()
+                                .border_color(colors.icon_muted.opacity(BORDER_OPACITY))
+                        },
+                    )
+                    .group_hover(CHECKBOX_HIT_GROUP, move |el| {
+                        let el = el.border_1().border_color(hover_border);
+                        if let Some(bg) = hover_bg {
+                            el.bg(bg)
+                        } else {
+                            el
+                        }
                     })
+                    .active(move |el| el.border_1().border_color(hover_border).bg(active_bg))
                     .flex()
                     .items_center()
                     .justify_center()

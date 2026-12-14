@@ -24,11 +24,11 @@ use crate::{
     selection::SelectionSet,
 };
 
-/// 把选区布局为每行的投影片段（供背景片段合成管线使用）与光标 quad。
+/// 把选区布局为每行的投影片段（供背景片段合成管线使用）；传入 `cursor` 时一并布局光标 quad。
 pub(super) fn layout_selections(
     selections: &SelectionSet,
     layout: &EditorLayout,
-    cursor: CursorLayoutParams,
+    cursor: Option<CursorLayoutParams>,
     window: &mut Window,
     cx: &App,
 ) -> (Vec<Vec<SelectionSegmentShape>>, Vec<CursorPaint>) {
@@ -37,14 +37,16 @@ pub(super) fn layout_selections(
 
     for selection in selections.as_slice().iter().copied() {
         // 选区存在时也在 head（活动端）绘制光标，表示输入插入点。
-        let caret = layout_caret_at_buffer_offset(
-            selection.head(),
-            selection.bias(),
-            layout,
-            cursor,
-            window,
-            cx,
-        );
+        let caret = cursor.and_then(|cursor| {
+            layout_caret_at_buffer_offset(
+                selection.head(),
+                selection.bias(),
+                layout,
+                cursor,
+                window,
+                cx,
+            )
+        });
         if selection.is_caret() {
             if let Some(caret) = caret {
                 caret_quads.push(caret);
@@ -59,7 +61,7 @@ pub(super) fn layout_selections(
                 layout_selection_segments(
                     range,
                     layout,
-                    cursor.line_height,
+                    layout.line_height,
                     &mut per_line_segments,
                 );
             }

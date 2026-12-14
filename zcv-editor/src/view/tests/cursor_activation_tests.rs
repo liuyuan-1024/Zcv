@@ -44,8 +44,9 @@ fn focused_editor_stops_blinking_when_window_deactivates(cx: &mut TestAppContext
         assert!(!window.is_window_active());
         assert!(editor.read(cx).focus.is_focused(window));
         assert!(!editor.read(cx).blink_manager.read(cx).enabled());
-        let is_focused = window.is_window_active() && editor.read(cx).focus.is_focused(window);
-        assert!(!editor.read(cx).cursor_visible_with_focus(is_focused, cx));
+        let snapshot = editor.read(cx).snapshot(window, cx);
+        assert!(!snapshot.has_cursor());
+        assert!(!snapshot.show_cursor());
     });
 
     cx.update(|window, _| window.activate_window());
@@ -83,8 +84,9 @@ fn focused_read_only_editor_keeps_editor_selection_and_shows_a_steady_caret(
         assert!(editor.is_read_only(cx));
         assert!(editor.focus.is_focused(window));
         assert!(!editor.blink_manager.read(cx).enabled());
-        let is_focused = window.is_window_active() && editor.focus.is_focused(window);
-        assert!(editor.cursor_visible_with_focus(is_focused, cx));
+        let snapshot = editor.snapshot(window, cx);
+        assert!(snapshot.has_cursor());
+        assert!(snapshot.show_cursor());
         assert!(editor.resolved_selections(cx).primary().is_caret());
     });
 }
@@ -123,5 +125,60 @@ fn window_reactivation_only_resumes_the_focused_editor(cx: &mut TestAppContext) 
     cx.update(|_window, cx| {
         assert!(editors.0.read(cx).blink_manager.read(cx).enabled());
         assert!(!editors.1.read(cx).blink_manager.read(cx).enabled());
+    });
+}
+
+#[gpui::test]
+fn active_lines_hide_when_editor_loses_focus_or_window_deactivates(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let buffer = test_buffer(cx, "第一行\n第二行\n");
+    let (view, cx) = cx.add_window_view(move |window, cx| {
+        let focused = cx.new(|cx| Editor::for_language_buffer(buffer.clone(), cx));
+        let unfocused = cx.new(|cx| Editor::for_language_buffer(buffer, cx));
+        let focus = focused.read(cx).focus_handle();
+        window.focus(&focus, cx);
+        TwoEditors { focused, unfocused }
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+
+    let (focused, unfocused) = cx.read_entity(&view, |view, _| {
+        (view.focused.clone(), view.unfocused.clone())
+    });
+    let visible = Some(Line::new(0)..Line::new(2));
+
+    cx.update(|window, cx| {
+        let focused_editor = focused.read(cx);
+        let unfocused_editor = unfocused.read(cx);
+        let focused_snapshot = focused_editor.snapshot(window, cx);
+        let unfocused_snapshot = unfocused_editor.snapshot(window, cx);
+        assert!(focused_snapshot.has_cursor());
+        assert_eq!(
+            focused_snapshot
+                .active_lines_in_range(&focused_editor.selections(cx), visible.as_ref()),
+            BTreeSet::from([Line::ZERO]),
+            "聚焦的编辑器应高亮光标所在行"
+        );
+        assert!(!unfocused_snapshot.has_cursor());
+        assert!(
+            unfocused_snapshot
+                .active_lines_in_range(&unfocused_editor.selections(cx), visible.as_ref())
+                .is_empty(),
+            "未聚焦的编辑器不应显示当前行背景"
+        );
+    });
+
+    cx.deactivate_window();
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let focused_editor = focused.read(cx);
+        let focused_snapshot = focused_editor.snapshot(window, cx);
+        assert!(!focused_snapshot.has_cursor());
+        assert!(
+            focused_snapshot
+                .active_lines_in_range(&focused_editor.selections(cx), visible.as_ref())
+                .is_empty(),
+            "窗口失活导致光标隐藏时，当前行背景也应同步隐藏"
+        );
     });
 }

@@ -557,7 +557,6 @@ fn multiple_non_text_files_hide_empty_placeholder_row_across_fold_and_sync(
     cx: &mut TestAppContext,
 ) {
     use crate::{FileDisplay, FileDisplayContent, FileDisplayEntry};
-    use zcv_text::Line;
     use zcv_workspace::DefaultPage;
 
     cx.set_global(SettingsStore::new(UserSettings::default()));
@@ -595,12 +594,7 @@ fn multiple_non_text_files_hide_empty_placeholder_row_across_fold_and_sync(
         assert_eq!(editor.active_file_block_path(cx), Some(doc_a.clone()));
         assert!(!editor.shows_gutter(cx));
         assert!(editor.is_read_only(cx));
-        assert!(!editor.cursor_visible_with_focus(true, cx));
-        assert!(
-            editor
-                .active_lines_in_range(Some(&(Line::new(0)..Line::new(1))), cx)
-                .is_empty()
-        );
+        assert!(!editor.has_active_text_target(cx));
 
         // 折叠唯一非文本文件后也不得露出底层空行。
         editor.toggle_file_fold(&doc_a, cx);

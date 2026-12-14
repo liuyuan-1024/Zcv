@@ -617,8 +617,6 @@ pub(super) struct PrepaintState {
     sticky_buffer_header: Option<AnyElement>,
     /// 字符宽：行增量滚动的水平换算基准。
     em_advance: Pixels,
-    /// 当前帧编辑器聚焦状态（含窗口激活）；绘制阶段据此决定 caret 可见性。
-    is_focused: bool,
 }
 
 /// hunk 色带 hitbox：命中区域 + 点击目标范围 + 类型 + 展开态标志。
@@ -918,12 +916,8 @@ impl Element for EditorElement {
             )
             .source_line_ranges();
         let visible_source_lines = source_ranges_bounds(&visible_source_ranges);
-        let active_lines = self
-            .editor
-            .read(cx)
-            .active_lines_in_range(visible_source_lines.as_ref(), cx)
-            .into_iter()
-            .collect::<BTreeSet<_>>();
+        let active_lines =
+            render_snapshot.active_lines_in_range(&selections, visible_source_lines.as_ref());
         let fold_anchor_lines: BTreeSet<Line> = visible_source_lines
             .clone()
             .map(|range| {
@@ -1084,9 +1078,15 @@ impl Element for EditorElement {
         let selections = self.editor.read(cx).selections(cx);
         let selected_whitespace =
             layout_selected_whitespace(&selections, &layout, line_height, window, cx);
-        // 所有背景源逐行合成为互不重叠的片段。
-        let (selection_segments, mut carets) = if self.editor.read(cx).has_active_text_target(cx) {
-            layout_selections(&selections, &layout, cursor_params, window, cx)
+        // 所有背景源逐行合成为互不重叠的片段；无活动光标时不布局 caret、也不驱动光标动画。
+        let (selection_segments, mut carets) = if render_snapshot.has_active_text_target() {
+            layout_selections(
+                &selections,
+                &layout,
+                render_snapshot.has_cursor().then_some(cursor_params),
+                window,
+                cx,
+            )
         } else {
             (vec![Vec::new(); layout.lines.len()], Vec::new())
         };
@@ -1235,7 +1235,11 @@ impl Element for EditorElement {
             background_fragments,
             bracket_matches,
             selected_whitespace,
-            carets,
+            carets: if render_snapshot.show_cursor() {
+                carets
+            } else {
+                Vec::new()
+            },
             ime_caret_bounds,
             hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
             gutter_hitbox,
@@ -1250,7 +1254,6 @@ impl Element for EditorElement {
             block_elements,
             sticky_buffer_header,
             em_advance,
-            is_focused: render_snapshot.is_focused(),
         }
     }
 
@@ -1623,10 +1626,6 @@ impl Element for EditorElement {
                 }
             }
         }
-        let show_cursor = self
-            .editor
-            .read(cx)
-            .cursor_visible_with_focus(prepaint.is_focused, cx);
         // 文件 header 与 excerpt 分隔块使用独立的整编辑器裁剪区，并在 gutter 之后绘制以覆盖行号区域。
         window.with_content_mask(
             Some(ContentMask {
@@ -1724,23 +1723,20 @@ impl Element for EditorElement {
                 if let Some(markers) = &prepaint.selected_whitespace {
                     markers.paint(window, cx);
                 }
-                if show_cursor {
-                    for caret in prepaint.carets.drain(..) {
-                        let target_origin = caret.quad.bounds.origin;
-                        let mut quad = caret.quad;
-                        if let Some(bounds) = caret.animated_bounds {
-                            quad.bounds = bounds;
-                        }
-                        let delta = point(
-                            quad.bounds.origin.x - target_origin.x,
-                            quad.bounds.origin.y - target_origin.y,
-                        );
-                        window.paint_quad(quad);
-                        if let Some((text, origin)) = caret.block_text {
-                            let origin = point(origin.x + delta.x, origin.y + delta.y);
-                            let _ =
-                                text.paint(origin, line_height, TextAlign::Left, None, window, cx);
-                        }
+                for caret in prepaint.carets.drain(..) {
+                    let target_origin = caret.quad.bounds.origin;
+                    let mut quad = caret.quad;
+                    if let Some(bounds) = caret.animated_bounds {
+                        quad.bounds = bounds;
+                    }
+                    let delta = point(
+                        quad.bounds.origin.x - target_origin.x,
+                        quad.bounds.origin.y - target_origin.y,
+                    );
+                    window.paint_quad(quad);
+                    if let Some((text, origin)) = caret.block_text {
+                        let origin = point(origin.x + delta.x, origin.y + delta.y);
+                        let _ = text.paint(origin, line_height, TextAlign::Left, None, window, cx);
                     }
                 }
                 for controls in &mut prepaint.diff_hunk_controls {

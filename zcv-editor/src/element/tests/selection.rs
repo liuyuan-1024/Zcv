@@ -87,7 +87,7 @@ fn multi_line_selection_uses_one_rounded_contour_with_inner_turns(cx: &mut TestA
             let (segments, _) = layout_selections(
                 &selections,
                 &layout,
-                cursor_params(CursorShape::Bar),
+                Some(cursor_params(CursorShape::Bar)),
                 window,
                 cx,
             );
@@ -219,7 +219,7 @@ fn caret_outside_visible_rows_is_not_painted_on_viewport_edge(cx: &mut TestAppCo
             let (_, carets) = layout_selections(
                 &SelectionSet::caret(MultiBufferOffset::ZERO),
                 &layout,
-                cursor_params(CursorShape::Bar),
+                Some(cursor_params(CursorShape::Bar)),
                 window,
                 cx,
             );
@@ -305,14 +305,14 @@ fn multibuffer_excerpt_uses_the_same_text_selection_geometry_as_a_single_buffer(
             let (single_segments, single_carets) = layout_selections(
                 &selection,
                 &single_layout,
-                cursor_params(CursorShape::Bar),
+                Some(cursor_params(CursorShape::Bar)),
                 window,
                 cx,
             );
             let (multi_segments, multi_carets) = layout_selections(
                 &selection,
                 &multi_layout,
-                cursor_params(CursorShape::Bar),
+                Some(cursor_params(CursorShape::Bar)),
                 window,
                 cx,
             );
@@ -419,7 +419,7 @@ fn windowed_selection_geometry_matches_caret(cx: &mut TestAppContext) {
             let (segments, carets) = layout_selections(
                 &selections,
                 &layout,
-                cursor_params(CursorShape::Bar),
+                Some(cursor_params(CursorShape::Bar)),
                 window,
                 cx,
             );

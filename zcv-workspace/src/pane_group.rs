@@ -15,12 +15,11 @@ use gpui::{
     Hitbox, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, Point, Size, Style, WeakEntity, Window, div, fill, prelude::*, px, relative, size,
 };
-use zcv_theme::color;
+use zcv_theme::fixed;
+use zcv_ui::Divider;
 
 use crate::{Pane, Workspace};
 
-pub(crate) const HANDLE_HITBOX_SIZE: f32 = 6.0;
-const DIVIDER_SIZE: f32 = 1.0;
 const HORIZONTAL_MIN_SIZE: f32 = 120.0;
 const VERTICAL_MIN_SIZE: f32 = 100.0;
 
@@ -170,7 +169,7 @@ impl PaneGroup {
     ) -> Option<Entity<Pane>> {
         let bounds = self.bounding_box_for_pane(active_pane)?;
         let center = bounds.center();
-        let step = px(HANDLE_HITBOX_SIZE + DIVIDER_SIZE);
+        let step = Divider::RESIZE_HITBOX + fixed::HAIRLINE;
         let target = match direction {
             SplitDirection::Left => Point::new(bounds.left() - step, center.y),
             SplitDirection::Right => Point::new(bounds.right() + step, center.y),
@@ -577,17 +576,17 @@ impl PaneAxisElement {
     ) -> PaneAxisHandleLayout {
         let handle_bounds = Bounds {
             origin: child_bounds.origin.apply_along(axis, |origin| {
-                origin + child_bounds.size.along(axis) - px(HANDLE_HITBOX_SIZE / 2.0)
+                origin + child_bounds.size.along(axis) - Divider::RESIZE_HITBOX / 2.0
             }),
             size: child_bounds
                 .size
-                .apply_along(axis, |_| px(HANDLE_HITBOX_SIZE)),
+                .apply_along(axis, |_| Divider::RESIZE_HITBOX),
         };
         let divider_bounds = Bounds {
             origin: child_bounds
                 .origin
                 .apply_along(axis, |origin| origin + child_bounds.size.along(axis)),
-            size: child_bounds.size.apply_along(axis, |_| px(DIVIDER_SIZE)),
+            size: child_bounds.size.apply_along(axis, |_| fixed::HAIRLINE),
         };
         PaneAxisHandleLayout {
             hitbox: window.insert_hitbox(handle_bounds, HitboxBehavior::BlockMouse),
@@ -651,7 +650,7 @@ impl Element for PaneAxisElement {
         );
         let flexes = self.flexes.lock().expect("PaneAxis flexes 锁中毒").clone();
         let len = self.children.len();
-        let total_dividers = px(DIVIDER_SIZE) * len.saturating_sub(1) as f32;
+        let total_dividers = fixed::HAIRLINE * len.saturating_sub(1) as f32;
         let available_along = (bounds.size.along(self.axis) - total_dividers).max(Pixels::ZERO);
         let space_per_flex = if len > 0 {
             available_along / len as f32
@@ -692,7 +691,7 @@ impl Element for PaneAxisElement {
             };
 
             origin = origin.apply_along(self.axis, |pos| {
-                pos + child_size.along(self.axis) + px(DIVIDER_SIZE)
+                pos + child_size.along(self.axis) + fixed::HAIRLINE
             });
 
             layout.children.push(PaneAxisChildLayout {
@@ -715,9 +714,6 @@ impl Element for PaneAxisElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let colors = color::current(cx);
-        let border_color = colors.border;
-        let active_divider_color = colors.accent;
         let cursor_style = match self.axis {
             Axis::Horizontal => CursorStyle::ResizeLeftRight,
             Axis::Vertical => CursorStyle::ResizeUpDown,
@@ -732,11 +728,7 @@ impl Element for PaneAxisElement {
 
             let is_dragged = *layout.dragged_handle.borrow() == Some(ix);
             let is_hovered = handle.hitbox.is_hovered(window);
-            let divider_color = if is_dragged || is_hovered {
-                active_divider_color
-            } else {
-                border_color
-            };
+            let divider_color = Divider::resize_color(is_dragged || is_hovered, cx);
             window.paint_quad(fill(handle.divider_bounds, divider_color));
             window.set_cursor_style(cursor_style, &handle.hitbox);
 

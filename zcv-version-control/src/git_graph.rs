@@ -27,7 +27,9 @@ use zcv_theme::{
     color::{self, ThemeColors},
     fixed, radius, scale, typography,
 };
-use zcv_ui::{Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Scrollbar, TooltipSpec};
+use zcv_ui::{
+    Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, Scrollbar, TooltipSpec,
+};
 use zcv_workspace::{
     Direction, Item, ItemHandle, SearchEvent, SearchableItem, SearchableItemHandle,
     SerializedItemProvider, SerializedPaneItem, ToolbarItemEvent, ToolbarItemLocation,
@@ -44,7 +46,6 @@ const CIRCLE_RADIUS: Pixels = px(3.5);
 const LINE_WIDTH: Pixels = px(1.5);
 const COLUMN_COUNT: usize = 5;
 // Git 图形列布局是测量驱动的像素布局，以下为图内局部常量，不属于 UI 结构间距刻度。
-const COLUMN_RESIZE_HANDLE_WIDTH: Pixels = px(6.0);
 const COLUMN_MIN_WIDTH: Pixels = px(16.0);
 const COLUMN_RESIZE_MAX_WIDTHS: [Pixels; COLUMN_COUNT] =
     [px(320.0), px(800.0), px(256.0), px(224.0), px(160.0)];
@@ -619,6 +620,8 @@ impl Render for GitGraphView {
                 colors,
                 &weak,
                 row_height,
+                self.column_resize.as_ref().map(|resize| resize.boundary),
+                cx,
             ))
             .child(list);
 
@@ -1223,6 +1226,8 @@ fn render_graph_header(
     colors: ThemeColors,
     weak: &WeakEntity<GitGraphView>,
     row_height: Pixels,
+    active_resize_boundary: Option<usize>,
+    cx: &App,
 ) -> impl IntoElement {
     let labels = ["图形", "提交信息", "作者", "时间", "哈希"];
     let mut header = div()
@@ -1248,36 +1253,37 @@ fn render_graph_header(
 
         if index + 1 < COLUMN_COUNT {
             let resize_weak = weak.clone();
-            let resize_handle = div()
-                .id(("git-graph-column-resize", index))
-                .absolute()
-                .top_0()
-                .right_neg_0p5()
-                .w(COLUMN_RESIZE_HANDLE_WIDTH)
-                .h_full()
-                .cursor_col_resize()
-                .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
-                    if let Some(view) = resize_weak.upgrade() {
-                        view.update(cx, |view, cx| {
-                            view.begin_column_resize(index, event.position.x, cx);
-                        });
+            let is_resizing = active_resize_boundary == Some(index);
+            let resize_handle = Divider::resize_handle(
+                ("git-graph-column-resize", index),
+                gpui::Axis::Vertical,
+                is_resizing,
+                cx,
+            )
+            .top_0()
+            .right(Divider::RESIZE_HITBOX * -0.5)
+            .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
+                if let Some(view) = resize_weak.upgrade() {
+                    view.update(cx, |view, cx| {
+                        view.begin_column_resize(index, event.position.x, cx);
+                    });
+                }
+                cx.stop_propagation();
+            })
+            .on_click({
+                let reset_weak = weak.clone();
+                move |event, _window, cx| {
+                    if event.click_count() >= 2
+                        && let Some(view) = reset_weak.upgrade()
+                    {
+                        view.update(cx, |view, cx| view.reset_column(index, cx));
                     }
                     cx.stop_propagation();
-                })
-                .on_click({
-                    let reset_weak = weak.clone();
-                    move |event, _window, cx| {
-                        if event.click_count() >= 2
-                            && let Some(view) = reset_weak.upgrade()
-                        {
-                            view.update(cx, |view, cx| view.reset_column(index, cx));
-                        }
-                        cx.stop_propagation();
-                    }
-                })
-                .on_drag(DraggedGitGraphColumn(index), move |_, _, _, cx| {
-                    cx.new(|_| DraggedGitGraphColumn(index))
-                });
+                }
+            })
+            .on_drag(DraggedGitGraphColumn(index), move |_, _, _, cx| {
+                cx.new(|_| DraggedGitGraphColumn(index))
+            });
             cell = cell.child(resize_handle);
         }
         header = header.child(cell);

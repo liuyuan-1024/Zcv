@@ -10,7 +10,7 @@ use std::{
 use gpui::{
     AnyElement, App, Bounds, Context, DismissEvent, Entity, FontWeight, HighlightStyle,
     MouseButton, Pixels, Render, StyledText, Subscription, Task, WeakEntity, Window, canvas, div,
-    point, prelude::*,
+    prelude::*,
 };
 use zcv_actions::{CommandMetadata, FocusQuickAccess, commands};
 use zcv_fuzzy::{MatchScore, Matcher};
@@ -25,8 +25,7 @@ use zcv_ui::{
 
 use crate::{ItemHandle, OpenOptions, Pane, Workspace};
 
-const SEARCH_WIDTH: gpui::DefiniteLength = scale::structural(420.0);
-const PALETTE_WIDTH: gpui::DefiniteLength = scale::structural(540.0);
+const PREFERRED_WIDTH: gpui::DefiniteLength = scale::structural(540.0);
 const MAX_RESULTS: usize = 100;
 const MIXED_PLACEHOLDER: &str = "搜索文件或命令（> 仅搜索命令）";
 const LINE_COLUMN_PLACEHOLDER: &str = "输入行号或行:列，例如 42:8";
@@ -570,7 +569,7 @@ pub(crate) struct QuickAccess {
     picker: Entity<Picker<QuickAccessDelegate>>,
     host: PopoverHost,
     workspace: WeakEntity<Workspace>,
-    trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    slot_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     _focus_subscription: Subscription,
     _blur_subscription: Subscription,
     _picker_subscription: Subscription,
@@ -578,9 +577,6 @@ pub(crate) struct QuickAccess {
 }
 
 impl QuickAccess {
-    /// 顶栏触发条的目标宽度，供 `TopBar` 参与水平居中布局。
-    pub(crate) const TRIGGER_WIDTH: gpui::DefiniteLength = SEARCH_WIDTH;
-
     pub(crate) fn new(
         project: Entity<Project>,
         pane: Entity<Pane>,
@@ -591,7 +587,12 @@ impl QuickAccess {
     ) -> Self {
         let picker = cx.new(|cx| {
             let delegate = QuickAccessDelegate::new(project, pane, workspace.clone(), window, cx);
-            Picker::new(delegate, scale::to_pixels(SEARCH_WIDTH, window), window, cx)
+            Picker::new(
+                delegate,
+                scale::to_pixels(PREFERRED_WIDTH, window),
+                window,
+                cx,
+            )
         });
         let input_focus = picker.read(cx).search_input().focus_handle(cx);
         let host = PopoverHost::new(input_focus.clone(), picker_layer);
@@ -630,7 +631,7 @@ impl QuickAccess {
             picker,
             host,
             workspace,
-            trigger_bounds: Rc::new(Cell::new(None)),
+            slot_bounds: Rc::new(Cell::new(None)),
             _focus_subscription: focus_subscription,
             _blur_subscription: blur_subscription,
             _picker_subscription: picker_subscription,
@@ -713,17 +714,9 @@ impl QuickAccess {
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
-        trigger_bounds: Bounds<Pixels>,
+        slot: Bounds<Pixels>,
     ) -> AnyElement {
-        let margin = scale::to_pixels(scale::S8, window);
-        let max_width =
-            (window.viewport_size().width - margin * 2.0).max(trigger_bounds.size.width);
-        let width = scale::to_pixels(PALETTE_WIDTH, window)
-            .max(trigger_bounds.size.width)
-            .min(max_width);
-        let left = (trigger_bounds.center().x - width * 0.5)
-            .max(margin)
-            .min((window.viewport_size().width - width - margin).max(margin));
+        let width = slot.size.width;
 
         let (input, results, mode_icon) = self.picker.update(cx, |picker, cx| {
             let mode_icon = match picker.delegate().mode {
@@ -740,13 +733,12 @@ impl QuickAccess {
             )
         });
         // 浮层顶边与触发条齐平，输入行高度按标题栏底线反推（扣除浮层顶边框与分隔线各 1px），保证任意 UI 字号下中间分隔线与标题栏底线严格重合。
-        let header_height =
-            (TitleBar::height(window, cx) - trigger_bounds.top() - fixed::HAIRLINE * 2.0)
-                .max(typography::ui_line_at(window.rem_size(), cx));
+        let header_height = (TitleBar::height(window, cx) - slot.top() - fixed::HAIRLINE * 2.0)
+            .max(typography::ui_line_at(window.rem_size(), cx));
         let colors = *color::current(cx);
         let weak = cx.weak_entity();
         overlay(window)
-            .anchor(OverlayAnchor::AtPosition(point(left, trigger_bounds.top())))
+            .anchor(OverlayAnchor::AtPosition(slot.origin))
             .min_width(width)
             .outside(OverlayOutside::Passthrough(Box::new(
                 move |_, window, cx| {
@@ -803,8 +795,9 @@ impl Render for QuickAccess {
             .relative()
             .flex()
             .items_center()
+            .min_w_0()
+            .overflow_hidden()
             .w_full()
-            .max_w(SEARCH_WIDTH)
             .h(search_height(window, cx))
             .px(scale::S6)
             .gap(scale::S6)
@@ -837,15 +830,21 @@ impl Render for QuickAccess {
         if let Some(shortcut) = shortcut {
             trigger = trigger.child(Shortcut::new(shortcut));
         }
-        let trigger_bounds = self.trigger_bounds.clone();
+        let slot_bounds = self.slot_bounds.clone();
         let weak = cx.weak_entity();
-        trigger
+        div()
+            .flex()
+            .flex_initial()
+            .min_w_0()
+            .w(PREFERRED_WIDTH)
+            .max_w_full()
+            .relative()
+            .child(trigger)
             .child(
-                // 记录本帧触发条边界供一体化浮层锚定；浮层本体留在主渲染树，保证输入焦点与 IME 完整参与分发。
+                // 使用顶栏实际分配的槽位锚定浮层，避免遮住两侧按钮。
                 canvas(
                     move |bounds, window, cx| {
-                        let bounds = bounds.dilate(fixed::HAIRLINE);
-                        if trigger_bounds.replace(Some(bounds)) != Some(bounds) {
+                        if slot_bounds.replace(Some(bounds)) != Some(bounds) {
                             let weak = weak.clone();
                             window.defer(cx, move |_, cx| {
                                 let _ = weak.update(cx, |_, cx| cx.notify());
@@ -858,17 +857,12 @@ impl Render for QuickAccess {
                 .inset_0(),
             )
             .when(is_open, |el| {
-                let bounds = self.trigger_bounds.get().unwrap_or_else(|| {
-                    let width = scale::to_pixels(SEARCH_WIDTH, window);
-                    Bounds::new(
-                        point(
-                            (window.viewport_size().width - width) * 0.5,
-                            scale::to_pixels(scale::S8, window),
-                        ),
-                        gpui::size(width, search_height(window, cx)),
-                    )
-                });
-                el.child(self.palette(window, cx, bounds))
+                el.when_some(
+                    self.slot_bounds
+                        .get()
+                        .filter(|slot| slot.size.width > fixed::HAIRLINE * 2.0),
+                    |el, slot| el.child(self.palette(window, cx, slot)),
+                )
             })
     }
 }

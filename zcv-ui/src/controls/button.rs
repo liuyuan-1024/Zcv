@@ -4,8 +4,8 @@
 //! 图标部分委托 `SvgIcon` 渲染。
 
 use gpui::{
-    AbsoluteLength, App, ClickEvent, ElementId, IntoElement, RenderOnce, Rgba, ViewElement, Window,
-    div, prelude::*,
+    AbsoluteLength, AnyElement, App, ClickEvent, ElementId, IntoElement, RenderOnce, Rgba,
+    ViewElement, Window, div, prelude::*,
 };
 use zcv_theme::{color, scale, typography};
 
@@ -13,11 +13,11 @@ use crate::{ButtonSize, ButtonStyle, Clickable, SvgIcon, TooltipSpec};
 
 use super::clickable::keyboard_focus;
 
-#[derive(Clone)]
 enum ButtonContent {
     Icon(&'static str),
     Text(String),
     IconText { icon: &'static str, text: String },
+    Custom(AnyElement),
 }
 
 /// 可交互的 UI 原语。
@@ -53,6 +53,11 @@ impl Button {
                 text: text.into(),
             },
         )
+    }
+
+    /// 自定义内容的按钮：复用 `Button` 统一的尺寸、内边距、圆角与状态样式。
+    pub fn custom(id: impl Into<ElementId>, content: impl IntoElement) -> Self {
+        Self::new(id, ButtonContent::Custom(content.into_any_element()))
     }
 
     fn new(id: impl Into<ElementId>, content: ButtonContent) -> Self {
@@ -196,7 +201,8 @@ impl RenderOnce for Button {
             .justify_center()
             .font(typography::ui_font())
             .text_size(ui_size)
-            .line_height(ui_line);
+            .line_height(ui_line)
+            .text_color(text_color);
         let element = element.when(self.keyboard_focusable && !disabled, |element| {
             keyboard_focus(element, colors.border_focused)
         });
@@ -206,9 +212,7 @@ impl RenderOnce for Button {
                 .size(ui_size)
                 .color(icon_color)
                 .into_any_element(),
-            ButtonContent::Text(text) => {
-                div().text_color(text_color).child(text).into_any_element()
-            }
+            ButtonContent::Text(text) => div().child(text).into_any_element(),
             ButtonContent::IconText { icon: path, text } => div()
                 .when(self.wrap_text, |element| element.min_w_0())
                 .flex()
@@ -219,10 +223,10 @@ impl RenderOnce for Button {
                 .child(
                     div()
                         .when(self.wrap_text, |element| element.min_w_0())
-                        .text_color(text_color)
                         .child(text),
                 )
                 .into_any_element(),
+            ButtonContent::Custom(content) => content,
         })
     }
 }

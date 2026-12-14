@@ -23,11 +23,8 @@ use zcv_fuzzy::Matcher;
 use zcv_keymap::display_shortcut;
 use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, picker_popover, toggle_picker};
 use zcv_project::{GitStoreEvent, Project, ProjectEvent};
-use zcv_theme::{color, scale, typography};
-use zcv_ui::{
-    Button, Clickable, Divider, ListItem, PopoverHost, PopoverLayer, Shortcut, SvgIcon, ToastKind,
-    TooltipSpec,
-};
+use zcv_theme::{color, scale};
+use zcv_ui::{Button, Divider, ListItem, PopoverHost, PopoverLayer, Shortcut, SvgIcon, ToastKind};
 
 use crate::{
     Workspace,
@@ -521,44 +518,29 @@ impl RecentProjects {
 
 impl Render for RecentProjects {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let color_value = if self.host.is_open() {
-            color::current(cx).icon_accent
-        } else {
-            color::current(cx).text_muted
-        };
-
         let project = self.picker.read(cx).delegate().project.clone();
         let (button_name, button_suffix) = project_button_parts(project.read(cx), cx);
-        let mut tooltip = TooltipSpec::from_lines(["最近项目"]);
-        if let Some(shortcut) = display_shortcut(&ToggleRecentProjects, cx) {
-            tooltip = tooltip.shortcut(shortcut);
-        }
+        let button_content = div()
+            .debug_selector(|| "recent-projects-label".into())
+            .max_w(PROJECT_BUTTON_MAX_WIDTH)
+            .min_w_0()
+            .flex()
+            .items_center()
+            .child(div().flex_1().min_w_0().truncate().child(button_name))
+            .when_some(button_suffix, |row, suffix| {
+                row.child(
+                    div()
+                        .debug_selector(|| "recent-projects-count".into())
+                        .flex_none()
+                        .child(suffix),
+                )
+            });
 
-        let button = Clickable::new("recent-projects")
-            .padding(scale::S2)
-            .tooltip(tooltip)
-            .on_click(cx.listener(|picker, _, window, cx| picker.toggle(window, cx)))
-            .child(
-                div()
-                    .debug_selector(|| "recent-projects-label".into())
-                    .max_w(PROJECT_BUTTON_MAX_WIDTH)
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .font(typography::ui_font())
-                    .text_size(window.rem_size())
-                    .line_height(typography::ui_line_at(window.rem_size(), cx))
-                    .text_color(color_value)
-                    .child(div().flex_1().min_w_0().truncate().child(button_name))
-                    .when_some(button_suffix, |row, suffix| {
-                        row.child(
-                            div()
-                                .debug_selector(|| "recent-projects-count".into())
-                                .flex_none()
-                                .child(suffix),
-                        )
-                    }),
-            );
+        let button = Button::custom("recent-projects", button_content)
+            .selected(self.host.is_open())
+            .label("最近项目")
+            .shortcut(display_shortcut(&ToggleRecentProjects, cx))
+            .on_click(cx.listener(|picker, _, window, cx| picker.toggle(window, cx)));
 
         div()
             .track_focus(&self.host.focus_handle())

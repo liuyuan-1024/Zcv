@@ -172,7 +172,10 @@ fn clicking_quick_access_records_the_focus_before_the_input_takes_it(cx: &mut Te
     });
     cx.run_until_parked();
     cx.update(|window, cx| window.focus(&previous, cx));
-    cx.simulate_click(point(px(10.0), px(10.0)), Modifiers::default());
+    let trigger = cx
+        .debug_bounds("quick-access-input")
+        .expect("应显示快速访问触发条");
+    cx.simulate_click(trigger.center(), Modifiers::default());
     cx.run_until_parked();
     let input_focus = cx.read_entity(&search, |search, cx| {
         search.picker.read(cx).search_input().focus_handle(cx)
@@ -491,7 +494,7 @@ impl Render for OffsetQuickAccessHost {
                 div()
                     .ml(px(220.0))
                     .mt(px(180.0))
-                    .w(SEARCH_WIDTH)
+                    .w(PREFERRED_WIDTH)
                     .max_w(window.viewport_size().width - px(240.0))
                     .child(self.search.clone()),
             )

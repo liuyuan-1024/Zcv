@@ -28,22 +28,14 @@ impl TitleBar {
             + scale::to_pixels(scale::S8, window)
     }
 
-    /// 顶栏左右外边距差值（`leading_inset - PADDING`，非负）：
-    /// 供调用方补偿原生窗口控制区（如 macOS 红绿灯）造成的左右不对称，使中间控件严格落在窗口水平中轴。
-    pub fn leading_trailing_delta(window: &Window, cx: &App) -> Pixels {
-        let height = Self::height(window, cx);
-        (platform::leading_inset(window, height) - scale::to_pixels(Self::PADDING, window))
-            .max(Pixels::ZERO)
-    }
-
-    pub fn render(
+    fn frame(
         &mut self,
         id: impl Into<ElementId>,
-        content: Div,
+        height: Pixels,
+        body: Div,
         window: &Window,
         cx: &App,
     ) -> Stateful<Div> {
-        let height = Self::height(window, cx);
         self.controls.align(window, height);
         let colors = color::current(cx);
 
@@ -59,20 +51,7 @@ impl TitleBar {
                 .bg(colors.title_bar_background)
                 .text_color(colors.text),
         )
-        .child(
-            content
-                .flex()
-                .items_center()
-                .flex_1()
-                .min_w_0()
-                .py(Self::PADDING)
-                .pr(Self::PADDING)
-                .pl(platform::leading_inset(window, height))
-                .gap(scale::S6),
-        )
-        .when_some(platform::trailing(window, cx), |bar, controls| {
-            bar.child(controls)
-        })
+        .child(body.flex().items_center().flex_1().min_w_0().h_full())
         .child(
             div()
                 .absolute()
@@ -80,6 +59,79 @@ impl TitleBar {
                 .border_b_1()
                 .border_color(colors.border),
         )
+    }
+
+    pub fn render(
+        &mut self,
+        id: impl Into<ElementId>,
+        content: Div,
+        window: &Window,
+        cx: &App,
+    ) -> Stateful<Div> {
+        let height = Self::height(window, cx);
+        let body = div()
+            .child(
+                content
+                    .flex()
+                    .items_center()
+                    .flex_1()
+                    .min_w_0()
+                    .py(Self::PADDING)
+                    .pr(Self::PADDING)
+                    .pl(platform::leading_inset(window, height))
+                    .gap(scale::S6),
+            )
+            .when_some(platform::trailing(window, cx), |bar, controls| {
+                bar.child(controls)
+            });
+        self.frame(id, height, body, window, cx)
+    }
+
+    /// 渲染左、中、右三栏标题栏：两侧吸收平台窗口控件留白并等比伸展，
+    /// 空间充裕时中间控件严格落在窗口水平中轴，空间不足时两侧退让至最小内容宽度，不留多余空白。
+    pub fn render_centered(
+        &mut self,
+        id: impl Into<ElementId>,
+        leading: impl IntoElement,
+        center: impl IntoElement,
+        trailing: impl IntoElement,
+        window: &Window,
+        cx: &App,
+    ) -> Stateful<Div> {
+        let height = Self::height(window, cx);
+        let body = div()
+            .gap(scale::S6)
+            .child(
+                div().flex_1().flex().items_center().justify_start().child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .pl(platform::leading_inset(window, height))
+                        .py(Self::PADDING)
+                        .child(leading),
+                ),
+            )
+            .child(center)
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .py(Self::PADDING)
+                            .pr(Self::PADDING)
+                            .child(trailing),
+                    )
+                    .when_some(platform::trailing(window, cx), |bar, controls| {
+                        bar.child(controls)
+                    }),
+            );
+        self.frame(id, height, body, window, cx)
     }
 }
 

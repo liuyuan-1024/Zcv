@@ -8,7 +8,7 @@ use gpui::{
 use zcv_actions::OpenExcerpts;
 use zcv_keymap::display_shortcut;
 use zcv_theme::{color, scale};
-use zcv_ui::{Button, ButtonSize, ButtonStyle, Divider, FileHeader};
+use zcv_ui::{Button, ButtonStyle, Divider, FileHeader};
 
 use super::EditorLayout;
 use crate::{
@@ -112,7 +112,6 @@ fn buffer_header_element(
             "打开文件",
         )
         .style(ButtonStyle::Solid)
-        .size(ButtonSize::Loose)
         .shortcut(display_shortcut(&OpenExcerpts, cx))
         .on_click(move |_, _, cx| open_editor.update(cx, |_, cx| open(cx))),
     );

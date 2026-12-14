@@ -3,8 +3,8 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, MouseButton, MouseDownEvent, RenderOnce, ViewElement,
-    Window, div, prelude::*,
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
+    LayoutId, MouseButton, MouseDownEvent, Pixels, Window, div, prelude::*,
 };
 use zcv_theme::{
     color, radius, scale,
@@ -56,15 +56,81 @@ impl FileHeader {
     }
 }
 
-impl IntoElement for FileHeader {
-    type Element = ViewElement<Self>;
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
+fn with_rem_size<R>(window: &mut Window, rem_size: Pixels, f: impl FnOnce(&mut Window) -> R) -> R {
+    let previous = window.rem_size();
+    window.set_rem_size(rem_size);
+    let result = f(window);
+    window.set_rem_size(previous);
+    result
+}
+
+impl Element for FileHeader {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        // 将子树 rem_size 锚定到文件头自身的编辑器字号，使内嵌按钮、图标和复选框与 FILE_HEADER_LINES 行高同源缩放。
+        with_rem_size(window, self.typography.content_size(), |window| {
+            let mut element = self.render_inner(window, cx).into_any_element();
+            let layout_id = element.request_layout(window, cx);
+            (layout_id, element)
+        })
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        element: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        with_rem_size(window, self.typography.content_size(), |window| {
+            element.prepaint(window, cx);
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        element: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        with_rem_size(window, self.typography.content_size(), |window| {
+            element.paint(window, cx);
+        });
     }
 }
 
-impl RenderOnce for FileHeader {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl IntoElement for FileHeader {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl FileHeader {
+    fn render_inner(&mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = *color::current(cx);
         let filename = self
             .path
@@ -84,6 +150,9 @@ impl RenderOnce for FileHeader {
                 content_inset(window)
             }
         };
+        let start_slots = std::mem::take(&mut self.start_slots);
+        let end_slot = self.end_slot.take();
+        let on_right_click = self.on_right_click.take();
         let path_element = div()
             .flex_1()
             .min_w_0()
@@ -118,29 +187,33 @@ impl RenderOnce for FileHeader {
             .line_height(self.typography.content_line())
             .child(
                 div()
-                    .id(self.id)
+                    .id(self.id.clone())
                     .debug_selector(move || path_selector.clone())
                     .size_full()
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap(scale::S6)
-                    .pl(edge_inset(!self.start_slots.is_empty()))
-                    .pr(edge_inset(self.end_slot.is_some()))
+                    .pl(edge_inset(!start_slots.is_empty()))
+                    .pr(edge_inset(end_slot.is_some()))
                     .rounded(radius::R4)
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.editor_subheader_background)
-                    .when_some(self.on_right_click, |header, handler| {
+                    .when_some(on_right_click, |header, handler| {
                         header.on_mouse_down(MouseButton::Right, move |event, window, cx| {
                             window.prevent_default();
                             cx.stop_propagation();
                             handler(event, window, cx);
                         })
                     })
-                    .children(self.start_slots)
+                    .children(start_slots)
                     .child(path_element)
-                    .children(self.end_slot),
+                    .children(end_slot),
             )
     }
 }
+
+#[cfg(test)]
+#[path = "tests/file_header_tests.rs"]
+mod tests;

@@ -16,10 +16,10 @@ use zcv_project::{GitOperationKind, GitScanState, RemoteOperationState};
 use zcv_theme::{color, radius, scale};
 use zcv_ui::{
     Bar, Button, ButtonSize, ButtonStyle, Checkbox, Clickable, Divider, DividerTone, IconFrame,
-    RowClickAction, Scrollbar, SvgIcon, Text, TooltipSpec, TreeDisclosure, TreeNodeRow,
-    TreeRowFrame, TreeState, content_inset, control_inset, row_click_action, selection_border,
-    tree_row_label, tree_vertical_inset,
+    Scrollbar, SvgIcon, Text, TooltipSpec, TreeDisclosure, TreeNodeRow, TreeRowFrame, TreeState,
+    content_inset, control_inset, selection_border, tree_row_label, tree_vertical_inset,
 };
+use zcv_workspace::OpenOptions;
 
 use super::{GitRow, GitSection, VersionControlPanel, row_entry_key};
 use crate::{branch_picker::BranchPicker, repository_picker::RepositoryPicker};
@@ -580,7 +580,7 @@ fn render_row(
             if let Some(checkbox) = checkbox {
                 node = node.trailing(checkbox);
             }
-            node.frame(window, cx)
+            node.frame()
                 .selected(sel)
                 .interactive(
                     ElementId::Name(
@@ -595,7 +595,7 @@ fn render_row(
                 })
                 .when(sel && changes_tree_focused, |el| {
                     el.child(
-                        selection_border(window, cx)
+                        selection_border(cx)
                             .debug_selector(|| "version-control-selection-border".into()),
                     )
                 })
@@ -610,17 +610,8 @@ fn render_row(
                                     .state
                                     .borrow_mut()
                                     .move_cursor((section, path.clone()));
-                                match row_click_action(is_dir, event.click_count) {
-                                    RowClickAction::Toggle => {
-                                        panel.activate_selected(true, window, cx)
-                                    }
-                                    RowClickAction::Preview => {
-                                        panel.activate_selected(false, window, cx)
-                                    }
-                                    RowClickAction::Activate => {
-                                        panel.activate_selected(true, window, cx)
-                                    }
-                                }
+                                let focus = OpenOptions::from_file_click(event.click_count).focus;
+                                panel.activate_selected(focus, window, cx);
                             });
                         }
                         cx.stop_propagation();

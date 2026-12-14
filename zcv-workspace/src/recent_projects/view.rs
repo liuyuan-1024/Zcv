@@ -560,7 +560,7 @@ impl Render for RecentProjects {
                     }),
             );
 
-        let mut root = div()
+        div()
             .track_focus(&self.host.focus_handle())
             // 复合 context 让 Picker 分组的快捷键与 Editor 同深度竞争
             .key_context("RecentProjects")
@@ -570,14 +570,8 @@ impl Render for RecentProjects {
                 div()
                     .debug_selector(|| "recent-projects-button".into())
                     .child(button),
-            );
-
-        // 浮层
-        if self.host.is_open() {
-            root = root.child(picker_popover(&self.host, &self.picker, window, cx));
-        }
-
-        root
+            )
+            .children(picker_popover(&self.host, &self.picker, window, cx))
     }
 }
 

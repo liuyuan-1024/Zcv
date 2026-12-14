@@ -61,6 +61,17 @@ pub struct OpenOptions {
     pub transient: bool,
 }
 
+impl OpenOptions {
+    /// 文件单击留在浏览面板并允许临时标签，连续点击则聚焦打开的文件并固定标签。
+    pub fn from_file_click(click_count: usize) -> Self {
+        let is_preview = click_count == 1;
+        Self {
+            focus: !is_preview,
+            transient: is_preview,
+        }
+    }
+}
+
 enum OpenRequest {
     Paths {
         paths: Vec<PathBuf>,

@@ -21,8 +21,6 @@ use std::{
     rc::Rc,
 };
 
-#[cfg(test)]
-use gpui::MouseButton;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, KeyContext, ScrollStrategy, Subscription,
     UniformListScrollHandle, Window, prelude::*,
@@ -35,11 +33,10 @@ use zcv_editor::Editor;
 use zcv_git::{DiffStat, FileStatus};
 use zcv_path::{AbsolutePathBuf, RelativePathBuf, compare_tree_entries};
 use zcv_project::{
-    GitOperationKind, GitScanState, GitStoreEvent, Project, ProjectDiffKind, RepositorySnapshot,
+    AutoFoldDir, GitOperationKind, GitScanState, GitStoreEvent, Project, ProjectDiffKind,
+    RepositorySnapshot, auto_fold_dirs,
 };
-use zcv_ui::{
-    AutoFoldDir, ContextMenuHost, PopoverLayer, Scrollbar, TreeRow, TreeState, auto_fold_dirs,
-};
+use zcv_ui::{ContextMenuHost, PopoverLayer, Scrollbar, TreeRow, TreeState};
 use zcv_workspace::{Panel, PanelEvent};
 
 use crate::{
@@ -422,7 +419,7 @@ impl VersionControlPanel {
                     panel.rebuild_rows(cx);
                 }
                 GitStoreEvent::ActiveRepositoryChanged => {
-                    panel.dismiss_context_menu(window, cx);
+                    panel.context_menu.dismiss(window, cx);
                     // 切换活动仓库后旧行身份全部失效；清空选中，避免跨仓库沿用选择。
                     panel.state.borrow_mut().clear_selection();
                     panel.rebuild_rows(cx);
@@ -643,7 +640,7 @@ impl VersionControlPanel {
 
     /// 激活选中行的共享逻辑：目录→展开/折叠；文件→打开。
     ///
-    /// `focus_opened_item` 决定打开文件后是否把焦点交给编辑器：双击/键盘 enter 为 `true`（激活），鼠标单击为 `false`（临时标签，焦点留在面板）。
+    /// 焦点策略仅作用于差异文件：单击保留面板焦点，双击和 Enter 聚焦差异视图。
     fn activate_selected(
         &mut self,
         focus_opened_item: bool,

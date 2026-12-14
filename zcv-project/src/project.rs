@@ -2,6 +2,7 @@
 //! 此文件是 `zcv-project` crate 的公共入口。
 
 mod buffer_store;
+mod directory_chain;
 mod document_index;
 mod git_store;
 mod image_store;
@@ -16,6 +17,7 @@ mod test_support;
 
 mod worktree;
 
+pub use directory_chain::{AutoFoldDir, auto_fold_dirs};
 pub use git_store::{
     ConflictSet, ConflictSetChanged, ConflictSetSnapshot, DiffFileList, GitChangeFile,
     GitJobStatus, GitOperationKind, GitOperationOutcome, GitScanState, GitStatusSnapshot, GitStore,

@@ -726,7 +726,6 @@ impl QuickAccess {
             .min((window.viewport_size().width - width - margin).max(margin));
 
         let (input, results, mode_icon) = self.picker.update(cx, |picker, cx| {
-            picker.set_width(width - fixed::HAIRLINE * 2.0);
             let mode_icon = match picker.delegate().mode {
                 AccessMode::LineColumn(_) => "icons/hash.svg",
                 AccessMode::Mixed => match input_mode(&picker.search_input().text(cx)) {
@@ -736,7 +735,7 @@ impl QuickAccess {
             };
             (
                 picker.render_input(cx),
-                picker.render_results(window, cx),
+                picker.render_results(width - fixed::HAIRLINE * 2.0, window, cx),
                 mode_icon,
             )
         });

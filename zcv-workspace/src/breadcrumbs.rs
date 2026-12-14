@@ -82,14 +82,10 @@ impl Breadcrumbs {
         self.context_menu.deploy_at_position(
             menu,
             position,
-            Self::dismiss_context_menu,
+            |view| &mut view.context_menu,
             window,
             cx,
         );
-    }
-
-    fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.context_menu.dismiss(window, cx);
     }
 }
 
@@ -102,7 +98,7 @@ impl ToolbarItemView for Breadcrumbs {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> ToolbarItemLocation {
-        self.dismiss_context_menu(window, cx);
+        self.context_menu.dismiss(window, cx);
         let source = item
             .and_then(|item| item.as_preview_item(cx))
             .map(|preview| preview.source_item(cx));

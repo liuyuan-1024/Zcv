@@ -702,7 +702,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if self.context_menu.is_open() {
-            self.dismiss_context_menu(window, cx);
+            self.context_menu.dismiss(window, cx);
             return;
         }
         let current = self.resolved_selections(cx);

@@ -12,7 +12,7 @@ use std::{
 
 use zcv_editor::OutlineEntry;
 use zcv_fuzzy::Matcher;
-use zcv_ui::{AutoFoldDir, auto_fold_dirs};
+use zcv_project::{AutoFoldDir, auto_fold_dirs};
 
 use crate::outline_item::OutlineItemKey;
 

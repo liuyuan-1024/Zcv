@@ -1,21 +1,20 @@
 //! 行模型渲染：可见行列表、行元素（背景/拖拽/点击交互）与渲染上下文。
 
-use zcv_workspace::OpenOptions;
-
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    App, Div, ElementId, Entity, ExternalPaths, Fill, FocusHandle, ListSizingBehavior, MouseButton,
-    StyleRefinement, UniformListScrollHandle, WeakEntity, Window, div, prelude::*, uniform_list,
+    App, ClickEvent, Div, ElementId, Entity, ExternalPaths, Fill, FocusHandle, ListSizingBehavior,
+    MouseButton, StyleRefinement, UniformListScrollHandle, WeakEntity, Window, div, prelude::*,
+    uniform_list,
 };
 use zcv_editor::Editor;
 use zcv_git::{FileStatus, FileStatusTone};
 use zcv_path::AbsolutePathBuf;
 use zcv_theme::color;
 use zcv_ui::{
-    RowClickAction, Scrollbar, TreeNodeRow, TreeState, row_click_action, selection_border,
-    tree_row_label, tree_vertical_inset,
+    Scrollbar, TreeNodeRow, TreeState, selection_border, tree_row_label, tree_vertical_inset,
 };
+use zcv_workspace::OpenOptions;
 
 use super::{
     ProjectTreePanel, ProjectTreeRow,
@@ -342,7 +341,7 @@ pub(super) fn render_row(
     );
 
     TreeNodeRow::new(depth, &row.path, is_dir, row.expanded, content)
-        .frame(window, cx)
+        .frame()
         .selected(is_selected)
         .interactive(row_id, window, cx)
         // 当前打开的文件未被树选中时使用更淡的背景标记并提亮文字，以区分编辑器活动文件与树中的操作选区。
@@ -350,7 +349,7 @@ pub(super) fn render_row(
             el.bg(colors.element_hover).text_color(colors.text)
         })
         .when(visual.selected && visual.focused, |el| {
-            el.child(selection_border(window, cx))
+            el.child(selection_border(cx))
         })
         .when_some(drag_payload, |element, drag| {
             let weak = render_context.weak.clone();
@@ -462,50 +461,20 @@ pub(super) fn render_row(
                 let weak = render_context.weak.clone();
                 move |event, window, cx| {
                     window.focus(&focus, cx);
-                    // 修饰键多选：shift 从锚点扩展区间、secondary 切换单项标记，都只改选中态不触发展开/打开。
-                    if event.modifiers.shift {
-                        if let Some(tree) = weak.upgrade() {
-                            tree.update(cx, |tree, cx| {
-                                // 修饰键点击只改选中态、不打开/展开：清掉上次残留的意图。
-                                tree.pending_click_intent = None;
-                                tree.state.borrow_mut().extend_to(&path);
-                                cx.notify();
-                            });
-                        }
-                        cx.stop_propagation();
-                        return;
-                    }
-                    if event.modifiers.secondary(cx) {
-                        if let Some(tree) = weak.upgrade() {
-                            tree.update(cx, |tree, cx| {
-                                // 修饰键点击只改选中态、不打开/展开：清掉上次残留的意图。
-                                tree.pending_click_intent = None;
-                                tree.state.borrow_mut().toggle_selection(&path);
-                                cx.notify();
-                            });
-                        }
-                        cx.stop_propagation();
-                        return;
-                    }
-                    // 收拢/保持判定依据按下时刻的实时集合（渲染期 in_set 只是行背景快照）：
-                    // 行已不在多选集合内时收拢为单选；在集合内则保持（多选整体拖拽移动的前提）。
-                    let in_set_now = weak.upgrade().is_some_and(|tree| {
-                        tree.read(cx).state.borrow().is_in_selection_set(&path)
-                    });
                     if let Some(tree) = weak.upgrade() {
                         tree.update(cx, |tree, cx| {
-                            // 行已不在多选集合内时收拢为单选；在集合内保持选中集。
-                            // 收拢清空集合后必须立即重绘：行背景与拖拽载荷都在渲染期求值，不通知时旧帧高亮残留，用户感知「选区还在」而拖拽已退化为单项。
-                            if !in_set_now {
-                                tree.state.borrow_mut().select(path.clone());
-                                cx.notify();
+                            let mut state = tree.state.borrow_mut();
+                            if event.modifiers.shift {
+                                state.extend_to(&path);
+                            } else if event.modifiers.secondary(cx) {
+                                state.toggle_selection(&path);
+                            } else if !state.is_in_selection_set(&path) {
+                                // 按下选区内的条目时保留整组选中，供随后开始的拖拽使用。
+                                state.select(path.clone());
+                            } else {
+                                return;
                             }
-                            // 打开/展开动作延迟到 click（mouse_up 未拖拽）派发时执行：
-                            // 按下即执行会在拖动时误打开文件预览——打开文件经 reveal_active_path 的 select() 清空多选集合，选区拖拽随之中途退化为单项；
-                            // 拖动目录行也会误展开/折叠。
-                            // 拖拽消费了 click 时意图残留，下次按下清掉。
-                            tree.pending_click_intent =
-                                Some((path.clone(), row_click_action(is_dir, event.click_count)));
+                            cx.notify();
                         });
                     }
                     cx.stop_propagation();
@@ -514,43 +483,28 @@ pub(super) fn render_row(
             .on_click({
                 let weak = render_context.weak.clone();
                 let path = click_path;
-                move |event: &gpui::ClickEvent, window, cx| {
-                    // click 派发 = 按下与抬起在同一行且未拖拽（拖拽发起会取走按压记录，mouse_up 不再派发 click）；
-                    // 右击走上下文菜单，不消费按下意图。
-                    if event.is_right_click() {
+                move |event: &ClickEvent, window, cx| {
+                    // GPUI 仅在按放都命中且未开始拖拽时派发点击。多选语义以按下时的修饰键为准。
+                    let ClickEvent::Mouse(mouse) = event else {
+                        return;
+                    };
+                    let down = &mouse.down;
+                    if !event.standard_click()
+                        || down.modifiers.shift
+                        || down.modifiers.secondary(cx)
+                    {
                         return;
                     }
                     if let Some(tree) = weak.upgrade() {
                         tree.update(cx, |tree, cx| {
-                            // 消费按下时记录的意图执行打开/展开；
-                            // 拖拽路径上意图残留，由下次按下（各分支开头）清掉，不会造成延后误触发。
-                            if let Some((intent_path, action)) = tree.pending_click_intent.take()
-                                && intent_path == path
-                            {
-                                tree.state.borrow_mut().select(path.clone());
-                                cx.notify();
-                                match action {
-                                    RowClickAction::Toggle | RowClickAction::Activate => tree
-                                        .activate_entry(
-                                            &path,
-                                            OpenOptions {
-                                                focus: true,
-                                                transient: false,
-                                            },
-                                            window,
-                                            cx,
-                                        ),
-                                    RowClickAction::Preview => tree.activate_entry(
-                                        &path,
-                                        OpenOptions {
-                                            focus: false,
-                                            transient: true,
-                                        },
-                                        window,
-                                        cx,
-                                    ),
-                                }
-                            }
+                            tree.state.borrow_mut().select(path.clone());
+                            cx.notify();
+                            tree.activate_entry(
+                                &path,
+                                OpenOptions::from_file_click(down.click_count),
+                                window,
+                                cx,
+                            );
                         });
                     }
                 }

@@ -1,21 +1,18 @@
 use std::{collections::HashSet, fs, path::PathBuf, sync::Arc};
 
 use gpui::{
-    AppContext, ClipboardEntry, ClipboardItem, Entity, ExternalPaths, KeyBinding, Modifiers,
-    TestAppContext, VisualTestContext, point, px,
+    AppContext, ClipboardEntry, ClipboardItem, ExternalPaths, KeyBinding, Modifiers, MouseButton,
+    MouseDownEvent, MouseUpEvent, TestAppContext, point, px,
 };
 
-use zcv_actions::{TreeActivate, TreePaste, TreeSelectNextExtend};
+use zcv_actions::{TreePaste, TreeSelectNextExtend};
 use zcv_fs_watch::FsWatcher;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_ui::row_height;
 
-use super::{
-    super::{transfer::TreeClipboard, *},
-    support::*,
-};
+use super::{super::transfer::TreeClipboard, support::*};
 
 #[gpui::test]
 fn revealing_active_file_expands_ancestors_and_keeps_mark_separate_from_selection(
@@ -144,33 +141,29 @@ fn rapid_clicks_toggle_directory_each_click(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
 
-    let click = |tree: &Entity<ProjectTreePanel>, cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            tree.update(cx, |tree, _| {
-                tree.state.borrow_mut().select(abs(sub.clone()))
-            });
-            tree.update(cx, |tree, cx| {
-                tree.handle_tree_activate(&TreeActivate, window, cx)
-            });
+    let position = point(px(100.), tree_row_y(cx)(1));
+    for (click_count, expanded) in [(1, true), (2, false), (3, true)] {
+        cx.simulate_event(MouseDownEvent {
+            position,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count,
+            first_mouse: false,
         });
-    };
-
-    // 第 1 次：展开；第 2 次：折叠；第 3 次：展开。
-    click(&tree, cx);
-    click(&tree, cx);
-    cx.read_entity(&tree, |tree, _| {
-        assert!(
-            !tree.state.borrow().expanded().contains(&abs(sub.clone())),
-            "连点两次后应回到折叠"
-        );
-    });
-    click(&tree, cx);
-    cx.read_entity(&tree, |tree, _| {
-        assert!(
-            tree.state.borrow().expanded().contains(&abs(sub.clone())),
-            "连点三次后应保持展开"
-        );
-    });
+        cx.simulate_event(MouseUpEvent {
+            position,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count,
+        });
+        cx.run_until_parked();
+        cx.read_entity(&tree, |tree, _| {
+            assert_eq!(
+                tree.state.borrow().expanded().contains(&abs(sub.clone())),
+                expanded
+            );
+        });
+    }
 }
 
 #[gpui::test]
@@ -181,7 +174,16 @@ fn clicking_marked_file_activates_clicked_row_and_collapses_selection(cx: &mut T
     let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
     let row_y = tree_row_y(cx);
     cx.simulate_click(point(px(10.), row_y(1)), Modifiers::default());
-    cx.simulate_click(point(px(10.), row_y(2)), secondary);
+    let second_row = point(px(10.), row_y(2));
+    cx.simulate_mouse_down(second_row, MouseButton::Left, secondary);
+    cx.simulate_mouse_up(second_row, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    cx.read_entity(&workspace, |workspace, cx| {
+        assert_eq!(
+            workspace.pane().read(cx).active_path(cx).as_deref(),
+            Some(file_a.as_path())
+        );
+    });
     cx.simulate_click(point(px(10.), row_y(1)), Modifiers::default());
     cx.run_until_parked();
     cx.read_entity(&workspace, |workspace, cx| {
@@ -196,6 +198,29 @@ fn clicking_marked_file_activates_clicked_row_and_collapses_selection(cx: &mut T
             tree.state.borrow().selected().map(AbsolutePathBuf::as_path),
             Some(file_a.as_path())
         );
+    });
+    cx.update(|window, cx| assert!(tree.read(cx).focus.is_focused(window)));
+
+    let first_row = point(px(10.), row_y(1));
+    cx.simulate_event(MouseDownEvent {
+        position: first_row,
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_event(MouseUpEvent {
+        position: first_row,
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count: 2,
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let pane = workspace.read(cx).pane().read(cx);
+        assert_eq!(pane.active_path(cx).as_deref(), Some(file_a.as_path()));
+        let item = pane.active_item().expect("应激活点击的文件");
+        assert!(item.item_focus_handle(cx).contains_focused(window, cx));
     });
     assert!(file_b.exists());
 }

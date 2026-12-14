@@ -24,9 +24,7 @@ use zcv_git::FileStatus;
 use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
 use zcv_project::{GitStoreEvent, Project, ProjectEvent, WorktreeEntry, translate_path};
 use zcv_theme::{color, fixed, scale};
-use zcv_ui::{
-    ConfirmOverlay, ContextMenuHost, RowClickAction, Scrollbar, Text, ToastKind, TreeState,
-};
+use zcv_ui::{ConfirmOverlay, ContextMenuHost, Scrollbar, Text, ToastKind, TreeState};
 use zcv_workspace::{DockPosition, OpenOptions, PaneEvent, Panel, PanelEvent, Workspace};
 
 mod actions;
@@ -93,9 +91,6 @@ struct ProjectTreePanel {
     clipboard: Option<TreeClipboard>,
     /// 进行中的冲突确认会话（浮层数据源；存在时阻塞其他命令）。
     conflict: Option<ConflictSession>,
-    /// 按下时暂存的点击动作意图（行路径, 动作）：click（mouse_up 未拖拽）派发时消费执行打开/展开；
-    /// 拖拽消费了 click 时意图残留，由下次按下清除。
-    pending_click_intent: Option<(AbsolutePathBuf, RowClickAction)>,
     /// 复制进度（已完成数, 总数)：进度条数据源，None 时不渲染。
     active_transfer: Option<(usize, usize)>,
     /// 右键菜单的浮层宿主：统一管理菜单实例、坐标、互斥与焦点归还。
@@ -209,7 +204,6 @@ impl ProjectTreePanel {
             workspace,
             clipboard: None,
             conflict: None,
-            pending_click_intent: None,
             active_transfer: None,
             context_menu,
             rebuild_generation: 0,
@@ -615,7 +609,6 @@ impl ProjectTreePanel {
     ///
     /// 清空后选中可停留为空：键盘导航从空选中恢复（首/末行），新建与粘贴回退到主根。
     fn clear_selection(&mut self, cx: &mut Context<Self>) {
-        self.pending_click_intent = None;
         self.state.borrow_mut().clear_selection();
         cx.notify();
     }

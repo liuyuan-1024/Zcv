@@ -8,14 +8,6 @@ use zcv_actions::{About, CheckForUpdates, menu};
 
 use super::*;
 
-struct TestRoot;
-
-impl Render for TestRoot {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
-
 /// 把菜单视图挂进窗口根节点，使菜单面板参与真实布局。
 struct MenuHost {
     menu: Entity<ApplicationMenuView>,
@@ -48,7 +40,11 @@ fn install_menus(cx: &mut TestAppContext) {
 fn open_application_menu(
     cx: &mut TestAppContext,
     index: usize,
-) -> (Entity<ApplicationMenuView>, &mut VisualTestContext) {
+) -> (
+    Entity<ApplicationMenuView>,
+    &mut VisualTestContext,
+    FocusHandle,
+) {
     install_menus(cx);
     let (host, visual) = cx.add_window_view(|_, cx| {
         let menu = cx.new(|cx| ApplicationMenuView::new(PopoverLayer::default(), cx));
@@ -57,38 +53,21 @@ fn open_application_menu(
     let window = *visual.windows().last().expect("窗口应已创建");
     visual.simulate_window_resize(window, size(px(720.0), px(600.0)));
     let menu = visual.read_entity(&host, |host, _| host.menu.clone());
+    let previous = visual.update(|window, cx| {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        focus
+    });
     menu.update_in(visual, |menu, window, cx| menu.open_menu(index, window, cx));
     visual.run_until_parked();
-    (menu, visual)
-}
-
-/// 读取当前展开的菜单面板。
-fn expanded_panel(
-    menu: &Entity<ApplicationMenuView>,
-    visual: &VisualTestContext,
-) -> Entity<ContextMenu> {
-    visual.read_entity(menu, |menu, _| {
-        menu.host.menu().expect("菜单面板应处于展开状态").clone()
-    })
+    (menu, visual, previous)
 }
 
 /// 菜单关闭后焦点归还打开前的位置。
 #[gpui::test]
 fn application_menu_restores_focus_after_close(cx: &mut TestAppContext) {
-    install_menus(cx);
-    let (_, visual) = cx.add_window_view(|_, _| TestRoot);
-    let menu =
-        visual.new_window_entity(|_, cx| ApplicationMenuView::new(PopoverLayer::default(), cx));
-    let previous = visual.update(|_, cx| cx.focus_handle());
-    visual.update(|window, cx| window.focus(&previous, cx));
-    menu.update_in(visual, |menu, window, cx| menu.open_menu(0, window, cx));
-    visual.run_until_parked();
-
-    // 通过面板发出取消（与 Esc 同路径），焦点应回到打开前的位置。
-    let panel = expanded_panel(&menu, visual);
-    panel.update_in(visual, |panel, window, cx| {
-        panel.cancel(&menu::Cancel, window, cx)
-    });
+    let (_, visual, previous) = open_application_menu(cx, 0);
+    visual.dispatch_action(menu::Cancel);
     visual.run_until_parked();
 
     visual.update(|window, _| assert!(previous.is_focused(window)));
@@ -97,8 +76,8 @@ fn application_menu_restores_focus_after_close(cx: &mut TestAppContext) {
 /// 悬停切换顶层菜单：面板重建为对应菜单，禁用项不可被键盘选中。
 #[gpui::test]
 fn application_menu_switches_on_hover(cx: &mut TestAppContext) {
-    let (menu, visual) = open_application_menu(cx, 0);
-    let first_panel = expanded_panel(&menu, visual);
+    let (menu, visual, _) = open_application_menu(cx, 0);
+    let first_focus = visual.update(|window, cx| window.focused(cx).expect("首个菜单应取得焦点"));
 
     menu.update_in(visual, |menu, window, cx| {
         menu.hover_menu(1, true, window, cx)
@@ -109,19 +88,20 @@ fn application_menu_switches_on_hover(cx: &mut TestAppContext) {
         assert_eq!(menu.active_menu, 1, "悬停应切换到第二个顶层菜单");
         assert!(menu.host.is_open(), "悬停切换不应关闭浮层会话");
     });
-    let second_panel = expanded_panel(&menu, visual);
-    assert_ne!(
-        first_panel.entity_id(),
-        second_panel.entity_id(),
-        "切换顶层菜单后应重建面板"
-    );
-
-    second_panel.update_in(visual, |panel, window, cx| {
-        panel.select_first(&menu::SelectFirst, window, cx);
-        assert_eq!(
-            panel.selected_index(),
-            Some(2),
-            "应跳过禁用项与分隔线选中首个可用项"
+    visual.update(|window, cx| assert_ne!(window.focused(cx), Some(first_focus)));
+    visual.dispatch_action(menu::SelectFirst);
+    let row = visual
+        .debug_bounds("context-menu-item-2")
+        .expect("第二个菜单应包含检查更新");
+    visual.update(|window, cx| {
+        let center = row.center().scale(window.scale_factor());
+        let highlight = color::current(cx).element_selected.into();
+        assert!(
+            window
+                .painted_quads()
+                .iter()
+                .any(|quad| { quad.background == highlight && quad.bounds.contains(&center) }),
+            "键盘应跳过禁用项与分隔线"
         );
     });
 }
@@ -135,17 +115,17 @@ fn application_menu_dispatches_confirmed_action(cx: &mut TestAppContext) {
         cx.on_action(move |_: &About, _| invoked_by_action.set(true));
     });
 
-    let (menu, visual) = open_application_menu(cx, 0);
-    let panel = expanded_panel(&menu, visual);
-    panel.update_in(visual, |panel, window, cx| {
-        panel.select_first(&menu::SelectFirst, window, cx);
-        panel.confirm(&menu::Confirm, window, cx);
-    });
+    let (menu, visual, _) = open_application_menu(cx, 0);
+    visual.dispatch_action(menu::SelectFirst);
+    visual.dispatch_action(menu::Confirm);
     visual.run_until_parked();
 
     assert!(invoked.get(), "确认应派发菜单项 action");
+    assert!(
+        visual.debug_bounds("overlay-panel").is_none(),
+        "确认后面板应消失"
+    );
     menu.update_in(visual, |menu, _, _| {
         assert!(!menu.host.is_open(), "确认后浮层会话应关闭");
-        assert!(menu.host.menu().is_none(), "确认后面板应已清空");
     });
 }

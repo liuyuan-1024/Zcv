@@ -166,16 +166,12 @@ impl ContextMenu {
         self
     }
 
-    pub fn selected_index(&self) -> Option<usize> {
-        self.selected_index
-    }
-
     fn is_selectable(item: &ContextMenuItem) -> bool {
         matches!(item, ContextMenuItem::Entry(entry) if !entry.disabled)
     }
 
     /// 确认当前选中项；无选中项时关闭菜单。
-    pub fn confirm(&mut self, _: &Confirm, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm(&mut self, _: &Confirm, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.selected_index else {
             cx.emit(DismissEvent);
             return;
@@ -191,11 +187,11 @@ impl ContextMenu {
     }
 
     /// 关闭菜单。
-    pub fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+    fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(DismissEvent);
     }
 
-    pub fn select_first(&mut self, _: &SelectFirst, _: &mut Window, cx: &mut Context<Self>) {
+    fn select_first(&mut self, _: &SelectFirst, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(ix) = self.items.iter().position(Self::is_selectable) {
             self.select_index(ix, cx);
         }
@@ -218,7 +214,7 @@ impl ContextMenu {
         }
     }
 
-    pub fn select_next(&mut self, _: &SelectNext, window: &mut Window, cx: &mut Context<Self>) {
+    fn select_next(&mut self, _: &SelectNext, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ix) = self.selected_index
             && let Some(next) = self
                 .items
@@ -234,12 +230,7 @@ impl ContextMenu {
         self.select_first(&SelectFirst, window, cx);
     }
 
-    pub(crate) fn select_previous(
-        &mut self,
-        _: &SelectPrevious,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn select_previous(&mut self, _: &SelectPrevious, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ix) = self.selected_index
             && let Some(previous) = self
                 .items

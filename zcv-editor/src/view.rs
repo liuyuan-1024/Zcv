@@ -1891,7 +1891,7 @@ impl Editor {
         self.context_menu.deploy_at_position(
             menu,
             position,
-            Self::dismiss_context_menu,
+            |view| &mut view.context_menu,
             window,
             cx,
         );
@@ -2084,10 +2084,6 @@ impl Editor {
             append_path_menu_entries(menu, target, cx)
         });
         self.deploy_context_menu(menu, position, window, cx);
-    }
-
-    pub(crate) fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.context_menu.dismiss(window, cx);
     }
 }
 

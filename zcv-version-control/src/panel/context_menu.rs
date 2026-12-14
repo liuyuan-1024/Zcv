@@ -226,12 +226,12 @@ impl VersionControlPanel {
                 .select((entry.section, entry.path.clone()));
         }
         let Some(target) = self.menu_target(row, cx) else {
-            self.dismiss_context_menu(window, cx);
+            self.context_menu.dismiss(window, cx);
             return;
         };
         let entries = target.entries();
         if entries.is_empty() {
-            self.dismiss_context_menu(window, cx);
+            self.context_menu.dismiss(window, cx);
             return;
         }
         let weak = cx.weak_entity();
@@ -279,13 +279,10 @@ impl VersionControlPanel {
         self.context_menu.deploy_at_position(
             menu,
             position,
-            Self::dismiss_context_menu,
+            |view| &mut view.context_menu,
             window,
             cx,
         );
-    }
-    pub(super) fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.context_menu.dismiss(window, cx);
     }
     fn context_error(&self, message: String, cx: &mut Context<Self>) {
         cx.emit(VersionControlEvent::Error(message));
@@ -297,7 +294,7 @@ impl VersionControlPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.dismiss_context_menu(window, cx);
+        self.context_menu.dismiss(window, cx);
         let store = self.project.read(cx).git_store();
         if store.read(cx).active_repository_workdir() != Some(target.workdir.as_path()) {
             self.context_error("操作已取消：活动仓库已改变，请重新打开菜单".into(), cx);

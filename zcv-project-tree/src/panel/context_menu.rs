@@ -41,7 +41,7 @@ impl ProjectTreePanel {
         self.context_menu.deploy_at_position(
             menu,
             position,
-            Self::dismiss_context_menu,
+            |view| &mut view.context_menu,
             window,
             cx,
         );
@@ -111,13 +111,5 @@ impl ProjectTreePanel {
                 menu
             }
         })
-    }
-
-    /// 关闭已部署的右键菜单并把焦点还给面板；未部署时无操作。
-    ///
-    /// 焦点归还由浮层会话承担：焦点仍在菜单域时还给打开时记录的面板；
-    /// 确认菜单项后焦点已在面板，会话不再抢焦点。
-    pub(super) fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.context_menu.dismiss(window, cx);
     }
 }

@@ -138,11 +138,6 @@ impl<D: PickerDelegate> Picker<D> {
         self.scroll_to_selection();
     }
 
-    /// 指定结果呈现宽度，下次绘制时按实际宽度重新测量。
-    pub fn set_width(&mut self, width: Pixels) {
-        self.width = width;
-    }
-
     /// 数据源更新后重建行测量并保留滚动位置，包括行数不变的更新。
     pub fn matches_updated(&mut self, cx: &mut Context<Self>) {
         self.reset_result_measurements();
@@ -241,8 +236,13 @@ impl<D: PickerDelegate> Picker<D> {
     }
 
     /// 只呈现候选列表，不挂载查询编辑器；列表交互仍由同一个 Picker 处理。
-    pub fn render_results(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let measurement_basis = (self.width, window.rem_size());
+    pub fn render_results(
+        &mut self,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let measurement_basis = (width, window.rem_size());
         if self.result_measurement_basis != measurement_basis {
             self.result_measurement_basis = measurement_basis;
             self.item_height_hint = None;
@@ -270,7 +270,6 @@ impl<D: PickerDelegate> Picker<D> {
 
         // 列表项允许多行，使用可变行高虚拟列表；ListState 按需测量并缓存可见行高度。
         // 结果视口负责裁剪内容，ListState 只负责虚拟化和滚动状态。
-        let width = self.width;
         let list = list(
             self.list_state.clone(),
             cx.processor(move |picker, index, window, cx| {
@@ -317,7 +316,7 @@ impl<D: PickerDelegate> Picker<D> {
             .child(div().absolute().inset_0().child(self.scrollbar.clone()));
 
         div()
-            .w(self.width)
+            .w(width)
             .min_h_0()
             .max_h(PICKER_MAX_HEIGHT.min(window.viewport_size().height))
             .flex()
@@ -333,7 +332,7 @@ impl<D: PickerDelegate> EventEmitter<DismissEvent> for Picker<D> {}
 
 impl<D: PickerDelegate> Render for Picker<D> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let results = self.render_results(window, cx);
+        let results = self.render_results(self.width, window, cx);
         self.controls(cx)
             .w(self.width)
             .min_h_0()

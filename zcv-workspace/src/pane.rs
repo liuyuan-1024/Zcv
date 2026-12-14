@@ -574,14 +574,10 @@ impl Pane {
         self.context_menu.deploy_at_position(
             menu,
             position,
-            Self::dismiss_context_menu,
+            |view| &mut view.context_menu,
             window,
             cx,
         );
-    }
-
-    fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.context_menu.dismiss(window, cx);
     }
 
     /// 按自动保存策略关闭标签；窗口或实体生命周期失效时返回错误。

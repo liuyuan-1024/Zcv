@@ -50,10 +50,6 @@ impl ContextMenuHost {
         self.host.is_open()
     }
 
-    pub fn menu(&self) -> Option<&Entity<ContextMenu>> {
-        self.active_menu().map(|deployed| &deployed.menu)
-    }
-
     fn active_menu(&self) -> Option<&DeployedMenu> {
         self.deployed.as_ref().filter(|_| self.is_open())
     }
@@ -89,14 +85,14 @@ impl ContextMenuHost {
         &mut self,
         menu: Entity<ContextMenu>,
         position: Point<Pixels>,
-        on_dismiss: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+        host: fn(&mut V) -> &mut Self,
         window: &mut Window,
         cx: &mut Context<V>,
     ) {
         self.deploy(
             menu,
             OverlayAnchor::AtPosition(position),
-            on_dismiss,
+            move |view, window, cx| host(view).dismiss(window, cx),
             window,
             cx,
         );

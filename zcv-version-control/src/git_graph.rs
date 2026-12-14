@@ -282,14 +282,10 @@ impl GitGraphView {
         self.context_menu.deploy_at_position(
             menu,
             position,
-            Self::dismiss_context_menu,
+            |view| &mut view.context_menu,
             window,
             cx,
         );
-    }
-
-    fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.context_menu.dismiss(window, cx);
     }
 
     fn begin_column_resize(&mut self, boundary: usize, x: Pixels, cx: &mut Context<Self>) {

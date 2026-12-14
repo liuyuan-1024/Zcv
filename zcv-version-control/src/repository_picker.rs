@@ -274,14 +274,11 @@ impl Render for RepositoryPicker {
         .wrap_text()
         .on_click(cx.listener(|picker, _, window, cx| picker.toggle(window, cx)));
 
-        let mut root = div()
+        div()
             .track_focus(&self.host.focus_handle())
             .key_context("GitRepositorySelector")
             .relative()
-            .child(button);
-        if self.host.is_open() {
-            root = root.child(picker_popover(&self.host, &self.picker, window, cx));
-        }
-        root
+            .child(button)
+            .children(picker_popover(&self.host, &self.picker, window, cx))
     }
 }

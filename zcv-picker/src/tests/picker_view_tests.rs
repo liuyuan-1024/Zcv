@@ -385,7 +385,10 @@ fn picker_remeasures_rows_at_the_same_scroll_anchor_after_window_zoom(cx: &mut T
     let list_state = visual.read_entity(&picker, |picker, _| picker.list_state.clone());
     let heights = [(14.0, 300.0), (22.0, 340.0), (10.0, 260.0)].map(|(size, width)| {
         visual.update(|window, cx| {
-            picker.update(cx, |picker, _| picker.set_width(px(width)));
+            picker.update(cx, |picker, cx| {
+                picker.width = px(width);
+                cx.notify();
+            });
             window.set_rem_size(px(size));
             window.refresh();
         });
@@ -503,8 +506,9 @@ struct ScrollbarPickerWrapper {
 impl Render for ScrollbarPickerWrapper {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.results_only {
-            self.picker
-                .update(cx, |picker, cx| picker.render_results(window, cx))
+            self.picker.update(cx, |picker, cx| {
+                picker.render_results(picker.width, window, cx)
+            })
         } else {
             self.picker.clone().into_any_element()
         }
@@ -601,11 +605,7 @@ fn picker_scrollbar_does_not_intercept_short_results(cx: &mut TestAppContext) {
 
 impl Render for HostPopoverWrapper {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.host.is_open() {
-            div().child(picker_popover(&self.host, &self.picker, window, cx))
-        } else {
-            div()
-        }
+        div().children(picker_popover(&self.host, &self.picker, window, cx))
     }
 }
 
@@ -625,17 +625,13 @@ impl Render for FocusPopoverHost {
             .child(div().track_focus(&self.other))
             .child(div().track_focus(&self.first.focus_handle()))
             .child(div().track_focus(&self.second.focus_handle()))
-            .when(self.first.is_open(), |el| {
-                el.child(picker_popover(&self.first, &self.first_picker, window, cx))
-            })
-            .when(self.second.is_open(), |el| {
-                el.child(picker_popover(
-                    &self.second,
-                    &self.second_picker,
-                    window,
-                    cx,
-                ))
-            })
+            .children(picker_popover(&self.first, &self.first_picker, window, cx))
+            .children(picker_popover(
+                &self.second,
+                &self.second_picker,
+                window,
+                cx,
+            ))
     }
 }
 

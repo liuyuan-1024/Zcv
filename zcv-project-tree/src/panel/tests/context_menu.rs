@@ -1,6 +1,4 @@
-use gpui::{
-    AppContext, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
-};
+use gpui::{AppContext, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 
 use zcv_actions::{CopyPath, CopyRelativePath, menu};
 use zcv_path::AbsolutePathBuf;
@@ -10,6 +8,21 @@ use super::{
     super::{transfer::TreeClipboard, *},
     support::*,
 };
+
+fn assert_selected_menu_row(cx: &mut VisualTestContext, selector: &'static str) {
+    let row = cx.debug_bounds(selector).expect("菜单项应可见");
+    cx.update(|window, cx| {
+        let center = row.center().scale(window.scale_factor());
+        let highlight = zcv_theme::color::current(cx).element_selected.into();
+        assert!(
+            window
+                .painted_quads()
+                .iter()
+                .any(|quad| { quad.background == highlight && quad.bounds.contains(&center) }),
+            "应高亮菜单项 {selector}"
+        );
+    });
+}
 
 /// 右键空白区域：以根为目标部署菜单，选中收拢为根。
 #[gpui::test]
@@ -31,18 +44,19 @@ fn context_menu_opens_at_blank_area_as_root(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
 
-    let menu = cx.read_entity(&tree, |tree, _| {
-        let menu = tree.context_menu.menu().expect("右键空白应部署菜单");
+    cx.read_entity(&tree, |tree, _| {
+        assert!(tree.context_menu.is_open());
         assert_eq!(
             tree.state.borrow().selected().map(AbsolutePathBuf::as_path),
             Some(abs(root.clone()).as_path()),
             "右键空白应把选中收拢为项目根"
         );
-        menu.clone()
     });
     cx.update(|window, cx| {
         assert!(
-            menu.read(cx).focus_handle(cx).is_focused(window),
+            window
+                .focused(cx)
+                .is_some_and(|focus| focus != tree.read(cx).focus),
             "部署后焦点应在菜单面板"
         );
     });
@@ -70,18 +84,19 @@ fn context_menu_opens_at_right_clicked_row(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
 
-    let menu = cx.read_entity(&tree, |tree, _| {
-        let menu = tree.context_menu.menu().expect("右键应部署菜单");
+    cx.read_entity(&tree, |tree, _| {
+        assert!(tree.context_menu.is_open());
         assert_eq!(
             tree.state.borrow().selected().cloned(),
             Some(abs(file_b.clone())),
             "右键行不在选中集时应收拢为单选"
         );
-        menu.clone()
     });
     cx.update(|window, cx| {
         assert!(
-            menu.read(cx).focus_handle(cx).is_focused(window),
+            window
+                .focused(cx)
+                .is_some_and(|focus| focus != tree.read(cx).focus),
             "部署后焦点应在菜单面板"
         );
     });
@@ -107,34 +122,15 @@ fn context_menu_redeploy_switches_face_in_session(cx: &mut TestAppContext) {
     };
 
     right_click(cx, 2);
-    let first_menu = cx.read_entity(&tree, |tree, _| {
-        tree.context_menu
-            .menu()
-            .expect("右键 a.txt 应部署菜单")
-            .clone()
-    });
+    let first_focus = cx.update(|window, cx| window.focused(cx).expect("右键菜单应取得焦点"));
 
-    // 菜单开着时右键浮层外的行（菜单从行 2 向下展开，行 1 不被遮挡）：换面而不是先关再开。
+    // 在已打开的菜单外右键另一行，焦点应移到新菜单。
     right_click(cx, 1);
-    let second_menu = cx.read_entity(&tree, |tree, _| {
-        tree.context_menu
-            .menu()
-            .expect("再次右键应部署新菜单")
-            .clone()
-    });
-    assert_ne!(
-        first_menu.entity_id(),
-        second_menu.entity_id(),
-        "会话内换面应替换菜单面板实体"
-    );
-    cx.read_entity(&tree, |tree, _| {
-        assert!(tree.context_menu.is_open(), "换面应保持浮层会话打开");
-    });
+    cx.read_entity(&tree, |tree, _| assert!(tree.context_menu.is_open()));
     cx.update(|window, cx| {
-        assert!(
-            second_menu.read(cx).focus_handle(cx).is_focused(window),
-            "换面后焦点应转移到新菜单"
-        );
+        let focus = window.focused(cx).expect("新菜单应取得焦点");
+        assert_ne!(focus, first_focus);
+        assert_ne!(focus, tree.read(cx).focus);
     });
 
     // 取消新菜单：会话关闭，焦点还给首次打开时记录的面板。
@@ -167,19 +163,12 @@ fn context_menu_confirm_runs_action_on_panel(cx: &mut TestAppContext) {
         Modifiers::default(),
     );
     cx.run_until_parked();
-    let menu = cx.read_entity(&tree, |tree, _| {
-        tree.context_menu.menu().expect("右键应部署菜单").clone()
-    });
-
-    // 文件行菜单项序：新建(0) | 重命名(2) 剪切(3) 复制(4) 粘贴(5) | 删除(7)。
-    menu.update_in(&mut *cx, |menu, window, cx| {
-        menu.select_first(&menu::SelectFirst, window, cx);
-        menu.select_next(&menu::SelectNext, window, cx);
-        menu.select_next(&menu::SelectNext, window, cx);
-        menu.select_next(&menu::SelectNext, window, cx);
-        assert_eq!(menu.selected_index(), Some(4), "应导航到复制项");
-        menu.confirm(&menu::Confirm, window, cx);
-    });
+    cx.dispatch_action(menu::SelectFirst);
+    for _ in 0..3 {
+        cx.dispatch_action(menu::SelectNext);
+    }
+    assert_selected_menu_row(cx, "context-menu-item-4");
+    cx.dispatch_action(menu::Confirm);
     cx.run_until_parked();
 
     cx.read_entity(&tree, |tree, _| {
@@ -211,41 +200,19 @@ fn context_menu_root_row_disables_entry_actions(cx: &mut TestAppContext) {
         Modifiers::default(),
     );
     cx.run_until_parked();
-    let menu = cx.read_entity(&tree, |tree, _| {
-        tree.context_menu
-            .menu()
-            .expect("右键根行应部署菜单")
-            .clone()
-    });
-
-    // 根目录支持复制绝对路径与在系统文件管理器中打开；重命名、传输、复制相对路径和删除仍禁用。
-    menu.update_in(&mut *cx, |menu, window, cx| {
-        menu.select_first(&menu::SelectFirst, window, cx);
-        assert_eq!(menu.selected_index(), Some(0), "首个可用项应为新建");
-        menu.select_next(&menu::SelectNext, window, cx);
-        assert_eq!(menu.selected_index(), Some(7), "根目录应可复制绝对路径");
-        // 复制相对路径对根行仍禁用，跳过后到达系统文件管理器入口。
-        menu.select_next(&menu::SelectNext, window, cx);
-        assert_eq!(
-            menu.selected_index(),
-            Some(10),
-            "根目录可在系统文件管理器中打开"
-        );
-        menu.select_next(&menu::SelectNext, window, cx);
-        assert_eq!(menu.selected_index(), Some(12), "展开应可选");
-        menu.select_next(&menu::SelectNext, window, cx);
-        assert_eq!(menu.selected_index(), Some(13), "折叠应可选");
-        // 删除对根行禁用；「从项目移除」可用：导航先到移除项。
-        menu.select_next(&menu::SelectNext, window, cx);
-        assert_eq!(
-            menu.selected_index(),
-            Some(17),
-            "根行可从项目移除，删除仍禁用"
-        );
-        // 越过移除项后环绕回首项。
-        menu.select_next(&menu::SelectNext, window, cx);
-        assert_eq!(menu.selected_index(), Some(0), "导航应环绕回首项");
-    });
+    cx.dispatch_action(menu::SelectFirst);
+    assert_selected_menu_row(cx, "context-menu-item-0");
+    for expected in [
+        "context-menu-item-7",
+        "context-menu-item-10",
+        "context-menu-item-12",
+        "context-menu-item-13",
+        "context-menu-item-17",
+        "context-menu-item-0",
+    ] {
+        cx.dispatch_action(menu::SelectNext);
+        assert_selected_menu_row(cx, expected);
+    }
 }
 
 /// 有键位绑定的菜单项显示快捷键尾注（重命名绑定 enter）。
@@ -292,18 +259,12 @@ fn context_menu_copy_paths_to_system_clipboard(cx: &mut TestAppContext) {
         Modifiers::default(),
     );
     cx.run_until_parked();
-    let menu = cx.read_entity(&tree, |tree, _| {
-        tree.context_menu.menu().expect("右键应部署菜单").clone()
-    });
-    menu.update_in(&mut *cx, |menu, window, cx| {
-        menu.select_first(&menu::SelectFirst, window, cx);
-        // 粘贴在无剪贴板时禁用被跳过：0→2→3→4→7→8 共 5 次。
-        for _ in 0..5 {
-            menu.select_next(&menu::SelectNext, window, cx);
-        }
-        assert_eq!(menu.selected_index(), Some(8), "应导航到复制相对路径项");
-        menu.confirm(&menu::Confirm, window, cx);
-    });
+    cx.dispatch_action(menu::SelectFirst);
+    for _ in 0..5 {
+        cx.dispatch_action(menu::SelectNext);
+    }
+    assert_selected_menu_row(cx, "context-menu-item-8");
+    cx.dispatch_action(menu::Confirm);
     cx.run_until_parked();
     cx.update(|_, cx| {
         let text = cx
@@ -320,21 +281,12 @@ fn context_menu_copy_paths_to_system_clipboard(cx: &mut TestAppContext) {
         Modifiers::default(),
     );
     cx.run_until_parked();
-    let menu = cx.read_entity(&tree, |tree, _| {
-        tree.context_menu
-            .menu()
-            .expect("再次右键应重新部署菜单")
-            .clone()
-    });
-    menu.update_in(&mut *cx, |menu, window, cx| {
-        menu.select_first(&menu::SelectFirst, window, cx);
-        // 同上，0→2→3→4→7 共 4 次。
-        for _ in 0..4 {
-            menu.select_next(&menu::SelectNext, window, cx);
-        }
-        assert_eq!(menu.selected_index(), Some(7), "应导航到复制绝对路径项");
-        menu.confirm(&menu::Confirm, window, cx);
-    });
+    cx.dispatch_action(menu::SelectFirst);
+    for _ in 0..4 {
+        cx.dispatch_action(menu::SelectNext);
+    }
+    assert_selected_menu_row(cx, "context-menu-item-7");
+    cx.dispatch_action(menu::Confirm);
     cx.run_until_parked();
     cx.update(|_, cx| {
         let text = cx
@@ -365,18 +317,10 @@ fn context_menu_root_row_copies_absolute_path(cx: &mut TestAppContext) {
         Modifiers::default(),
     );
     cx.run_until_parked();
-    let menu = cx.read_entity(&tree, |tree, _| {
-        tree.context_menu
-            .menu()
-            .expect("右键根行应部署菜单")
-            .clone()
-    });
-    menu.update_in(&mut *cx, |menu, window, cx| {
-        menu.select_first(&menu::SelectFirst, window, cx);
-        menu.select_next(&menu::SelectNext, window, cx);
-        assert_eq!(menu.selected_index(), Some(7), "应导航到复制绝对路径项");
-        menu.confirm(&menu::Confirm, window, cx);
-    });
+    cx.dispatch_action(menu::SelectFirst);
+    cx.dispatch_action(menu::SelectNext);
+    assert_selected_menu_row(cx, "context-menu-item-7");
+    cx.dispatch_action(menu::Confirm);
     cx.run_until_parked();
     cx.update(|_, cx| {
         let text = cx

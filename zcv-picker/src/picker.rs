@@ -32,20 +32,25 @@ pub fn picker_popover<D: PickerDelegate>(
     picker: &Entity<Picker<D>>,
     window: &Window,
     cx: &App,
-) -> Div {
-    let max_height = window.bounds().size.height - scale::to_pixels(scale::S6, window) * 2.0;
-    overlay(window)
-        .outside(OverlayOutside::Intercept(Box::new(
-            host.dismiss_on_mouse_down(),
-        )))
-        .child(
-            Surface::floating(cx)
-                .shell(radius::R8)
-                .flex()
-                .flex_col()
-                .max_h(max_height)
-                .child(picker.clone()),
-        )
+) -> Option<Div> {
+    if !host.is_open() {
+        return None;
+    }
+    let max_height = window.viewport_size().height - scale::to_pixels(scale::S6, window) * 2.0;
+    Some(
+        overlay(window)
+            .outside(OverlayOutside::Intercept(Box::new(
+                host.dismiss_on_mouse_down(),
+            )))
+            .child(
+                Surface::floating(cx)
+                    .shell(radius::R8)
+                    .flex()
+                    .flex_col()
+                    .max_h(max_height)
+                    .child(picker.clone()),
+            ),
+    )
 }
 
 /// 浮层默认宽度，宿主不指定时统一取此值。

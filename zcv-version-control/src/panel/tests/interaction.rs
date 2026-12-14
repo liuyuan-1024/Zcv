@@ -1,6 +1,9 @@
 use std::{cell::Cell, fs};
 
-use gpui::{Focusable, KeyBinding, Modifiers, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    KeyBinding, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, point,
+    px, size,
+};
 use zcv_actions::menu;
 
 use super::{super::*, support::*};
@@ -41,7 +44,7 @@ fn first_click_on_unfocused_panel_focuses_and_opens(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // 单击 tracked.txt（第 5 行）内容区（x=100 避开行尾复选框）：
-    // 以临时标签打开（focus_opened_item=false）。
+    // 打开差异并保留变更面板焦点（focus_opened_item=false）。
     let click = |cx: &mut VisualTestContext| {
         let y = list_row_center_y(cx, 5);
         cx.simulate_click(point(px(100.), y), Modifiers::default());
@@ -63,10 +66,20 @@ fn first_click_on_unfocused_panel_focuses_and_opens(cx: &mut TestAppContext) {
     let panel_focused = cx.update(|window, cx| panel.read(cx).focus.contains_focused(window, cx));
     assert!(panel_focused, "首击应聚焦变更面板");
 
-    assert!(
-        !last_focus_opened.get(),
-        "单击应打开临时标签但焦点留在面板（focus_opened_item=false）"
-    );
+    assert!(!last_focus_opened.get(), "单击打开差异后焦点应留在变更面板");
+
+    let position = point(px(100.), list_row_center_y(cx, 5));
+    cx.simulate_event(MouseDownEvent {
+        position,
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(open_count.get(), 2);
+    assert!(last_focus_opened.get(), "双击应请求聚焦差异视图");
 }
 
 #[gpui::test]
@@ -256,11 +269,13 @@ fn selection_border_only_shows_when_changes_tree_is_focused(cx: &mut TestAppCont
     let changes_tree_focus = cx.read_entity(&panel, |panel, _| panel.focus.clone());
     cx.update(|window, cx| window.focus(&changes_tree_focus, cx));
     cx.run_until_parked();
-    assert!(
-        cx.debug_bounds("version-control-selection-border")
-            .is_some(),
-        "变更树聚焦时应显示选中框"
-    );
+    let border = cx
+        .debug_bounds("version-control-selection-border")
+        .expect("变更树聚焦时应显示选中框");
+    let row = cx
+        .debug_bounds("version-control-file-row")
+        .expect("应显示选中的文件行");
+    assert_eq!(border, row, "选中框应贴合整行边界");
 
     let commit_editor_focus = cx.read_entity(&panel, |panel, cx| {
         panel.test_commit_editor().read(cx).focus_handle()
@@ -393,8 +408,9 @@ fn context_menu_replaces_target_and_restores_focus(cx: &mut TestAppContext) {
         cx.simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
         cx.run_until_parked();
         cx.update(|window, cx| {
-            let menu = panel.read(cx).context_menu.menu().expect("应打开右键菜单");
-            assert!(menu.focus_handle(cx).is_focused(window));
+            let panel = panel.read(cx);
+            assert!(panel.context_menu.is_open());
+            assert!(window.focused(cx).is_some_and(|focus| focus != panel.focus));
         });
     };
     let assert_closed = |cx: &mut VisualTestContext| {

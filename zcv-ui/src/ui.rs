@@ -13,10 +13,10 @@ mod overlays;
 mod primitives;
 
 pub use containers::{
-    AutoFoldDir, EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, FileHeader, ListItem,
-    MatchOption, MatchOptions, ReplaceInput, RowClickAction, ScrollableHandle, Scrollbar,
-    SearchInput, Tab, TabBar, TreeDisclosure, TreeNodeRow, TreeRow, TreeRowFrame, TreeState,
-    auto_fold_dirs, row_click_action, search_box, selection_border, thumb_geometry, tree_row_label,
+    EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, FileHeader, ListItem, MatchOption,
+    MatchOptions, ReplaceInput, ScrollableHandle, Scrollbar, SearchInput, Tab, TabBar,
+    TreeDisclosure, TreeNodeRow, TreeRow, TreeRowFrame, TreeState, search_box, selection_border,
+    thumb_geometry, tree_row_label,
 };
 pub use controls::{
     Button, ButtonSize, ButtonStyle, Checkbox, Clickable, IconFrame, ProgressIndicator,

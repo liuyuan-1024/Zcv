@@ -25,7 +25,7 @@
 - `PickerDelegate::update_matches` 接收 Picker 上下文，业务可在自身生命周期内持有异步任务；Picker 不为所有选择器预建异步调度状态。
 - `PickerDelegate::render_match` 接收绘制候选项的窗口。窗口字号或结果区域宽度变化时，Picker 重新测量结果行并保留当前滚动锚点。
 - 取消由 Picker 发出 `DismissEvent`；确认交给 delegate 决定是否发出该事件。宿主订阅事件后关闭 `PopoverHost` 并归还焦点；无候选或确认未完成时可以保持打开。命令类确认先发出关闭事件，再延迟分发命令。
-- 分离呈现的宿主观察 Picker 的通知以重新布局，并通过 `set_width` 指定结果区域宽度。
+- 分离呈现的宿主观察 Picker 的通知以重新布局，并在调用 `render_results` 时传入实际结果区域宽度。
 - 空结果提示由 delegate 的 `render_empty` 提供；所有可选项（含固定操作项）统一进入 delegate 的列表模型并共享同一套选中与导航状态。
 
 ## 不变量

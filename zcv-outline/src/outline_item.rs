@@ -105,7 +105,7 @@ fn render_symbol(
     let key = OutlineRowKey::Symbol(OutlineItemKey::from_item(&entry.item));
     let label = StyledText::new(entry.item.text.clone()).with_highlights(highlights);
     let mut row = TreeRowFrame::default()
-        .tree_depth(depth, context.window, context.cx)
+        .tree_depth(depth)
         .content(tree_row_label(label));
     if fold.has_children {
         let arrow_key = key.clone();
@@ -144,7 +144,7 @@ fn render_node(
     };
     // 目录/文件行不画折叠箭头：文件夹图标本身表达开合，整行负责切换。
     let row = TreeRowFrame::default()
-        .tree_depth(depth, context.window, context.cx)
+        .tree_depth(depth)
         .leading_icon(SvgIcon::new(icon))
         .content(tree_row_label(StyledText::new(name.to_owned())));
     let click_key = key.clone();

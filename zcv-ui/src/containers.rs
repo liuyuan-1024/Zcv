@@ -21,9 +21,6 @@ pub use scrollbar::{ScrollableHandle, Scrollbar, thumb_geometry};
 pub use search_input::{MatchOption, MatchOptions, SearchInput, search_box};
 pub use tab::Tab;
 pub use tab_bar::TabBar;
-pub use tree::{
-    AutoFoldDir, RowClickAction, TreeNodeRow, TreeRowFrame, auto_fold_dirs, row_click_action,
-    selection_border, tree_row_label,
-};
+pub use tree::{TreeNodeRow, TreeRowFrame, selection_border, tree_row_label};
 pub use tree_disclosure::TreeDisclosure;
 pub use tree_state::{TreeRow, TreeState};

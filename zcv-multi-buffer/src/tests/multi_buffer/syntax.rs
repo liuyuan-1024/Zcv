@@ -8,6 +8,47 @@ use zcv_text::{ByteOffset, Edit, Line, TextRange, TransactionMetadata};
 use super::{super::*, support::*};
 
 #[gpui::test]
+fn breadcrumb_symbols_use_the_cursor_excerpt_and_project_navigation_targets(
+    cx: &mut TestAppContext,
+) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let first = singleton("src/first.rs", "fn 第一() { let x = 1; }\n", cx);
+    let second = singleton(
+        "src/second.rs",
+        "// 前置\nfn 第二() { let y = 2; }\n// 后置\n",
+        cx,
+    );
+    let combined = cx.new(MultiBuffer::empty);
+    combined.update(cx, |buffer, cx| {
+        buffer.set_excerpts(
+            vec![
+                ExcerptRange::line_range(first, 0..1, cx),
+                ExcerptRange::line_range(second, 1..2, cx),
+            ],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    combined.update(cx, |buffer, cx| {
+        let snapshot = buffer.snapshot(cx);
+        let output = String::from_utf8(snapshot.text_bytes()).unwrap();
+        for (body, name) in [("let x", "第一"), ("let y", "第二")] {
+            let cursor = snapshot.anchor_at(output.find(body).unwrap(), zcv_text::Affinity::After);
+            let symbols = snapshot.symbols_containing(cursor);
+            assert_eq!(symbols.len(), 1);
+            assert_eq!(symbols[0].name, name);
+            assert_eq!(
+                snapshot
+                    .anchor_offset(&symbols[0].name_range.start)
+                    .unwrap()
+                    .get(),
+                output.find(name).unwrap()
+            );
+        }
+    });
+}
+
+#[gpui::test]
 fn input_scope_maps_each_excerpt_and_rejects_read_only_region(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let rust = singleton("a.rs", "let a = 1;\n", cx);

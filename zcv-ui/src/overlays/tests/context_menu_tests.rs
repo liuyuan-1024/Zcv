@@ -14,6 +14,88 @@ struct MenuHost {
     menu: Entity<ContextMenu>,
 }
 
+struct AnchoredMenuHost {
+    menu: Entity<ContextMenu>,
+}
+
+impl Render for AnchoredMenuHost {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let viewport = window.viewport_size();
+        div().size_full().child(
+            crate::overlay(window)
+                .anchor(crate::OverlayAnchor::AtPosition(gpui::point(
+                    viewport.width - px(12.0),
+                    viewport.height - px(12.0),
+                )))
+                .child(self.menu.clone()),
+        )
+    }
+}
+
+#[gpui::test]
+fn long_context_menu_stays_inside_window_and_scrolls_to_keyboard_selection(
+    cx: &mut TestAppContext,
+) {
+    let (host, visual) = cx.add_window_view(|window, cx| {
+        let menu = ContextMenu::build(window, cx, |mut menu, _, _| {
+            for index in 0..100 {
+                menu = menu.entry(ContextMenuEntry::new(format!("文件-{index:03}.rs")));
+            }
+            menu
+        });
+        AnchoredMenuHost { menu }
+    });
+    let menu = host.read_with(visual, |host, _| host.menu.clone());
+    let window = *visual.windows().last().unwrap();
+    for viewport in [size(px(720.0), px(600.0)), size(px(320.0), px(180.0))] {
+        visual.simulate_window_resize(window, viewport);
+        visual.run_until_parked();
+        let bounds = visual.debug_bounds("context-menu").unwrap();
+        let scrollbar = visual
+            .debug_bounds("context-menu-scrollbar")
+            .expect("长菜单应挂载滚动条");
+        assert!(scrollbar.size.height > px(0.0) && scrollbar.bottom() <= bounds.bottom());
+        assert!(
+            bounds.top() >= px(0.0) && bounds.bottom() <= viewport.height,
+            "菜单外框必须完整位于窗口内：{bounds:?}"
+        );
+        assert!(bounds.left() >= px(0.0) && bounds.right() <= viewport.width);
+        assert!(
+            bounds.size.height <= viewport.height * 0.75 + px(1.0),
+            "长菜单最多占窗口高度的四分之三"
+        );
+        menu.read_with(visual, |menu, _| {
+            assert!(
+                menu.scroll_handle.max_offset().y > px(0.0),
+                "长列表必须有真实滚动范围"
+            );
+            assert!(
+                crate::thumb_geometry(
+                    menu.scroll_handle.bounds().size.height,
+                    menu.scroll_handle.max_offset().y,
+                    px(0.0)
+                )
+                .is_some(),
+                "溢出时必须能显示滚动滑块"
+            );
+        });
+        menu.update_in(visual, |menu, window, cx| {
+            menu.handle_select_last(&menu::SelectLast, window, cx)
+        });
+        visual.run_until_parked();
+        let row = visual.debug_bounds("context-menu-item-99").unwrap();
+        let rows = visual.debug_bounds("context-menu-rows").unwrap();
+        assert!(
+            row.top() >= rows.top() - px(1.0) && row.bottom() <= rows.bottom() + px(1.0),
+            "键盘选中的最后一项必须可见：{row:?} / {rows:?}"
+        );
+        menu.update_in(visual, |menu, window, cx| {
+            menu.select_first(&menu::SelectFirst, window, cx)
+        });
+        visual.run_until_parked();
+    }
+}
+
 impl Render for MenuHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         // 真实挂载（anchored 绝对定位）下面板宽度收缩到内容；

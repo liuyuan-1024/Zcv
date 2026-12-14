@@ -9,14 +9,16 @@ use std::{
 };
 
 use anyhow::Context as _;
-use gpui::{AsyncApp, Context, EntityId, Task, WeakEntity};
+use gpui::{AppContext as _, AsyncApp, Context, EntityId, Task, WeakEntity};
 use zcv_fs_watch::Watcher;
 use zcv_path::{
     AbsolutePathBuf, DisplayPath, ProjectPath, ProjectRootDisplay, ProjectRootId,
     normalize_for_comparison,
 };
 
-use crate::worktree::{Worktree, WorktreeEntry, WorktreeSearchPlan, children_sorted};
+use crate::worktree::{
+    TreeFilter, Worktree, WorktreeEntry, WorktreeSearchPlan, children_sorted, read_directory,
+};
 
 use super::{FileWatcherError, FileWatcherOperation, Project, ProjectEvent};
 
@@ -49,6 +51,27 @@ pub(super) struct WorktreeSet {
 }
 
 impl WorktreeSet {
+    pub(super) fn directory_entries(
+        &self,
+        directory: PathBuf,
+        cx: &Context<Project>,
+    ) -> Task<anyhow::Result<Vec<WorktreeEntry>>> {
+        let (root, filter) = match self.index_for_path(&directory) {
+            Some(index) => {
+                let worktree = &self.entries[index];
+                (
+                    worktree.root.as_path().to_path_buf(),
+                    worktree.snapshot.filter(),
+                )
+            }
+            None => (directory.clone(), TreeFilter::new(&self.scan_exclusions)),
+        };
+        cx.background_spawn(async move {
+            read_directory(&directory, &root, &filter)
+                .with_context(|| format!("读取目录失败：{}", directory.display()))
+        })
+    }
+
     pub(super) fn new(
         roots: Vec<AbsolutePathBuf>,
         scan_exclusions: Vec<String>,

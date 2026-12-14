@@ -5,6 +5,58 @@
 use super::*;
 
 impl MultiBufferSnapshot {
+    /// 查询光标所在源的包含符号，按外层到内层排列，并保留源锚点导航语义。
+    /// 与大纲一致，组合文档只返回完整位于当前 excerpt 的定义。
+    pub fn symbols_containing(
+        &self,
+        anchor: MultiBufferAnchor,
+    ) -> Vec<OutlineItem<MultiBufferAnchor>> {
+        let Ok(offset) = self.anchor_offset(&anchor) else {
+            return Vec::new();
+        };
+        let Some((mapping, source, source_offset)) = self.source_point(offset.into()) else {
+            return Vec::new();
+        };
+        let position = source_offset.get();
+        let mut items = source.syntax.outline(
+            position
+                ..position
+                    .saturating_add(1)
+                    .min(source.text.len_bytes().get()),
+            &source.text,
+            &source.highlight_cache,
+        );
+        items.retain(|item| {
+            let Some(range) = resolve_outline_range(&item.range, &source.text) else {
+                return false;
+            };
+            range.contains(&position)
+                && (self.is_singleton()
+                    || (range.start >= mapping.source_range.start().get()
+                        && range.end <= mapping.source_range.end().get()))
+        });
+        items
+            .into_iter()
+            .filter_map(|item| {
+                if mapping.diff_kind == Some(ExcerptDiffKind::Deleted) {
+                    project_outline_item(
+                        &item,
+                        mapping.source_range.range(),
+                        mapping.output_range,
+                        &source.text,
+                    )
+                    .map(|item| self.anchor_projected_outline_item(item))
+                } else {
+                    Some(self.anchor_source_outline_item(
+                        &item,
+                        mapping.path_index,
+                        mapping.source_id,
+                    ))
+                }
+            })
+            .collect()
+    }
+
     /// 返回当前组合文档中的大纲条目，含符号所属文件身份。
     ///
     /// 单文件文档直接取工作区源的完整语法大纲；组合文档只投影完整落在 excerpt 内的定义。

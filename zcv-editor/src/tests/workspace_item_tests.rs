@@ -44,6 +44,12 @@ fn item_events_preserve_distinct_semantics() {
     Editor::to_item_events(&EditorEvent::DirtyChanged, &mut |event| events.push(event));
     assert_eq!(events, vec![ItemEvent::UpdateTab]);
 
+    for event in [EditorEvent::SelectionsChanged, EditorEvent::DocumentChanged] {
+        events.clear();
+        Editor::to_item_events(&event, &mut |event| events.push(event));
+        assert_eq!(events, vec![ItemEvent::UpdateBreadcrumbs]);
+    }
+
     events.clear();
     Editor::to_item_events(&EditorEvent::PathChanged, &mut |event| events.push(event));
     assert_eq!(

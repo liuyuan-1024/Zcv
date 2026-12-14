@@ -56,7 +56,7 @@
 
 Item 事件的订阅由消费方持有，通过 App 观察事件，不把源 Item 自身作为观察者更新；观察回调可以读取源 Item 的当前状态。源码派生预览共用源订阅入口，逐项转发路径、标题、面包屑和编辑事实，格式实现只处理资源更新。编辑事实或脏状态变化使临时成员整体固定，源码标签不在 Pane 中时也遵循同一规则。
 
-`Item` 不持有也不返回工具区视图：它只通过 `show_toolbar` 与面包屑数据参与 Pane 的工具区。工具项实现 `ToolbarItemView`，由装配层注册到 Pane 的 `Toolbar`；每个工具项依据当前活动 `Item` 返回自己的 `ToolbarItemLocation`，显隐与换位由工具区统一完成。`PrimaryLeft` 和 `PrimaryRight` 共用一行，各自按注册顺序排列多个工具项。普通文档的面包屑位于左侧，操作按钮位于右侧。展开的文件搜索栏使用 `Secondary` 独立行。`Item::breadcrumbs` 只提供根内相对路径片段；`Breadcrumbs` 拥有根段的消歧、显示、订阅与路径右键菜单，单根项目省略根段，多根项目统一显示 Project 派生的根标签。
+`Item` 不持有也不返回工具区视图：它只通过 `show_toolbar` 与面包屑数据参与 Pane 的工具区。工具项实现 `ToolbarItemView`，由装配层注册到 Pane 的 `Toolbar`；每个工具项依据当前活动 `Item` 返回自己的 `ToolbarItemLocation`，显隐与换位由工具区统一完成。`PrimaryLeft` 和 `PrimaryRight` 共用一行，各自按注册顺序排列多个工具项。普通文档的面包屑位于左侧，操作按钮位于右侧。展开的文件搜索栏使用 `Secondary` 独立行。`Item::breadcrumbs` 只提供根内相对路径片段；`Breadcrumbs` 拥有根段的消歧、显示、订阅与路径右键菜单，单根项目省略根段，多根项目统一显示 Project 派生的根标签。点击目录段展开该目录的文件和子目录，点击文件名展开同级列表；目录候选由 Project 在后台按项目扫描排除与排序规则读取，文件选择走 `Workspace::open_path`。菜单复用统一浮层生命周期，取消或切换活动项后不安装迟到结果。`Item::breadcrumb_symbols` 提供当前光标处从外到内的符号链与稳定名称锚点，点击符号通过 Item 的锚点导航并聚焦源码；源码派生预览使用同一源码 Item。
 
 ### 后台任务
 

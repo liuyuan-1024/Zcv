@@ -8,12 +8,12 @@ use std::rc::Rc;
 
 use gpui::{
     Action, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use zcv_actions::menu::{Cancel, Confirm, SelectFirst, SelectLast, SelectNext, SelectPrevious};
 use zcv_theme::{color, scale};
 
-use crate::{ListItem, Shortcut, Surface, SvgIcon};
+use crate::{ListItem, Scrollbar, Shortcut, Surface, SvgIcon, row_height};
 
 /// 菜单项确认回调；参数为菜单打开时的焦点上下文。
 type EntryHandler = Rc<dyn Fn(Option<&FocusHandle>, &mut Window, &mut App)>;
@@ -100,6 +100,8 @@ pub struct ContextMenu {
     focus_handle: FocusHandle,
     action_context: Option<FocusHandle>,
     selected_index: Option<usize>,
+    scroll_handle: ScrollHandle,
+    scrollbar: Scrollbar<ScrollHandle>,
     _on_blur_subscription: Subscription,
 }
 
@@ -132,6 +134,7 @@ impl ContextMenu {
         build: impl FnOnce(Self, &mut Window, &mut Context<Self>) -> Self,
     ) -> Self {
         let focus_handle = cx.focus_handle();
+        let scroll_handle = ScrollHandle::new();
         // 焦点离开菜单（如点击窗口其他区域）即关闭。
         let _on_blur_subscription = cx.on_blur(&focus_handle, window, |this, window, cx| {
             this.cancel(&Cancel, window, cx);
@@ -142,6 +145,8 @@ impl ContextMenu {
                 focus_handle,
                 action_context: None,
                 selected_index: None,
+                scrollbar: Scrollbar::vertical(scroll_handle.clone()),
+                scroll_handle,
                 _on_blur_subscription,
             },
             window,
@@ -197,7 +202,8 @@ impl ContextMenu {
         }
     }
 
-    pub(crate) fn select_checked_or_first(mut self) -> Self {
+    /// 初始高亮已勾选的可用项，否则高亮第一项，并将其滚入可见区域。
+    pub fn select_checked_or_first(mut self) -> Self {
         self.selected_index = self
             .items
             .iter()
@@ -205,6 +211,9 @@ impl ContextMenu {
                 matches!(item, ContextMenuItem::Entry(entry) if entry.checked && !entry.disabled)
             })
             .or_else(|| self.items.iter().position(Self::is_selectable));
+        if let Some(index) = self.selected_index {
+            self.scroll_handle.scroll_to_item(index);
+        }
         self
     }
 
@@ -250,6 +259,7 @@ impl ContextMenu {
     fn select_index(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.selected_index != Some(ix) {
             self.selected_index = Some(ix);
+            self.scroll_handle.scroll_to_item(ix);
             cx.notify();
         }
     }
@@ -291,6 +301,8 @@ impl ContextMenu {
             .child(
                 div()
                     .debug_selector(move || format!("context-menu-label-{ix}"))
+                    .min_w_0()
+                    .text_ellipsis()
                     .child(label.clone()),
             )
             .when_some(end_slot_text.clone(), |row, text| {
@@ -325,8 +337,12 @@ impl Render for ContextMenu {
             .items
             .iter()
             .any(|item| matches!(item, ContextMenuItem::Entry(entry) if entry.checked));
-        let window_margin = scale::to_pixels(scale::S12, window);
-        let max_height = window.bounds().size.height - window_margin;
+        let viewport = window.viewport_size();
+        let outer_padding = scale::to_pixels(scale::S4, window) * 2.0 + px(2.0);
+        // 长菜单保留窗口上下文；边框和内边距也计入高度预算。
+        let max_height = (row_height(window, cx) * 12.0)
+            .min(viewport.height * 0.75 - outer_padding)
+            .max(Pixels::ZERO);
 
         let mut rows = div()
             .id("context-menu-rows")
@@ -334,6 +350,7 @@ impl Render for ContextMenu {
             .debug_selector(|| "context-menu-rows".into())
             .max_h(max_height)
             .min_h_0()
+            .track_scroll(&self.scroll_handle)
             .overflow_y_scroll();
 
         for (ix, item) in self.items.iter().enumerate() {
@@ -356,6 +373,9 @@ impl Render for ContextMenu {
         Surface::floating(cx)
             .nested(ListItem::CORNER_RADIUS, scale::S4)
             .id("context-menu")
+            .debug_selector(|| "context-menu".into())
+            .max_h(max_height + outer_padding)
+            .max_w((viewport.width - scale::to_pixels(scale::S12, window)).max(Pixels::ZERO))
             .flex()
             .flex_col()
             .min_h_0()
@@ -368,7 +388,21 @@ impl Render for ContextMenu {
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .child(rows)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .child(rows)
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .debug_selector(|| "context-menu-scrollbar".into())
+                            .child(self.scrollbar.clone()),
+                    ),
+            )
     }
 }
 

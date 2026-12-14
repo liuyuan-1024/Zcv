@@ -222,7 +222,11 @@ fn menu_fits_without_covering_the_trigger_in_a_short_window(cx: &mut TestAppCont
     );
     assert!(panel.bottom() < px(145.0), "菜单面板应收缩到窗口内");
     assert!(
-        rows.bottom() < panel.bottom(),
-        "可滚动的选项区域应留在菜单边框内"
+        rows.top() > panel.top() && rows.bottom() < panel.bottom(),
+        "可滚动的选项区域应留在菜单边框内：选项 {rows:?}，面板 {panel:?}"
     );
+    let scrollbar = visual
+        .debug_bounds("context-menu-scrollbar")
+        .expect("菜单应挂载滚动条");
+    assert_eq!(scrollbar, rows, "滚动条应覆盖实际收缩后的滚动区域");
 }

@@ -77,3 +77,5 @@ cargo check -p zcv-project --tests
 cargo test -p zcv-project --lib project_store::tests::document_lifecycle
 cargo test -p zcv-project --lib git_store::tests::revisions
 ```
+
+目录导航通过 `Project::directory_entries` 在后台读取一层文件与子目录，复用 Worktree 的扫描排除和目录排序规则；项目外文件也可浏览同级目录。结果是本次导航的派生候选，不修改项目树展开状态。读取失败由发起导航的界面边界反馈。

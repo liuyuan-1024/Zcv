@@ -387,6 +387,106 @@ fn navigate_to_line_column_clamps_empty_document(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn breadcrumb_symbols_follow_cursor_and_navigate_after_unicode_edit(cx: &mut TestAppContext) {
+    use zcv_workspace::Item;
+
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let source = "struct 数据 { value: i32 }\nfn 外层() {\n    fn 内层() { let value = 1; }\n}\n\n";
+    let raw = Buffer::from_text(source.to_owned(), BufferConfig::default()).unwrap();
+    let language_buffer = cx.new(move |cx| {
+        LanguageBuffer::new(
+            raw,
+            Some(test_file(PathBuf::from("main.rs"))),
+            Arc::new(LanguageRegistry::new()),
+            cx,
+        )
+    });
+    let editor = cx.new(|cx| Editor::for_language_buffer(language_buffer, cx));
+    cx.run_until_parked();
+
+    let inner = editor.update(cx, |editor, cx| {
+        editor.select_byte_range(
+            source.find("let value").unwrap()..source.find("let value").unwrap(),
+            cx,
+        );
+        let symbols = editor.breadcrumb_symbols(cx);
+        assert_eq!(
+            symbols
+                .iter()
+                .map(|symbol| symbol.name.as_ref())
+                .collect::<Vec<_>>(),
+            ["外层", "内层"]
+        );
+        symbols[1].clone()
+    });
+    editor.update(cx, |editor, cx| {
+        editor.select_byte_range(0..0, cx);
+        editor.replace_text(None, "// 中文前缀\n", cx);
+    });
+    cx.run_until_parked();
+    editor.update(cx, |editor, cx| {
+        assert!(editor.navigate_to_anchor_range(inner.range.clone(), cx));
+        let selected = editor.selections(cx).primary().range();
+        let start = source.find("内层").unwrap() + "// 中文前缀\n".len();
+        assert_eq!(
+            selected.start().get()..selected.end().get(),
+            start..start + "内层".len()
+        );
+        let symbols = editor.breadcrumb_symbols(cx);
+        assert_eq!(symbols.last().unwrap().name.as_ref(), "内层");
+
+        let structure = "// 中文前缀\n".len() + source.find("{ value").unwrap() + 1;
+        editor.select_byte_range(structure..structure, cx);
+        assert_eq!(
+            editor
+                .breadcrumb_symbols(cx)
+                .iter()
+                .map(|symbol| symbol.name.as_ref())
+                .collect::<Vec<_>>(),
+            ["数据"]
+        );
+
+        let end = editor.render_snapshot(cx).len_bytes().get();
+        editor.select_byte_range(end..end, cx);
+        assert!(
+            editor.breadcrumb_symbols(cx).is_empty(),
+            "符号外不保留旧符号"
+        );
+        let body = source.find("let value").unwrap() + "// 中文前缀\n".len();
+        editor.select_byte_range(body..body, cx);
+    });
+
+    let project =
+        cx.new(|cx| zcv_project::Project::new(vec![], Arc::new(LanguageRegistry::new()), cx));
+    let (breadcrumbs, visual) =
+        cx.add_window_view(|_, cx| zcv_workspace::Breadcrumbs::new(project, cx));
+    breadcrumbs.update_in(visual, |view, window, cx| {
+        zcv_workspace::ToolbarItemView::set_active_pane_item(view, Some(&editor), window, cx);
+    });
+    visual.run_until_parked();
+    let bounds = visual.debug_bounds("breadcrumb-symbol-0").unwrap();
+    visual.simulate_mouse_down(
+        bounds.center(),
+        gpui::MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_up(
+        bounds.center(),
+        gpui::MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    editor.read_with(visual, |editor, cx| {
+        let selected = editor.selections(cx).primary().range();
+        let start = source.find("外层").unwrap() + "// 中文前缀\n".len();
+        assert_eq!(
+            selected.start().get()..selected.end().get(),
+            start..start + "外层".len()
+        );
+    });
+}
+
+#[gpui::test]
 fn outline_entries_filter_and_navigate_using_current_snapshot(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let source = "struct 数据 {\n    value: i32,\n}\nfn build() {}\n";

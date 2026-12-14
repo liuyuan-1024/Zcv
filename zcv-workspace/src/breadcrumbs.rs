@@ -1,18 +1,28 @@
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, FontWeight, MouseUpEvent, Pixels, Point, Render,
-    SharedString, Subscription, Window, div, prelude::*,
+    SharedString, Subscription, Task, Window, div, prelude::*,
 };
 use zcv_path::DisplayPath;
 use zcv_project::{Project, ProjectEvent};
 use zcv_theme::{color, scale};
-use zcv_ui::{Clickable, ContextMenu, ContextMenuHost};
+use zcv_ui::{Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, ToastKind};
 
 use crate::{
-    ItemEvent, ItemHandle, ResolvedFilePath, ToolbarItemEvent, ToolbarItemLocation,
-    ToolbarItemView, append_path_menu_entries, typography_for_window,
+    ItemEvent, ItemHandle, OpenOptions, ResolvedFilePath, ToolbarItemEvent, ToolbarItemLocation,
+    ToolbarItemView, Workspace, append_path_menu_entries, typography_for_window,
 };
 
 const MAX_SEGMENTS: usize = 12;
+
+struct PathSegment {
+    label: SharedString,
+    directory: Option<PathBuf>,
+}
 
 /// 文档视图顶部的路径导航。
 ///
@@ -22,6 +32,7 @@ pub struct Breadcrumbs {
     project: Entity<Project>,
     item: Option<Box<dyn ItemHandle>>,
     context_menu: ContextMenuHost,
+    directory_task: Option<Task<()>>,
     _project_subscription: Subscription,
     _item_subscription: Option<Subscription>,
 }
@@ -42,13 +53,15 @@ impl Breadcrumbs {
             project,
             item: None,
             context_menu: ContextMenuHost::new(cx.focus_handle()),
+            directory_task: None,
             _project_subscription,
             _item_subscription: None,
         }
     }
 
-    pub fn set_item(&mut self, item: Option<&dyn ItemHandle>, cx: &mut Context<Self>) {
+    fn set_item(&mut self, item: Option<&dyn ItemHandle>, cx: &mut Context<Self>) {
         self._item_subscription = None;
+        self.directory_task = None;
         self.item = item.map(ItemHandle::boxed_clone);
         if let Some(item) = self.item.as_deref() {
             let this = cx.entity().downgrade();
@@ -76,6 +89,7 @@ impl Breadcrumbs {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.directory_task = None;
         let menu = ContextMenu::build(window, cx, move |menu, _, cx| {
             append_path_menu_entries(menu, target, cx)
         });
@@ -86,6 +100,109 @@ impl Breadcrumbs {
             window,
             cx,
         );
+    }
+
+    fn deploy_directory_menu(
+        &mut self,
+        directory: PathBuf,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let loading = ContextMenu::build(window, cx, |menu, _, _| {
+            menu.entry(ContextMenuEntry::new("正在读取目录…").disabled(true))
+        });
+        self.context_menu.deploy_at_position(
+            loading,
+            position,
+            |view| &mut view.context_menu,
+            window,
+            cx,
+        );
+        let entries = self
+            .project
+            .update(cx, |project, cx| project.directory_entries(directory, cx));
+        self.directory_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = entries.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Esc、外部点击或切换文档后，不重新打开已经关闭的菜单。
+                if !this.context_menu.is_open() {
+                    return;
+                }
+                let entries = match result {
+                    Ok(entries) => entries,
+                    Err(error) => {
+                        this.context_menu.dismiss(window, cx);
+                        if let Some(workspace) = window.root::<Workspace>().flatten() {
+                            workspace.update(cx, |workspace, cx| {
+                                workspace.show_toast(
+                                    ToastKind::Error,
+                                    format!("打开面包屑目录失败：{error:#}"),
+                                    vec![],
+                                    Some(Duration::from_secs(5)),
+                                    cx,
+                                );
+                            });
+                        }
+                        return;
+                    }
+                };
+                let weak = cx.entity().downgrade();
+                let active_path = this.item.as_ref().and_then(|item| item.active_path(cx));
+                let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
+                    if entries.is_empty() {
+                        return menu.entry(ContextMenuEntry::new("目录为空").disabled(true));
+                    }
+                    for entry in entries {
+                        let path = entry.path.into_path_buf();
+                        let weak = weak.clone();
+                        let label = if entry.is_dir {
+                            format!("{} ›", entry.name)
+                        } else {
+                            entry.name
+                        };
+                        menu = menu.entry(
+                            ContextMenuEntry::new(label)
+                                .checked(active_path.as_ref() == Some(&path))
+                                .handler(move |_, window, cx| {
+                                    if entry.is_dir {
+                                        let _ = weak.update(cx, |this, cx| {
+                                            this.deploy_directory_menu(
+                                                path.clone(),
+                                                position,
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                    } else if let Some(workspace) =
+                                        window.root::<Workspace>().flatten()
+                                    {
+                                        workspace.update(cx, |workspace, cx| {
+                                            workspace.open_path(
+                                                path.clone(),
+                                                OpenOptions {
+                                                    focus: true,
+                                                    transient: false,
+                                                },
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                    }
+                                }),
+                        );
+                    }
+                    menu.select_checked_or_first()
+                });
+                this.context_menu.deploy_at_position(
+                    menu,
+                    position,
+                    |view| &mut view.context_menu,
+                    window,
+                    cx,
+                );
+            });
+        }));
     }
 }
 
@@ -141,7 +258,12 @@ impl Render for Breadcrumbs {
         let mut children: Vec<AnyElement> = Vec::new();
 
         if let Some((segments, _font)) = segments {
-            let segments = breadcrumb_segments(segments, display_path.as_ref(), show_root);
+            let segments = breadcrumb_segments(
+                segments,
+                active_path.as_deref(),
+                display_path.as_ref(),
+                show_root,
+            );
             let last_index = segments.len().saturating_sub(1);
             for (index, segment) in segments.iter().enumerate() {
                 if index > 0 {
@@ -154,14 +276,57 @@ impl Render for Breadcrumbs {
                 }
                 let is_last = index == last_index;
                 children.push(
-                    div()
-                        .text_color(if is_last {
-                            colors.text
-                        } else {
-                            colors.text_muted
+                    Clickable::new(("breadcrumb-path", index))
+                        .when_some(segment.directory.clone(), |element, directory| {
+                            element.on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                    this.deploy_directory_menu(
+                                        directory.clone(),
+                                        event.position(),
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            ))
                         })
-                        .when(is_last, |el| el.font_weight(FontWeight::MEDIUM))
-                        .child(segment.replace('\n', " "))
+                        .child(
+                            div()
+                                .debug_selector(move || format!("breadcrumb-path-{index}"))
+                                .text_color(if is_last {
+                                    colors.text
+                                } else {
+                                    colors.text_muted
+                                })
+                                .when(is_last, |el| el.font_weight(FontWeight::MEDIUM))
+                                .child(segment.label.replace('\n', " ")),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
+
+        if let Some(item) = self.item.as_ref() {
+            for (index, symbol) in item.breadcrumb_symbols(cx).into_iter().enumerate() {
+                children.push(
+                    div()
+                        .text_color(colors.text_disabled)
+                        .child("›")
+                        .into_any_element(),
+                );
+                let item = item.boxed_clone();
+                children.push(
+                    Clickable::new(("breadcrumb-symbol", index))
+                        .on_click(move |_, window, cx| {
+                            if item.navigate_to_anchor_range(symbol.range.clone(), cx) {
+                                window.focus(&item.item_focus_handle(cx), cx);
+                            }
+                        })
+                        .child(
+                            div()
+                                .debug_selector(move || format!("breadcrumb-symbol-{index}"))
+                                .text_color(colors.text)
+                                .child(symbol.name.replace('\n', " ")),
+                        )
                         .into_any_element(),
                 );
             }
@@ -201,25 +366,53 @@ impl Render for Breadcrumbs {
     }
 }
 
-fn collapse_middle_segments(mut segments: Vec<SharedString>) -> Vec<SharedString> {
+fn breadcrumb_segments(
+    labels: Vec<SharedString>,
+    active_path: Option<&Path>,
+    display_path: Option<&DisplayPath>,
+    show_root: bool,
+) -> Vec<PathSegment> {
+    let mut segments = labels
+        .into_iter()
+        .map(|label| PathSegment {
+            label,
+            directory: None,
+        })
+        .collect::<Vec<_>>();
+    if let Some(path) = active_path {
+        let skip = path.components().count().saturating_sub(segments.len());
+        let mut prefix = PathBuf::new();
+        let mut targets = segments.iter_mut();
+        for (index, component) in path.components().enumerate() {
+            prefix.push(component);
+            if index >= skip
+                && let Some(segment) = targets.next()
+            {
+                segment.directory = prefix.is_absolute().then(|| prefix.clone());
+            }
+        }
+        if let Some(last) = segments.last_mut() {
+            last.directory = path.parent().map(Path::to_path_buf);
+        }
+    }
     let prefix_end = segments.len().min(MAX_SEGMENTS / 2);
     let suffix_start = prefix_end.max(segments.len().saturating_sub(MAX_SEGMENTS / 2));
     if suffix_start > prefix_end {
-        segments.splice(prefix_end..suffix_start, ["⋯".into()]);
+        segments.splice(
+            prefix_end..suffix_start,
+            [PathSegment {
+                label: "⋯".into(),
+                directory: None,
+            }],
+        );
     }
-    segments
-}
-
-fn breadcrumb_segments(
-    segments: Vec<SharedString>,
-    display_path: Option<&DisplayPath>,
-    show_root: bool,
-) -> Vec<SharedString> {
-    let mut segments = collapse_middle_segments(segments);
     if show_root && let Some(display_path) = display_path {
         segments.insert(
             0,
-            SharedString::from(display_path.root().label().to_string()),
+            PathSegment {
+                label: display_path.root().label().to_string().into(),
+                directory: Some(display_path.root().full_path.as_path().to_path_buf()),
+            },
         );
     }
     segments

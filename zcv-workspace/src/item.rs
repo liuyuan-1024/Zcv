@@ -21,6 +21,13 @@ use zcv_project::{FileSaveConflictPolicy, Project};
 
 use crate::{SerializedPaneItem, preview::PreviewItemHandle, searchable::SearchableItemHandle};
 
+/// 光标所处符号的显示名称与稳定导航目标，由文档视图从当前快照派生。
+#[derive(Clone, Debug)]
+pub struct BreadcrumbSymbol {
+    pub name: SharedString,
+    pub range: Range<MultiBufferAnchor>,
+}
+
 /// Item 向 Pane/Workspace 上报的工作区事件。
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ItemEvent {
@@ -84,6 +91,11 @@ pub trait Item: Focusable + EventEmitter<Self::Event> + Render + Sized + 'static
         _cx: &App,
     ) -> Option<(Vec<SharedString>, Option<Font>)> {
         None
+    }
+
+    /// 当前光标处的外层到内层符号链。
+    fn breadcrumb_symbols(&self, _cx: &App) -> Vec<BreadcrumbSymbol> {
+        Vec::new()
     }
 
     /// 在 Pane 移除 Item 前释放其拥有的外部资源，由 Pane 转交关闭错误。
@@ -263,6 +275,7 @@ pub trait ItemHandle: Send + 'static {
         relative_path: Option<&Path>,
         cx: &App,
     ) -> Option<(Vec<SharedString>, Option<Font>)>;
+    fn breadcrumb_symbols(&self, cx: &App) -> Vec<BreadcrumbSymbol>;
 }
 
 impl dyn ItemHandle {
@@ -419,5 +432,9 @@ impl<T: Item> ItemHandle for Entity<T> {
         cx: &App,
     ) -> Option<(Vec<SharedString>, Option<Font>)> {
         self.read(cx).breadcrumbs(relative_path, cx)
+    }
+
+    fn breadcrumb_symbols(&self, cx: &App) -> Vec<BreadcrumbSymbol> {
+        self.read(cx).breadcrumb_symbols(cx)
     }
 }

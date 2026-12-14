@@ -1,4 +1,5 @@
 mod autosave;
+mod directory_navigation;
 mod discard;
 mod disk_conflicts;
 mod document_lifecycle;

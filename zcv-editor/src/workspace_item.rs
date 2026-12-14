@@ -9,7 +9,7 @@ use std::{
 use gpui::{AnyEntity, App, AppContext, Context, Entity, SharedString, Task, Window};
 use zcv_multi_buffer::{MultiBuffer, MultiBufferAnchor};
 use zcv_project::{FileSaveConflictPolicy, Project};
-use zcv_workspace::{Item, ItemEvent, SearchableItemHandle};
+use zcv_workspace::{BreadcrumbSymbol, Item, ItemEvent, SearchableItemHandle};
 
 use crate::{Editor, EditorEvent, view::NAVIGATION_TOP_OFFSET};
 
@@ -41,10 +41,10 @@ impl Item for Editor {
             EditorEvent::Edited { .. } => emit(ItemEvent::Edit),
             EditorEvent::Scrolled => emit(ItemEvent::ScrollChanged),
             EditorEvent::OpenExcerptsRequested { .. } => {}
-            EditorEvent::DocumentChanged
-            | EditorEvent::SelectionsChanged
-            | EditorEvent::DiffHunksExpandedChanged
-            | EditorEvent::BufferFoldChanged => {}
+            EditorEvent::DocumentChanged | EditorEvent::SelectionsChanged => {
+                emit(ItemEvent::UpdateBreadcrumbs);
+            }
+            EditorEvent::DiffHunksExpandedChanged | EditorEvent::BufferFoldChanged => {}
             EditorEvent::Error(message) => emit(ItemEvent::Error(message.clone())),
         }
     }
@@ -88,6 +88,22 @@ impl Item for Editor {
 
     fn multi_buffer(&self, cx: &App) -> Option<Entity<MultiBuffer>> {
         (!self.is_single_default_page(cx)).then(|| self.multi_buffer())
+    }
+
+    fn breadcrumb_symbols(&self, cx: &App) -> Vec<BreadcrumbSymbol> {
+        if self.is_single_default_page(cx) {
+            return Vec::new();
+        }
+        let snapshot = self.display_snapshot(cx);
+        let buffer = snapshot.buffer_snapshot();
+        buffer
+            .symbols_containing(self.cursor_anchor())
+            .into_iter()
+            .map(|item| BreadcrumbSymbol {
+                name: item.name.into(),
+                range: item.name_range,
+            })
+            .collect()
     }
 
     fn navigate_to_byte_range(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> bool {

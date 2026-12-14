@@ -212,7 +212,7 @@ impl WorktreeSearchPlan {
 }
 
 impl TreeFilter {
-    fn new(exclusions: &[String]) -> Self {
+    pub(crate) fn new(exclusions: &[String]) -> Self {
         let mut builder = GlobSetBuilder::new();
         for glob in exclusions {
             builder.add(Glob::new(glob).expect("设置层已校验文件扫描排除规则"));
@@ -238,19 +238,26 @@ pub(crate) fn children_sorted(
     root: &Path,
     filter: &TreeFilter,
 ) -> io::Result<Vec<WorktreeEntry>> {
-    let read_dir = match fs::read_dir(dir) {
-        Ok(read_dir) => read_dir,
+    match read_directory(dir, root, filter) {
         Err(error)
             if matches!(
                 error.kind(),
                 io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
             ) =>
         {
-            return Ok(Vec::new());
+            Ok(Vec::new())
         }
-        Err(error) => return Err(error),
-    };
-    let mut entries = read_dir
+        result => result,
+    }
+}
+
+/// 一层目录的严格读取；导航操作需要反馈目录消失等错误，而后台快照将其视为删除。
+pub(crate) fn read_directory(
+    dir: &Path,
+    root: &Path,
+    filter: &TreeFilter,
+) -> io::Result<Vec<WorktreeEntry>> {
+    let mut entries = fs::read_dir(dir)?
         .map(|entry| {
             let path = entry?.path();
             let is_dir = path.is_dir();

@@ -375,6 +375,15 @@ impl Project {
         self.worktrees.expanded_directories_loaded(expanded)
     }
 
+    /// 按项目扫描排除与目录排序规则，在后台读取一层导航候选；不改变项目树展开状态。
+    pub fn directory_entries(
+        &self,
+        directory: PathBuf,
+        cx: &Context<Self>,
+    ) -> Task<anyhow::Result<Vec<WorktreeEntry>>> {
+        self.worktrees.directory_entries(directory, cx)
+    }
+
     fn invalidate_worktree_paths(&mut self, paths: &[(&Path, bool)], cx: &mut Context<Self>) {
         if paths.is_empty() {
             return;

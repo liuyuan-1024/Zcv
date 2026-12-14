@@ -86,17 +86,198 @@ fn multi_root_breadcrumbs_prefix_the_disambiguated_root_label() {
     );
     let segments = vec![SharedString::from("src"), SharedString::from("main.rs")];
 
-    let with_root = breadcrumb_segments(segments.clone(), Some(&display_path), true)
-        .into_iter()
-        .map(|segment| segment.to_string())
-        .collect::<Vec<_>>();
-    assert_eq!(with_root, ["apps/frontend", "src", "main.rs"]);
+    let active = display_path.root().full_path.as_path().join("src/main.rs");
+    let with_root = breadcrumb_segments(segments.clone(), Some(&active), Some(&display_path), true);
+    assert_eq!(
+        with_root
+            .iter()
+            .map(|segment| segment.label.as_ref())
+            .collect::<Vec<_>>(),
+        ["apps/frontend", "src", "main.rs"]
+    );
+    assert_eq!(
+        with_root
+            .iter()
+            .map(|segment| segment.directory.as_deref())
+            .collect::<Vec<_>>(),
+        [
+            Some(display_path.root().full_path.as_path()),
+            active.parent(),
+            active.parent()
+        ]
+    );
 
-    let without_root = breadcrumb_segments(segments, Some(&display_path), false)
-        .into_iter()
-        .map(|segment| segment.to_string())
-        .collect::<Vec<_>>();
-    assert_eq!(without_root, ["src", "main.rs"]);
+    let without_root = breadcrumb_segments(segments, Some(&active), Some(&display_path), false);
+    assert_eq!(
+        without_root
+            .iter()
+            .map(|segment| segment.label.as_ref())
+            .collect::<Vec<_>>(),
+        ["src", "main.rs"]
+    );
+}
+
+#[test]
+fn collapsed_breadcrumbs_keep_directory_targets_aligned() {
+    let relative = PathBuf::from("a/b/c/d/e/f/g/h/i/j/k/l/m/file.rs");
+    let active = Path::new("/project").join(&relative);
+    let segments = breadcrumb_segments(
+        relative
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned().into())
+            .collect(),
+        Some(&active),
+        None,
+        false,
+    );
+    assert_eq!(segments.len(), 13);
+    assert_eq!(segments[6].label.as_ref(), "⋯");
+    assert!(segments[6].directory.is_none());
+    for segment in &segments {
+        if segment.label.as_ref() != "⋯" && segment.label.as_ref() != "file.rs" {
+            assert_eq!(
+                segment
+                    .directory
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy(),
+                segment.label.as_ref()
+            );
+        }
+    }
+    assert_eq!(
+        segments.last().unwrap().directory.as_deref(),
+        active.parent()
+    );
+}
+
+struct PathProvider;
+
+impl crate::ItemProvider for PathProvider {
+    fn supports(&self, _: &Path, _: &gpui::App) -> bool {
+        true
+    }
+
+    fn load(
+        &self,
+        path: PathBuf,
+        _: gpui::Entity<Project>,
+        _: &mut gpui::App,
+    ) -> gpui::Task<anyhow::Result<crate::LoadedFile>> {
+        gpui::Task::ready(Ok(crate::LoadedFile::new(path.clone(), move |cx| {
+            Box::new(cx.new(|cx| PathTestItem::new(path, cx)))
+        })))
+    }
+}
+
+#[gpui::test]
+fn breadcrumbs_directory_menu_opens_siblings_and_nested_files(cx: &mut TestAppContext) {
+    use crate::{OpenOptions, Workspace};
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    cx.update(|cx| crate::register_item_provider(PathProvider, cx));
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(directory.path().join("src/nested")).unwrap();
+    for path in ["src/main.rs", "src/other.rs", "src/nested/child.rs"] {
+        std::fs::write(directory.path().join(path), "").unwrap();
+    }
+    let root = AbsolutePathBuf::canonicalize(directory.path()).unwrap();
+    let project = cx.new(|cx| {
+        Project::new_with_watcher(
+            vec![root.as_path().to_path_buf()],
+            Arc::new(crate::test_support::QuietWatcher),
+            Arc::new(LanguageRegistry::new()),
+            cx,
+        )
+        .expect("测试项目应创建成功")
+    });
+    let breadcrumbs = cx.new(|cx| Breadcrumbs::new(project.clone(), cx));
+    let (workspace, visual) = cx.add_window_view(|window, cx| {
+        crate::test_support::workspace_with_project(project.clone(), window, cx)
+    });
+    workspace.update_in(visual, |workspace: &mut Workspace, window, cx| {
+        workspace
+            .active_pane()
+            .read(cx)
+            .toolbar()
+            .clone()
+            .update(cx, |toolbar, cx| {
+                toolbar.add_item(breadcrumbs.clone(), window, cx);
+            });
+        workspace.open_path(
+            root.as_path().join("src/main.rs"),
+            OpenOptions {
+                focus: true,
+                transient: false,
+            },
+            window,
+            cx,
+        );
+    });
+    visual.run_until_parked();
+    let click_directory = |visual: &mut gpui::VisualTestContext| {
+        let bounds = visual
+            .debug_bounds("breadcrumb-path-0")
+            .expect("应显示 src 目录");
+        visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+    };
+    click_directory(visual);
+    assert!(breadcrumbs.read_with(visual, |view, _| view.context_menu.is_open()));
+    visual.dispatch_action(menu::SelectLast);
+    visual.dispatch_action(menu::Confirm);
+    visual.run_until_parked();
+    workspace.read_with(visual, |workspace, cx| {
+        assert_eq!(
+            workspace
+                .active_pane()
+                .read(cx)
+                .active_item()
+                .unwrap()
+                .item_path(cx),
+            Some(root.as_path().join("src/other.rs"))
+        );
+    });
+
+    click_directory(visual);
+    visual.dispatch_action(menu::SelectFirst);
+    visual.dispatch_action(menu::Confirm);
+    visual.run_until_parked();
+    assert!(
+        breadcrumbs.read_with(visual, |view, _| view.context_menu.is_open()),
+        "选择子目录后应继续显示下拉列表"
+    );
+    visual.dispatch_action(menu::SelectFirst);
+    visual.dispatch_action(menu::Confirm);
+    visual.run_until_parked();
+    workspace.read_with(visual, |workspace, cx| {
+        assert_eq!(
+            workspace
+                .active_pane()
+                .read(cx)
+                .active_item()
+                .unwrap()
+                .item_path(cx),
+            Some(root.as_path().join("src/nested/child.rs"))
+        );
+    });
+
+    breadcrumbs.update_in(visual, |view, window, cx| {
+        view.deploy_directory_menu(
+            root.as_path().join("src"),
+            gpui::point(gpui::px(0.0), gpui::px(0.0)),
+            window,
+            cx,
+        );
+        view.context_menu.dismiss(window, cx);
+    });
+    visual.run_until_parked();
+    assert!(
+        !breadcrumbs.read_with(visual, |view, _| view.context_menu.is_open()),
+        "取消后后台读取不能重新弹出菜单"
+    );
 }
 
 #[gpui::test]

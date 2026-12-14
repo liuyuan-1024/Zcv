@@ -5,13 +5,14 @@
 
 mod picker_view;
 
-use gpui::{App, Entity, Pixels, Window, px};
+use gpui::{App, Div, Entity, Pixels, Window, prelude::*, px};
 pub use picker_view::{Picker, PickerDelegate};
-use zcv_ui::PopoverHost;
+use zcv_theme::{radius, scale};
+use zcv_ui::{OverlayOutside, PopoverHost, Surface, overlay};
 
 /// 选择器打开时聚焦搜索输入，浮层范围仍由选择器自身标识。
 pub fn toggle_picker<D: PickerDelegate>(
-    host: &mut PopoverHost,
+    host: &PopoverHost,
     picker: &Entity<Picker<D>>,
     window: &mut Window,
     cx: &mut App,
@@ -23,6 +24,28 @@ pub fn toggle_picker<D: PickerDelegate>(
         window,
         cx,
     );
+}
+
+/// 挂载带搜索输入和列表的选择器面板；面板在窗口内收缩，列表区负责滚动。
+pub fn picker_popover<D: PickerDelegate>(
+    host: &PopoverHost,
+    picker: &Entity<Picker<D>>,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let max_height = window.bounds().size.height - scale::to_pixels(scale::S6, window) * 2.0;
+    overlay(window)
+        .outside(OverlayOutside::Intercept(Box::new(
+            host.dismiss_on_mouse_down(),
+        )))
+        .child(
+            Surface::floating(cx)
+                .shell(radius::R8)
+                .flex()
+                .flex_col()
+                .max_h(max_height)
+                .child(picker.clone()),
+        )
 }
 
 /// 浮层默认宽度，宿主不指定时统一取此值。

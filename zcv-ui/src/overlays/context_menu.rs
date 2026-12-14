@@ -1,22 +1,19 @@
 //! `ContextMenu` —— 通用菜单面板。
 //!
 //! 承载菜单项呈现、键盘导航与确认派发，不决定浮层挂载方式：
-//! 挂载呈现由调用方经浮层原语完成，开合会话由 PopoverHost 承担。
+//! 菜单部署由 ContextMenuHost 管理。
 //! 菜单外观（背景、边框、勾选列、尾部说明列）由本组件统一提供。
 
 use std::rc::Rc;
 
 use gpui::{
     Action, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
-    Point, SharedString, Subscription, Window, div, prelude::*, px,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 use zcv_actions::menu::{Cancel, Confirm, SelectFirst, SelectLast, SelectNext, SelectPrevious};
 use zcv_theme::{color, scale};
 
-use crate::{
-    ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Shortcut, Surface, SvgIcon,
-    overlay,
-};
+use crate::{ListItem, Shortcut, Surface, SvgIcon};
 
 /// 菜单项确认回调；参数为菜单打开时的焦点上下文。
 type EntryHandler = Rc<dyn Fn(Option<&FocusHandle>, &mut Window, &mut App)>;
@@ -381,101 +378,6 @@ impl Render for ContextMenu {
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
             .child(rows)
-    }
-}
-
-/// 右键菜单的部署宿主：统一管理已部署的菜单实体、坐标、`DismissEvent` 订阅与焦点归还。
-pub struct ContextMenuHost {
-    host: PopoverHost,
-    deployed: Option<DeployedContextMenu>,
-}
-
-struct DeployedContextMenu {
-    menu: Entity<ContextMenu>,
-    position: Point<Pixels>,
-    _subscription: Subscription,
-}
-
-impl ContextMenuHost {
-    pub fn new(owner_focus: FocusHandle) -> Self {
-        Self {
-            host: PopoverHost::new(owner_focus, PopoverLayer::default()),
-            deployed: None,
-        }
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.deployed.is_some()
-    }
-
-    pub fn menu(&self) -> Option<&Entity<ContextMenu>> {
-        self.deployed.as_ref().map(|deployed| &deployed.menu)
-    }
-
-    /// 在指定坐标部署菜单；已有菜单打开时会话内换面并保留最初的焦点归还目标。
-    pub fn deploy<V: 'static>(
-        &mut self,
-        menu: Entity<ContextMenu>,
-        position: Point<Pixels>,
-        on_dismiss: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
-        window: &mut Window,
-        cx: &mut Context<V>,
-    ) {
-        let menu_focus = menu.focus_handle(cx);
-        // 先替换面板与订阅，再转移焦点：旧面板失焦时发出的关闭事件因此无人接收，不会误关整个浮层会话。
-        let _subscription = cx.subscribe_in(
-            &menu,
-            window,
-            move |view, _, _: &DismissEvent, window, cx| {
-                on_dismiss(view, window, cx);
-            },
-        );
-        self.deployed = Some(DeployedContextMenu {
-            menu,
-            position,
-            _subscription,
-        });
-        if self.host.is_open() {
-            self.host
-                .refocus(menu_focus.clone(), menu_focus, window, cx);
-        } else {
-            self.host.toggle(menu_focus.clone(), menu_focus, window, cx);
-        }
-        cx.notify();
-    }
-
-    /// 关闭当前已部署的菜单并按 `PopoverHost` 契约归还焦点。
-    pub fn dismiss<V: 'static>(&mut self, window: &mut Window, cx: &mut Context<V>) -> bool {
-        if self.deployed.take().is_some() {
-            self.host.dismiss(window, cx);
-            cx.notify();
-            true
-        } else {
-            false
-        }
-    }
-
-    /// 渲染已部署的右键菜单浮层；点击浮层外时透传触发 `on_outside_dismiss`。
-    pub fn render_overlay<V: 'static>(
-        &self,
-        on_outside_dismiss: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
-        window: &Window,
-        cx: &Context<V>,
-    ) -> Option<gpui::Div> {
-        let deployed = self.deployed.as_ref()?;
-        let weak = cx.weak_entity();
-        let on_outside = OverlayOutside::Passthrough(Box::new(move |_, window, cx| {
-            if let Some(view) = weak.upgrade() {
-                view.update(cx, |view, cx| on_outside_dismiss(view, window, cx));
-            }
-        }));
-        Some(
-            overlay(window)
-                .anchor(OverlayAnchor::AtPosition(deployed.position))
-                .min_width(ContextMenu::SUGGESTED_WIDTH)
-                .outside(on_outside)
-                .child(deployed.menu.clone()),
-        )
     }
 }
 

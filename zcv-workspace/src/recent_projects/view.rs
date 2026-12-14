@@ -21,7 +21,7 @@ use zcv_actions::{
 };
 use zcv_fuzzy::Matcher;
 use zcv_keymap::display_shortcut;
-use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, toggle_picker};
+use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, picker_popover, toggle_picker};
 use zcv_project::{GitStoreEvent, Project, ProjectEvent};
 use zcv_theme::{color, scale, typography};
 use zcv_ui::{
@@ -489,7 +489,7 @@ impl RecentProjects {
                 picker.set_query("", cx);
             });
         }
-        toggle_picker(&mut self.host, &self.picker, window, cx);
+        toggle_picker(&self.host, &self.picker, window, cx);
     }
 
     /// 删除当前选中的最近项目（快捷键 cmd-backspace，仅 picker 打开时绑定生效）。
@@ -573,7 +573,7 @@ impl Render for RecentProjects {
 
         // 浮层
         if self.host.is_open() {
-            root = root.child(self.host.overlay(window, cx, self.picker.clone()));
+            root = root.child(picker_popover(&self.host, &self.picker, window, cx));
         }
 
         root

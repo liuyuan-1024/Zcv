@@ -38,8 +38,13 @@ impl ProjectTreePanel {
             }
         }
         let menu = self.build_context_menu(window, cx);
-        self.context_menu
-            .deploy(menu, position, Self::dismiss_context_menu, window, cx);
+        self.context_menu.deploy_at_position(
+            menu,
+            position,
+            Self::dismiss_context_menu,
+            window,
+            cx,
+        );
     }
 
     /// 按选中行状态构建菜单项。

@@ -1,13 +1,14 @@
 //! 非 macOS 的窗口内应用菜单；内容来自 GPUI 的应用菜单定义。
 
 use gpui::{
-    AnyElement, App, Context, DismissEvent, Entity, FocusHandle, Focusable, MouseDownEvent,
-    OwnedMenu, OwnedMenuItem, Render, Subscription, Window, div, prelude::*,
+    AnyElement, App, Context, Entity, FocusHandle, MouseDownEvent, OwnedMenu, OwnedMenuItem, Point,
+    Render, Subscription, Window, div, prelude::*,
 };
 use zcv_theme::{color, scale};
 use zcv_title_bar::TitleBar;
 use zcv_ui::{
-    Button, ContextMenu, ContextMenuEntry, OverlayOutside, PopoverHost, PopoverLayer, overlay,
+    Button, ContextMenu, ContextMenuEntry, ContextMenuHost, OverlayAnchor, OverlayOutside,
+    PopoverLayer,
 };
 
 use super::super::super::TopBar;
@@ -39,13 +40,10 @@ impl ApplicationMenu {
 struct ApplicationMenuView {
     menus: Vec<OwnedMenu>,
     active_menu: usize,
-    host: PopoverHost,
-    /// 当前展开的菜单面板；随顶层菜单切换重建。
-    menu: Option<Entity<ContextMenu>>,
+    host: ContextMenuHost,
     /// 打开菜单时的焦点上下文；
     /// 确认 action 前把焦点归还到这里，使 action 在打开菜单前的焦点链上派发。
     menu_context: Option<FocusHandle>,
-    _menu_subscription: Option<Subscription>,
 }
 
 impl ApplicationMenuView {
@@ -67,10 +65,8 @@ impl ApplicationMenuView {
         Self {
             menus,
             active_menu: 0,
-            host: PopoverHost::new(cx.focus_handle(), layer),
-            menu: None,
+            host: ContextMenuHost::in_layer(cx.focus_handle(), layer),
             menu_context: None,
-            _menu_subscription: None,
         }
     }
 
@@ -89,23 +85,13 @@ impl ApplicationMenuView {
         }
         let context = self.menu_context.clone();
         let menu = Self::build_panel(&self.menus[index], context, window, cx);
-        let menu_focus = menu.read(cx).focus_handle(cx);
-        // 先替换面板与订阅，再转移焦点：旧面板失焦时发出的关闭事件因此无人接收，不会误关整个浮层会话。
-        self.menu = Some(menu.clone());
-        self._menu_subscription =
-            Some(
-                cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, window, cx| {
-                    this.dismiss_open_menu(window, cx);
-                }),
-            );
-        if self.host.is_open() {
-            self.host
-                .refocus(menu_focus.clone(), menu_focus, window, cx);
-        } else {
-            let focus_scope = menu_focus.clone();
-            self.host.toggle(focus_scope, menu_focus, window, cx);
-        }
-        cx.notify();
+        self.host.deploy(
+            menu,
+            OverlayAnchor::AtLocalPosition(Point::default()),
+            Self::dismiss_open_menu,
+            window,
+            cx,
+        );
     }
 
     fn toggle_menu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -130,11 +116,8 @@ impl ApplicationMenuView {
     }
 
     fn dismiss_open_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
         self.menu_context = None;
-        self._menu_subscription = None;
         self.host.dismiss(window, cx);
-        cx.notify();
     }
 
     /// 点击面板外时关闭；若点击的是相邻菜单的触发器，悬停切换已接管会话，不在此关闭。
@@ -229,21 +212,17 @@ impl Render for ApplicationMenuView {
                 }));
             if expanded && self.active_menu == menu_index {
                 slot = slot.bg(color::current(cx).element_selected);
-                if let Some(menu) = self.menu.clone() {
-                    let view = cx.entity();
-                    let on_outside =
-                        OverlayOutside::Passthrough(Box::new(move |event, window, cx| {
-                            view.update(cx, |view, cx| {
-                                view.close_on_outside_click(event, window, cx)
-                            });
-                        }));
-                    slot = slot.child(
-                        overlay(window)
-                            .min_width(ContextMenu::SUGGESTED_WIDTH)
-                            .outside(on_outside)
-                            .child(menu),
-                    );
-                }
+                let view = cx.entity();
+                let on_outside = OverlayOutside::Passthrough(Box::new(move |event, window, cx| {
+                    view.update(cx, |view, cx| {
+                        view.close_on_outside_click(event, window, cx)
+                    });
+                }));
+                slot = slot.children(self.host.mount(
+                    window,
+                    Some(ContextMenu::SUGGESTED_WIDTH),
+                    on_outside,
+                ));
             }
             root = root.child(slot);
         }

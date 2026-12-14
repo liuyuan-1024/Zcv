@@ -38,7 +38,7 @@ use zcv_project::{
     GitOperationKind, GitScanState, GitStoreEvent, Project, ProjectDiffKind, RepositorySnapshot,
 };
 use zcv_ui::{
-    AutoFoldDir, PopoverHost, PopoverLayer, Scrollbar, TreeRow, TreeState, auto_fold_dirs,
+    AutoFoldDir, ContextMenuHost, PopoverLayer, Scrollbar, TreeRow, TreeState, auto_fold_dirs,
 };
 use zcv_workspace::{Panel, PanelEvent};
 
@@ -369,8 +369,7 @@ pub struct VersionControlPanel {
     commit_states: HashMap<AbsolutePathBuf, CommitState>,
     repository_picker: Entity<RepositoryPicker>,
     branch_picker: Entity<BranchPicker>,
-    context_menu: Option<context_menu::DeployedMenu>,
-    menu_host: PopoverHost,
+    context_menu: ContextMenuHost,
 }
 
 struct CommitState {
@@ -479,8 +478,7 @@ impl VersionControlPanel {
             commit_states: HashMap::new(),
             repository_picker,
             branch_picker,
-            context_menu: None,
-            menu_host: PopoverHost::new(focus.clone(), PopoverLayer::default()),
+            context_menu: ContextMenuHost::new(focus),
         };
         panel.rebuild_rows(cx);
         panel

@@ -1,14 +1,9 @@
-//! 变更树菜单：固定仓库、分组与文件清单；菜单状态由面板拥有。
+//! 变更树菜单：固定仓库、分组与文件清单，并交给共享宿主部署。
 use super::*;
-use gpui::{DismissEvent, Focusable as _, Pixels, Point, PromptLevel};
+use gpui::{Pixels, Point, PromptLevel};
 use zcv_keymap::display_shortcut;
 use zcv_ui::{ContextMenu, ContextMenuEntry};
 
-pub(super) struct DeployedMenu {
-    pub(super) menu: Entity<ContextMenu>,
-    pub(super) position: Point<Pixels>,
-    _subscription: Subscription,
-}
 #[derive(Clone)]
 struct MenuTarget {
     workdir: PathBuf,
@@ -281,30 +276,16 @@ impl VersionControlPanel {
             }
             menu
         });
-        let menu_focus = menu.focus_handle(cx);
-        let subscription =
-            cx.subscribe_in(&menu, window, |panel, _, _: &DismissEvent, window, cx| {
-                panel.dismiss_context_menu(window, cx)
-            });
-        self.context_menu = Some(DeployedMenu {
+        self.context_menu.deploy_at_position(
             menu,
             position,
-            _subscription: subscription,
-        });
-        if self.menu_host.is_open() {
-            self.menu_host
-                .refocus(menu_focus.clone(), menu_focus, window, cx);
-        } else {
-            self.menu_host
-                .toggle(menu_focus.clone(), menu_focus, window, cx);
-        }
-        cx.notify();
+            Self::dismiss_context_menu,
+            window,
+            cx,
+        );
     }
     pub(super) fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.context_menu.take().is_some() {
-            self.menu_host.dismiss(window, cx);
-            cx.notify();
-        }
+        self.context_menu.dismiss(window, cx);
     }
     fn context_error(&self, message: String, cx: &mut Context<Self>) {
         cx.emit(VersionControlEvent::Error(message));

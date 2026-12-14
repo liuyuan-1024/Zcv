@@ -1,6 +1,6 @@
 use std::{cell::Cell, rc::Rc};
 
-use crate::{PICKER_WIDTH, toggle_picker};
+use crate::{PICKER_WIDTH, picker_popover, toggle_picker};
 use gpui::{
     AppContext, Entity, FocusHandle, KeyBinding, ScrollDelta, ScrollEvent, TestAppContext, actions,
     anchored, deferred, point, px, size,
@@ -551,7 +551,7 @@ fn picker_scrollbar_does_not_intercept_short_results(cx: &mut TestAppContext) {
 impl Render for HostPopoverWrapper {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.host.is_open() {
-            div().child(self.host.overlay(window, cx, self.picker.clone()))
+            div().child(picker_popover(&self.host, &self.picker, window, cx))
         } else {
             div()
         }
@@ -575,10 +575,15 @@ impl Render for FocusPopoverHost {
             .child(div().track_focus(&self.first.focus_handle()))
             .child(div().track_focus(&self.second.focus_handle()))
             .when(self.first.is_open(), |el| {
-                el.child(self.first.overlay(window, cx, self.first_picker.clone()))
+                el.child(picker_popover(&self.first, &self.first_picker, window, cx))
             })
             .when(self.second.is_open(), |el| {
-                el.child(self.second.overlay(window, cx, self.second_picker.clone()))
+                el.child(picker_popover(
+                    &self.second,
+                    &self.second_picker,
+                    window,
+                    cx,
+                ))
             })
     }
 }
@@ -615,18 +620,18 @@ fn picker_restores_the_original_focus_without_overwriting_a_new_target(cx: &mut 
 
     cx.update(|window, cx| window.focus(&previous, cx));
     host.update_in(cx, |host, window, cx| {
-        toggle_picker(&mut host.first, &host.first_picker, window, cx);
+        toggle_picker(&host.first, &host.first_picker, window, cx);
     });
     cx.run_until_parked();
     host.update_in(cx, |host, window, cx| {
-        toggle_picker(&mut host.second, &host.second_picker, window, cx);
+        toggle_picker(&host.second, &host.second_picker, window, cx);
     });
     cx.run_until_parked();
     host.update_in(cx, |host, window, cx| host.second.dismiss(window, cx));
     cx.update(|window, _| assert!(previous.is_focused(window)));
 
     host.update_in(cx, |host, window, cx| {
-        toggle_picker(&mut host.first, &host.first_picker, window, cx);
+        toggle_picker(&host.first, &host.first_picker, window, cx);
     });
     cx.run_until_parked();
     cx.update(|window, cx| window.focus(&other, cx));
@@ -662,7 +667,7 @@ fn persistent_input_and_picker_share_the_original_focus(cx: &mut TestAppContext)
     let previous = cx.read_entity(&host, |host, _| host.previous.clone());
     cx.update(|window, cx| window.focus(&previous, cx));
     host.update_in(cx, |host, window, cx| {
-        toggle_picker(&mut host.first, &host.first_picker, window, cx);
+        toggle_picker(&host.first, &host.first_picker, window, cx);
         host.second.activate(window, cx);
         window.focus(&host.second.focus_handle(), cx);
         assert!(!host.first.is_open());
@@ -673,7 +678,7 @@ fn persistent_input_and_picker_share_the_original_focus(cx: &mut TestAppContext)
     host.update_in(cx, |host, window, cx| {
         host.second.activate(window, cx);
         window.focus(&host.second.focus_handle(), cx);
-        toggle_picker(&mut host.first, &host.first_picker, window, cx);
+        toggle_picker(&host.first, &host.first_picker, window, cx);
         assert!(!host.second.is_open());
     });
     host.update_in(cx, |host, window, cx| host.first.dismiss(window, cx));
@@ -695,8 +700,8 @@ fn picker_list_scrolls_inside_host_overlay(cx: &mut TestAppContext) {
                 cx,
             )
         });
-        let mut host = PopoverHost::new(cx.focus_handle(), PopoverLayer::default());
-        toggle_picker(&mut host, &picker, window, cx);
+        let host = PopoverHost::new(cx.focus_handle(), PopoverLayer::default());
+        toggle_picker(&host, &picker, window, cx);
         HostPopoverWrapper { host, picker }
     });
     cx.simulate_window_resize(cx.windows()[0], size(px(500.0), px(300.0)));
@@ -745,8 +750,8 @@ fn picker_overlay_shrinks_in_narrow_window(cx: &mut TestAppContext) {
                 cx,
             )
         });
-        let mut host = PopoverHost::new(cx.focus_handle(), PopoverLayer::default());
-        toggle_picker(&mut host, &picker, window, cx);
+        let host = PopoverHost::new(cx.focus_handle(), PopoverLayer::default());
+        toggle_picker(&host, &picker, window, cx);
         HostPopoverWrapper { host, picker }
     });
     // 窗口 300px 窄于选择器固定宽 360px：浮层应收缩到窗口内。

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui::{App, Context, DismissEvent, Entity, Render, Subscription, Window, div, prelude::*};
 use zcv_fuzzy::Matcher;
 use zcv_path::AbsolutePathBuf;
-use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, toggle_picker};
+use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, picker_popover, toggle_picker};
 use zcv_project::{GitStore, GitStoreEvent};
 use zcv_theme::color;
 use zcv_ui::{Button, IconFrame, ListItem, PopoverHost, PopoverLayer, SvgIcon};
@@ -235,7 +235,7 @@ impl RepositoryPicker {
                 picker.set_query("", cx);
             });
         }
-        toggle_picker(&mut self.host, &self.picker, window, cx);
+        toggle_picker(&self.host, &self.picker, window, cx);
     }
 }
 
@@ -259,7 +259,7 @@ fn repository_choices(
 }
 
 impl Render for RepositoryPicker {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(display_name) = self.display_name(cx) else {
             return div();
         };
@@ -279,7 +279,7 @@ impl Render for RepositoryPicker {
             .relative()
             .child(button);
         if self.host.is_open() {
-            root = root.child(self.host.overlay(_window, cx, self.picker.clone()));
+            root = root.child(picker_popover(&self.host, &self.picker, window, cx));
         }
         root
     }

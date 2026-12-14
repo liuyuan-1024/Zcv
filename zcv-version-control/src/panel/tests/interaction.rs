@@ -1,6 +1,7 @@
 use std::{cell::Cell, fs};
 
-use gpui::{KeyBinding, Modifiers, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{Focusable, KeyBinding, Modifiers, TestAppContext, VisualTestContext, point, px, size};
+use zcv_actions::menu;
 
 use super::{super::*, support::*};
 use crate::test_support::test_project;
@@ -345,10 +346,83 @@ fn context_menu_right_click_selects_file_without_opening_diff(cx: &mut TestAppCo
     cx.simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::default());
     cx.run_until_parked();
     cx.read_entity(&panel, |panel, _| {
-        assert!(panel.context_menu.is_some());
+        assert!(panel.context_menu.is_open());
         assert_eq!(panel.state.borrow().selected_idx(), Some(index));
     });
     assert_eq!(opened.get(), 0);
+}
+
+#[gpui::test]
+fn context_menu_replaces_target_and_restores_focus(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    let (root, _temp) = test_repo();
+    let other_file = root.join("another.txt");
+    fs::write(&other_file, "新增内容\n").unwrap();
+    let other_path = AbsolutePathBuf::canonicalize(&other_file).unwrap();
+    let project = test_project(root, cx);
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let callback = opened.clone();
+    let (panel, cx) = cx.add_window_view(move |window, cx| {
+        cx.bind_keys([KeyBinding::new("escape", menu::Cancel, Some("menu"))]);
+        cx.subscribe_in(&cx.entity(), window, move |_, _, event, _, _| {
+            if let VersionControlEvent::OpenFile(path) = event {
+                callback.borrow_mut().push(path.clone());
+            }
+        })
+        .detach();
+        VersionControlPanel::new(project, window, cx)
+    });
+    cx.update(|window, cx| window.focus(&panel.read(cx).focus.clone(), cx));
+    cx.run_until_parked();
+
+    let row_position = |cx: &mut VisualTestContext, name| {
+        let index = cx.read_entity(&panel, |panel, _| {
+            panel
+                .state
+                .borrow()
+                .rows()
+                .iter()
+                .position(|row| matches!(row, GitRow::Entry(entry) if entry.name == name))
+                .unwrap()
+        });
+        point(px(100.), list_row_center_y(cx, index))
+    };
+    let tracked = row_position(cx, "tracked.txt");
+    let other = row_position(cx, "another.txt");
+    let right_click = |cx: &mut VisualTestContext, position| {
+        cx.simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let menu = panel.read(cx).context_menu.menu().expect("应打开右键菜单");
+            assert!(menu.focus_handle(cx).is_focused(window));
+        });
+    };
+    let assert_closed = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let panel = panel.read(cx);
+            assert!(!panel.context_menu.is_open());
+            assert!(panel.focus.is_focused(window));
+        });
+    };
+
+    right_click(cx, tracked);
+    right_click(cx, other);
+    cx.dispatch_action(menu::SelectFirst);
+    cx.dispatch_action(menu::Confirm);
+    cx.run_until_parked();
+    assert_eq!(opened.borrow().as_slice(), &[other_path.into_path_buf()]);
+    assert_closed(cx);
+
+    right_click(cx, other);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_closed(cx);
+
+    right_click(cx, other);
+    cx.simulate_click(point(px(1.), px(1.)), Modifiers::default());
+    cx.run_until_parked();
+    assert_closed(cx);
+    assert_eq!(opened.borrow().len(), 1);
 }
 
 #[gpui::test]

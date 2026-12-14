@@ -1888,8 +1888,13 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.context_menu
-            .deploy(menu, position, Self::dismiss_context_menu, window, cx);
+        self.context_menu.deploy_at_position(
+            menu,
+            position,
+            Self::dismiss_context_menu,
+            window,
+            cx,
+        );
     }
 
     pub(crate) fn deploy_text_context_menu(
@@ -2156,10 +2161,7 @@ impl Render for Editor {
             cx,
         )
         .child(EditorElement::new(cx.entity()))
-        .children(
-            self.context_menu
-                .render_overlay(Self::dismiss_context_menu, window, cx),
-        )
+        .children(self.context_menu.render_right_click(window))
         .into_any_element()
     }
 }

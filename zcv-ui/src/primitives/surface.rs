@@ -33,7 +33,7 @@ impl Surface {
         }
     }
 
-    /// 交互浮层（L3）：`ContextMenu`、`DropdownMenu`、`PopoverHost` 等。
+    /// 交互浮层（L3）：菜单、选择器面板等。
     pub fn floating(cx: &App) -> Self {
         let colors = color::current(cx);
         Self {
@@ -91,7 +91,7 @@ impl Surface {
             .rounded(radius::outer(inner_radius, padding_y))
     }
 
-    /// 多分区裁剪外壳：不添加统一内边距，应用外圆角并裁剪溢出（如 `PopoverHost`、`QuickAccess`）。
+    /// 多分区裁剪外壳：应用外圆角并裁剪溢出（如选择器面板、`QuickAccess`）。
     pub fn shell(self, outer_radius: AbsoluteLength) -> Div {
         self.finish().rounded(outer_radius).overflow_hidden()
     }

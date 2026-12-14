@@ -1,6 +1,6 @@
 # zcv-picker
 
-`zcv-picker` 提供通用“搜索 + 选择”能力：`Picker` 负责搜索输入、过滤与列表导航，浮层和焦点生命周期由 `zcv-ui::PopoverHost` 承载。
+`zcv-picker` 提供通用“搜索 + 选择”能力：`Picker` 负责搜索输入、过滤与列表导航，`picker_popover` 负责选择器面板外观和挂载，`zcv-ui::PopoverHost` 管理开合及焦点归还。
 
 公共入口是 [`src/picker.rs`](src/picker.rs)。
 
@@ -14,7 +14,7 @@
 
 ## 所有权
 
-- `Picker<D>` 拥有 delegate、唯一搜索输入、输入订阅与列表滚动状态。候选结果、选中索引及业务任务由 delegate 持有，宿主不维护另一份。
+- `Picker<D>` 拥有 delegate、唯一搜索输入、输入订阅与列表滚动状态。候选结果、选中索引及业务任务由 delegate 持有，宿主读取同一份结果。
 - 搜索输入由 `zcv_editor::init` 注入的 `EDITOR_FACTORY` 创建，是查询输入的权威。
 - `PopoverHost` 拥有浮层开合状态；宿主（如工作区）拥有 host 的生命周期。
 

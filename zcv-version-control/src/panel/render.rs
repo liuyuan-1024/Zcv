@@ -146,19 +146,7 @@ impl Render for VersionControlPanel {
             .on_action(cx.listener(Self::handle_commit))
             .on_action(cx.listener(Self::handle_uncommit))
             .child(body)
-            .children(self.context_menu.as_ref().map(|deployed| {
-                let weak = cx.weak_entity();
-                zcv_ui::overlay(window)
-                    .anchor(zcv_ui::OverlayAnchor::AtPosition(deployed.position))
-                    .min_width(zcv_ui::ContextMenu::SUGGESTED_WIDTH)
-                    .outside(zcv_ui::OverlayOutside::Passthrough(Box::new(
-                        move |_, window, cx| {
-                            let _ =
-                                weak.update(cx, |panel, cx| panel.dismiss_context_menu(window, cx));
-                        },
-                    )))
-                    .child(deployed.menu.clone())
-            }))
+            .children(self.context_menu.render_right_click(window))
     }
 }
 

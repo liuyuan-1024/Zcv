@@ -79,8 +79,13 @@ impl Breadcrumbs {
         let menu = ContextMenu::build(window, cx, move |menu, _, cx| {
             append_path_menu_entries(menu, target, cx)
         });
-        self.context_menu
-            .deploy(menu, position, Self::dismiss_context_menu, window, cx);
+        self.context_menu.deploy_at_position(
+            menu,
+            position,
+            Self::dismiss_context_menu,
+            window,
+            cx,
+        );
     }
 
     fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -196,10 +201,7 @@ impl Render for Breadcrumbs {
                     .debug_selector(|| "breadcrumbs-button".into())
                     .child(content),
             )
-            .children(
-                self.context_menu
-                    .render_overlay(Self::dismiss_context_menu, window, cx),
-            )
+            .children(self.context_menu.render_right_click(window))
     }
 }
 

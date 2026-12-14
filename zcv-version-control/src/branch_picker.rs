@@ -13,7 +13,7 @@ use zcv_actions::{DeleteGitBranch, SelectGitBranch};
 use zcv_fuzzy::Matcher;
 use zcv_git::Branch;
 use zcv_keymap::display_shortcut;
-use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, toggle_picker};
+use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, picker_popover, toggle_picker};
 use zcv_project::{GitStore, GitStoreEvent};
 use zcv_theme::color;
 use zcv_ui::{Button, ListItem, PopoverHost, PopoverLayer, SvgIcon};
@@ -276,7 +276,7 @@ impl BranchPicker {
                 picker.set_query("", cx);
             });
         }
-        toggle_picker(&mut self.host, &self.picker, window, cx);
+        toggle_picker(&self.host, &self.picker, window, cx);
     }
 
     fn handle_delete_branch(
@@ -319,7 +319,7 @@ impl Render for BranchPicker {
 
         // 浮层
         if self.host.is_open() {
-            root = root.child(self.host.overlay(window, cx, self.picker.clone()));
+            root = root.child(picker_popover(&self.host, &self.picker, window, cx));
         }
 
         root

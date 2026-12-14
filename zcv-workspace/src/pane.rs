@@ -571,8 +571,13 @@ impl Pane {
             menu
         });
 
-        self.context_menu
-            .deploy(menu, position, Self::dismiss_context_menu, window, cx);
+        self.context_menu.deploy_at_position(
+            menu,
+            position,
+            Self::dismiss_context_menu,
+            window,
+            cx,
+        );
     }
 
     fn dismiss_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -851,10 +856,7 @@ impl Render for Pane {
             })
             .child(self.toolbar.clone())
             .child(render_content(active_item_id, active_item, cx))
-            .children(
-                self.context_menu
-                    .render_overlay(Self::dismiss_context_menu, window, cx),
-            )
+            .children(self.context_menu.render_right_click(window))
     }
 }
 

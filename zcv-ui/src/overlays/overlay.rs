@@ -12,9 +12,10 @@ use gpui::{
 use zcv_theme::scale;
 
 /// 点击浮层外部时的关闭回调。
-type OutsideHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+pub(super) type OutsideHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 /// 浮层锚定方式。
+#[derive(Clone, Copy)]
 pub enum OverlayAnchor {
     /// 相对挂载点定位（如触发器旁或顶栏输入框下缘）。
     AtLocalPosition(Point<Pixels>),
@@ -71,10 +72,9 @@ impl Overlay<'_> {
     pub fn child(self, content: impl IntoElement) -> Div {
         let window = self.window;
         let margin = scale::to_pixels(scale::S6, window);
-        let win_size = window.bounds().size;
+        let viewport = window.viewport_size();
         // 窗口过窄时建议宽度让位于窗口边界。
-        let available_width = win_size.width - margin * 2.0;
-        let suggested_width = self.min_width.map(|width| width.min(available_width));
+        let available_width = (viewport.width - margin * 2.0).max(Pixels::ZERO);
 
         let mut panel = div()
             .occlude()
@@ -82,7 +82,6 @@ impl Overlay<'_> {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .debug_selector(|| "overlay-panel".into())
             .max_w(available_width)
-            .when_some(suggested_width, |panel, width| panel.min_w(width))
             .child(content);
 
         let mut overlay = div().when(
@@ -103,8 +102,8 @@ impl Overlay<'_> {
                             .position(point(Pixels::ZERO, Pixels::ZERO))
                             .child(
                                 div()
-                                    .w(win_size.width)
-                                    .h(win_size.height)
+                                    .w(viewport.width)
+                                    .h(viewport.height)
                                     .occlude()
                                     .on_mouse_down(MouseButton::Left, handler),
                             ),
@@ -114,21 +113,25 @@ impl Overlay<'_> {
             }
             None => {}
         }
-        let anchored_panel = anchored().snap_to_window_with_margin(margin);
+        let anchored_panel = || anchored().snap_to_window_with_margin(margin);
         let anchored_panel = match self.anchor {
             OverlayAnchor::AtTrigger => {
                 return overlay.child(TriggerOverlay {
                     panel: Some(panel),
                     margin,
-                    suggested_width,
+                    available_width,
+                    suggested_width: self.min_width,
                 });
             }
-            OverlayAnchor::AtLocalPosition(position) => anchored_panel
+            OverlayAnchor::AtLocalPosition(position) => anchored_panel()
                 .anchor(Anchor::TopLeft)
                 .position(position)
                 .position_mode(gpui::AnchoredPositionMode::Local),
-            OverlayAnchor::AtPosition(position) => anchored_panel.position(position),
+            OverlayAnchor::AtPosition(position) => anchored_panel().position(position),
         };
+        let panel = panel.when_some(self.min_width, |panel, width| {
+            panel.min_w(width.min(available_width))
+        });
         overlay.child(deferred(anchored_panel.child(panel)).with_priority(1))
     }
 }
@@ -137,6 +140,7 @@ impl Overlay<'_> {
 struct TriggerOverlay {
     panel: Option<Div>,
     margin: Pixels,
+    available_width: Pixels,
     suggested_width: Option<Pixels>,
 }
 
@@ -190,12 +194,11 @@ impl Element for TriggerOverlay {
         let room_below = viewport.height - self.margin - below;
         let room_above = above - self.margin;
         let max_height = room_below.max(room_above).max(Pixels::ZERO);
-        let available_width = (viewport.width - self.margin * 2.0).max(Pixels::ZERO);
         let min_width = trigger
             .size
             .width
             .max(self.suggested_width.unwrap_or(Pixels::ZERO))
-            .min(available_width);
+            .min(self.available_width);
         let mut panel = self
             .panel
             .take()
@@ -204,7 +207,6 @@ impl Element for TriggerOverlay {
             .max_h(max_height)
             .flex()
             .flex_col()
-            .overflow_hidden()
             .into_any_element();
         let panel_size = panel.layout_as_root(
             size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),

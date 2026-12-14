@@ -68,7 +68,7 @@ fn expanded_panel(
     visual: &VisualTestContext,
 ) -> Entity<ContextMenu> {
     visual.read_entity(menu, |menu, _| {
-        menu.menu.clone().expect("菜单面板应处于展开状态")
+        menu.host.menu().expect("菜单面板应处于展开状态").clone()
     })
 }
 
@@ -146,6 +146,6 @@ fn application_menu_dispatches_confirmed_action(cx: &mut TestAppContext) {
     assert!(invoked.get(), "确认应派发菜单项 action");
     menu.update_in(visual, |menu, _, _| {
         assert!(!menu.host.is_open(), "确认后浮层会话应关闭");
-        assert!(menu.menu.is_none(), "确认后面板应已清空");
+        assert!(menu.host.menu().is_none(), "确认后面板应已清空");
     });
 }

@@ -143,6 +143,37 @@ fn navigation_starts_at_current_value_and_only_confirmation_commits(cx: &mut Tes
 }
 
 #[gpui::test]
+fn dropdown_panel_keeps_its_rounded_surface_outside_the_anchor_clip(cx: &mut TestAppContext) {
+    let (_, visual) = cx.add_window_view(|_, _| DropdownExample {
+        layer: PopoverLayer::default(),
+        chosen: Rc::new(Cell::new(0)),
+        trigger_y: px(80.0),
+    });
+    let trigger = visual
+        .debug_bounds("dropdown-trigger")
+        .expect("下拉按钮应可见");
+    visual.simulate_click(trigger.center(), Modifiers::default());
+    let panel = visual
+        .debug_bounds("overlay-panel")
+        .expect("下拉菜单应可见");
+
+    visual.update(|window, cx| {
+        let bounds = panel.scale(window.scale_factor());
+        let background = color::current(cx).elevated_surface_background.into();
+        let surface = window
+            .painted_quads()
+            .into_iter()
+            .find(|quad| quad.bounds == bounds && quad.background == background)
+            .expect("应绘制菜单面板背景");
+        assert!(surface.corner_radii.top_left.as_f32() > 0.0);
+        assert!(
+            surface.content_mask.bounds.bottom() > bounds.bottom(),
+            "菜单外框的绘制区域应允许阴影延伸到面板下方"
+        );
+    });
+}
+
+#[gpui::test]
 fn menu_opens_above_a_trigger_near_the_bottom(cx: &mut TestAppContext) {
     let (_, visual) = cx.add_window_view(|_, _| DropdownExample {
         layer: PopoverLayer::default(),

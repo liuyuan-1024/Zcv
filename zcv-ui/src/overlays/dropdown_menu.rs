@@ -1,12 +1,9 @@
-use gpui::{
-    App, Context, DismissEvent, ElementId, Entity, Focusable, SharedString, Subscription, Window,
-    div, prelude::*,
-};
+use gpui::{App, ElementId, SharedString, Window, div, prelude::*};
 use zcv_theme::{color, scale};
 
 use crate::{
-    ButtonStyle, Clickable, ContextMenu, ContextMenuEntry, OverlayAnchor, OverlayOutside,
-    PopoverHost, PopoverLayer, SvgIcon, overlay,
+    ButtonStyle, Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, OverlayAnchor,
+    PopoverLayer, SvgIcon,
 };
 
 /// 显示当前值并打开锚定菜单。每次打开使用调用方当前提供的条目。
@@ -34,66 +31,14 @@ impl DropdownMenu {
     }
 }
 
-struct OpenMenu {
-    menu: Entity<ContextMenu>,
-    _dismiss: Subscription,
-}
-
-struct DropdownSession {
-    host: PopoverHost,
-    open_menu: Option<OpenMenu>,
-}
-
-impl DropdownSession {
-    fn open(&mut self, entries: &[ContextMenuEntry], window: &mut Window, cx: &mut Context<Self>) {
-        let menu = ContextMenu::build(window, cx, |menu, _, _| {
-            entries
-                .iter()
-                .cloned()
-                .fold(menu, ContextMenu::entry)
-                .select_checked_or_first()
-        });
-        let dismiss = cx.subscribe_in(&menu, window, |session, _, _: &DismissEvent, window, cx| {
-            session.close(window, cx);
-        });
-        let focus = menu.focus_handle(cx);
-        self.open_menu = Some(OpenMenu {
-            menu,
-            _dismiss: dismiss,
-        });
-        window.focus(&self.host.focus_handle(), cx);
-        self.host.toggle(focus.clone(), focus, window, cx);
-        cx.notify();
-    }
-
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.host.dismiss(window, cx);
-        self.open_menu.take();
-        cx.notify();
-    }
-}
-
-impl Drop for DropdownSession {
-    fn drop(&mut self) {
-        self.host.clear();
-    }
-}
-
 impl RenderOnce for DropdownMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let session = window.with_id(self.id.clone(), |window| {
-            window.use_keyed_state("dropdown-session", cx, |_, cx| DropdownSession {
-                host: PopoverHost::new(cx.focus_handle().tab_stop(true), self.layer),
-                open_menu: None,
+            window.use_keyed_state("dropdown-session", cx, |_, cx| {
+                ContextMenuHost::in_layer(cx.focus_handle().tab_stop(true), self.layer)
             })
         });
-        let state = session.read(cx);
-        let focus = state.host.focus_handle();
-        let menu = state
-            .open_menu
-            .as_ref()
-            .filter(|_| state.host.is_open())
-            .map(|open| open.menu.clone());
+        let focus = session.read(cx).focus_handle();
         let colors = *color::current(cx);
         let click = session.downgrade();
         let trigger = Clickable::new("trigger")
@@ -102,11 +47,28 @@ impl RenderOnce for DropdownMenu {
             .on_click(move |_, window, cx| {
                 click
                     .update(cx, |state, cx| {
-                        if state.host.is_open() {
-                            state.close(window, cx);
-                        } else {
-                            state.open(&self.entries, window, cx);
+                        if state.is_open() {
+                            state.dismiss(window, cx);
+                            return;
                         }
+                        let menu = ContextMenu::build(window, cx, |menu, _, _| {
+                            self.entries
+                                .iter()
+                                .cloned()
+                                .fold(menu, ContextMenu::entry)
+                                .select_checked_or_first()
+                        });
+                        // 键盘与鼠标打开时，关闭菜单都将焦点归还给下拉按钮。
+                        window.focus(&state.focus_handle(), cx);
+                        state.deploy(
+                            menu,
+                            OverlayAnchor::AtTrigger,
+                            |state, window, cx| {
+                                state.dismiss(window, cx);
+                            },
+                            window,
+                            cx,
+                        );
                     })
                     .ok();
             })
@@ -132,17 +94,7 @@ impl RenderOnce for DropdownMenu {
             .flex()
             .self_start()
             .child(trigger)
-            .when_some(menu, |root, menu| {
-                let state = session.downgrade();
-                root.child(
-                    overlay(window)
-                        .anchor(OverlayAnchor::AtTrigger)
-                        .outside(OverlayOutside::Intercept(Box::new(move |_, window, cx| {
-                            state.update(cx, |state, cx| state.close(window, cx)).ok();
-                        })))
-                        .child(menu),
-                )
-            })
+            .children(session.read(cx).render_dropdown(window))
     }
 }
 

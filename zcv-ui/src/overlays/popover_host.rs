@@ -8,10 +8,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use gpui::{App, FocusHandle, WeakFocusHandle, Window, prelude::*};
-use zcv_theme::{radius, scale};
-
-use crate::{OverlayOutside, Surface, overlay};
+use gpui::{App, FocusHandle, MouseDownEvent, WeakFocusHandle, Window};
 
 /// 浮层身份：同身份重复打开 = 关闭（toggle 语义）。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,50 +68,19 @@ impl PopoverLayer {
             .is_some_and(|active| active.id == id)
     }
 
-    /// 浮层会话保持打开时更换焦点域；焦点归还目标不变。
-    fn refocus(&self, id: OverlayId, focus_scope: FocusHandle) {
-        let mut active = self.active.borrow_mut();
-        if let Some(active) = active.as_mut()
-            && active.id == id
-        {
-            active.focus_scope = focus_scope;
-        }
-    }
-
-    fn toggle(
-        &self,
-        id: OverlayId,
-        focus_scope: FocusHandle,
-        previous_focus: Option<WeakFocusHandle>,
-    ) -> (bool, Option<ActiveOverlay>) {
-        let mut active = self.active.borrow_mut();
-        match active.take() {
-            Some(current) if current.id == id => (false, Some(current)),
-            Some(current) => {
-                *active = Some(ActiveOverlay {
-                    id,
-                    focus_scope,
-                    previous_focus: current.previous_focus,
-                });
-                (true, None)
-            }
-            None => {
-                *active = Some(ActiveOverlay {
-                    id,
-                    focus_scope,
-                    previous_focus,
-                });
-                (true, None)
-            }
-        }
-    }
-
     fn dismiss(&self, id: OverlayId) -> Option<ActiveOverlay> {
         let mut active = self.active.borrow_mut();
         if active.as_ref().is_some_and(|current| current.id == id) {
             active.take()
         } else {
             None
+        }
+    }
+
+    fn dismiss_and_restore(&self, id: OverlayId, window: &mut Window, cx: &mut App) {
+        if let Some(active) = self.dismiss(id) {
+            active.restore_focus(window, cx);
+            window.refresh();
         }
     }
 }
@@ -156,83 +122,54 @@ impl PopoverHost {
     }
 
     pub fn dismiss(&self, window: &mut Window, cx: &mut App) {
-        if let Some(active) = self.layer.dismiss(self.id) {
-            active.restore_focus(window, cx);
-            window.refresh();
-        }
+        self.layer.dismiss_and_restore(self.id, window, cx);
     }
 
-    /// 浮层保持打开时更换焦点域并聚焦新目标（如菜单悬停切换、右键换行重开）。
+    /// 打开浮层或切换面板，并把焦点移入当前内容。
     ///
     /// deferred 弹层的焦点不挂在宿主元素的焦点域下，焦点域必须跟随当前浮层内容；焦点归还目标保持打开时记录的那个。
-    pub fn refocus(
+    pub(crate) fn open(
         &self,
-        focus_scope: FocusHandle,
-        focus_target: FocusHandle,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.layer.refocus(self.id, focus_scope);
-        window.focus(&focus_target, cx);
-        window.refresh();
-    }
-
-    /// 打开时聚焦目标；关闭时把焦点还给发起位置。
-    pub fn toggle(
-        &mut self,
         focus_scope: FocusHandle,
         focus_target: FocusHandle,
         window: &mut Window,
         cx: &mut App,
     ) {
         let previous_focus = window.focused(cx).map(|focus| focus.downgrade());
-        let (opened, closed) = self.layer.toggle(self.id, focus_scope, previous_focus);
-        if let Some(closed) = closed {
-            closed.restore_focus(window, cx);
-        }
-        if opened {
-            window.focus(&focus_target, cx);
-        }
+        self.layer.activate(self.id, focus_scope, previous_focus);
+        window.focus(&focus_target, cx);
         window.refresh();
     }
 
-    /// 全屏点击拦截与锚定弹层。
-    pub fn overlay(
+    /// 打开时聚焦目标；关闭时把焦点还给发起位置。
+    pub fn toggle(
         &self,
-        window: &Window,
-        cx: &App,
-        content: impl IntoElement,
-    ) -> impl IntoElement {
-        self.overlay_inner(window, cx, content, true)
+        focus_scope: FocusHandle,
+        focus_target: FocusHandle,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.is_open() {
+            self.dismiss(window, cx);
+        } else {
+            self.open(focus_scope, focus_target, window, cx);
+        }
     }
 
-    /// 选择器浮层：锚定挂载交给浮层原语，这里只保留选择器面板外观。
-    fn overlay_inner(
-        &self,
-        window: &Window,
-        cx: &App,
-        content: impl IntoElement,
-        intercept_background: bool,
-    ) -> impl IntoElement {
+    /// 供无需更新内容状态的浮层在点击外部时关闭当前会话。
+    pub fn dismiss_on_mouse_down(&self) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
         let id = self.id;
         let layer = self.layer.clone();
-        let win_size = window.bounds().size;
-        let panel_body = Surface::floating(cx)
-            .shell(radius::R8)
-            .flex()
-            .flex_col()
-            .max_h(win_size.height - scale::to_pixels(scale::S6, window) * 2.0)
-            .child(content);
-
-        let mut mounted = overlay(window);
-        if intercept_background {
-            mounted = mounted.outside(OverlayOutside::Intercept(Box::new(move |_, window, cx| {
-                if let Some(active) = layer.dismiss(id) {
-                    active.restore_focus(window, cx);
-                }
-                window.refresh();
-            })));
-        }
-        mounted.child(panel_body)
+        move |_, window, cx| layer.dismiss_and_restore(id, window, cx)
     }
 }
+
+impl Drop for PopoverHost {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/popover_host_tests.rs"]
+mod tests;

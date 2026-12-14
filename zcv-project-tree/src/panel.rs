@@ -855,10 +855,7 @@ impl gpui::Render for ProjectTreePanel {
             .children(progress)
             .children(conflict_overlay)
             // 右键菜单：光标位置锚定；点击浮层外关闭（事件穿透，下层行同时响应）。
-            .children(
-                self.context_menu
-                    .render_overlay(Self::dismiss_context_menu, window, cx),
-            )
+            .children(self.context_menu.render_right_click(window))
     }
 }
 

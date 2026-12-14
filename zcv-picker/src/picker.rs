@@ -5,10 +5,10 @@
 
 mod picker_view;
 
-use gpui::{App, Div, Entity, Pixels, Window, prelude::*, px};
+use gpui::{App, DefiniteLength, Div, Entity, Pixels, Window, prelude::*, px};
 pub use picker_view::{Picker, PickerDelegate};
 use zcv_theme::{radius, scale};
-use zcv_ui::{OverlayOutside, PopoverHost, Surface, overlay};
+use zcv_ui::{ListItem, OverlayOutside, PopoverHost, Surface, overlay};
 
 /// 选择器打开时聚焦搜索输入，浮层范围仍由选择器自身标识。
 pub fn toggle_picker<D: PickerDelegate>(
@@ -44,7 +44,7 @@ pub fn picker_popover<D: PickerDelegate>(
             )))
             .child(
                 Surface::floating(cx)
-                    .shell(radius::R8)
+                    .shell(radius::outer(ListItem::CORNER_RADIUS, PICKER_LIST_PADDING))
                     .flex()
                     .flex_col()
                     .max_h(max_height)
@@ -52,6 +52,9 @@ pub fn picker_popover<D: PickerDelegate>(
             ),
     )
 }
+
+/// 选择器列表四周与外框之间的留白，供宿主推导同心外圆角与内容对齐基准。
+pub const PICKER_LIST_PADDING: DefiniteLength = scale::S4;
 
 /// 浮层默认宽度，宿主不指定时统一取此值。
 pub const PICKER_WIDTH: Pixels = px(360.0);

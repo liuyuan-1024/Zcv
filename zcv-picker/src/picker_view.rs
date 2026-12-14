@@ -12,10 +12,10 @@ use gpui::{
 use zcv_actions::{
     MoveDown, MoveUp, PickerCancel, PickerConfirm, PickerSelectNext, PickerSelectPrev,
 };
-use zcv_theme::{color, scale};
+use zcv_theme::color;
 use zcv_ui::{EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, Scrollbar, search_box};
 
-use super::PICKER_MAX_HEIGHT;
+use super::{PICKER_LIST_PADDING, PICKER_MAX_HEIGHT};
 
 /// Picker 数据源接口。
 ///
@@ -279,9 +279,9 @@ impl<D: PickerDelegate> Picker<D> {
                     .id(("picker-match", index))
                     // Infer 首次测量尚无视口宽度；换行必须使用与最终布局相同的选择器宽度。
                     .w(width)
-                    .px(scale::S4)
-                    .when(is_first, |row| row.pt(scale::S4))
-                    .when(is_last, |row| row.pb(scale::S4))
+                    .px(PICKER_LIST_PADDING)
+                    .when(is_first, |row| row.pt(PICKER_LIST_PADDING))
+                    .when(is_last, |row| row.pb(PICKER_LIST_PADDING))
                     .debug_selector(move || format!("picker-match-{index}"))
                     .on_mouse_move(cx.listener(move |picker, _, _, cx| {
                         picker.select_match(index, false, cx);

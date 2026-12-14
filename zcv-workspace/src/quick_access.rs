@@ -16,7 +16,7 @@ use gpui::{
 use zcv_actions::{CommandMetadata, FocusQuickAccess, commands};
 use zcv_fuzzy::{MatchScore, Matcher};
 use zcv_multi_buffer::{MultiBufferSnapshot, OutlineEntry};
-use zcv_picker::{Picker, PickerDelegate};
+use zcv_picker::{PICKER_LIST_PADDING, Picker, PickerDelegate};
 use zcv_project::{Project, ProjectEvent, owning_workspace_root};
 use zcv_text::BufferVersion;
 use zcv_theme::{FileIcons, color, fixed, radius, scale, syntax, typography};
@@ -701,7 +701,8 @@ impl PickerDelegate for QuickAccessDelegate {
         Some(
             div()
                 .w_full()
-                .p(scale::S6)
+                .px(scale::S10)
+                .py(scale::S6)
                 .text_color(color::current(cx).text_placeholder)
                 .child(text)
                 .into_any_element(),
@@ -776,7 +777,11 @@ impl PickerDelegate for QuickAccessDelegate {
                 let mut item = ListItem::new(("quick-access-file", index))
                     .rounded()
                     .toggle_state(selected)
-                    .start_slot(SvgIcon::new(FileIcons::get_icon(&file.path)))
+                    .start_slot(
+                        div()
+                            .debug_selector(move || format!("quick-access-file-icon-{index}"))
+                            .child(SvgIcon::new(FileIcons::get_icon(&file.path))),
+                    )
                     .child(content);
                 if let Some((line, column)) = *location {
                     let badge = if column > 0 {
@@ -1188,7 +1193,7 @@ impl QuickAccess {
             )))
             .child(
                 Surface::modal(cx)
-                    .shell(radius::outer(ListItem::CORNER_RADIUS, scale::S6))
+                    .shell(radius::outer(ListItem::CORNER_RADIUS, PICKER_LIST_PADDING))
                     .id("quick-access-palette")
                     .debug_selector(|| "quick-access-palette".into())
                     .w(width)
@@ -1214,8 +1219,12 @@ impl QuickAccess {
                             .flex()
                             .items_center()
                             .gap(scale::S6)
-                            .px(scale::S6)
-                            .child(SvgIcon::new(mode_icon).color(colors.icon_accent))
+                            .px(scale::S10)
+                            .child(
+                                div()
+                                    .debug_selector(|| "quick-access-mode-icon".into())
+                                    .child(SvgIcon::new(mode_icon).color(colors.icon_accent)),
+                            )
                             .child(div().flex_1().min_w_0().child(input)),
                     )
                     .child(Divider::horizontal(cx).debug_selector(|| "quick-access-divider".into()))
@@ -1240,7 +1249,7 @@ impl Render for QuickAccess {
             .overflow_hidden()
             .w_full()
             .h(search_height(window, cx))
-            .px(scale::S6)
+            .px(scale::S10)
             .gap(scale::S6)
             .rounded(radius::outer(radius::R2, scale::S4))
             .border_1()

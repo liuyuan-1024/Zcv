@@ -1067,6 +1067,18 @@ fn palette_layout_and_result_typography_follow_window_zoom(cx: &mut TestAppConte
                 metadata.size.height, expected,
                 "次级文字行高应随窗口字号变化"
             );
+            if selector == "quick-access-parent-0" {
+                let mode_icon = visual
+                    .debug_bounds("quick-access-mode-icon")
+                    .expect("应显示输入框模式图标");
+                let file_icon = visual
+                    .debug_bounds("quick-access-file-icon-0")
+                    .expect("应显示结果项左侧图标");
+                assert!(
+                    (mode_icon.center().x - file_icon.center().x).abs() <= px(1.0),
+                    "字号 {size}px 下，结果项左侧图标与输入框模式图标应处于同一垂直中心线"
+                );
+            }
         }
     }
 }

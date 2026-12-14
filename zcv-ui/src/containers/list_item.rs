@@ -109,7 +109,7 @@ impl RenderOnce for ListItem {
             .items_center()
             .justify_between()
             .gap(scale::S6)
-            .px(scale::S8)
+            .px(scale::S6)
             .py(if has_subtitle { scale::S4 } else { scale::S2 })
             .text_color(if disabled {
                 colors.text_disabled

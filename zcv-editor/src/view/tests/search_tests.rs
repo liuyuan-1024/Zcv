@@ -496,7 +496,7 @@ fn element_style_pipeline_backgrounds_all_matches(cx: &mut TestAppContext) {
             ..
         } = row.kind();
         let text = projected_line_text(&display, *projected_line).expect("显示行文本应可解析");
-        let tab_width = display.tab_width().get();
+        let tab_width = display.tab_width_at(row.index()).get();
         let rendered: Vec<_> = WrapChunks::new(
             ChunkSource {
                 text: ChunkText::Borrowed(text.as_ref()),
@@ -560,7 +560,7 @@ fn backgrounds_render_across_multiple_lines(cx: &mut TestAppContext) {
             } = row.kind();
             let text = projected_line_text(&display, *projected_line).expect("显示行文本应可解析");
             {
-                let tab_width = display.tab_width().get();
+                let tab_width = display.tab_width_at(row.index()).get();
                 let rendered: Vec<_> = WrapChunks::new(
                     ChunkSource {
                         text: ChunkText::Borrowed(text.as_ref()),
@@ -666,7 +666,7 @@ zcv final
             } = row.kind();
             let text = projected_line_text(&display, *projected_line).expect("显示行文本应可解析");
             {
-                let tab_width = display.tab_width().get();
+                let tab_width = display.tab_width_at(row.index()).get();
                 let highlight_styles = display.highlight_styles(cx);
                 let rendered: Vec<_> = WrapChunks::new(
                     ChunkSource {

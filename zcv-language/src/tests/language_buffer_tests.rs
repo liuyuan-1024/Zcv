@@ -1,7 +1,7 @@
 use crate::{FileDiskState, FileHandle};
 use std::{cell::RefCell, rc::Rc};
 
-use gpui::TestAppContext;
+use gpui::{BorrowAppContext, TestAppContext};
 use zcv_text::{BufferConfig, ByteOffset, Edit, TextRange, TransactionMetadata};
 
 use super::*;
@@ -188,8 +188,7 @@ fn distinguishes_text_parse_and_metadata_events(cx: &mut TestAppContext) {
 
     events.borrow_mut().clear();
     language_buffer.update(cx, |language_buffer, cx| {
-        let version = language_buffer.version();
-        language_buffer.did_save(version, cx);
+        language_buffer.did_save(&language_buffer.text_snapshot(), cx);
     });
     cx.run_until_parked();
     assert_eq!(events.borrow().as_slice(), ["metadata"]);
@@ -441,8 +440,7 @@ fn is_dirty_ignores_edits_that_restore_the_visible_fragments(cx: &mut TestAppCon
     let language_buffer =
         cx.new(|cx| LanguageBuffer::new(test_buffer("hello"), None, test_registry(), cx));
     language_buffer.update(cx, |language_buffer, cx| {
-        let version = language_buffer.version();
-        language_buffer.did_save(version, cx);
+        language_buffer.did_save(&language_buffer.text_snapshot(), cx);
     });
 
     language_buffer.update(cx, |language_buffer, cx| {
@@ -477,8 +475,7 @@ fn is_dirty_is_clean_after_undoing_a_deletion(cx: &mut TestAppContext) {
     let language_buffer =
         cx.new(|cx| LanguageBuffer::new(test_buffer("hello"), None, test_registry(), cx));
     language_buffer.update(cx, |language_buffer, cx| {
-        let version = language_buffer.version();
-        language_buffer.did_save(version, cx);
+        language_buffer.did_save(&language_buffer.text_snapshot(), cx);
     });
 
     language_buffer.update(cx, |language_buffer, cx| {
@@ -544,4 +541,84 @@ async fn snapshot_with_text_rejects_stale_base_version(cx: &mut TestAppContext) 
         Ok(_) => panic!("预期 VersionMismatch，实际却成功返回"),
         Err(other) => panic!("预期 VersionMismatch，实际得到: {other:?}"),
     }
+}
+
+#[gpui::test]
+fn tab_override_is_document_owned_and_survives_settings_refresh(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let source = cx.new(|cx| LanguageBuffer::new(test_buffer("\tx\n"), None, test_registry(), cx));
+    let other = cx.new(|cx| LanguageBuffer::new(test_buffer("x"), None, test_registry(), cx));
+    let tab = TabConfig {
+        tab_size: std::num::NonZeroUsize::new(2).unwrap(),
+        insert_spaces: false,
+    };
+    source.update(cx, |source, cx| source.set_tab_override(Some(tab), cx));
+    cx.update(|cx| {
+        cx.update_global::<SettingsStore, _>(|store, _| {
+            store.set_user_settings(r#"{"tab_size":8}"#).unwrap();
+        })
+    });
+    cx.run_until_parked();
+    source.read_with(cx, |source, _| {
+        assert_eq!(source.snapshot().settings.tab, tab);
+        assert!(
+            !source.is_dirty(),
+            "修改输入策略不应改写正文或产生未保存状态"
+        );
+    });
+    other.read_with(cx, |other, _| {
+        assert_eq!(other.snapshot().settings.tab.tab_size(), 8)
+    });
+    source.update(cx, |source, cx| source.set_tab_override(None, cx));
+    source.read_with(cx, |source, _| {
+        assert_eq!(source.snapshot().settings.tab.tab_size(), 8)
+    });
+}
+
+#[gpui::test]
+fn line_ending_dirty_state_tracks_the_actual_saved_snapshot(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let source =
+        cx.new(|cx| LanguageBuffer::new(test_buffer("a\r\nb\r\n"), None, test_registry(), cx));
+    source.update(cx, |source, cx| {
+        let saved = source.text_snapshot();
+        assert_eq!(source.line_ending(), LineEnding::Crlf);
+        source.set_line_ending(LineEnding::Lf, cx).unwrap();
+        assert!(source.is_dirty());
+        assert_eq!(source.text_snapshot().version(), saved.version());
+        assert!(!source.can_undo(), "换行元数据不应制造正文编辑历史");
+        source.did_save(&saved, cx);
+        assert!(source.is_dirty(), "写入旧快照不能清除其后的换行格式修改");
+        source.set_line_ending(LineEnding::Crlf, cx).unwrap();
+        assert!(!source.is_dirty());
+        source.replace_text("a\nb\n".into(), cx).unwrap();
+        assert_eq!(source.line_ending(), LineEnding::Lf);
+        assert!(
+            !source.is_dirty(),
+            "相同正文的外部重载也必须更新换行格式及保存点"
+        );
+    });
+}
+
+#[gpui::test]
+async fn snapshot_with_text_updates_line_ending_when_normalized_body_is_unchanged(
+    cx: &mut TestAppContext,
+) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let source = cx.new(|cx| LanguageBuffer::new(test_buffer("a\nb\n"), None, test_registry(), cx));
+    let version = source.read_with(cx, |source, _| source.version());
+    let edited = source
+        .update(cx, |source, cx| {
+            source.snapshot_with_text("a\r\nb\r\n".into(), cx)
+        })
+        .await
+        .unwrap();
+    source.update(cx, |source, cx| {
+        source.fast_forward(edited, cx).unwrap();
+        assert_eq!(source.version(), version);
+        assert_eq!(source.line_ending(), LineEnding::Crlf);
+        assert!(source.is_dirty());
+        source.did_save(&source.text_snapshot(), cx);
+        assert!(!source.is_dirty());
+    });
 }

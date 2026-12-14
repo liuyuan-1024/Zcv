@@ -950,7 +950,6 @@ pub(crate) struct BlockChunks<'a, 'b> {
     snapshot: &'a DisplaySnapshot,
     rows: BlockRows<'a>,
     styles: HighlightStyles<'b>,
-    tab_width: usize,
     window_columns: Option<(usize, usize)>,
 }
 
@@ -969,7 +968,6 @@ impl<'a, 'b> BlockChunks<'a, 'b> {
             snapshot,
             rows: snapshot.rows(display_rows.start, line_count),
             styles,
-            tab_width: snapshot.tab_width().get(),
             window_columns,
         }
     }
@@ -988,6 +986,12 @@ impl<'a, 'b> BlockChunks<'a, 'b> {
             projected_line,
         } = row.kind();
         let fold = self.snapshot.wrap_snapshot().tab_snapshot().fold_snapshot();
+        let tab_width = self
+            .snapshot
+            .wrap_snapshot()
+            .tab_snapshot()
+            .tab_width_at(Line::new(*projected_line))
+            .get();
         let projected = ProjectedLineIndex::new(*projected_line);
         let segments = fold.fold_row_segments(projected);
         let buffer = fold.buffer_snapshot();
@@ -1018,7 +1022,7 @@ impl<'a, 'b> BlockChunks<'a, 'b> {
             // 水平窗口的输入是显示列而非字节；沿未展开 tab 的 Fold chunk 游标按显示列累计，
             // 不物化整行投影文本。
             let (window_range, start_column, prefix) =
-                projected_window_metrics(&source, self.tab_width, window);
+                projected_window_metrics(&source, tab_width, window);
             range.start = range.start.max(window_range.start);
             range.end = range.end.min(window_range.end);
             if range.start > byte_range.start {
@@ -1030,7 +1034,7 @@ impl<'a, 'b> BlockChunks<'a, 'b> {
         let line_styles = self
             .styles
             .for_range(content_range.start.get()..content_range.end.get());
-        let mut chunks = WrapChunks::new(source, self.tab_width, line_styles, range, budget);
+        let mut chunks = WrapChunks::new(source, tab_width, line_styles, range, budget);
         on_row(DisplayRowEvent::Text {
             row: DisplayTextRow {
                 row: row.index(),

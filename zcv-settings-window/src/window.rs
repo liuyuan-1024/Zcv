@@ -3,6 +3,7 @@
 use std::{
     num::{NonZeroU64, NonZeroUsize},
     ops::RangeInclusive,
+    rc::Rc,
     time::Duration,
 };
 
@@ -330,7 +331,7 @@ impl SettingsWindow {
                         "所有窗口的基础界面字号，显示大小随各窗口的界面缩放调整。",
                         NumberAdjustment::stepped(
                             ui_font_size_setting,
-                            format!("{ui_font_size_setting:.0} px"),
+                            format!("{ui_font_size_setting} px"),
                             1.0,
                             11.0..=24.0,
                             |content, value| content.ui_font_size = Some(value),
@@ -344,7 +345,7 @@ impl SettingsWindow {
                         "编辑器与预览共用的基础字号，显示大小随各窗口的内容缩放调整。",
                         NumberAdjustment::stepped(
                             content_font_size,
-                            format!("{content_font_size:.0} px"),
+                            format!("{content_font_size} px"),
                             1.0,
                             10.0..=32.0,
                             |content, value| content.content_font_size = Some(value),
@@ -358,7 +359,7 @@ impl SettingsWindow {
                         "正文行高相对字号的倍数。",
                         NumberAdjustment::stepped(
                             content_line_height,
-                            format!("{content_line_height:.1} ×"),
+                            format!("{content_line_height} ×"),
                             0.1,
                             1.0..=3.0,
                             |content, value| content.content_line_height = Some(value),
@@ -386,8 +387,15 @@ impl SettingsWindow {
                         "制表符的视觉列宽，也是一级缩进宽度。",
                         NumberAdjustment {
                             value: format!("{tab_size} 列"),
-                            decrease: (tab_size > 1).then(|| tab_size.saturating_sub(1).max(1)),
-                            increase: (tab_size < 8).then(|| tab_size.saturating_add(1).min(8)),
+                            input: tab_size.to_string(),
+                            parse: Box::new(|text| parse_number(text, 1usize, 8)),
+                            adjust: Box::new(|value, direction| {
+                                value
+                                    .saturating_add_signed(isize::from(direction))
+                                    .clamp(1, 8)
+                            }),
+                            can_decrease: tab_size > 1,
+                            can_increase: tab_size < 8,
                             write: |content, value| content.tab_size = NonZeroUsize::new(value),
                         },
                         ui_size,
@@ -427,10 +435,15 @@ impl SettingsWindow {
                         "缩进参考线的宽度（1 到 10 px）。",
                         NumberAdjustment {
                             value: format!("{indent_guide_width} px"),
-                            decrease: (indent_guide_width > 1)
-                                .then(|| indent_guide_width.saturating_sub(1).max(1)),
-                            increase: (indent_guide_width < 10)
-                                .then(|| indent_guide_width.saturating_add(1).min(10)),
+                            input: indent_guide_width.to_string(),
+                            parse: Box::new(|text| parse_number(text, 1u32, 10)),
+                            adjust: Box::new(|value, direction| {
+                                value
+                                    .saturating_add_signed(i32::from(direction))
+                                    .clamp(1, 10)
+                            }),
+                            can_decrease: indent_guide_width > 1,
+                            can_increase: indent_guide_width < 10,
                             write: |content, value| {
                                 update_indent_guides(content, None, Some(value))
                             },
@@ -483,7 +496,7 @@ impl SettingsWindow {
                     "终端正文的字号。",
                     NumberAdjustment::stepped(
                         terminal_font_size,
-                        format!("{terminal_font_size:.0} px"),
+                        format!("{terminal_font_size} px"),
                         1.0,
                         10.0..=32.0,
                         |content, value| content.terminal_font_size = Some(value),
@@ -497,7 +510,7 @@ impl SettingsWindow {
                     "终端行高相对字号的倍数。",
                     NumberAdjustment::stepped(
                         terminal_line_height,
-                        format!("{terminal_line_height:.1} ×"),
+                        format!("{terminal_line_height} ×"),
                         0.1,
                         1.0..=3.0,
                         |content, value| content.terminal_line_height = Some(value),
@@ -766,10 +779,30 @@ fn render_setting_row(
         )
 }
 
+fn parse_number<T: std::str::FromStr + PartialOrd + std::fmt::Display>(
+    text: &str,
+    min: T,
+    max: T,
+) -> Result<T, gpui::SharedString> {
+    let value = text
+        .trim()
+        .parse::<T>()
+        .map_err(|_| gpui::SharedString::from("请输入有效数值"))?;
+    if !(value >= min && value <= max) {
+        return Err(format!("请输入 {min}–{max} 范围内的数值").into());
+    }
+    Ok(value)
+}
+
+type NumberParser<T> = Box<dyn Fn(&str) -> Result<T, gpui::SharedString>>;
+
 struct NumberAdjustment<T> {
     value: String,
-    decrease: Option<T>,
-    increase: Option<T>,
+    input: String,
+    parse: NumberParser<T>,
+    adjust: Box<dyn Fn(T, i8) -> T>,
+    can_decrease: bool,
+    can_increase: bool,
     write: fn(&mut UserSettingsContent, T),
 }
 
@@ -784,8 +817,13 @@ impl NumberAdjustment<f32> {
         let (min, max) = range.into_inner();
         Self {
             value,
-            decrease: (current > min).then(|| stepped(current, -step, min, max)),
-            increase: (current < max).then(|| stepped(current, step, min, max)),
+            input: current.to_string(),
+            parse: Box::new(move |text| parse_number(text, min, max)),
+            adjust: Box::new(move |value, direction| {
+                stepped(value, f32::from(direction) * step, min, max)
+            }),
+            can_decrease: current > min,
+            can_increase: current < max,
             write,
         }
     }
@@ -817,28 +855,37 @@ fn render_stepper<T: Copy + 'static>(
 ) -> AnyElement {
     let NumberAdjustment {
         value,
-        decrease,
-        increase,
+        input,
+        parse,
+        adjust,
+        can_decrease,
+        can_increase,
         write,
     } = adjustment;
-    let window = cx.entity().downgrade();
-    let update = move |value| {
-        let window = window.clone();
-        move |_: &mut Window, cx: &mut App| {
-            window
-                .update(cx, |settings, cx| {
-                    settings.update_setting(cx, title, |content| write(content, value));
-                })
-                .ok();
-        }
-    };
-
+    let target = cx.entity().downgrade();
+    let change = Rc::new(move |text: &str, direction: i8, cx: &mut App| {
+        let value = parse(text)?;
+        let value = if direction == 0 {
+            value
+        } else {
+            adjust(value, direction)
+        };
+        target
+            .update(cx, |settings, cx| {
+                settings.update_setting(cx, title, |content| write(content, value));
+            })
+            .map_err(|_| gpui::SharedString::from("设置窗口已关闭"))?;
+        Ok(())
+    });
+    let submit = change.clone();
+    let decrement = change.clone();
     Stepper::new(key, title, value)
-        .when_some(decrease, |stepper, value| {
-            stepper.on_decrease(update(value))
+        .on_submit(input, move |text, _, cx| submit(text, 0, cx))
+        .when(can_decrease, |stepper| {
+            stepper.on_decrease(move |text, _, cx| decrement(text, -1, cx))
         })
-        .when_some(increase, |stepper, value| {
-            stepper.on_increase(update(value))
+        .when(can_increase, |stepper| {
+            stepper.on_increase(move |text, _, cx| change(text, 1, cx))
         })
         .into_any_element()
 }
@@ -865,9 +912,19 @@ fn autosave_delay_stepper(milliseconds: NonZeroU64) -> NumberAdjustment<NonZeroU
     let delay = milliseconds.get();
     NumberAdjustment {
         value: format!("{delay} ms"),
-        decrease: (delay > 1)
-            .then(|| NonZeroU64::new(delay.saturating_sub(250)).unwrap_or(NonZeroU64::MIN)),
-        increase: (delay < u64::MAX).then(|| milliseconds.saturating_add(250)),
+        input: delay.to_string(),
+        parse: Box::new(|text| parse_number(text, NonZeroU64::MIN, NonZeroU64::MAX)),
+        adjust: Box::new(|value, direction| {
+            if direction < 0 {
+                NonZeroU64::new(value.get().saturating_sub(250).max(1)).expect("下限为 1")
+            } else if direction > 0 {
+                value.saturating_add(250)
+            } else {
+                value
+            }
+        }),
+        can_decrease: delay > 1,
+        can_increase: delay < u64::MAX,
         write: |content, delay| {
             if let Some(AutosaveSetting::AfterDelay { milliseconds }) = &mut content.autosave {
                 *milliseconds = delay;
@@ -879,8 +936,15 @@ fn autosave_delay_stepper(milliseconds: NonZeroU64) -> NumberAdjustment<NonZeroU
 fn preferred_line_length_stepper(length: usize) -> NumberAdjustment<usize> {
     NumberAdjustment {
         value: format!("{length} 列"),
-        decrease: (length > 20).then(|| length.saturating_sub(10).max(20)),
-        increase: (length < 300).then(|| length.saturating_add(10).min(300)),
+        input: length.to_string(),
+        parse: Box::new(|text| parse_number(text, 20usize, 300)),
+        adjust: Box::new(|value, direction| {
+            value
+                .saturating_add_signed(isize::from(direction) * 10)
+                .clamp(20, 300)
+        }),
+        can_decrease: length > 20,
+        can_increase: length < 300,
         write: |content, value| content.preferred_line_length = Some(value),
     }
 }

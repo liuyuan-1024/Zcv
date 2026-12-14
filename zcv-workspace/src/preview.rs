@@ -405,10 +405,15 @@ pub fn subscribe_to_preview_source<T: PreviewItem<Event = ItemEvent>>(
     let source_sub = source.subscribe_to_item_events(
         cx,
         Box::new(move |event, cx| match event {
-            ItemEvent::PathChanged
-            | ItemEvent::UpdateTab
-            | ItemEvent::UpdateBreadcrumbs
-            | ItemEvent::Edit => {
+            ItemEvent::PathChanged => {
+                let _ = preview.update(cx, |view, cx| {
+                    update(view, &event, cx);
+                    cx.emit(ItemEvent::PathChanged);
+                    cx.emit(ItemEvent::UpdateBreadcrumbs);
+                    cx.notify();
+                });
+            }
+            ItemEvent::UpdateTab | ItemEvent::Edit => {
                 let _ = preview.update(cx, |view, cx| {
                     update(view, &event, cx);
                     cx.emit(event);
@@ -432,7 +437,8 @@ pub fn subscribe_to_preview_source<T: PreviewItem<Event = ItemEvent>>(
                     }
                 });
             }
-            ItemEvent::Error(_) => {}
+            // 预览视图仅展示文件路径面包屑（随 PathChanged 刷新），不转发源码的光标/符号面包屑事件。
+            ItemEvent::UpdateBreadcrumbs | ItemEvent::Error(_) => {}
         }),
     );
 

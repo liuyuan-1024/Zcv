@@ -1,6 +1,6 @@
 //! 文件文本边界：UTF-8/BOM 解码与 Buffer 的加载 / 保存。
 //!
-//! `zcv-text::Buffer` 在接收文本时统一换行；保存直接写入权威快照。
+//! `zcv-text::Buffer` 在接收文本时统一换行；保存按快照的换行元数据写入。
 
 use std::{
     error::Error,
@@ -12,8 +12,8 @@ use std::{
 use zcv_language::{FileDiskState, FileHandle};
 
 use zcv_text::{
-    BufferVersion, ByteOffset, Snapshot, TextError, TextRange, TextRead, TransactionError,
-    normalize_to_lf,
+    BufferVersion, ByteOffset, LineEnding, Snapshot, TextError, TextRange, TextRead,
+    TransactionError,
 };
 
 /// 单次 `read` 系统调用最多吃多少字节。
@@ -208,7 +208,7 @@ impl Display for FileErrorDiagnostic {
     }
 }
 
-/// 流式解码 `reader` 为 UTF-8 文本，按 `config` 应用 BOM / 非法 UTF-8 策略。
+/// 流式解码 `reader` 为 UTF-8 文本，剥离 BOM 并拒绝非法 UTF-8；换行格式由 Buffer 识别。
 ///
 /// 不完整 UTF-8 codepoint（最多 3 字节）保留在读缓冲首端，下一轮拼接。
 pub(crate) fn decode_to_string<R: io::Read>(mut reader: R) -> Result<String, BufferLoadError> {
@@ -288,10 +288,10 @@ pub(crate) fn decode_to_string<R: io::Read>(mut reader: R) -> Result<String, Buf
         }
     }
 
-    Ok(normalize_to_lf(output))
+    Ok(output)
 }
 
-/// 把文本快照原样写入 `writer`，先校验调用方持有的版本仍然新鲜。
+/// 按快照的换行格式写入 `writer`，先校验调用方持有的版本仍然新鲜。
 ///
 /// 只消费只读快照；宿主完成真实写盘后由文档实体标记保存点。
 pub(crate) fn write_buffer_to<W: Write>(
@@ -311,7 +311,19 @@ pub(crate) fn write_buffer_to<W: Write>(
     let range = TextRange::new(ByteOffset::ZERO, snapshot.len_bytes()).map_err(TextError::from)?;
     let chunks = snapshot.chunks(range)?;
     for chunk in chunks {
-        writer.write_all(chunk.as_bytes())?;
+        match snapshot.line_ending() {
+            LineEnding::Lf => writer.write_all(chunk.as_bytes())?,
+            LineEnding::Crlf => {
+                for part in chunk.split_inclusive('\n') {
+                    if let Some(content) = part.strip_suffix('\n') {
+                        writer.write_all(content.as_bytes())?;
+                        writer.write_all(b"\r\n")?;
+                    } else {
+                        writer.write_all(part.as_bytes())?;
+                    }
+                }
+            }
+        }
     }
     writer.flush()?;
     Ok(())

@@ -359,7 +359,7 @@ pub(super) fn layout_visible_lines_from_viewport(
                     &text,
                     window_start_column,
                     range.start().column().get(),
-                    display_snapshot.tab_width().get(),
+                    display_snapshot.tab_width_at(DisplayRow::new(row)).get(),
                 )
             } else {
                 0
@@ -369,7 +369,7 @@ pub(super) fn layout_visible_lines_from_viewport(
                     &text,
                     window_start_column,
                     range.end().column().get(),
-                    display_snapshot.tab_width().get(),
+                    display_snapshot.tab_width_at(DisplayRow::new(row)).get(),
                 )
             } else {
                 text.len()
@@ -387,7 +387,7 @@ pub(super) fn layout_visible_lines_from_viewport(
                     &text,
                     window_start_column,
                     range.start().column().get(),
-                    display_snapshot.tab_width().get(),
+                    display_snapshot.tab_width_at(DisplayRow::new(row)).get(),
                 )
             } else {
                 0
@@ -397,7 +397,7 @@ pub(super) fn layout_visible_lines_from_viewport(
                     &text,
                     window_start_column,
                     range.end().column().get(),
-                    display_snapshot.tab_width().get(),
+                    display_snapshot.tab_width_at(DisplayRow::new(row)).get(),
                 )
             } else {
                 text.len()

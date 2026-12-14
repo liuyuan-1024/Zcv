@@ -13,18 +13,18 @@ fn decode(bytes: &[u8]) -> Result<String, BufferLoadError> {
 #[test]
 fn bom_is_stripped() {
     let bytes = [0xEF, 0xBB, 0xBF, b'h', b'e', b'l', b'l', b'o', b'\r', b'\n'];
-    assert_eq!(decode(&bytes).unwrap(), "hello\n");
+    assert_eq!(decode(&bytes).unwrap(), "hello\r\n");
 }
 
 #[test]
-fn decoding_normalizes_line_endings_across_read_boundaries() {
+fn decoding_preserves_line_endings_across_read_boundaries() {
     let mut bytes = vec![b'a'; READ_BUFFER_SIZE - 1];
     bytes.extend_from_slice(b"\r\nb\rc");
 
     let decoded = decode(&bytes).expect("文本应可解码");
     assert_eq!(
         decoded,
-        format!("{}\nb\nc", "a".repeat(READ_BUFFER_SIZE - 1))
+        format!("{}\r\nb\rc", "a".repeat(READ_BUFFER_SIZE - 1))
     );
 }
 
@@ -87,7 +87,7 @@ fn write_rejects_stale_version() {
 }
 
 #[test]
-fn write_uses_the_buffer_snapshot_without_line_ending_conversion() {
+fn write_uses_the_detected_line_ending_with_normalized_internal_text() {
     let buffer = Buffer::from_text("a\nb\rc\r\nd".to_string(), BufferConfig::default()).unwrap();
     let snapshot = buffer.snapshot();
     let expected = snapshot
@@ -100,4 +100,15 @@ fn write_uses_the_buffer_snapshot_without_line_ending_conversion() {
     let mut output = Vec::new();
     write_buffer_to(&snapshot, buffer.version(), &mut output).unwrap();
     assert_eq!(String::from_utf8(output).unwrap(), expected);
+}
+
+#[test]
+fn crlf_writer_converts_newlines_across_rope_chunks_without_changing_utf8() {
+    let text = format!("{}\r\n尾行\r\n", "中\r\n".repeat(40_000));
+    let buffer = Buffer::from_text(text.clone(), BufferConfig::default()).unwrap();
+    let snapshot = buffer.snapshot();
+    assert_eq!(snapshot.line_ending(), LineEnding::Crlf);
+    let mut output = Vec::new();
+    write_buffer_to(&snapshot, snapshot.version(), &mut output).unwrap();
+    assert_eq!(output, text.as_bytes());
 }

@@ -224,8 +224,8 @@ fn preview_follows_source_location_and_dirty_state_without_duplicate_events(
         *events.borrow(),
         vec![
             ItemEvent::PathChanged,
+            ItemEvent::UpdateBreadcrumbs,
             ItemEvent::UpdateTab,
-            ItemEvent::UpdateBreadcrumbs
         ]
     );
     events.borrow_mut().clear();

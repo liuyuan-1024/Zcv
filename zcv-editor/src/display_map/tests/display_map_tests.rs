@@ -10,7 +10,7 @@ use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 use gpui::{AppContext, Pixels, TestAppContext, TextRun, font, px};
 use zcv_buffer_diff::{BufferDiff, BufferDiffInput};
 use zcv_multi_buffer::{DiffExcerptRanges, DiffFile, ExcerptRange, MultiBuffer, MultiBufferOffset};
-use zcv_settings::{SettingsStore, UserSettings};
+use zcv_settings::{SettingsStore, TabConfig, UserSettings};
 use zcv_text::{Affinity, Buffer, BufferConfig, Edit, Line, TextRange, TransactionMetadata};
 
 use super::test_support::{WrapRowKind, projected_line_text};
@@ -46,8 +46,33 @@ fn fold_range(
     })
 }
 
-fn set_tab_width(cx: &mut TestAppContext, map: &Entity<DisplayMap>, tab_width: NonZeroUsize) {
-    cx.update_entity(map, |map, cx| map.set_tab_width(tab_width, cx));
+fn live_display_map(cx: &mut TestAppContext, buffer: Buffer) -> Entity<DisplayMap> {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let source =
+        cx.new(|cx| LanguageBuffer::new(buffer, None, Arc::new(LanguageRegistry::new()), cx));
+    let multi = cx.new(|cx| MultiBuffer::singleton(source, cx));
+    let (subscription, snapshot) = multi.update(cx, |multi, cx| multi.subscribe_and_snapshot(cx));
+    cx.new(|cx| {
+        let mut map = DisplayMap::new(snapshot, cx);
+        map.set_multi_buffer(multi, subscription, cx);
+        map
+    })
+}
+
+fn set_tab_width(cx: &mut TestAppContext, map: &Entity<DisplayMap>, tab_size: NonZeroUsize) {
+    let source = map.read_with(cx, |map, cx| {
+        map.multi_buffer
+            .as_ref()
+            .unwrap()
+            .read(cx)
+            .singleton_source()
+            .unwrap()
+    });
+    source.update(cx, |source, cx| {
+        let tab = source.snapshot().settings.tab;
+        source.set_tab_override(Some(TabConfig { tab_size, ..tab }), cx);
+    });
+    cx.run_until_parked();
 }
 
 fn set_wrap_width(
@@ -204,7 +229,7 @@ fn no_op_sync_keeps_the_display_projection_stable(cx: &mut TestAppContext) {
 fn display_version_advances_across_decoration_and_topology_changes(cx: &mut TestAppContext) {
     let buffer = Buffer::from_text("paragraph".to_string(), BufferConfig::default())
         .expect("测试 Buffer 应能创建");
-    let map = cx.new(|cx| DisplayMap::new(buffer.snapshot(), cx));
+    let map = live_display_map(cx, buffer);
     let initial = display_snapshot(cx, &map).version();
     let range = MultiBufferRange::new(MultiBufferOffset::ZERO, MultiBufferOffset::new(4))
         .expect("搜索范围应合法");
@@ -740,7 +765,7 @@ fn folded_bracket_projects_close_to_merged_row(cx: &mut TestAppContext) {
 fn tab_width_change_updates_tab_point_without_a_line_width_cache(cx: &mut TestAppContext) {
     let buffer = Buffer::from_text("\tx".to_string(), BufferConfig::default())
         .expect("测试 Buffer 应能创建");
-    let map = cx.new(|cx| DisplayMap::new(buffer.snapshot(), cx));
+    let map = live_display_map(cx, buffer);
     let before = display_snapshot(cx, &map);
     let before_point = before
         .offset_to_display_point_with_bias(MultiBufferOffset::new(1), DisplayBias::Right)

@@ -58,7 +58,7 @@ use gpui::{
 };
 use tab_map::{TabMap, TabPointCursor};
 pub(crate) use tab_map::{byte_for_display_column, display_column_for_byte};
-use wrap_map::{WrapEdit, WrapMap, WrapPointCursor, WrapSnapshot};
+use wrap_map::{WrapEdit, WrapMap, WrapPointCursor, WrapRowKind, WrapSnapshot};
 use zcv_language::HighlightSpan;
 use zcv_multi_buffer::{
     DiffDisplaySnapshot, ExcerptSnapshot, MultiBuffer, MultiBufferAnchor,
@@ -566,8 +566,15 @@ impl DisplaySnapshot {
         }
     }
 
-    pub(super) fn tab_width(&self) -> NonZeroUsize {
-        self.wrap_snapshot().tab_snapshot().tab_width()
+    pub(super) fn tab_width_at(&self, row: DisplayRow) -> NonZeroUsize {
+        let tab = self.wrap_snapshot().tab_snapshot();
+        self.rows(row, 1).next().map_or_else(
+            || self.buffer_snapshot().language_settings().tab.tab_size,
+            |row| {
+                let WrapRowKind::Text { projected_line, .. } = row.kind();
+                tab.tab_width_at(Line::new(*projected_line))
+            },
+        )
     }
 
     pub(super) fn wrap_snapshot(&self) -> &WrapSnapshot {
@@ -784,7 +791,12 @@ impl DisplaySnapshot {
             base,
             cx,
         )?;
-        let byte = byte_for_display_column(&text, start_column, column, self.tab_width().get());
+        let byte = byte_for_display_column(
+            &text,
+            start_column,
+            column,
+            self.tab_width_at(point.row()).get(),
+        );
         Some(prefix_width + layout.x_for_index(byte))
     }
 
@@ -808,8 +820,12 @@ impl DisplaySnapshot {
                 start /= 2;
                 continue;
             }
-            let end_column =
-                display_column_for_byte(&text, start_column, text.len(), self.tab_width().get());
+            let end_column = display_column_for_byte(
+                &text,
+                start_column,
+                text.len(),
+                self.tab_width_at(row).get(),
+            );
             if x > prefix_width + layout.width
                 && !text.is_empty()
                 && (end_column >= end || text.len() >= MAX_RENDERED_LINE_LEN)
@@ -822,7 +838,7 @@ impl DisplaySnapshot {
                 &text,
                 start_column,
                 byte,
-                self.tab_width().get(),
+                self.tab_width_at(row).get(),
             )));
         }
     }
@@ -1081,10 +1097,6 @@ pub(crate) struct DisplayMap {
     search: Option<SearchDecorationInput>,
 }
 
-fn default_tab_width() -> NonZeroUsize {
-    NonZeroUsize::new(4).expect("默认 tab 宽度必须大于 0")
-}
-
 impl DisplayMap {
     /// 从当前已发布快照派生下一版本；构造首帧从 1 开始。
     fn next_display_version(&self) -> u64 {
@@ -1120,9 +1132,8 @@ fn same_diff_display(
 impl DisplayMap {
     pub(crate) fn new(snapshot: impl Into<MultiBufferSnapshot>, cx: &mut Context<Self>) -> Self {
         let snapshot = snapshot.into();
-        let tab_width = default_tab_width();
         let (fold_map, fold_snapshot) = FoldMap::new(snapshot.clone());
-        let (tab_map, tab_snapshot) = TabMap::new(fold_snapshot, tab_width);
+        let (tab_map, tab_snapshot) = TabMap::new(fold_snapshot);
         let wrap_map = cx.new(|_| WrapMap::new(tab_snapshot));
         let wrap_snapshot = wrap_map.read(cx).snapshot().clone();
         let mut this = Self {
@@ -1309,7 +1320,8 @@ impl DisplayMap {
         let cached_diff = self.snapshot.as_ref().and_then(|previous| {
             (geometry_unchanged
                 && self.editor_hunks.is_empty()
-                && previous.tab_width() == wrap_snapshot.tab_snapshot().tab_width()
+                && previous.buffer_snapshot().tab_settings_version()
+                    == wrap_snapshot.buffer_snapshot().tab_settings_version()
                 && same_diff_display(
                     previous.diff_display.as_ref(),
                     snapshot.diff_display.as_ref(),
@@ -1319,19 +1331,6 @@ impl DisplayMap {
         });
         snapshot.decorations = Arc::new(self.build_decorations(cached_diff, cx));
         self.snapshot = Some(snapshot);
-    }
-
-    /// 设置 tab 视觉列宽；变化时重建 tab 与 wrap 投影并刷新当前显示快照。
-    pub(crate) fn set_tab_width(&mut self, tab_width: NonZeroUsize, cx: &mut Context<Self>) {
-        if self.tab_map.snapshot().tab_width() == tab_width {
-            return;
-        }
-        let fold_snapshot = self.fold_map.snapshot().clone();
-        let (tab_snapshot, tab_edits) = self.tab_map.sync(fold_snapshot, &[], tab_width);
-        let (wrap_snapshot, wrap_edits) = self
-            .wrap_map
-            .update(cx, |map, cx| map.sync(tab_snapshot, &tab_edits, cx));
-        self.commit_snapshot(&wrap_snapshot, &wrap_edits, cx);
     }
 
     pub(crate) fn is_file_folded(&self, path: &Path) -> bool {
@@ -1401,8 +1400,7 @@ impl DisplayMap {
         if fold_edits.is_empty() {
             return false;
         }
-        let tab_width = self.tab_map.snapshot().tab_width();
-        let (tab_snapshot, tab_edits) = self.tab_map.sync(fold_snapshot, &fold_edits, tab_width);
+        let (tab_snapshot, tab_edits) = self.tab_map.sync(fold_snapshot, &fold_edits);
         let (wrap_snapshot, wrap_edits) = self
             .wrap_map
             .update(cx, |map, cx| map.sync(tab_snapshot, &tab_edits, cx));
@@ -1439,8 +1437,7 @@ impl DisplayMap {
         // 无变化的批次由 WrapMap 丢弃、Block 层复用变换树，不在这里做提前返回。
         let buffer_edits = buffer_edits_from_batch(&batch);
         let (fold_snapshot, fold_edits) = self.fold_map.read(current_snapshot, buffer_edits);
-        let tab_width = self.tab_map.snapshot().tab_width();
-        let (tab_snapshot, tab_edits) = self.tab_map.sync(fold_snapshot, &fold_edits, tab_width);
+        let (tab_snapshot, tab_edits) = self.tab_map.sync(fold_snapshot, &fold_edits);
         let (wrap_snapshot, wrap_edits) = self
             .wrap_map
             .update(cx, |map, cx| map.sync(tab_snapshot, &tab_edits, cx));
@@ -1457,8 +1454,7 @@ impl DisplayMap {
         cx: &mut Context<Self>,
     ) -> DisplayMapResult<()> {
         let (fold_snapshot, fold_edits) = self.fold_map.write().fold(range, placeholder)?;
-        let tab_width = self.tab_map.snapshot().tab_width();
-        let (tab_snapshot, tab_edits) = self.tab_map.sync(fold_snapshot, &fold_edits, tab_width);
+        let (tab_snapshot, tab_edits) = self.tab_map.sync(fold_snapshot, &fold_edits);
         let (wrap_snapshot, wrap_edits) = self
             .wrap_map
             .update(cx, |map, cx| map.sync(tab_snapshot, &tab_edits, cx));
@@ -1473,8 +1469,7 @@ impl DisplayMap {
         cx: &mut Context<Self>,
     ) -> DisplayMapResult<()> {
         let (fold_snapshot, fold_edits) = self.fold_map.write().unfold_lines(line_range)?;
-        let tab_width = self.tab_map.snapshot().tab_width();
-        let (tab_snapshot, tab_edits) = self.tab_map.sync(fold_snapshot, &fold_edits, tab_width);
+        let (tab_snapshot, tab_edits) = self.tab_map.sync(fold_snapshot, &fold_edits);
         let (wrap_snapshot, wrap_edits) = self
             .wrap_map
             .update(cx, |map, cx| map.sync(tab_snapshot, &tab_edits, cx));

@@ -98,3 +98,67 @@ fn autosave_checks_disk_before_writing_even_without_a_watcher_event(cx: &mut Tes
     }
     cx.read_entity(&buffers[2], |buffer, _| assert!(!buffer.is_dirty()));
 }
+
+#[gpui::test]
+fn autosave_schedules_line_ending_only_changes_and_preserves_disk_format(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings {
+        autosave: zcv_settings::AutosaveSetting::AfterDelay {
+            milliseconds: 100.try_into().unwrap(),
+        },
+        ..UserSettings::default()
+    }));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("format.txt");
+    fs::write(&path, "正文\n").unwrap();
+    let project = cx
+        .new(|cx| Project::empty_with_watcher(test_languages(), Arc::new(TestWatcher::new()), cx));
+    let buffer = project
+        .update(cx, |project, cx| project.open_buffer(&path, cx))
+        .unwrap();
+    buffer.update(cx, |source, cx| {
+        source
+            .set_line_ending(zcv_text::LineEnding::Crlf, cx)
+            .unwrap()
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(100));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "正文\r\n");
+    assert!(!buffer.read_with(cx, |source, _| source.is_dirty()));
+    buffer.update(cx, |source, cx| {
+        source
+            .set_line_ending(zcv_text::LineEnding::Lf, cx)
+            .unwrap()
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(100));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "正文\n");
+}
+
+#[gpui::test]
+fn autosave_rejects_external_line_ending_changes_without_a_watcher_event(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings {
+        autosave: zcv_settings::AutosaveSetting::OnWindowChange,
+        ..UserSettings::default()
+    }));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("format.txt");
+    fs::write(&path, "正文\n").unwrap();
+    let project = cx
+        .new(|cx| Project::empty_with_watcher(test_languages(), Arc::new(TestWatcher::new()), cx));
+    let buffer = project
+        .update(cx, |project, cx| project.open_buffer(&path, cx))
+        .unwrap();
+    buffer.update(cx, |source, cx| {
+        source
+            .edit(
+                [Edit::insert(ByteOffset::ZERO, "新").unwrap()],
+                TransactionMetadata::default(),
+                cx,
+            )
+            .unwrap()
+    });
+    fs::write(&path, "正文\r\n").unwrap();
+    assert!(!project.update(cx, Project::autosave_open_buffers));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "正文\r\n");
+    assert!(buffer.read_with(cx, |source, _| source.has_disk_conflict()));
+}

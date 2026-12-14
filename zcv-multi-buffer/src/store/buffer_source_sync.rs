@@ -118,6 +118,9 @@ impl MultiBuffer {
             excerpt_source.text = snapshot.text.clone();
             excerpt_source.syntax = snapshot.syntax.clone();
             excerpt_source.highlight_cache = Arc::clone(&snapshot.highlight_cache);
+            if excerpt_source.settings.tab.tab_size != snapshot.settings.tab.tab_size {
+                self.state.tab_settings_epoch += 1;
+            }
             excerpt_source.settings = snapshot_settings(&snapshot);
         }
         self.mark_source_snapshot_changed(source_id);
@@ -178,6 +181,9 @@ impl MultiBuffer {
             .iter_mut()
             .find(|source| source.entity.entity_id() == source_id)
         {
+            if excerpt_source.settings.tab.tab_size != snapshot.settings.tab.tab_size {
+                self.state.tab_settings_epoch += 1;
+            }
             excerpt_source.settings = snapshot_settings(&snapshot);
             excerpt_source.is_dirty = snapshot.is_dirty;
             excerpt_source.text = snapshot.text;

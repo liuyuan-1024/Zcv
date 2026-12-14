@@ -925,6 +925,7 @@ pub struct MultiBufferSnapshot {
     dirty_source_count: usize,
     capture_names: Arc<[Arc<str>]>,
     metadata_version: u64,
+    tab_settings_version: u64,
     /// diff 显示输入与文本／语言元数据分离：它只驱动装饰替换，不触发显示拓扑同步。
     diff_display: Option<Arc<DiffDisplaySnapshot>>,
     /// 单文件文档的权威工作区源索引；存在时不产生 excerpt 边界。
@@ -1542,6 +1543,7 @@ impl From<Snapshot> for MultiBufferSnapshot {
             dirty_source_count: 0,
             capture_names,
             metadata_version: 0,
+            tab_settings_version: 0,
             diff_display: None,
             singleton_source_index: Some(0),
         }
@@ -1586,6 +1588,7 @@ struct ExcerptState {
     topology_version: u64,
     /// 非文本状态（语法安装、捕获表等）版本；纯文本编辑不推进它。
     metadata_epoch: u64,
+    tab_settings_epoch: u64,
     /// 源事件只登记脏源；组合快照读取时才消费这些源的订阅。
     pending_source_syncs: HashMap<EntityId, PendingSourceSync>,
     projection_changes: ProjectionChangeTopic,

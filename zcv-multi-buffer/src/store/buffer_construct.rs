@@ -83,6 +83,7 @@ impl MultiBuffer {
             projection_version: BufferVersion::INITIAL,
             topology_version: 0,
             metadata_epoch: 0,
+            tab_settings_epoch: 0,
             pending_source_syncs: HashMap::new(),
             projection_changes: ProjectionChangeTopic::default(),
             next_transaction_id: TransactionId::INITIAL,

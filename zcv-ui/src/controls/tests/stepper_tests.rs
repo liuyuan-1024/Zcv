@@ -11,10 +11,15 @@ struct StepperExample {
 impl Render for StepperExample {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let increased = self.increased.clone();
-        div().flex().items_start().child(
-            Stepper::new("indent", "缩进宽度", "1 列")
-                .on_increase(move |_, _| increased.set(increased.get() + 1)),
-        )
+        div()
+            .flex()
+            .items_start()
+            .child(
+                Stepper::new("indent", "缩进宽度", "1 列").on_increase(move |_, _, _| {
+                    increased.set(increased.get() + 1);
+                    Ok(())
+                }),
+            )
     }
 }
 

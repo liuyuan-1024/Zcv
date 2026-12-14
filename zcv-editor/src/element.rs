@@ -520,7 +520,7 @@ impl EditorLayout {
             &line.line.text,
             line.window_start_column,
             byte_index,
-            self.display_snapshot.tab_width().get(),
+            self.display_snapshot.tab_width_at(line.row).get(),
         );
         Some((
             line,

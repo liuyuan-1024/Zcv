@@ -377,12 +377,12 @@ fn word_diff_background_keeps_changed_operator_out_of_adjacent_ligatures(cx: &mu
                 let start = local_byte_for_display_column(
                     line,
                     range.start().column().get(),
-                    display.tab_width().get(),
+                    display.tab_width_at(line.row).get(),
                 );
                 let end = local_byte_for_display_column(
                     line,
                     range.end().column().get(),
-                    display.tab_width().get(),
+                    display.tab_width_at(line.row).get(),
                 );
                 assert_eq!(&line.line.text[start..end], "=");
                 if scroll_columns > 0. {

@@ -75,20 +75,26 @@ pub(super) type TabEdit = ProjectionEdit<TabPoint>;
 pub(crate) struct TabSnapshot {
     fold_snapshot: FoldSnapshot,
     version: u64,
-    tab_width: NonZeroUsize,
 }
 
 impl TabSnapshot {
-    pub(super) fn new(fold_snapshot: FoldSnapshot, tab_width: NonZeroUsize) -> Self {
+    pub(super) fn new(fold_snapshot: FoldSnapshot) -> Self {
         Self {
             fold_snapshot,
             version: 0,
-            tab_width,
         }
     }
 
-    pub(crate) fn tab_width(&self) -> NonZeroUsize {
-        self.tab_width
+    pub(crate) fn tab_width_at(&self, line: Line) -> NonZeroUsize {
+        self.line_byte_range(line).map_or_else(
+            || self.buffer_snapshot().language_settings().tab.tab_size,
+            |range| {
+                self.buffer_snapshot()
+                    .language_settings_at(range.start)
+                    .tab
+                    .tab_size
+            },
+        )
     }
 
     pub(super) fn buffer_snapshot(&self) -> &MultiBufferSnapshot {
@@ -182,7 +188,7 @@ impl TabSnapshot {
             content,
             0,
             point.column().min(content.len()),
-            self.tab_width.get(),
+            self.tab_width_at(line).get(),
         );
         let tab_point = TabPoint::new(point.row(), column);
         debug_assert_eq!(
@@ -207,7 +213,7 @@ impl TabSnapshot {
                 content,
                 0,
                 point.column(),
-                self.tab_width.get(),
+                self.tab_width_at(line).get(),
                 bias,
             ),
         )
@@ -254,7 +260,7 @@ impl TabPointCursor<'_> {
                     content,
                     0,
                     fold_byte_column,
-                    self.snapshot.tab_width.get(),
+                    self.snapshot.tab_width_at(Line::new(row)).get(),
                 ),
             ),
             fold_byte_column,
@@ -268,8 +274,8 @@ pub(super) struct TabMap {
 }
 
 impl TabMap {
-    pub(super) fn new(fold_snapshot: FoldSnapshot, tab_width: NonZeroUsize) -> (Self, TabSnapshot) {
-        let snapshot = TabSnapshot::new(fold_snapshot, tab_width);
+    pub(super) fn new(fold_snapshot: FoldSnapshot) -> (Self, TabSnapshot) {
+        let snapshot = TabSnapshot::new(fold_snapshot);
         (
             Self {
                 snapshot: snapshot.clone(),
@@ -286,15 +292,14 @@ impl TabMap {
         &mut self,
         fold_snapshot: FoldSnapshot,
         fold_edits: &[FoldEdit],
-        tab_width: NonZeroUsize,
     ) -> (TabSnapshot, Vec<TabEdit>) {
         let old_snapshot = self.snapshot.clone();
-        let configuration_changed = old_snapshot.tab_width != tab_width;
+        let configuration_changed = old_snapshot.buffer_snapshot().tab_settings_version()
+            != fold_snapshot.buffer_snapshot().tab_settings_version();
         let fold_changed = old_snapshot.fold_snapshot.version() != fold_snapshot.version();
         let mut next = TabSnapshot {
             fold_snapshot,
             version: old_snapshot.version + u64::from(configuration_changed || fold_changed),
-            tab_width,
         };
 
         let edits = if configuration_changed {

@@ -6,11 +6,11 @@ use std::{
 };
 
 use gpui::{App, AppContext, Context, EventEmitter, Task};
-use zcv_settings::SettingsStore;
+use zcv_settings::{SettingsStore, TabConfig};
 use zcv_text::{
     Buffer, BufferId, BufferVersion, ByteOffset, Edit, EditedBufferSnapshot, HistoryEditOutcome,
-    Line, Snapshot, TextRange, TextResult, TextSubscription, TransactionError, TransactionId,
-    TransactionMetadata,
+    Line, LineEnding, Snapshot, TextRange, TextResult, TextSubscription, TransactionError,
+    TransactionId, TransactionMetadata,
 };
 
 use crate::{
@@ -72,6 +72,7 @@ pub struct EditedLanguageBufferSnapshot {
     text: EditedBufferSnapshot,
     syntax: Option<SyntaxSnapshot>,
     did_edit: bool,
+    line_ending: Option<LineEnding>,
 }
 
 impl EditedLanguageBufferSnapshot {
@@ -87,6 +88,7 @@ struct LanguageState {
     detection_first_line: String,
     file: Option<FileHandle>,
     settings: Arc<LanguageSettings>,
+    tab_override: Option<TabConfig>,
     highlight_cache: Arc<HighlightCache>,
 }
 
@@ -101,6 +103,7 @@ pub struct LanguageBuffer {
     parse_task: Option<ParseTask>,
     /// 最近一次保存或从磁盘重载时的文本版本。
     saved_version: BufferVersion,
+    saved_line_ending: LineEnding,
     /// 记忆化 `has_edits_since(saved_version)`：内容为 (版本, 是否有未保存编辑)。
     has_unsaved_edits: Cell<(BufferVersion, bool)>,
     /// 磁盘事件到达时文档有未保存编辑；恢复干净后再请求重载。
@@ -121,7 +124,7 @@ impl LanguageBuffer {
             let path = file.path();
             syntax_map.set_language_for_file(path, Some(&first_line), &snapshot);
         }
-        let settings = resolve_settings(&syntax_map, cx);
+        let settings = resolve_settings(&syntax_map, None, cx);
 
         // 设置变化时刷新按语言解析的结果。
         cx.observe_global::<SettingsStore>(|language_buffer, cx| {
@@ -129,6 +132,7 @@ impl LanguageBuffer {
         })
         .detach();
 
+        let saved_line_ending = buffer.line_ending();
         let mut this = Self {
             buffer,
             state: Mutex::new(LanguageState {
@@ -136,11 +140,13 @@ impl LanguageBuffer {
                 detection_first_line: first_line,
                 file,
                 settings,
+                tab_override: None,
                 highlight_cache: Arc::new(HighlightCache::new()),
             }),
             parse_task: None,
-            saved_version: BufferVersion::INITIAL,
-            has_unsaved_edits: Cell::new((BufferVersion::INITIAL, false)),
+            saved_version: snapshot.version(),
+            saved_line_ending,
+            has_unsaved_edits: Cell::new((snapshot.version(), false)),
             disk_changed_while_dirty: false,
         };
         this.start_reparse(false, cx);
@@ -167,7 +173,7 @@ impl LanguageBuffer {
             settings: Arc::clone(&state.settings),
             file_path: state.file.as_ref().map(|file| file.path().to_path_buf()),
             highlight_cache: Arc::clone(&state.highlight_cache),
-            is_dirty: self.has_unsaved_edits(),
+            is_dirty: self.is_dirty(),
         }
     }
 
@@ -217,9 +223,9 @@ impl LanguageBuffer {
         has_edits
     }
 
-    /// 自保存点以来是否存在结构性文本编辑。
+    /// 正文编辑或换行格式与实际保存点不同。
     pub fn is_dirty(&self) -> bool {
-        self.has_unsaved_edits()
+        self.has_unsaved_edits() || self.buffer.line_ending() != self.saved_line_ending
     }
 
     /// 当前文档的未保存编辑与磁盘上的外部修改发生冲突。
@@ -230,6 +236,47 @@ impl LanguageBuffer {
     /// 当前历史节点的事务身份；无历史时为 None。
     pub fn current_history_transaction_id(&self) -> Option<TransactionId> {
         self.buffer.current_history_transaction_id()
+    }
+
+    pub fn line_ending(&self) -> LineEnding {
+        self.buffer.line_ending()
+    }
+
+    pub fn set_line_ending(
+        &mut self,
+        line_ending: LineEnding,
+        cx: &mut Context<Self>,
+    ) -> TextResult<()> {
+        if self.buffer.line_ending() == line_ending {
+            return Ok(());
+        }
+        self.buffer.set_line_ending(line_ending)?;
+        cx.emit(LanguageBufferEvent::MetadataChanged);
+        if self.disk_changed_while_dirty && !self.is_dirty() {
+            cx.emit(LanguageBufferEvent::ReloadNeeded);
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    /// 当前文档的临时缩进覆盖；None 表示跟随语言设置。
+    pub fn tab_override(&self) -> Option<TabConfig> {
+        self.state
+            .lock()
+            .expect("语言 Buffer 状态锁不应中毒")
+            .tab_override
+    }
+
+    pub fn set_tab_override(&mut self, tab: Option<TabConfig>, cx: &mut Context<Self>) {
+        let mut state = self.state.lock().expect("语言 Buffer 状态锁不应中毒");
+        if state.tab_override == tab {
+            return;
+        }
+        state.tab_override = tab;
+        state.settings = resolve_settings(&state.syntax_map, tab, cx);
+        drop(state);
+        cx.emit(LanguageBufferEvent::MetadataChanged);
+        cx.notify();
     }
 
     pub fn can_undo(&self) -> bool {
@@ -293,7 +340,7 @@ impl LanguageBuffer {
                     .set_language_for_file(path, Some(&first_line), &text);
             state.file = Some(file);
             if language_changed {
-                state.settings = resolve_settings(&state.syntax_map, cx);
+                state.settings = resolve_settings(&state.syntax_map, state.tab_override, cx);
                 state.highlight_cache = Arc::new(HighlightCache::new());
             }
             language_changed
@@ -331,8 +378,7 @@ impl LanguageBuffer {
         if self.buffer.version() != before {
             self.did_edit(cx);
         }
-        let version = self.buffer.version();
-        self.did_save(version, cx);
+        self.did_save(&self.buffer.snapshot(), cx);
         Ok(())
     }
 
@@ -366,6 +412,7 @@ impl LanguageBuffer {
                 text: edited_text,
                 syntax: None,
                 did_edit: false,
+                line_ending: None,
             }));
         }
 
@@ -382,6 +429,7 @@ impl LanguageBuffer {
                 text: edited_text,
                 syntax,
                 did_edit: true,
+                line_ending: None,
             })
         })
     }
@@ -395,6 +443,8 @@ impl LanguageBuffer {
         text: String,
         cx: &mut Context<Self>,
     ) -> Task<TextResult<EditedLanguageBufferSnapshot>> {
+        let line_ending = LineEnding::detect(&text);
+        let text = zcv_text::normalize_to_lf(text);
         let (base_version, old_text) = {
             let snapshot = self.buffer.snapshot();
             let range = TextRange::new(ByteOffset::ZERO, snapshot.len_bytes())
@@ -413,6 +463,7 @@ impl LanguageBuffer {
                 text: edited,
                 syntax: None,
                 did_edit: false,
+                line_ending: Some(line_ending),
             }));
         }
 
@@ -433,7 +484,10 @@ impl LanguageBuffer {
                 }
                 entity.snapshot_with_edits(edits, cx)
             });
-            next_task.await
+            next_task.await.map(|mut edited| {
+                edited.line_ending = Some(line_ending);
+                edited
+            })
         })
     }
 
@@ -447,7 +501,17 @@ impl LanguageBuffer {
     ) -> TextResult<()> {
         let before = self.buffer.version();
         self.buffer.fast_forward(edited.text)?;
+        let line_ending_changed = edited
+            .line_ending
+            .is_some_and(|ending| ending != self.buffer.line_ending());
+        if let Some(ending) = edited.line_ending {
+            self.buffer.set_line_ending(ending)?;
+        }
         if !edited.did_edit || self.buffer.version() == before {
+            if line_ending_changed {
+                cx.emit(LanguageBufferEvent::MetadataChanged);
+                cx.notify();
+            }
             return Ok(());
         }
 
@@ -470,7 +534,7 @@ impl LanguageBuffer {
                             .set_language_for_file(&path, Some(&next_first_line), &text)
                     });
                 if changed {
-                    state.settings = resolve_settings(&state.syntax_map, cx);
+                    state.settings = resolve_settings(&state.syntax_map, state.tab_override, cx);
                 }
                 changed
             }
@@ -529,9 +593,11 @@ impl LanguageBuffer {
 
     /// 标记给定版本为保存点；保存点是元数据变化，不推进语法。
     ///
-    /// `version` 是实际写入磁盘的那个版本，由文件边界在写成功后传入。
-    pub fn did_save(&mut self, version: BufferVersion, cx: &mut Context<Self>) {
+    /// 快照必须来自实际写入磁盘的版本，包含对应换行格式。
+    pub fn did_save(&mut self, snapshot: &Snapshot, cx: &mut Context<Self>) {
+        let version = snapshot.version();
         self.saved_version = version;
+        self.saved_line_ending = snapshot.line_ending();
         self.has_unsaved_edits.set((version, false));
         self.disk_changed_while_dirty = false;
         cx.emit(LanguageBufferEvent::MetadataChanged);
@@ -541,7 +607,7 @@ impl LanguageBuffer {
     /// 设置变化时刷新按语言解析的结果。
     fn refresh_settings(&mut self, cx: &mut Context<Self>) {
         let mut state = self.state.lock().expect("语言 Buffer 状态锁不应中毒");
-        let settings = resolve_settings(&state.syntax_map, cx);
+        let settings = resolve_settings(&state.syntax_map, state.tab_override, cx);
         if state.settings != settings {
             state.settings = settings;
             drop(state);
@@ -570,7 +636,7 @@ impl LanguageBuffer {
                         &text,
                     )
                 {
-                    state.settings = resolve_settings(&state.syntax_map, cx);
+                    state.settings = resolve_settings(&state.syntax_map, state.tab_override, cx);
                 }
             }
         }
@@ -677,8 +743,16 @@ impl LanguageBuffer {
     }
 }
 
-fn resolve_settings(syntax_map: &SyntaxMap, cx: &App) -> Arc<LanguageSettings> {
-    LanguageSettings::resolve(syntax_map.language().map(Language::name), cx)
+fn resolve_settings(
+    syntax_map: &SyntaxMap,
+    tab_override: Option<TabConfig>,
+    cx: &App,
+) -> Arc<LanguageSettings> {
+    let mut settings = LanguageSettings::resolve(syntax_map.language().map(Language::name), cx);
+    if let Some(tab) = tab_override {
+        Arc::make_mut(&mut settings).tab = tab;
+    }
+    settings
 }
 
 fn first_line(snapshot: &Snapshot) -> String {

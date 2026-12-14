@@ -151,6 +151,7 @@ impl MultiBuffer {
             dirty_source_count,
             capture_names: Arc::clone(&self.state.capture_names),
             metadata_version: self.state.metadata_epoch,
+            tab_settings_version: self.state.tab_settings_epoch,
             diff_display: self.diff.clone(),
             singleton_source_index,
         };
@@ -407,6 +408,15 @@ impl MultiBuffer {
             .entity
             .read(cx)
             .language_name()
+    }
+
+    /// 返回组合位置实际引用的源文档及映射编辑资格；删除侧的资格为 false。
+    pub fn buffer_at(&self, offset: MultiBufferOffset) -> Option<(Entity<LanguageBuffer>, bool)> {
+        let mapping = self.mapping_at(offset.into())?;
+        Some((
+            self.state.sources[mapping.source_index].entity.clone(),
+            mapping.editable && !self.is_read_only(),
+        ))
     }
 
     /// 定位组合偏移所属的映射；最后一个映射的结束偏移视为命中（光标位于文档末尾）。

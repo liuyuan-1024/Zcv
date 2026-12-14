@@ -150,7 +150,7 @@ pub(super) fn local_byte_for_display_point(
     local_byte_for_display_column(
         line,
         point.column().get(),
-        display_snapshot.tab_width().get(),
+        display_snapshot.tab_width_at(point.row()).get(),
     )
 }
 

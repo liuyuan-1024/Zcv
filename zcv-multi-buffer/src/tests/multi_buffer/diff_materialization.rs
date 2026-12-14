@@ -428,7 +428,7 @@ fn single_file_version_change_matches_fresh_three_file_build(cx: &mut TestAppCon
                 cx,
             )
             .unwrap();
-        source.did_save(source.version(), cx);
+        source.did_save(&source.text_snapshot(), cx);
     });
     cx.run_until_parked();
 

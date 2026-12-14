@@ -26,3 +26,25 @@ fn set_config_applies_the_new_history_budget_immediately() {
 
     assert!(!buffer.can_undo());
 }
+
+#[test]
+fn line_ending_metadata_preserves_snapshot_and_text_coordinates() {
+    let mut buffer = Buffer::from_text("甲\r\n乙\r\n".into(), BufferConfig::default()).unwrap();
+    let before = buffer.snapshot();
+    buffer.set_line_ending(LineEnding::Lf).unwrap();
+    assert_eq!(before.line_ending(), LineEnding::Crlf);
+    assert_eq!(buffer.snapshot().line_ending(), LineEnding::Lf);
+    assert_eq!(buffer.version(), before.version());
+    assert_eq!(buffer.len_bytes().get(), "甲\n乙\n".len());
+    assert!(!buffer.can_undo());
+}
+
+#[test]
+fn line_ending_change_rejects_read_only_buffer() {
+    let mut config = BufferConfig::default();
+    config.large_file.large_file_threshold_bytes = 1;
+    config.large_file.auto_read_only_on_large_file = true;
+    let mut buffer = Buffer::from_text("内容\n".into(), config).unwrap();
+    assert!(buffer.set_line_ending(LineEnding::Crlf).is_err());
+    assert_eq!(buffer.line_ending(), LineEnding::Lf);
+}

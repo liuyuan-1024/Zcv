@@ -107,14 +107,18 @@ fn dirty_summary_tracks_unique_sources_save_and_removal(cx: &mut TestAppContext)
     });
     cx.run_until_parked();
     assert!(combined.update(cx, |buffer, cx| buffer.snapshot(cx).is_dirty()));
-    first.update(cx, |source, cx| source.did_save(source.version(), cx));
+    first.update(cx, |source, cx| {
+        source.did_save(&source.text_snapshot(), cx)
+    });
     cx.run_until_parked();
     assert!(
         combined.update(cx, |buffer, cx| buffer.snapshot(cx).is_dirty()),
         "保存一个源不能清除另一个源的未保存状态"
     );
     let before = combined.update(cx, |buffer, cx| buffer.snapshot(cx));
-    second.update(cx, |source, cx| source.did_save(source.version(), cx));
+    second.update(cx, |source, cx| {
+        source.did_save(&source.text_snapshot(), cx)
+    });
     cx.run_until_parked();
     let saved = combined.update(cx, |buffer, cx| buffer.snapshot(cx));
     assert!(!saved.is_dirty());

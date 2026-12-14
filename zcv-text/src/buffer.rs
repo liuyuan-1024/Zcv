@@ -10,7 +10,7 @@
 //! - `validation`：Buffer 级边界校验
 
 use crate::{
-    BufferConfig, BufferId, BufferVersion, TransactionId,
+    BufferConfig, BufferId, BufferVersion, LineEnding, TransactionId,
     storage::RopeStorage,
     text_changes::TextChangeTopic,
     tracking::{EditLog, InsertionIndex},
@@ -41,6 +41,7 @@ pub struct Buffer {
     /// Buffer 生命周期内稳定的实体身份；与文本版本无关。
     buffer_id: BufferId,
     read_only: bool,
+    line_ending: LineEnding,
     config: BufferConfig,
     storage: RopeStorage,
     version: BufferVersion,

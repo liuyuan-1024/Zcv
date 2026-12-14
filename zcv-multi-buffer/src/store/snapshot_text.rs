@@ -70,6 +70,11 @@ impl MultiBufferSnapshot {
         )
     }
 
+    /// 源缩进宽度发生变化时推进；显示层据此失效 Tab 几何。
+    pub fn tab_settings_version(&self) -> u64 {
+        self.tab_settings_version
+    }
+
     /// 当前源快照元数据版本。
     ///
     /// 该版本独立于组合文本投影版本：语法重解析不改变文本坐标，但必须让显示层替换其持有的源快照。

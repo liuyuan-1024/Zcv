@@ -139,7 +139,7 @@ impl GitStore {
                     None => return Err(error.into()),
                 },
             };
-            let text_arc = Arc::from(text.as_str());
+            let text_arc = Arc::from(zcv_text::normalize_to_lf(text.clone()));
             let buffer = needs_buffer
                 .then(|| Buffer::from_text(text.clone(), BufferConfig::default()).map(Box::new))
                 .transpose()?;
@@ -208,10 +208,9 @@ impl GitStore {
                     let loaded = loaded.expect("读取失败已提前返回");
                     // 版本检查覆盖读取、文本差异计算和语法解析，安装与 diff 推送在同一轮更新中完成。
                     if let (Some(source), Some(edited)) = (&source, edited) {
-                        let saved_version = edited.base_version();
                         let result = source.update(cx, |source, cx| {
                             source.fast_forward(edited, cx)?;
-                            source.did_save(saved_version, cx);
+                            source.did_save(&source.text_snapshot(), cx);
                             Ok::<_, zcv_text::TextError>(())
                         });
                         if let Err(error) = result {

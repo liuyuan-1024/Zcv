@@ -5,7 +5,7 @@ use anyhow::Context as _;
 use gpui::{Context, Task};
 use std::fs::File;
 use zcv_path::AbsolutePathBuf;
-use zcv_text::{ByteOffset, TextRange, normalize_to_lf};
+use zcv_text::{ByteOffset, LineEnding, TextRange, normalize_to_lf};
 
 impl Project {
     pub fn discard_unstaged_files(
@@ -19,8 +19,8 @@ impl Project {
             .into_iter()
             .filter(|(_, path)| paths.iter().any(|target| target.as_path() == path))
             .map(|(buffer, path)| {
-                let version = buffer.read(cx).version();
-                (buffer, path, version)
+                let snapshot = buffer.read(cx).text_snapshot();
+                (buffer, path, snapshot)
             })
             .collect::<Vec<_>>();
         let operation = self
@@ -42,7 +42,6 @@ impl Project {
                                 format!("还原后无法读取文件：{}", path.display())
                             })?;
                             decode_to_string(file)
-                                .map(normalize_to_lf)
                                 .with_context(|| format!("还原后无法解码文件：{}", path.display()))
                         })
                         .collect::<anyhow::Result<Vec<_>>>()
@@ -50,13 +49,15 @@ impl Project {
                 .await?;
             this.update(cx, |project, cx| {
                 // 先核对全部源文档，再进行替换，避免新输入被较早的确认覆盖。
-                for ((buffer, path, version), text) in sources.iter().zip(&texts) {
+                for ((buffer, path, baseline), text) in sources.iter().zip(&texts) {
                     let document = buffer.read(cx);
                     let snapshot = document.text_snapshot();
                     let range = TextRange::new(ByteOffset::ZERO, snapshot.len_bytes())
                         .expect("全文范围应有效");
-                    let unchanged = document.version() == *version
-                        || snapshot.slice_text(range)?.as_str() == text;
+                    let unchanged = (document.version() == baseline.version()
+                        && document.line_ending() == baseline.line_ending())
+                        || (snapshot.slice_text(range)?.as_str() == normalize_to_lf(text.clone())
+                            && document.line_ending() == LineEnding::detect(text));
                     anyhow::ensure!(
                         unchanged
                             && project

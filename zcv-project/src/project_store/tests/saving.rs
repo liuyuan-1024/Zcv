@@ -46,8 +46,7 @@ fn saving_buffer_writes_current_version_and_marks_it_clean(cx: &mut TestAppConte
 
     language_buffer.update(cx, |language_buffer, cx| {
         write_buffer_to_path(&language_buffer.text_snapshot(), &path).expect("保存应成功");
-        let version = language_buffer.version();
-        language_buffer.did_save(version, cx);
+        language_buffer.did_save(&language_buffer.text_snapshot(), cx);
     });
 
     assert_eq!(
@@ -59,9 +58,7 @@ fn saving_buffer_writes_current_version_and_marks_it_clean(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn saving_crlf_input_writes_the_source_snapshot_and_marks_that_version_clean(
-    cx: &mut TestAppContext,
-) {
+fn saving_crlf_input_preserves_crlf_and_marks_that_version_clean(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时目录");
     let path = directory.path().join("document.txt");
@@ -98,7 +95,10 @@ fn saving_crlf_input_writes_the_source_snapshot_and_marks_that_version_clean(
         })
         .expect("保存应成功");
 
-    assert_eq!(fs::read_to_string(&path).expect("应读回文件"), expected);
+    assert_eq!(
+        fs::read_to_string(&path).expect("应读回文件"),
+        expected.replace('\n', "\r\n")
+    );
     buffer.read_with(cx, |buffer, _| {
         assert!(!buffer.is_dirty());
     });
@@ -485,4 +485,38 @@ fn save_events_preserve_undo_history(cx: &mut TestAppContext) {
         );
         assert!(language_buffer.can_redo());
     });
+}
+
+#[gpui::test]
+fn line_ending_switch_writes_crlf_and_lf_without_truncation(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("换行.txt");
+    fs::write(&path, "甲\n乙\n").unwrap();
+    let project = test_project(directory.path().to_path_buf(), cx);
+    let buffer = project
+        .update(cx, |project, cx| project.open_buffer(&path, cx))
+        .unwrap();
+    let version = buffer.read_with(cx, |source, _| source.version());
+    for (ending, expected) in [
+        (zcv_text::LineEnding::Crlf, "甲\r\n乙\r\n"),
+        (zcv_text::LineEnding::Lf, "甲\n乙\n"),
+    ] {
+        buffer.update(cx, |source, cx| source.set_line_ending(ending, cx).unwrap());
+        assert!(buffer.read_with(cx, |source, _| source.is_dirty()));
+        project
+            .update(cx, |project, cx| {
+                project.save_file_buffers(
+                    vec![(buffer.clone(), path.clone())],
+                    FileSaveConflictPolicy::Reject,
+                    cx,
+                )
+            })
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        buffer.read_with(cx, |source, _| {
+            assert_eq!(source.version(), version);
+            assert!(!source.is_dirty());
+        });
+    }
 }

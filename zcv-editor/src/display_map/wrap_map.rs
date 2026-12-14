@@ -528,7 +528,7 @@ impl WrapSnapshot {
                     &content[byte_range.clone()],
                     fragment.indent,
                     point.column().get(),
-                    self.tab_snapshot().tab_width().get(),
+                    self.tab_snapshot().tab_width_at(tab_row).get(),
                 );
                 let visual_bias = if fragment.has_next_fragment && local == byte_range.len() {
                     DisplayBias::Left
@@ -1273,7 +1273,10 @@ impl WrapPointCursor<'_> {
                 advance_display_column(
                     column,
                     grapheme,
-                    self.snapshot.tab_snapshot.tab_width().get(),
+                    self.snapshot
+                        .tab_snapshot
+                        .tab_width_at(Line::new(row))
+                        .get(),
                 )
             },
         );
@@ -1762,7 +1765,7 @@ impl WrapWorker {
         line_cursor: &mut Option<MultiBufferLineCursor<'a>>,
     ) -> DisplayMapResult<PreparedWrapText> {
         let fold = tab.fold_snapshot();
-        let tab_width = tab.tab_width().get();
+        let tab_width = tab.tab_width_at(Line::new(tab_row)).get();
         if let Some(segments) = fold.fold_row_segments(ProjectedLineIndex::new(tab_row)) {
             let content_len = segments
                 .last()

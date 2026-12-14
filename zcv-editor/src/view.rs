@@ -2,7 +2,6 @@
 
 use std::{
     collections::BTreeSet,
-    num::NonZeroUsize,
     ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
@@ -663,6 +662,11 @@ impl Editor {
         self.multi_buffer.read(cx).file_path(cx)
     }
 
+    pub(crate) fn active_buffer(&self, cx: &App) -> Option<(Entity<LanguageBuffer>, bool)> {
+        let offset = self.resolved_selections(cx).primary().head();
+        self.multi_buffer.read(cx).buffer_at(offset)
+    }
+
     pub fn language_name(&self, cx: &App) -> Option<&'static str> {
         // 组合文档按光标所在 excerpt 的源语言显示。
         let offset = self.resolved_selections(cx).primary().head();
@@ -875,15 +879,7 @@ impl Editor {
         } else {
             let buffer = Buffer::from_text(text, BufferConfig::default())
                 .expect("placeholder Buffer 应能创建");
-            let snapshot = self
-                .multi_buffer
-                .update(cx, |buffer, cx| buffer.snapshot(cx));
-            let tab_width = Self::display_tab_size(&snapshot, cx);
-            Some(cx.new(|cx| {
-                let mut map = DisplayMap::new(buffer.snapshot(), cx);
-                map.set_tab_width(tab_width, cx);
-                map
-            }))
+            Some(cx.new(|cx| DisplayMap::new(buffer.snapshot(), cx)))
         };
     }
 
@@ -1344,14 +1340,6 @@ impl Editor {
         Self::new(multi_buffer, mode, cx)
     }
 
-    fn display_tab_size(snapshot: &MultiBufferSnapshot, cx: &App) -> NonZeroUsize {
-        if snapshot.is_singleton() {
-            snapshot.language_settings().tab.tab_size
-        } else {
-            SettingsStore::get(cx).tab.tab_size
-        }
-    }
-
     fn new(multi_buffer: Entity<MultiBuffer>, mode: EditorMode, cx: &mut Context<Self>) -> Self {
         // 在一次底层 Buffer 更新中建立订阅并取得同版本组合快照，关闭初始化期间的漏读窗口。
         let (multi_buffer_subscription, snapshot) =
@@ -1360,7 +1348,6 @@ impl Editor {
         let display_map = cx.new(|cx| {
             let mut map = DisplayMap::new(snapshot.clone(), cx);
             map.set_multi_buffer(multi_buffer.clone(), multi_buffer_subscription, cx);
-            map.set_tab_width(Self::display_tab_size(&snapshot, cx), cx);
             map
         });
         let display_snapshot = display_map.update(cx, |map, cx| map.snapshot(cx));
@@ -1784,13 +1771,7 @@ impl Editor {
     }
 
     fn advance_snapshots_for_change(&mut self, projection_appended: bool, cx: &mut Context<Self>) {
-        // 单文件用该语言的 tab_size，组合文档用全局 tab_size；与显示投影一致。
-        self.display_map.update(cx, |map, cx| {
-            let snapshot = map.snapshot(cx);
-            let tab_width = Self::display_tab_size(snapshot.buffer_snapshot(), cx);
-            map.set_tab_width(tab_width, cx);
-        });
-        let snapshot = self.display_snapshot(cx);
+        let snapshot = self.display_map.update(cx, |map, cx| map.snapshot(cx));
         if snapshot.version() != self.processed_display_version {
             if !projection_appended || !self.search.as_ref().is_some_and(EditorSearch::is_external)
             {

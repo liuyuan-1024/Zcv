@@ -183,7 +183,7 @@ fn layout_selection_segments(
             continue;
         }
 
-        let tab_width = layout.display_snapshot.tab_width().get();
+        let tab_width = layout.display_snapshot.tab_width_at(row).get();
         let start_byte = if row == start.row() {
             local_byte_for_display_column(line, start.column().get(), tab_width)
         } else {
@@ -399,7 +399,7 @@ fn layout_projected_range_quad(
             continue;
         }
 
-        let tab_width = layout.display_snapshot.tab_width().get();
+        let tab_width = layout.display_snapshot.tab_width_at(row).get();
         let (local_start, local_end) = if line.logical_line.is_none() {
             (0, line.line.len())
         } else {

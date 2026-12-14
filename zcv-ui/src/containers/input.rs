@@ -7,7 +7,7 @@
 //! - 任何 host 在使用本模块创建输入框**之前**必须先调用 `zcv_editor::init`；
 //! - 工厂未填充属于应用装配错误；Picker 在构造时立即失败，不隐式隐藏输入区。
 //!
-//! `ErasedEditor` 是 **Editor 的类型擦除边界**：Zcv 只有一个编辑器实现，本 trait 面向"不能直接依赖 zcv-editor 的 crate"暴露其输入能力面——当前实现为 `Editor::single_line`，只承诺文本读写、占位符、焦点与编辑事件。
+//! `ErasedEditor` 是 **Editor 的类型擦除边界**：Zcv 只有一个编辑器实现，本 trait 面向"不能直接依赖 zcv-editor 的 crate"暴露其输入能力面——当前实现为 `Editor::single_line`，只承诺文本读写、占位符、全选、焦点与编辑事件。
 //! 装配层（zcv 二进制）可直接依赖 `zcv_editor::Editor`，不需要经过本边界（如版本控制面板的多行提交信息框）。
 
 use std::sync::{Arc, OnceLock};
@@ -29,6 +29,7 @@ pub trait ErasedEditor: 'static {
     fn set_text(&self, text: &str, cx: &mut App);
     fn set_placeholder_text(&self, text: &str, cx: &mut App);
     fn focus_handle(&self, cx: &App) -> FocusHandle;
+    fn select_all(&self, window: &mut Window, cx: &mut App);
     fn subscribe(
         &self,
         callback: ErasedEditorEventHandler,

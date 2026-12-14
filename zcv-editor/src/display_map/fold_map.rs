@@ -1162,10 +1162,6 @@ impl FoldMap {
         )
     }
 
-    pub(super) fn snapshot(&self) -> &FoldSnapshot {
-        &self.snapshot
-    }
-
     pub(super) fn read(
         &mut self,
         input: MultiBufferSnapshot,

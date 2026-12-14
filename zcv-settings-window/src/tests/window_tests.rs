@@ -397,3 +397,22 @@ fn close_window_action_closes_settings_window(cx: &mut gpui::TestAppContext) {
         "SettingsWindow 收到 CloseWindow 后应关闭当前窗口"
     );
 }
+
+#[test]
+fn stepper_input_validates_integer_float_and_nonzero_ranges() {
+    assert_eq!(parse_number(" 6 ", 1usize, 8).unwrap(), 6);
+    for text in ["", "0", "9", "2.5", "x", "-1"] {
+        assert!(parse_number(text, 1usize, 8).is_err(), "应拒绝：{text}");
+    }
+    assert_eq!(parse_number("1.7", 1.0f32, 3.0).unwrap(), 1.7);
+    for text in ["NaN", "inf", "0.9", "3.1"] {
+        assert!(parse_number(text, 1.0f32, 3.0).is_err());
+    }
+    assert!(parse_number("0", NonZeroU64::MIN, NonZeroU64::MAX).is_err());
+    assert_eq!(
+        parse_number(&u64::MAX.to_string(), NonZeroU64::MIN, NonZeroU64::MAX)
+            .unwrap()
+            .get(),
+        u64::MAX
+    );
+}

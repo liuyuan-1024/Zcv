@@ -1,9 +1,17 @@
-use gpui::{App, ElementId, SharedString, Window, div, prelude::*};
+use std::{rc::Rc, sync::Arc};
+
+use gpui::{
+    App, Context, ElementId, FocusHandle, IntoElement, Render, SharedString, Subscription, Window,
+    div, prelude::*,
+};
 use zcv_theme::{color, scale, typography};
 
-use crate::{Button, ButtonSize, Surface};
+use crate::{Button, ButtonSize, EDITOR_FACTORY, ErasedEditor, Surface};
 
-type StepAction = Box<dyn Fn(&mut Window, &mut App)>;
+type SubmitAction = Rc<dyn Fn(&str, &mut Window, &mut App) -> Result<(), SharedString>>;
+
+type StepAction = Rc<dyn Fn(&str, &mut Window, &mut App) -> Result<(), SharedString>>;
+type ButtonAction = Box<dyn Fn(&mut Window, &mut App)>;
 
 /// 将数值和加减按钮组合为一个控件，支持鼠标和键盘操作。
 ///
@@ -16,6 +24,7 @@ pub struct Stepper {
     value: SharedString,
     decrease: Option<StepAction>,
     increase: Option<StepAction>,
+    input: Option<(SharedString, SubmitAction)>,
 }
 
 impl Stepper {
@@ -34,30 +43,71 @@ impl Stepper {
             value: value.into(),
             decrease: None,
             increase: None,
+            input: None,
         }
     }
 
-    /// 启用减小按钮，并在用户激活它时请求减小当前值。
-    pub fn on_decrease(mut self, action: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.decrease = Some(Box::new(action));
+    /// 提供无单位的编辑值与提交处理；调用方负责解析、范围校验和实际写入。
+    pub fn on_submit(
+        mut self,
+        value: impl Into<SharedString>,
+        submit: impl Fn(&str, &mut Window, &mut App) -> Result<(), SharedString> + 'static,
+    ) -> Self {
+        self.input = Some((value.into(), Rc::new(submit)));
         self
     }
 
-    /// 启用增大按钮，并在用户激活它时请求增大当前值。
-    pub fn on_increase(mut self, action: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.increase = Some(Box::new(action));
+    /// 请求减小数值；回调接收正在编辑的草稿，未编辑时接收当前原始值。
+    pub fn on_decrease(
+        mut self,
+        action: impl Fn(&str, &mut Window, &mut App) -> Result<(), SharedString> + 'static,
+    ) -> Self {
+        self.decrease = Some(Rc::new(action));
+        self
+    }
+
+    /// 请求增大数值；成功后结束草稿，校验失败时保留草稿并显示错误。
+    pub fn on_increase(
+        mut self,
+        action: impl Fn(&str, &mut Window, &mut App) -> Result<(), SharedString> + 'static,
+    ) -> Self {
+        self.increase = Some(Rc::new(action));
         self
     }
 }
 
 impl RenderOnce for Stepper {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = *color::current(cx);
-        let ui_size = window.rem_size();
+        let (input, submit) = self.input.map_or_else(
+            || (self.value.clone(), None),
+            |(value, submit)| (value, Some(submit)),
+        );
+        let state = window.with_id(self.id.clone(), |window| {
+            window.use_keyed_state("stepper-input", cx, |_, _| StepperInput {
+                display: self.value.clone(),
+                value: input.clone(),
+                submit: submit.clone(),
+                draft: None,
+                error: None,
+            })
+        });
+        state.update(cx, |state, _| {
+            state.display = self.value;
+            state.value = input;
+            if submit.is_none() {
+                state.draft = None;
+                state.error = None;
+            }
+            state.submit = submit;
+        });
+        let state_for_outside = state.clone();
         Surface::inline(cx)
             .nested(ButtonSize::Compact.corner_radius(), scale::S2)
             .id(self.id)
             .debug_selector(|| "stepper".into())
+            .on_mouse_down_out(move |_, window, cx| {
+                state_for_outside.update(cx, |input, cx| input.commit(false, window, cx));
+            })
             .flex()
             .flex_none()
             .items_center()
@@ -65,25 +115,171 @@ impl RenderOnce for Stepper {
                 "decrease",
                 "icons/dash.svg",
                 format!("减小{}", self.label),
-                self.decrease,
+                step_action(self.decrease, state.clone()),
             ))
-            .child(
-                div()
-                    .min_w(scale::S32)
-                    .px(scale::S2)
-                    .text_center()
-                    .text_size(ui_size)
-                    .line_height(typography::ui_line_at(ui_size, cx))
-                    .text_color(colors.text)
-                    .whitespace_nowrap()
-                    .child(self.value),
-            )
+            .child(state.clone())
             .child(step_button(
                 "increase",
                 "icons/plus.svg",
                 format!("增大{}", self.label),
-                self.increase,
+                step_action(self.increase, state.clone()),
             ))
+    }
+}
+
+fn step_action(
+    action: Option<StepAction>,
+    input: gpui::Entity<StepperInput>,
+) -> Option<ButtonAction> {
+    action.map(|action| {
+        Box::new(move |window: &mut Window, cx: &mut App| {
+            input.update(cx, |input, cx| {
+                let text = input
+                    .draft
+                    .as_ref()
+                    .map_or_else(|| input.value.to_string(), |draft| draft.editor.text(cx));
+                match action(&text, window, cx) {
+                    Ok(()) => input.finish(true, window, cx),
+                    Err(error) => {
+                        input.error = Some(error);
+                        cx.notify();
+                    }
+                }
+            });
+        }) as ButtonAction
+    })
+}
+
+struct InputDraft {
+    editor: Arc<dyn ErasedEditor>,
+    origin: Option<FocusHandle>,
+    _blur: Subscription,
+    _edited: Subscription,
+}
+
+struct StepperInput {
+    display: SharedString,
+    value: SharedString,
+    submit: Option<SubmitAction>,
+    draft: Option<InputDraft>,
+    error: Option<SharedString>,
+}
+
+impl StepperInput {
+    fn begin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = EDITOR_FACTORY
+            .get()
+            .expect("使用可输入步进器前必须初始化编辑器工厂")(cx);
+        editor.set_text(&self.value, cx);
+        editor.select_all(window, cx);
+        let focus = editor.focus_handle(cx);
+        let origin = window.focused(cx);
+        let blur = cx.on_blur(&focus, window, |this, window, cx| {
+            this.commit(false, window, cx);
+        });
+        let weak = cx.weak_entity();
+        let edited = editor.subscribe(
+            Box::new(move |_, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.error = None;
+                    cx.notify();
+                });
+            }),
+            window,
+            cx,
+        );
+        self.draft = Some(InputDraft {
+            editor,
+            origin,
+            _blur: blur,
+            _edited: edited,
+        });
+        self.error = None;
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    fn commit(&mut self, restore_focus: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = &self.draft else {
+            return;
+        };
+        let text = draft.editor.text(cx);
+        match self.submit.as_ref().expect("可编辑步进器必须有提交回调")(
+            &text, window, cx,
+        ) {
+            Ok(()) => self.finish(restore_focus, window, cx),
+            Err(error) => {
+                self.error = Some(error);
+                cx.notify();
+            }
+        }
+    }
+
+    fn finish(&mut self, restore_focus: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = self.draft.take();
+        self.error = None;
+        if restore_focus && let Some(origin) = draft.and_then(|draft| draft.origin) {
+            window.focus(&origin, cx);
+        }
+        cx.notify();
+    }
+}
+
+impl Render for StepperInput {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let value = if let Some(draft) = &self.draft {
+            div()
+                .id("input")
+                .debug_selector(|| "stepper-input".into())
+                .w(scale::structural(64.0))
+                .px(scale::S4)
+                .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    match event.keystroke.key.as_str() {
+                        "enter" => this.commit(true, window, cx),
+                        "escape" => this.finish(true, window, cx),
+                        _ => return,
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }))
+                .child(draft.editor.render())
+                .into_any_element()
+        } else if self.submit.is_some() {
+            div()
+                .debug_selector(|| "stepper-value".into())
+                .child(
+                    Button::text("value", self.display.to_string())
+                        .label("输入数值")
+                        .keyboard_focusable()
+                        .on_click(cx.listener(|this, _, window, cx| this.begin(window, cx))),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .min_w(scale::S32)
+                .px(scale::S2)
+                .text_center()
+                .text_size(_window.rem_size())
+                .line_height(typography::ui_line_at(_window.rem_size(), cx))
+                .text_color(color::current(cx).text)
+                .whitespace_nowrap()
+                .child(self.display.clone())
+                .into_any_element()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(value)
+            .when_some(self.error.clone(), |element, error| {
+                element.child(
+                    div()
+                        .debug_selector(|| "stepper-error".into())
+                        .text_color(color::current(cx).status_error)
+                        .text_size(zcv_theme::typography::ui_sm(_window.rem_size()))
+                        .child(error),
+                )
+            })
     }
 }
 
@@ -91,7 +287,7 @@ fn step_button(
     id: &'static str,
     icon: &'static str,
     label: String,
-    action: Option<StepAction>,
+    action: Option<ButtonAction>,
 ) -> impl IntoElement {
     let button = Button::icon(id, icon).label(label).keyboard_focusable();
     let button = match action {

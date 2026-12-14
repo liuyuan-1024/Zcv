@@ -11,7 +11,7 @@ use gpui::{Context, Entity, EntityId};
 use sha2::{Digest, Sha256};
 use zcv_language::LanguageBuffer;
 use zcv_settings::{AutosaveSetting, SettingsStore};
-use zcv_text::{ByteOffset, Snapshot, TextRange, TextRead};
+use zcv_text::{ByteOffset, LineEnding, Snapshot, TextRange, TextRead, normalize_to_lf};
 
 use super::{BufferLoadError, BufferSaveError, Project, ProjectEvent, SaveMode, decode_to_string};
 
@@ -20,6 +20,7 @@ impl Project {
         let range =
             TextRange::new(ByteOffset::ZERO, snapshot.len_bytes()).expect("文件快照范围必须有序");
         let mut hash = Sha256::new();
+        hash.update(snapshot.line_ending().label().as_bytes());
         for chunk in snapshot.chunks(range).expect("文件快照必须可读取") {
             hash.update(chunk.as_bytes());
         }
@@ -166,7 +167,12 @@ fn open_regular_file(path: &Path, options: &OpenOptions) -> io::Result<Option<Fi
 
 fn disk_text_hash(file: &mut File) -> io::Result<Option<[u8; 32]>> {
     match decode_to_string(file) {
-        Ok(text) => Ok(Some(Sha256::digest(text.as_bytes()).into())),
+        Ok(text) => {
+            let mut hash = Sha256::new();
+            hash.update(LineEnding::detect(&text).label().as_bytes());
+            hash.update(normalize_to_lf(text).as_bytes());
+            Ok(Some(hash.finalize().into()))
+        }
         Err(BufferLoadError::Io(error)) => Err(error),
         Err(_) => Ok(None),
     }

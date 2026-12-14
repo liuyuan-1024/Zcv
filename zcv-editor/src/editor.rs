@@ -63,6 +63,12 @@ impl ErasedEditor for ErasedEditorHandle {
         self.0.read(cx).focus_handle()
     }
 
+    fn select_all(&self, window: &mut Window, cx: &mut App) {
+        self.0.update(cx, |editor, cx| {
+            editor.handle_select_all(&zcv_actions::SelectAll, window, cx)
+        });
+    }
+
     fn subscribe(
         &self,
         mut callback: Box<dyn FnMut(ErasedEditorEvent, &mut Window, &mut App) + 'static>,

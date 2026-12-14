@@ -507,7 +507,7 @@ fn save_after_diff_hunk_edit_keeps_rust_highlighting(cx: &mut TestAppContext) {
             .expect("hunk 编辑应成功");
     });
     cx.update_entity(&source, |source, cx| {
-        source.did_save(source.version(), cx);
+        source.did_save(&source.text_snapshot(), cx);
     });
     cx.run_until_parked();
 

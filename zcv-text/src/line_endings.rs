@@ -1,6 +1,30 @@
-//! Buffer 内部统一使用 LF；文件换行策略由文件边界决定。
+//! Buffer 内部统一使用 LF；换行元数据随快照交给文件边界落盘。
 
 use std::sync::Arc;
+
+/// 文档落盘时使用的换行符；不改变内存文本的 LF 坐标。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineEnding {
+    Lf,
+    Crlf,
+}
+
+impl LineEnding {
+    /// 采用首个 LF 的格式；无 LF 的文本使用 LF。
+    pub fn detect(text: &str) -> Self {
+        match text.find('\n') {
+            Some(index) if index > 0 && text.as_bytes()[index - 1] == b'\r' => Self::Crlf,
+            _ => Self::Lf,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Lf => "LF",
+            Self::Crlf => "CRLF",
+        }
+    }
+}
 
 /// 把 CRLF 与孤立 CR 转为 LF；已是 LF 的文本不重新分配。
 pub fn normalize_to_lf(text: String) -> String {

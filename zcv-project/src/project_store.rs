@@ -7,6 +7,7 @@ use std::{
     cell::RefCell,
     collections::HashSet,
     fs::File,
+    io::{BufWriter, Seek},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -574,7 +575,10 @@ impl Project {
             self.remember_disk_text(id, &buffer.read(cx).text_snapshot());
         }
         let subscription = cx.subscribe(buffer, |project, buffer, event, cx| {
-            if *event == LanguageBufferEvent::TextChanged {
+            if matches!(
+                event,
+                LanguageBufferEvent::TextChanged | LanguageBufferEvent::MetadataChanged
+            ) {
                 project.schedule_autosave(&buffer, cx);
             }
             if *event == LanguageBufferEvent::ReloadNeeded
@@ -793,7 +797,6 @@ impl Project {
                         );
                     }
                 }
-                let saved_version = snapshot.version();
                 match file {
                     Some(mut file) => write_snapshot_to_file(&snapshot, &mut file)?,
                     None => write_buffer_to_path(&snapshot, &path)?,
@@ -805,7 +808,7 @@ impl Project {
                     .cancel_autosave(language_buffer.entity_id());
                 language_buffer.update(cx, |language_buffer, cx| {
                     language_buffer.file_updated(file, cx);
-                    language_buffer.did_save(saved_version, cx);
+                    language_buffer.did_save(&snapshot, cx);
                 });
                 saved_paths.push(path);
             }
@@ -845,8 +848,8 @@ impl Project {
         let sources = buffers
             .into_iter()
             .map(|(buffer, path)| {
-                let version = buffer.read(cx).version();
-                (buffer, path, version)
+                let snapshot = buffer.read(cx).text_snapshot();
+                (buffer, path, snapshot)
             })
             .collect::<Vec<_>>();
         let paths = sources
@@ -869,12 +872,13 @@ impl Project {
             async move {
                 let texts = read_task.await?;
                 this.update(&mut cx, |project, cx| {
-                    for (buffer, path, version) in &sources {
+                    for (buffer, path, snapshot) in &sources {
                         let indexed_path = normalize_for_comparison(path)?;
                         anyhow::ensure!(
                             project.buffer_store.path_for_buffer(buffer).as_ref()
                                 == Some(&indexed_path)
-                                && buffer.read(cx).version() == *version
+                                && buffer.read(cx).version() == snapshot.version()
+                                && buffer.read(cx).line_ending() == snapshot.line_ending()
                                 && buffer.read(cx).has_disk_conflict(),
                             "还原期间文档已变化：{}",
                             path.display()
@@ -1123,8 +1127,11 @@ fn write_buffer_to_path(snapshot: &Snapshot, path: &Path) -> Result<(), BufferSa
 }
 
 fn write_snapshot_to_file(snapshot: &Snapshot, file: &mut File) -> Result<(), BufferSaveError> {
-    write_buffer_to(snapshot, snapshot.version(), file)?;
-    file.set_len(snapshot.len_bytes().get() as u64)?;
+    let mut writer = BufWriter::new(&mut *file);
+    write_buffer_to(snapshot, snapshot.version(), &mut writer)?;
+    drop(writer);
+    let written_len = file.stream_position()?;
+    file.set_len(written_len)?;
     file.sync_all()?;
     Ok(())
 }

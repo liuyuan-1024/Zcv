@@ -40,13 +40,19 @@ fn longest_line_width_cache_invalidates_when_only_the_display_changes(cx: &mut T
 
     let before = measure(cx);
     editor.update(cx, |editor, cx| {
-        editor.display_map.update(cx, |map, cx| {
-            map.set_tab_width(
-                std::num::NonZeroUsize::new(8).expect("tab 宽度必须大于 0"),
+        let (source, _) = editor.active_buffer(cx).unwrap();
+        source.update(cx, |source, cx| {
+            let tab = source.snapshot().settings.tab;
+            source.set_tab_override(
+                Some(zcv_settings::TabConfig {
+                    tab_size: std::num::NonZeroUsize::new(8).unwrap(),
+                    ..tab
+                }),
                 cx,
-            )
+            );
         });
     });
+    cx.run_until_parked();
     let after = measure(cx);
     assert_ne!(
         before, after,

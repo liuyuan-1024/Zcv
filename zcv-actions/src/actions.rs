@@ -213,6 +213,7 @@ described_actions!(
     PANE_COMMANDS,
     [
         CloseTab => ("关闭标签页", "关闭当前标签页"),
+        ReopenClosedTab => ("重新打开已关闭的标签页", "恢复当前分屏最近关闭的标签页"),
         NextTab => ("切换到下一个标签页", "激活右侧的标签页"),
         PrevTab => ("切换到上一个标签页", "激活左侧的标签页"),
         SplitRight => ("向右分屏", "在右侧分屏并打开当前标签页"),

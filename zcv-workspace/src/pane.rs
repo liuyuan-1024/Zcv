@@ -5,11 +5,12 @@
 //! Pane 通过 [`ItemHandle`] trait 统操作标签页，不依赖具体视图类型。
 
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     mem,
     ops::Deref,
     path::{Path, PathBuf},
     rc::Rc,
+    time::Instant,
 };
 
 use anyhow::Context as _;
@@ -19,7 +20,7 @@ use gpui::{
     FocusHandle, IntoElement, Pixels, Point, PromptLevel, Render, ScrollHandle, StyleRefinement,
     Subscription, Task, Window, div, prelude::*, px,
 };
-use zcv_actions::{CloseTab, NextTab, PrevTab};
+use zcv_actions::{CloseTab, NextTab, PrevTab, ReopenClosedTab};
 use zcv_project::Project;
 use zcv_theme::{FileIcons, color, scale};
 use zcv_ui::{Button, ContextMenu, ContextMenuEntry, ContextMenuHost, SvgIcon, Tab, TabBar};
@@ -27,7 +28,7 @@ use zcv_ui::{Button, ContextMenu, ContextMenuEntry, ContextMenuHost, SvgIcon, Ta
 use crate::{
     DefaultPage, ItemEvent, ItemHandle, ResolvedFilePath, SplitDirection, Toolbar, Workspace,
     append_path_menu_entries,
-    layout_state::SerializedPane,
+    layout_state::{SerializedPane, SerializedPaneItem},
     shortcut_label_entry,
     workspace_state::saving::{SaveIntent, SaveOutcome, save_item},
 };
@@ -52,6 +53,7 @@ pub enum PaneEvent {
     RemovedItem {
         item_id: EntityId,
     },
+    ReopenClosedTab,
     /// 请求以指定标签（或当前活动标签）向目标方向分屏。
     SplitRequested {
         item_id: Option<EntityId>,
@@ -121,6 +123,19 @@ impl Render for DraggedTab {
 
 type TabBarTrailing = Rc<dyn Fn(&App) -> AnyElement>;
 
+const MAX_CLOSED_TABS: usize = 1024;
+
+#[derive(Default)]
+struct ClosedTabs {
+    entries: VecDeque<ClosedTab>,
+    reopening: Option<ClosedTab>,
+}
+
+struct ClosedTab {
+    closed_at: Instant,
+    item: SerializedPaneItem,
+}
+
 /// 订阅只在 Item 属于当前标签集合期间生效。
 struct TabEntry {
     item: Box<dyn ItemHandle>,
@@ -143,6 +158,8 @@ pub struct Pane {
     active: Option<EntityId>,
     /// 按激活时间从旧到新排列的标签历史（末尾为最近激活）。
     activation_history: Vec<EntityId>,
+    /// 由工作区为中心分屏启用，面板标签使用自己的生命周期。
+    closed_tabs: Option<ClosedTabs>,
     /// 同一打开操作关联的临时标签；编辑或显式固定时整体提升。
     transient_items: HashSet<EntityId>,
     scroll_handle: ScrollHandle,
@@ -168,12 +185,64 @@ impl Pane {
             tabs: Vec::new(),
             active: None,
             activation_history: Vec::new(),
+            closed_tabs: None,
             transient_items: HashSet::new(),
             scroll_handle: ScrollHandle::new(),
             tab_bar_trailing: None,
             tab_bar_controls: None,
             toolbar: cx.new(|_| Toolbar::new()),
             drag_split_direction: None,
+        }
+    }
+
+    pub(crate) fn enable_closed_tabs(&mut self) {
+        self.closed_tabs = Some(ClosedTabs::default());
+    }
+
+    pub(crate) fn transfer_closed_tabs_to(
+        &mut self,
+        target: &Entity<Self>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(history) = self.closed_tabs.take() else {
+            return;
+        };
+        target.update(cx, |target, cx| {
+            let Some(target_history) = &mut target.closed_tabs else {
+                return;
+            };
+            // 来源分屏销毁时，进行中的恢复也失去打开目标，应随历史移交。
+            target_history.entries.extend(history.entries);
+            target_history.entries.extend(history.reopening);
+            target_history
+                .entries
+                .make_contiguous()
+                .sort_by_key(|entry| entry.closed_at);
+            let excess = target_history.entries.len().saturating_sub(MAX_CLOSED_TABS);
+            target_history.entries.drain(..excess);
+            cx.notify();
+        });
+    }
+
+    pub(crate) fn begin_reopen_closed_tab(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<SerializedPaneItem> {
+        let history = self.closed_tabs.as_mut()?;
+        if history.reopening.is_some() {
+            return None;
+        }
+        let entry = history.entries.pop_back()?;
+        let item = entry.item.clone();
+        history.reopening = Some(entry);
+        cx.notify();
+        Some(item)
+    }
+
+    pub(crate) fn finish_reopen_closed_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(history) = &mut self.closed_tabs {
+            history.reopening = None;
+            cx.notify();
         }
     }
 
@@ -639,7 +708,7 @@ impl Pane {
                 .update_in(cx, |pane, window, cx| {
                     pane.index_for_item(item_id)?;
                     if pane.source_is_retained(item.as_ref(), cx) {
-                        pane.remove_tab(item_id, window, cx);
+                        pane.finish_close_tab(item_id, window, cx);
                         return None;
                     }
                     Some(save_item(
@@ -656,8 +725,10 @@ impl Pane {
             };
             match save.await? {
                 SaveOutcome::Completed => {
-                    pane.update_in(cx, |pane, window, cx| pane.remove_tab(item_id, window, cx))
-                        .context("无法在标签所属窗口完成关闭")?;
+                    pane.update_in(cx, |pane, window, cx| {
+                        pane.finish_close_tab(item_id, window, cx)
+                    })
+                    .context("无法在标签所属窗口完成关闭")?;
                 }
                 SaveOutcome::NeedsAttention => {
                     let answer = pane
@@ -672,8 +743,10 @@ impl Pane {
                         })
                         .context("无法在标签所属窗口确认关闭")?;
                     if answer.await.context("标签关闭确认未完成")? == 1 {
-                        pane.update_in(cx, |pane, window, cx| pane.remove_tab(item_id, window, cx))
-                            .context("无法在标签所属窗口放弃编辑并关闭")?;
+                        pane.update_in(cx, |pane, window, cx| {
+                            pane.finish_close_tab(item_id, window, cx);
+                        })
+                        .context("无法在标签所属窗口放弃编辑并关闭")?;
                     }
                 }
             }
@@ -701,7 +774,23 @@ impl Pane {
         dirty_sources.iter().all(|id| retained.contains(id))
     }
 
-    /// 直接移除标签，释放资源并通知宿主。会话替换等程序操作可直接调用。
+    fn finish_close_tab(&mut self, item_id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(history) = &mut self.closed_tabs
+            && let Some(entry) = self.tabs.iter().find(|entry| entry.item_id() == item_id)
+            && let Some(descriptor) = entry.serialized_pane_item(cx)
+        {
+            if history.entries.len() == MAX_CLOSED_TABS {
+                history.entries.pop_front();
+            }
+            history.entries.push_back(ClosedTab {
+                closed_at: Instant::now(),
+                item: descriptor,
+            });
+        }
+        self.remove_tab(item_id, window, cx);
+    }
+
+    /// 直接移除标签、释放资源并通知宿主。会话替换等程序操作可直接调用。
     pub fn remove_tab(&mut self, item_id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pos) = self.tabs.iter().position(|item| item.item_id() == item_id) else {
             return;
@@ -986,9 +1075,23 @@ impl Render for Pane {
         let transient_items = &self.transient_items;
         let active_item = self.active_item();
         let pane_entity = cx.entity();
+        let pane_id = pane_entity.entity_id();
         let trailing = self.tab_bar_trailing.clone();
-        let show_tab_bar =
-            active_item_id.is_some() || trailing.is_some() || self.tab_bar_controls.is_some();
+        let reopen_button = self.closed_tabs.as_ref().map(|history| {
+            div()
+                .debug_selector(move || format!("reopen-closed-tab-{pane_id}"))
+                .child(
+                    Button::icon("reopen-closed-tab", "icons/history_rerun.svg")
+                        .label("重新打开已关闭的标签页")
+                        .shortcut(zcv_keymap::display_shortcut(&ReopenClosedTab, cx))
+                        .disabled(history.reopening.is_some() || history.entries.is_empty())
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(PaneEvent::ReopenClosedTab))),
+                )
+        });
+        let show_tab_bar = active_item_id.is_some()
+            || trailing.is_some()
+            || self.tab_bar_controls.is_some()
+            || reopen_button.is_some();
         let is_inactive_split = window
             .root::<Workspace>()
             .flatten()
@@ -1029,6 +1132,7 @@ impl Render for Pane {
                                 pane_entity: pane_entity.clone(),
                                 scroll_handle: &self.scroll_handle,
                                 trailing,
+                                reopen_button,
                                 tab_bar_controls: self.tab_bar_controls.clone(),
                             },
                             window,
@@ -1071,6 +1175,7 @@ struct TabBarRenderParams<'a> {
     pane_entity: Entity<Pane>,
     scroll_handle: &'a ScrollHandle,
     trailing: Option<TabBarTrailing>,
+    reopen_button: Option<gpui::Div>,
     tab_bar_controls: Option<AnyView>,
 }
 
@@ -1099,12 +1204,16 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
 
     let handle = params.scroll_handle.clone();
     let mut tab_bar = TabBar::new().track_scroll(params.scroll_handle);
-    if params.trailing.is_some() || params.tab_bar_controls.is_some() {
+    if params.trailing.is_some()
+        || params.reopen_button.is_some()
+        || params.tab_bar_controls.is_some()
+    {
         tab_bar = tab_bar.with_trailing(
             div()
                 .flex()
                 .items_center()
                 .gap(scale::S2)
+                .children(params.reopen_button)
                 .children(params.trailing.map(|trailing| trailing(cx)))
                 .children(params.tab_bar_controls),
         );

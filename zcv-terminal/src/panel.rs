@@ -93,6 +93,7 @@ impl TerminalPanel {
             }
             PaneEvent::ItemError { message } => panel.report_error(message.clone(), cx),
             PaneEvent::ActivateItem { .. }
+            | PaneEvent::ReopenClosedTab
             | PaneEvent::SplitRequested { .. }
             | PaneEvent::MoveItemToPane { .. }
             | PaneEvent::DropItemToSplit { .. } => {}

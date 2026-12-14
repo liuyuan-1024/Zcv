@@ -581,3 +581,47 @@ fn nested_split_layout_round_trips_on_restart(cx: &mut TestAppContext) {
         assert_eq!(panes[2].read(cx).active_path(cx), Some(c));
     });
 }
+
+#[gpui::test]
+fn workspace_startup_collapses_saved_empty_splits_and_saves_one_default_pane(
+    cx: &mut TestAppContext,
+) {
+    use crate::layout_state::{SerializedAxis, WorkspaceLayout};
+
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let layout_path = layout_state::path_in(directory.path(), &[]);
+    let empty = SerializedPaneGroup::default();
+    let saved_layout = WorkspaceLayout {
+        version: layout_state::LAYOUT_VERSION,
+        center: SerializedPaneGroup::Axis {
+            axis: SerializedAxis::Horizontal,
+            members: vec![empty.clone(), empty.clone()],
+            flexes: vec![1., 1.],
+        },
+        ..Default::default()
+    };
+    fs::write(&layout_path, serde_json::to_vec(&saved_layout).unwrap()).unwrap();
+
+    let (workspace, visual) = cx.add_window_view(|window, cx| {
+        init_test_storage(cx);
+        Workspace::build(
+            empty_project(cx),
+            directory.path().to_path_buf(),
+            directory.path().join("bounds.json"),
+            WindowZoom::default(),
+            window,
+            cx,
+            |_, _, _| {},
+        )
+    });
+    visual.run_until_parked();
+
+    workspace.update(visual, |workspace, cx| {
+        assert_eq!(workspace.pane_count(), 1, "启动时只显示一个默认编辑区");
+        assert!(workspace.active_pane().read(cx).is_empty());
+        workspace.flush_layout(cx).unwrap();
+    });
+    let saved: WorkspaceLayout = serde_json::from_slice(&fs::read(layout_path).unwrap()).unwrap();
+    assert_eq!(saved.center, empty, "保存已收起空分屏的实际布局");
+}

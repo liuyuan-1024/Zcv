@@ -46,7 +46,7 @@ impl Focusable for FileItem {
 
 impl Render for FileItem {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+        div().track_focus(&self.focus)
     }
 }
 
@@ -178,6 +178,102 @@ fn fixed_file_items_survive_layout_round_trip(cx: &mut TestAppContext) {
                 .item_path(cx),
             Some(image)
         );
+    });
+}
+
+#[gpui::test]
+fn closing_the_last_tab_collapses_the_split_and_transfers_its_history(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let paths = ["left.txt", "first.txt", "last.txt", "left-closed.txt"].map(|name| {
+        let path = directory.path().join(name);
+        fs::write(&path, name).unwrap();
+        AbsolutePathBuf::canonicalize(&path)
+            .unwrap()
+            .into_path_buf()
+    });
+    cx.update(|cx| {
+        cx.set_global(SettingsStore::new(UserSettings::default()));
+        register_item_provider(FileProvider, cx);
+        zcv_keymap::init(cx).unwrap();
+    });
+    let (workspace, visual) = cx.add_window_view(|window, cx| {
+        crate::test_support::init_test_storage(cx);
+        Workspace::build(
+            project(cx),
+            directory.path().to_path_buf(),
+            directory.path().join("bounds.json"),
+            WindowZoom::default(),
+            window,
+            cx,
+            |_, _, _| {},
+        )
+    });
+    visual.run_until_parked();
+    let [left_path, first, last, left_closed] = paths;
+    let options = OpenOptions {
+        focus: true,
+        transient: false,
+    };
+    workspace.update_in(visual, |workspace, window, cx| {
+        workspace.open_paths(vec![left_path.clone(), first.clone()], options, window, cx);
+    });
+    visual.run_until_parked();
+    let (left, right) = workspace.update_in(visual, |workspace, window, cx| {
+        let left = workspace.active_pane().clone();
+        let right = workspace
+            .split_pane(left.clone(), SplitDirection::Right, window, cx)
+            .expect("把活动文件移到右侧分屏");
+        workspace.open_path(last.clone(), options, window, cx);
+        (left, right)
+    });
+    visual.run_until_parked();
+
+    visual.dispatch_action(zcv_actions::CloseTab);
+    workspace.update_in(visual, |workspace, window, cx| {
+        workspace.activate_pane(left.clone(), window, cx);
+        workspace.open_path(left_closed.clone(), options, window, cx);
+    });
+    visual.run_until_parked();
+    visual.dispatch_action(zcv_actions::CloseTab);
+    workspace.update_in(visual, |workspace, window, cx| {
+        workspace.activate_pane(right.clone(), window, cx);
+    });
+    visual.dispatch_action(zcv_actions::CloseTab);
+    visual.read_entity(&workspace, |workspace, cx| {
+        assert_eq!(workspace.pane_count(), 1, "关闭最后一个标签应立即收起分屏");
+        assert!(workspace.is_active_pane(&left));
+        assert!(right.read(cx).is_empty());
+        assert_eq!(left.read(cx).active_path(cx), Some(left_path));
+    });
+
+    let selector = format!("reopen-closed-tab-{}", left.entity_id()).leak();
+    let button = visual
+        .debug_bounds(selector)
+        .expect("保留的分屏应显示恢复按钮");
+    visual.simulate_click(button.center(), Modifiers::default());
+    visual.run_until_parked();
+    visual.read_entity(&workspace, |workspace, cx| {
+        assert_eq!(workspace.pane_count(), 1, "恢复标签不重新创建分屏");
+        assert_eq!(left.read(cx).active_path(cx), Some(first));
+    });
+
+    #[cfg(target_os = "macos")]
+    visual.simulate_keystrokes("cmd-shift-t");
+    #[cfg(not(target_os = "macos"))]
+    visual.simulate_keystrokes("ctrl-shift-t");
+    visual.read_entity(&workspace, |_, cx| {
+        assert_eq!(left.read(cx).active_path(cx), Some(left_closed));
+        assert_eq!(left.read(cx).tabs().count(), 3);
+    });
+    visual.simulate_click(button.center(), Modifiers::default());
+    visual.run_until_parked();
+    visual.read_entity(&workspace, |_, cx| {
+        assert_eq!(left.read(cx).active_path(cx), Some(last));
+        assert_eq!(left.read(cx).tabs().count(), 4);
+    });
+    visual.simulate_click(button.center(), Modifiers::default());
+    visual.read_entity(&workspace, |_, cx| {
+        assert_eq!(left.read(cx).tabs().count(), 4, "历史用完后按钮无效");
     });
 }
 

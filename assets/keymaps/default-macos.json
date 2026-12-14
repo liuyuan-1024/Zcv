@@ -358,7 +358,8 @@
     // 除终端外统一由 Workspace 承接 Escape 逐层取消；终端保留 Esc 透传给 PTY。
     "context": "Workspace && !Terminal",
     "bindings": {
-      "escape": "workspace::Cancel"
+      "escape": "workspace::Cancel",
+      "cmd-shift-t": "pane::ReopenClosedTab"
     }
   },
 

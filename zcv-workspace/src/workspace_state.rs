@@ -23,8 +23,8 @@ use zcv_actions::{
     ActivateNextPane, ActivatePaneDown, ActivatePaneLeft, ActivatePaneRight, ActivatePaneUp,
     ActivatePrevPane, Cancel, CloseWindow, CopyPath, CopyRelativePath, DecreaseContentZoom,
     DecreaseUiZoom, FocusOrHidePanel, IncreaseContentZoom, IncreaseUiZoom, MinimizeWindow,
-    ResetContentZoom, ResetPaneSizes, ResetUiZoom, SplitDown, SplitLeft, SplitRight, SplitUp,
-    ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow,
+    ReopenClosedTab, ResetContentZoom, ResetPaneSizes, ResetUiZoom, SplitDown, SplitLeft,
+    SplitRight, SplitUp, ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow,
 };
 use zcv_project::{
     FileSaveConflictPolicy, FileWatcherError, FileWatcherOperation, Project, ProjectEvent,
@@ -405,6 +405,9 @@ impl Workspace {
         workspace.register_action(|workspace, _: &zcv_actions::TogglePreview, window, cx| {
             workspace.toggle_preview(window, cx);
         });
+        workspace.register_action(|workspace, _: &ReopenClosedTab, window, cx| {
+            workspace.reopen_closed_tab(workspace.active_pane.clone(), window, cx);
+        });
         workspace.register_action(|workspace, _: &SplitRight, window, cx| {
             let pane = workspace.active_pane.clone();
             workspace.split_pane(pane, SplitDirection::Right, window, cx);
@@ -588,6 +591,7 @@ impl Workspace {
     }
 
     fn attach_pane(&mut self, pane: &Entity<Pane>, window: &mut Window, cx: &mut Context<Self>) {
+        pane.update(cx, |pane, _| pane.enable_closed_tabs());
         let pane_id = pane.entity_id();
         let pane_event_subscription =
             cx.subscribe_in(pane, window, |this, pane, event, window, cx| {
@@ -652,6 +656,7 @@ impl Workspace {
                 }
                 self.schedule_layout_save(window, cx);
             }
+            PaneEvent::ReopenClosedTab => self.reopen_closed_tab(pane.clone(), window, cx),
             PaneEvent::SplitRequested { item_id, direction } => {
                 if let Some(item_id) = item_id {
                     self.split_pane_with_item(pane.clone(), *item_id, *direction, true, window, cx);
@@ -918,7 +923,7 @@ impl Workspace {
         new_pane
     }
 
-    /// 移除一个已空的分屏 Pane，并在必要时转移活跃状态与焦点。
+    /// 移除空分屏，将关闭历史移交给移除后活动的分屏。
     fn remove_pane(&mut self, pane: &Entity<Pane>, window: &mut Window, cx: &mut Context<Self>) {
         if self.center.pane_count() <= 1 || !self.center.contains(pane) {
             return;
@@ -932,10 +937,16 @@ impl Workspace {
         self.pane_subscriptions.remove(&pane_id);
         cx.emit(WorkspaceEvent::PaneRemoved(pane_id));
 
-        if self.active_pane == *pane {
+        let was_active = self.active_pane == *pane;
+        let next = if was_active {
             let remaining = self.center.panes();
             let fallback_ix = removed_ix.saturating_sub(1).min(remaining.len() - 1);
-            let next = remaining[fallback_ix].clone();
+            remaining[fallback_ix].clone()
+        } else {
+            self.active_pane.clone()
+        };
+        pane.update(cx, |pane, cx| pane.transfer_closed_tabs_to(&next, cx));
+        if was_active {
             self.activate_pane(next, window, cx);
         } else {
             cx.notify();

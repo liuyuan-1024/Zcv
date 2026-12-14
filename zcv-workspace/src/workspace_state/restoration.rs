@@ -89,13 +89,22 @@ impl Workspace {
 
         let tasks: Vec<Task<Vec<String>>> = pane_states
             .into_iter()
-            .map(|(pane, pane_state)| self.restore_pane(pane, &pane_state, window, cx))
+            .map(|(pane, pane_state)| {
+                self.restore_pane_items(pane, pane_state.items, pane_state.active_item, window, cx)
+            })
             .collect();
-        cx.spawn(async move |_, _| {
+        cx.spawn_in(window, async move |workspace, cx| {
             let mut errors = Vec::new();
             for task in tasks {
                 errors.extend(task.await);
             }
+            let _ = workspace.update_in(cx, |workspace, window, cx| {
+                for pane in workspace.center.panes().into_iter().rev() {
+                    if pane.read(cx).is_empty() {
+                        workspace.remove_pane(&pane, window, cx);
+                    }
+                }
+            });
             errors
         })
     }
@@ -139,15 +148,15 @@ impl Workspace {
         }
     }
 
-    fn restore_pane(
+    pub(super) fn restore_pane_items(
         &mut self,
         pane: Entity<Pane>,
-        state: &SerializedPane,
+        items: Vec<SerializedPaneItem>,
+        active: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<Vec<String>> {
         let project = self.project.clone();
-        let items = state.items.clone();
         let mut files = HashMap::new();
         let mut custom = Vec::new();
         let mut errors = Vec::new();
@@ -171,7 +180,6 @@ impl Workspace {
                 }
             }
         }
-        let active = state.active_item;
         cx.spawn_in(window, async move |workspace, cx| {
             let mut loaded_files = HashMap::new();
             for (path, task) in files {
@@ -197,6 +205,9 @@ impl Workspace {
             let mut restored = vec![None; items.len()];
             for (index, descriptor) in items.iter().enumerate() {
                 let result = workspace.update_in(cx, |workspace, window, cx| {
+                    if !workspace.center.contains(&pane) {
+                        return None;
+                    }
                     let context = workspace.preview_context(cx);
                     pane.update(cx, |pane, cx| {
                         let item = match descriptor {

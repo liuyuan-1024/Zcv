@@ -1,12 +1,46 @@
 //! 工作区文件打开、导航和 Item 发布；真实加载由 Provider 完成，标签身份由 Pane 持有。
 
 use super::{ItemNavigation, OpenOptions, OpenRequest, Restoration, Workspace};
-use crate::{ItemHandle, item_provider::load_file, preview};
-use gpui::{Context, Window};
+use crate::{ItemHandle, Pane, item_provider::load_file, preview};
+use gpui::{Context, Entity, Window};
 use std::{ops::Range, path::PathBuf, time::Duration};
 use zcv_ui::ToastKind;
 
 impl Workspace {
+    pub(super) fn reopen_closed_tab(
+        &mut self,
+        pane: Entity<Pane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(item) = pane.update(cx, |pane, cx| pane.begin_reopen_closed_tab(cx)) else {
+            return;
+        };
+        self.activate_pane(pane.clone(), window, cx);
+        let restore = self.restore_pane_items(pane.clone(), vec![item], None, window, cx);
+        cx.spawn_in(window, async move |workspace, cx| {
+            let errors = restore.await;
+            let _ = workspace.update_in(cx, |workspace, window, cx| {
+                if !workspace.center.contains(&pane) {
+                    return;
+                }
+                pane.update(cx, |pane, cx| pane.finish_reopen_closed_tab(cx));
+                if !errors.is_empty() {
+                    workspace.show_toast(
+                        ToastKind::Error,
+                        format!("重新打开标签页失败：{}", errors.join("\n")),
+                        vec![],
+                        Some(Duration::from_secs(5)),
+                        cx,
+                    );
+                } else if pane.read(cx).focus_handle().contains_focused(window, cx) {
+                    workspace.activate_pane(pane, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     // ═══ 文件打开 ═════════════════════════════════════════════════
 
     /// 按显式策略打开文件。

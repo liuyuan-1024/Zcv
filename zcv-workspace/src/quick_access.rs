@@ -1,34 +1,37 @@
-//! 顶栏统一入口：普通访问聚合文件和命令，行列入口复用输入和结果面板。
+//! 顶栏统一入口：通过统一前缀语法聚合文件、命令（>）、符号（@）与行列跳转（:），并支持 file:line 组合直达。
 
 use std::{
     cell::Cell,
+    ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
 };
 
 use gpui::{
-    AnyElement, App, Bounds, Context, DismissEvent, Entity, FontWeight, HighlightStyle,
+    AnyElement, App, Bounds, Context, DismissEvent, Entity, EntityId, FontWeight, HighlightStyle,
     MouseButton, Pixels, Render, StyledText, Subscription, Task, WeakEntity, Window, canvas, div,
     prelude::*,
 };
 use zcv_actions::{CommandMetadata, FocusQuickAccess, commands};
 use zcv_fuzzy::{MatchScore, Matcher};
+use zcv_multi_buffer::{MultiBufferSnapshot, OutlineEntry};
 use zcv_picker::{Picker, PickerDelegate};
 use zcv_project::{Project, ProjectEvent, owning_workspace_root};
-use zcv_theme::{FileIcons, color, fixed, radius, scale, typography};
+use zcv_text::BufferVersion;
+use zcv_theme::{FileIcons, color, fixed, radius, scale, syntax, typography};
 use zcv_title_bar::TitleBar;
 use zcv_ui::{
     Divider, ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Shortcut, Surface,
     SvgIcon, Text, TextSize, TextTone, overlay,
 };
 
-use crate::{ItemHandle, OpenOptions, Pane, Workspace};
+use crate::{OpenOptions, Pane, Workspace};
 
 const PREFERRED_WIDTH: gpui::DefiniteLength = scale::structural(540.0);
 const MAX_RESULTS: usize = 100;
-const MIXED_PLACEHOLDER: &str = "搜索文件或命令（> 仅搜索命令）";
-const LINE_COLUMN_PLACEHOLDER: &str = "输入行号或行:列，例如 42:8";
+const MAX_SYMBOL_INDENT_DEPTH: usize = 6;
+const QUICK_ACCESS_PLACEHOLDER: &str = "搜索文件、命令（>）、符号（@）或行列（:）";
 
 fn search_height(window: &Window, cx: &App) -> Pixels {
     typography::ui_line_at(window.rem_size(), cx) + scale::to_pixels(scale::S4, window) * 2.0
@@ -86,45 +89,81 @@ enum FileLoadState {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum InputMode<'a> {
     Empty,
-    Mixed(&'a str),
+    Mixed {
+        query: &'a str,
+        location: Option<(usize, usize)>,
+    },
     Commands(&'a str),
+    LineColumn(&'a str),
+    Symbols(&'a str),
 }
 
-enum AccessMode {
-    Mixed,
-    LineColumn(Box<dyn ItemHandle>),
+fn positive_index(digits: &str) -> Option<usize> {
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let number = digits.bytes().fold(0usize, |number, digit| {
+        number
+            .saturating_mul(10)
+            .saturating_add(usize::from(digit - b'0'))
+    });
+    number.checked_sub(1)
 }
 
-impl AccessMode {
-    fn line_column_supported(&self, cx: &App) -> bool {
-        match self {
-            Self::Mixed => false,
-            Self::LineColumn(target) => target.can_navigate_to_line_column(cx),
+/// 拆分 `file:line[:col]` 组合输入；冒号后不是有效正整数（如 `workspace::Save` 或盘符）时原样保留。
+fn split_file_location(input: &str) -> (&str, Option<(usize, usize)>) {
+    if let Some(without_trailing) = input.strip_suffix(':') {
+        if let Some((prefix, line_str)) = without_trailing.rsplit_once(':')
+            && !prefix.is_empty()
+            && !prefix.ends_with(':')
+            && let Some(line) = positive_index(line_str)
+        {
+            return (prefix, Some((line, 0)));
+        }
+        if !without_trailing.is_empty() && !without_trailing.ends_with(':') {
+            return (without_trailing, None);
+        }
+        return (input, None);
+    }
+
+    if let Some((before_last, last)) = input.rsplit_once(':')
+        && let Some(last_index) = positive_index(last)
+    {
+        if let Some((prefix, prev)) = before_last.rsplit_once(':')
+            && !prefix.is_empty()
+            && !prefix.ends_with(':')
+            && let Some(line) = positive_index(prev)
+        {
+            return (prefix, Some((line, last_index)));
+        }
+        if !before_last.is_empty() && !before_last.ends_with(':') {
+            return (before_last, Some((last_index, 0)));
         }
     }
+
+    (input, None)
 }
 
 fn input_mode(query: &str) -> InputMode<'_> {
     let query = query.trim();
-    if let Some(command) = query.strip_prefix('>') {
-        InputMode::Commands(command.trim())
-    } else if query.is_empty() {
+    if query.is_empty() {
         InputMode::Empty
+    } else if let Some(command) = query.strip_prefix('>') {
+        InputMode::Commands(command.trim())
+    } else if let Some(location) = query.strip_prefix(':') {
+        InputMode::LineColumn(location.trim())
+    } else if let Some(symbol) = query.strip_prefix('@') {
+        InputMode::Symbols(symbol.trim())
     } else {
-        InputMode::Mixed(query)
+        let (file_query, location) = split_file_location(query);
+        InputMode::Mixed {
+            query: file_query,
+            location,
+        }
     }
 }
 
 fn parse_line_column(input: &str) -> Option<(usize, usize)> {
-    fn positive_index(digits: &str) -> Option<usize> {
-        let number = digits.bytes().fold(0usize, |number, digit| {
-            number
-                .saturating_mul(10)
-                .saturating_add(usize::from(digit - b'0'))
-        });
-        number.checked_sub(1)
-    }
-
     let mut numbers = input
         .split(|ch: char| !ch.is_ascii_digit())
         .filter(|part| !part.is_empty());
@@ -133,11 +172,134 @@ fn parse_line_column(input: &str) -> Option<(usize, usize)> {
     Some((line, column))
 }
 
+#[derive(Clone, Debug)]
+struct SymbolCandidate {
+    entry: OutlineEntry,
+    line: Option<usize>,
+    file_label: Option<String>,
+}
+
+impl PartialEq for SymbolCandidate {
+    fn eq(&self, other: &Self) -> bool {
+        self.entry.display_path == other.entry.display_path
+            && self.entry.item.name == other.entry.item.name
+            && self.entry.item.text == other.entry.item.text
+            && self.entry.item.depth == other.entry.item.depth
+            && self.line == other.line
+            && self.file_label == other.file_label
+    }
+}
+
+impl Eq for SymbolCandidate {}
+
+impl SymbolCandidate {
+    fn from_snapshot(snapshot: &MultiBufferSnapshot) -> Vec<Arc<Self>> {
+        let entries = snapshot.outline_entries();
+        let multiple_files = entries.first().is_some_and(|first| {
+            entries
+                .iter()
+                .any(|entry| entry.display_path != first.display_path)
+        });
+        entries
+            .into_iter()
+            .map(|entry| {
+                let line = snapshot
+                    .projected_anchor_offset(&entry.item.name_range.start)
+                    .ok()
+                    .flatten()
+                    .and_then(|offset| snapshot.byte_to_line(offset).ok())
+                    .map(|line| {
+                        snapshot
+                            .excerpt_for_output_line(line.get())
+                            .and_then(|excerpt| excerpt.source_line_for_output_line(line.get()))
+                            .unwrap_or(line.get() + 1)
+                    });
+                let file_label = multiple_files.then(|| {
+                    entry
+                        .display_path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| entry.display_path.to_string_lossy().into_owned())
+                });
+                Arc::new(Self {
+                    entry,
+                    line,
+                    file_label,
+                })
+            })
+            .collect()
+    }
+
+    fn match_score(&self, matcher: &mut Matcher) -> Option<MatchScore> {
+        matcher.score_fields(&self.entry.item.name, &self.entry.item.text)
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct SymbolTargetVersion {
+    item_id: EntityId,
+    text_version: BufferVersion,
+    metadata_version: u64,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum SymbolLoadState {
+    Idle,
+    Loading,
+    Ready,
+    Unsupported,
+}
+
+struct SymbolSearchState {
+    target: Option<SymbolTargetVersion>,
+    symbols: Vec<Arc<SymbolCandidate>>,
+    load_state: SymbolLoadState,
+}
+
+impl SymbolSearchState {
+    fn new() -> Self {
+        Self {
+            target: None,
+            symbols: Vec::new(),
+            load_state: SymbolLoadState::Idle,
+        }
+    }
+
+    fn set_unsupported(&mut self) {
+        self.target = None;
+        self.symbols.clear();
+        self.load_state = SymbolLoadState::Unsupported;
+    }
+
+    fn begin_load(&mut self, target: SymbolTargetVersion) {
+        self.target = Some(target);
+        self.symbols.clear();
+        self.load_state = SymbolLoadState::Loading;
+    }
+
+    fn set_symbols(&mut self, target: SymbolTargetVersion, symbols: Vec<Arc<SymbolCandidate>>) {
+        if self.target == Some(target) {
+            self.symbols = symbols;
+            self.load_state = SymbolLoadState::Ready;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum SearchResult {
-    File(Arc<FileCandidate>),
+    File {
+        file: Arc<FileCandidate>,
+        location: Option<(usize, usize)>,
+    },
     Command(usize),
-    LineColumn { line: usize, column: usize },
+    LineColumn {
+        line: usize,
+        column: usize,
+    },
+    Symbol {
+        symbol: Arc<SymbolCandidate>,
+        indented: bool,
+    },
 }
 
 fn ranked_results(
@@ -146,35 +308,41 @@ fn ranked_results(
     input: &str,
 ) -> Vec<SearchResult> {
     let mode = input_mode(input);
-    let query = match mode {
-        InputMode::Empty => return Vec::new(),
+    let (query, include_files, include_commands, location) = match mode {
+        InputMode::Empty | InputMode::LineColumn(_) | InputMode::Symbols(_) => return Vec::new(),
         InputMode::Commands("") => {
             return (0..commands.len().min(MAX_RESULTS))
                 .map(SearchResult::Command)
                 .collect();
         }
-        InputMode::Mixed(query) | InputMode::Commands(query) => query,
+        InputMode::Commands(query) => (query, false, true, None),
+        InputMode::Mixed { query, location } => (query, true, location.is_none(), location),
     };
     let Some(mut matcher) = Matcher::new(query) else {
         return Vec::new();
     };
     let mut scored: Vec<(MatchScore, &str, SearchResult)> = Vec::new();
-    if matches!(mode, InputMode::Mixed(_)) {
+    if include_files {
         scored.extend(files.iter().filter_map(|file| {
             file.match_score(&mut matcher).map(|score| {
                 (
                     score,
                     file.relative.as_str(),
-                    SearchResult::File(file.clone()),
+                    SearchResult::File {
+                        file: file.clone(),
+                        location,
+                    },
                 )
             })
         }));
     }
-    scored.extend(commands.iter().enumerate().filter_map(|(index, command)| {
-        matcher
-            .score_fields(command.title, command.action_name)
-            .map(|score| (score, command.action_name, SearchResult::Command(index)))
-    }));
+    if include_commands {
+        scored.extend(commands.iter().enumerate().filter_map(|(index, command)| {
+            matcher
+                .score_fields(command.title, command.action_name)
+                .map(|score| (score, command.action_name, SearchResult::Command(index)))
+        }));
+    }
     let compare = |left: &(MatchScore, &str, SearchResult),
                    right: &(MatchScore, &str, SearchResult)| {
         right.0.cmp(&left.0).then_with(|| left.1.cmp(right.1))
@@ -185,6 +353,47 @@ fn ranked_results(
     }
     scored.sort_unstable_by(compare);
     scored.into_iter().map(|(_, _, result)| result).collect()
+}
+
+fn ranked_symbols(symbols: &[Arc<SymbolCandidate>], query: &str) -> Vec<SearchResult> {
+    if query.is_empty() {
+        return symbols
+            .iter()
+            .take(MAX_RESULTS)
+            .map(|symbol| SearchResult::Symbol {
+                symbol: symbol.clone(),
+                indented: true,
+            })
+            .collect();
+    }
+    let Some(mut matcher) = Matcher::new(query) else {
+        return Vec::new();
+    };
+    let mut scored: Vec<(MatchScore, usize, Arc<SymbolCandidate>)> = symbols
+        .iter()
+        .enumerate()
+        .filter_map(|(index, symbol)| {
+            symbol
+                .match_score(&mut matcher)
+                .map(|score| (score, index, symbol.clone()))
+        })
+        .collect();
+    let compare = |left: &(MatchScore, usize, Arc<SymbolCandidate>),
+                   right: &(MatchScore, usize, Arc<SymbolCandidate>)| {
+        right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
+    };
+    if scored.len() > MAX_RESULTS {
+        scored.select_nth_unstable_by(MAX_RESULTS, compare);
+        scored.truncate(MAX_RESULTS);
+    }
+    scored.sort_unstable_by(compare);
+    scored
+        .into_iter()
+        .map(|(_, _, symbol)| SearchResult::Symbol {
+            symbol,
+            indented: false,
+        })
+        .collect()
 }
 
 impl FileSearchState {
@@ -217,6 +426,7 @@ impl FileSearchState {
 /// 快速访问的业务数据；输入、列表和通用选择交互由 Picker 拥有。
 struct QuickAccessDelegate {
     state: FileSearchState,
+    symbols: SymbolSearchState,
     workspace: WeakEntity<Workspace>,
     pane: Entity<Pane>,
     commands: Vec<&'static CommandMetadata>,
@@ -224,9 +434,9 @@ struct QuickAccessDelegate {
     results: Vec<SearchResult>,
     last_query: String,
     selected_index: usize,
-    mode: AccessMode,
     project: Entity<Project>,
     scan_task: Option<Task<()>>,
+    symbol_task: Option<Task<()>>,
     _project_subscription: Subscription,
 }
 
@@ -250,8 +460,7 @@ impl QuickAccessDelegate {
                     picker.delegate_mut().invalidate_files();
                     let query = picker.search_input().text(cx);
                     if picker.search_input().focus_handle(cx).is_focused(window)
-                        && matches!(picker.delegate().mode, AccessMode::Mixed)
-                        && matches!(input_mode(&query), InputMode::Mixed(_))
+                        && matches!(input_mode(&query), InputMode::Mixed { .. })
                     {
                         picker.refresh(cx);
                     }
@@ -259,6 +468,7 @@ impl QuickAccessDelegate {
             });
         Self {
             state: FileSearchState::new(),
+            symbols: SymbolSearchState::new(),
             workspace,
             pane,
             commands: commands().collect(),
@@ -266,9 +476,9 @@ impl QuickAccessDelegate {
             results: Vec::new(),
             last_query: String::new(),
             selected_index: 0,
-            mode: AccessMode::Mixed,
             project,
             scan_task: None,
+            symbol_task: None,
             _project_subscription: project_subscription,
         }
     }
@@ -301,6 +511,53 @@ impl QuickAccessDelegate {
             });
         }));
     }
+
+    fn active_item_supports_line_column(&self, cx: &App) -> bool {
+        self.pane
+            .read(cx)
+            .active_item()
+            .is_some_and(|item| item.can_navigate_to_line_column(cx))
+    }
+
+    fn ensure_symbols_loaded(&mut self, cx: &mut Context<Picker<Self>>) {
+        let active = self
+            .pane
+            .read(cx)
+            .active_item()
+            .map(|item| (item.item_id(), item.multi_buffer(cx)));
+        let Some((item_id, Some(multi_buffer))) = active else {
+            self.symbol_task = None;
+            self.symbols.set_unsupported();
+            return;
+        };
+        let snapshot = multi_buffer.update(cx, |buffer, cx| buffer.snapshot(cx));
+        let target = SymbolTargetVersion {
+            item_id,
+            text_version: snapshot.version(),
+            metadata_version: snapshot.metadata_version(),
+        };
+        if self.symbols.target == Some(target)
+            && matches!(
+                self.symbols.load_state,
+                SymbolLoadState::Ready | SymbolLoadState::Loading
+            )
+        {
+            return;
+        }
+        self.symbols.begin_load(target);
+        let load = cx
+            .background_executor()
+            .spawn(async move { SymbolCandidate::from_snapshot(&snapshot) });
+        self.symbol_task = Some(cx.spawn(async move |picker, cx| {
+            let symbols = load.await;
+            let _ = picker.update(cx, |picker, cx| {
+                let delegate = picker.delegate_mut();
+                delegate.symbol_task = None;
+                delegate.symbols.set_symbols(target, symbols);
+                picker.refresh(cx);
+            });
+        }));
+    }
 }
 
 impl PickerDelegate for QuickAccessDelegate {
@@ -314,33 +571,39 @@ impl PickerDelegate for QuickAccessDelegate {
         self.selected_index = index;
     }
     fn placeholder_text(&self) -> &str {
-        match self.mode {
-            AccessMode::Mixed => MIXED_PLACEHOLDER,
-            AccessMode::LineColumn(_) => LINE_COLUMN_PLACEHOLDER,
-        }
+        QUICK_ACCESS_PLACEHOLDER
     }
 
     fn update_matches(&mut self, query: String, cx: &mut Context<Picker<Self>>) {
-        if matches!(self.mode, AccessMode::Mixed)
-            && matches!(input_mode(&query), InputMode::Mixed(_))
-            && self.state.load_state == FileLoadState::Stale
+        let mode = input_mode(&query);
+        if matches!(mode, InputMode::Mixed { .. }) && self.state.load_state == FileLoadState::Stale
         {
             self.start_scan(cx);
         }
+        if matches!(mode, InputMode::Symbols(_)) {
+            self.ensure_symbols_loaded(cx);
+        }
         self.last_query = query.clone();
-        self.results = match &self.mode {
-            AccessMode::Mixed => match input_mode(&query) {
-                InputMode::Empty => self.recent_open_files(cx),
-                InputMode::Commands("") => self.ordered_commands(),
-                _ => ranked_results(&self.state.files, &self.commands, &query),
-            },
-            AccessMode::LineColumn(_) => {
-                if !self.mode.line_column_supported(cx) {
+        self.results = match mode {
+            InputMode::Empty => self.recent_open_files(cx),
+            InputMode::Commands("") => self.ordered_commands(),
+            InputMode::Mixed { .. } | InputMode::Commands(_) => {
+                ranked_results(&self.state.files, &self.commands, &query)
+            }
+            InputMode::LineColumn(location) => {
+                if !self.active_item_supports_line_column(cx) {
                     Vec::new()
                 } else {
-                    parse_line_column(query.trim())
+                    parse_line_column(location)
                         .map(|(line, column)| vec![SearchResult::LineColumn { line, column }])
                         .unwrap_or_default()
+                }
+            }
+            InputMode::Symbols(symbol_query) => {
+                if self.symbols.load_state == SymbolLoadState::Ready {
+                    ranked_symbols(&self.symbols.symbols, symbol_query)
+                } else {
+                    Vec::new()
                 }
             }
         };
@@ -352,17 +615,27 @@ impl PickerDelegate for QuickAccessDelegate {
             return;
         };
         match result {
-            SearchResult::File(file) => {
+            SearchResult::File { file, location } => {
                 let _ = self.workspace.update(cx, |workspace, cx| {
-                    workspace.open_path(
-                        file.path.clone(),
-                        OpenOptions {
-                            focus: true,
-                            transient: false,
-                        },
-                        window,
-                        cx,
-                    )
+                    if let Some((line, column)) = location {
+                        workspace.open_path_at_line_column(
+                            file.path.clone(),
+                            line,
+                            column,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        workspace.open_path(
+                            file.path.clone(),
+                            OpenOptions {
+                                focus: true,
+                                transient: false,
+                            },
+                            window,
+                            cx,
+                        );
+                    }
                 });
             }
             SearchResult::Command(index) => {
@@ -375,9 +648,28 @@ impl PickerDelegate for QuickAccessDelegate {
                 window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
             }
             SearchResult::LineColumn { line, column } => {
-                if let AccessMode::LineColumn(target) = &self.mode
-                    && target.navigate_to_line_column(line, column, cx)
-                {
+                let Some(target) = self
+                    .pane
+                    .read(cx)
+                    .active_item()
+                    .map(|item| item.boxed_clone())
+                else {
+                    return;
+                };
+                if target.navigate_to_line_column(line, column, cx) {
+                    cx.emit(DismissEvent);
+                }
+            }
+            SearchResult::Symbol { symbol, .. } => {
+                let Some(target) = self
+                    .pane
+                    .read(cx)
+                    .active_item()
+                    .map(|item| item.boxed_clone())
+                else {
+                    return;
+                };
+                if target.navigate_to_anchor_range(symbol.entry.item.name_range.clone(), cx) {
                     cx.emit(DismissEvent);
                 }
             }
@@ -385,17 +677,23 @@ impl PickerDelegate for QuickAccessDelegate {
     }
 
     fn render_empty(&self, query: &str, cx: &App) -> Option<AnyElement> {
-        let text = match (&self.mode, input_mode(query)) {
-            (AccessMode::LineColumn(_), _) if !self.mode.line_column_supported(cx) => {
-                "该文件不支持跳转到指定行列"
+        let text = match input_mode(query) {
+            InputMode::LineColumn(_) if !self.active_item_supports_line_column(cx) => {
+                "当前文档不支持跳转到指定行列"
             }
-            (AccessMode::LineColumn(_), InputMode::Empty) => "输入行列数字，例如 42:8、第42行第8列",
-            (AccessMode::LineColumn(_), _) => "请输入有效的行号或行列",
-            (AccessMode::Mixed, InputMode::Empty) => "输入文件或命令 · > 仅搜索命令",
-            (AccessMode::Mixed, InputMode::Commands("")) => "输入命令名称",
-            (AccessMode::Mixed, InputMode::Mixed(_))
-                if self.state.load_state == FileLoadState::Loading =>
-            {
+            InputMode::LineColumn("") => "输入行号或行:列，例如 :42 或 :42:8",
+            InputMode::LineColumn(_) => "请输入有效的行号或行列",
+            InputMode::Symbols(_) => match self.symbols.load_state {
+                SymbolLoadState::Unsupported => "当前文档不支持符号跳转",
+                SymbolLoadState::Loading | SymbolLoadState::Idle => "正在解析符号…",
+                SymbolLoadState::Ready if self.symbols.symbols.is_empty() => {
+                    "当前文档没有可跳转的符号"
+                }
+                SymbolLoadState::Ready => "无匹配符号",
+            },
+            InputMode::Empty => "输入文件或命令 · > 命令 · @ 符号 · : 行列",
+            InputMode::Commands("") => "输入命令名称",
+            InputMode::Mixed { .. } if self.state.load_state == FileLoadState::Loading => {
                 "正在查找文件…"
             }
             _ => "无搜索结果",
@@ -418,7 +716,11 @@ impl PickerDelegate for QuickAccessDelegate {
         cx: &mut Context<Picker<Self>>,
     ) -> AnyElement {
         let highlight_query = match input_mode(&self.last_query) {
-            InputMode::Mixed(query) | InputMode::Commands(query) if !query.is_empty() => {
+            InputMode::Mixed { query, .. }
+            | InputMode::Commands(query)
+            | InputMode::Symbols(query)
+                if !query.is_empty() =>
+            {
                 Some(query)
             }
             _ => None,
@@ -456,7 +758,7 @@ impl PickerDelegate for QuickAccessDelegate {
                 }
                 item
             }
-            SearchResult::File(file) => {
+            SearchResult::File { file, location } => {
                 let mut content = div().flex().items_center().gap(scale::S6).min_w_0().child(
                     div()
                         .flex_shrink_0()
@@ -471,11 +773,24 @@ impl PickerDelegate for QuickAccessDelegate {
                             .child(file.parent.clone()),
                     );
                 }
-                ListItem::new(("quick-access-file", index))
+                let mut item = ListItem::new(("quick-access-file", index))
                     .rounded()
                     .toggle_state(selected)
                     .start_slot(SvgIcon::new(FileIcons::get_icon(&file.path)))
-                    .child(content)
+                    .child(content);
+                if let Some((line, column)) = *location {
+                    let badge = if column > 0 {
+                        format!(":{}:{}", line + 1, column + 1)
+                    } else {
+                        format!(":{}", line + 1)
+                    };
+                    item = item.end_slot(
+                        Text::styled(TextSize::Sm, TextTone::Placeholder, window, cx)
+                            .debug_selector(move || format!("quick-access-file-location-{index}"))
+                            .child(badge),
+                    );
+                }
+                item
             }
             SearchResult::LineColumn { line, column } => {
                 ListItem::new(("quick-access-line-column", index))
@@ -483,6 +798,45 @@ impl PickerDelegate for QuickAccessDelegate {
                     .toggle_state(selected)
                     .start_slot(SvgIcon::new("icons/hash.svg"))
                     .child(format!("跳转到第 {} 行，第 {} 列", line + 1, column + 1))
+            }
+            SearchResult::Symbol { symbol, indented } => {
+                let indent = if *indented {
+                    let depth = symbol.entry.item.depth.min(MAX_SYMBOL_INDENT_DEPTH) as f32;
+                    scale::to_pixels(scale::S12, window) * depth
+                } else {
+                    Pixels::ZERO
+                };
+                let label = highlighted_symbol_text(
+                    &symbol.entry.item.text,
+                    &symbol.entry.item.highlight_ranges,
+                    highlight_query,
+                    cx,
+                );
+                let mut content = div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .pl(indent)
+                    .child(div().min_w_0().truncate().child(label));
+                if let Some(file_label) = &symbol.file_label {
+                    content = content.gap(scale::S6).child(
+                        Text::styled(TextSize::Sm, TextTone::Placeholder, window, cx)
+                            .flex_shrink_0()
+                            .child(file_label.clone()),
+                    );
+                }
+                let mut item = ListItem::new(("quick-access-symbol", index))
+                    .rounded()
+                    .toggle_state(selected)
+                    .child(content);
+                if let Some(line) = symbol.line {
+                    item = item.end_slot(
+                        Text::styled(TextSize::Sm, TextTone::Placeholder, window, cx)
+                            .debug_selector(move || format!("quick-access-symbol-line-{index}"))
+                            .child(format!(":{line}")),
+                    );
+                }
+                item
             }
         };
         item.into_any_element()
@@ -502,7 +856,10 @@ impl QuickAccessDelegate {
             .recent_file_paths(cx)
             .into_iter()
             .take(MAX_RESULTS)
-            .map(|path| SearchResult::File(Arc::new(FileCandidate::new(path, &roots))))
+            .map(|path| SearchResult::File {
+                file: Arc::new(FileCandidate::new(path, &roots)),
+                location: None,
+            })
             .collect()
     }
 
@@ -529,39 +886,139 @@ impl QuickAccessDelegate {
     }
 }
 
-fn highlighted_text(text: &str, query: Option<&str>, cx: &App) -> AnyElement {
+fn match_byte_ranges(text: &str, query: Option<&str>) -> Vec<Range<usize>> {
     let Some(matcher) = query.and_then(Matcher::new) else {
-        return text.to_owned().into_any_element();
+        return Vec::new();
     };
     let positions = matcher.match_positions(text);
     if positions.is_empty() {
-        return text.to_owned().into_any_element();
+        return Vec::new();
     }
     let char_offsets: Vec<(usize, usize)> = text
         .char_indices()
         .map(|(start, ch)| (start, start + ch.len_utf8()))
         .collect();
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    for pos in positions {
+        let Some(&(start, end)) = char_offsets.get(pos) else {
+            continue;
+        };
+        if let Some(last) = ranges.last_mut()
+            && last.end == start
+        {
+            last.end = end;
+        } else {
+            ranges.push(start..end);
+        }
+    }
+    ranges
+}
+
+fn highlighted_text(text: &str, query: Option<&str>, cx: &App) -> AnyElement {
+    let ranges = match_byte_ranges(text, query);
+    if ranges.is_empty() {
+        return text.to_owned().into_any_element();
+    }
     let style = HighlightStyle {
         color: Some(color::current(cx).icon_accent.into()),
         font_weight: Some(FontWeight::SEMIBOLD),
         ..Default::default()
     };
-    let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
-    for pos in positions {
-        let Some(&(start, end)) = char_offsets.get(pos) else {
-            continue;
-        };
-        if let Some((last_range, _)) = highlights.last_mut()
-            && last_range.end == start
-        {
-            last_range.end = end;
-        } else {
-            highlights.push((start..end, style));
-        }
+    let highlights: Vec<(Range<usize>, HighlightStyle)> =
+        ranges.into_iter().map(|range| (range, style)).collect();
+    StyledText::new(text.to_owned())
+        .with_highlights(highlights)
+        .into_any_element()
+}
+
+fn highlighted_symbol_text(
+    text: &str,
+    syntax_ranges: &[(Range<usize>, Arc<str>)],
+    query: Option<&str>,
+    cx: &App,
+) -> AnyElement {
+    let match_ranges = match_byte_ranges(text, query);
+    if syntax_ranges.is_empty() && match_ranges.is_empty() {
+        return text.to_owned().into_any_element();
+    }
+    let names: Vec<Arc<str>> = syntax_ranges
+        .iter()
+        .map(|(_, name)| Arc::clone(name))
+        .collect();
+    let syntax_styles: Vec<(Range<usize>, HighlightStyle)> = syntax_ranges
+        .iter()
+        .map(|(range, _)| range.clone())
+        .zip(syntax::style_table(&names, cx))
+        .collect();
+    let match_style = HighlightStyle {
+        color: Some(color::current(cx).icon_accent.into()),
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..Default::default()
+    };
+    let highlights = merge_highlights(&syntax_styles, &match_ranges, match_style);
+    if highlights.is_empty() {
+        return text.to_owned().into_any_element();
     }
     StyledText::new(text.to_owned())
         .with_highlights(highlights)
         .into_any_element()
+}
+
+/// 将语法高亮区间与模糊匹配高亮区间合并为有序不重叠片段；匹配高亮优先覆盖语法色。
+fn merge_highlights(
+    syntax_styles: &[(Range<usize>, HighlightStyle)],
+    match_ranges: &[Range<usize>],
+    match_style: HighlightStyle,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    if match_ranges.is_empty() {
+        return syntax_styles.to_vec();
+    }
+    if syntax_styles.is_empty() {
+        return match_ranges
+            .iter()
+            .cloned()
+            .map(|range| (range, match_style))
+            .collect();
+    }
+    let mut points = Vec::with_capacity((syntax_styles.len() + match_ranges.len()) * 2);
+    for (range, _) in syntax_styles {
+        points.push(range.start);
+        points.push(range.end);
+    }
+    for range in match_ranges {
+        points.push(range.start);
+        points.push(range.end);
+    }
+    points.sort_unstable();
+    points.dedup();
+
+    let mut merged: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+    let mut syntax_ix = 0;
+    let mut match_ix = 0;
+    for window in points.windows(2) {
+        let (start, end) = (window[0], window[1]);
+        if start >= end {
+            continue;
+        }
+        while syntax_ix < syntax_styles.len() && syntax_styles[syntax_ix].0.end <= start {
+            syntax_ix += 1;
+        }
+        while match_ix < match_ranges.len() && match_ranges[match_ix].end <= start {
+            match_ix += 1;
+        }
+        let in_match = match_ix < match_ranges.len() && match_ranges[match_ix].start <= start;
+        let style = if in_match {
+            Some(match_style)
+        } else if syntax_ix < syntax_styles.len() && syntax_styles[syntax_ix].0.start <= start {
+            Some(syntax_styles[syntax_ix].1)
+        } else {
+            None
+        };
+        if let Some(style) = style {
+            merged.push((start..end, style));
+        }
+    }
+    merged
 }
 
 /// 常驻顶栏入口及结果浮层的布局宿主；不持有输入、选中索引或列表状态。
@@ -599,9 +1056,7 @@ impl QuickAccess {
         let focus_subscription = cx.on_focus(&input_focus, window, |search, _, cx| {
             search.picker.update(cx, |picker, cx| {
                 let query = picker.search_input().text(cx);
-                if matches!(picker.delegate().mode, AccessMode::Mixed)
-                    && matches!(input_mode(&query), InputMode::Mixed(_))
-                {
+                if matches!(input_mode(&query), InputMode::Mixed { .. }) {
                     picker.delegate_mut().invalidate_files();
                 }
                 picker.refresh(cx);
@@ -611,9 +1066,11 @@ impl QuickAccess {
         let blur_subscription = cx.on_blur(&input_focus, window, |search, _, cx| {
             search.host.clear();
             search.picker.update(cx, |picker, cx| {
-                if !matches!(picker.delegate().mode, AccessMode::Mixed) {
-                    picker.delegate_mut().mode = AccessMode::Mixed;
-                    Self::sync_placeholder(picker, cx);
+                let query = picker.search_input().text(cx);
+                if matches!(
+                    input_mode(&query),
+                    InputMode::LineColumn(_) | InputMode::Symbols(_)
+                ) {
                     picker.set_query("", cx);
                 }
             });
@@ -639,22 +1096,24 @@ impl QuickAccess {
         }
     }
 
-    fn sync_placeholder(
-        picker: &mut Picker<QuickAccessDelegate>,
-        cx: &mut Context<Picker<QuickAccessDelegate>>,
-    ) {
-        let placeholder = picker.delegate().placeholder_text().to_owned();
-        picker.search_input().set_placeholder_text(&placeholder, cx);
+    fn open_with_query(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.picker.update(cx, |picker, cx| {
+            picker.set_query(query, cx);
+        });
+        self.host.activate(window, cx);
+        window.focus(&self.picker.read(cx).search_input().focus_handle(cx), cx);
+        cx.notify();
     }
 
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.picker.update(cx, |picker, cx| {
-            if !matches!(picker.delegate().mode, AccessMode::Mixed) {
-                picker.delegate_mut().mode = AccessMode::Mixed;
-                Self::sync_placeholder(picker, cx);
+            let query = picker.search_input().text(cx);
+            if matches!(
+                input_mode(&query),
+                InputMode::LineColumn(_) | InputMode::Symbols(_)
+            ) {
                 picker.set_query("", cx);
             } else {
-                Self::sync_placeholder(picker, cx);
                 picker.refresh(cx);
             }
         });
@@ -664,37 +1123,20 @@ impl QuickAccess {
     }
 
     pub(crate) fn focus_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.picker.update(cx, |picker, cx| {
-            picker.delegate_mut().mode = AccessMode::Mixed;
-            Self::sync_placeholder(picker, cx);
-            picker.set_query("> ", cx);
-        });
-        self.host.activate(window, cx);
-        window.focus(&self.picker.read(cx).search_input().focus_handle(cx), cx);
-        cx.notify();
+        self.open_with_query("> ", window, cx);
     }
 
-    pub(crate) fn focus_line_column(
-        &mut self,
-        target: Box<dyn ItemHandle>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.picker.update(cx, |picker, cx| {
-            picker.delegate_mut().mode = AccessMode::LineColumn(target);
-            Self::sync_placeholder(picker, cx);
-            picker.set_query("", cx);
-        });
-        self.host.activate(window, cx);
-        window.focus(&self.picker.read(cx).search_input().focus_handle(cx), cx);
-        cx.notify();
+    pub(crate) fn focus_line_column(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_with_query(":", window, cx);
+    }
+
+    pub(crate) fn focus_symbols(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_with_query("@", window, cx);
     }
 
     fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.host.dismiss(window, cx);
         self.picker.update(cx, |picker, cx| {
-            picker.delegate_mut().mode = AccessMode::Mixed;
-            Self::sync_placeholder(picker, cx);
             picker.set_query("", cx);
         });
         if self
@@ -719,12 +1161,11 @@ impl QuickAccess {
         let width = slot.size.width;
 
         let (input, results, mode_icon) = self.picker.update(cx, |picker, cx| {
-            let mode_icon = match picker.delegate().mode {
-                AccessMode::LineColumn(_) => "icons/hash.svg",
-                AccessMode::Mixed => match input_mode(&picker.search_input().text(cx)) {
-                    InputMode::Commands(_) => "icons/chevron_right.svg",
-                    InputMode::Empty | InputMode::Mixed(_) => "icons/magnifying_glass.svg",
-                },
+            let mode_icon = match input_mode(&picker.search_input().text(cx)) {
+                InputMode::Commands(_) => "icons/chevron_right.svg",
+                InputMode::LineColumn(_) => "icons/hash.svg",
+                InputMode::Symbols(_) => "icons/at_sign.svg",
+                InputMode::Empty | InputMode::Mixed { .. } => "icons/magnifying_glass.svg",
             };
             (
                 picker.render_input(cx),

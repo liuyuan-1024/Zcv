@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use gpui::{Context, PromptLevel, Window, prelude::*};
 use zcv_actions::{
-    About, FocusCommands, FocusLineColumn, FocusQuickAccess, ToggleHarnessMode,
+    About, FocusCommands, FocusLineColumn, FocusQuickAccess, FocusSymbols, ToggleHarnessMode,
     ToggleRecentProjects,
 };
 use zcv_activity::ActivitySource;
@@ -57,16 +57,12 @@ pub(super) fn assemble_workspace(
         commands_bar.update(cx, |bar, cx| bar.focus_commands(window, cx));
     });
     let line_column_bar = top_bar.clone();
-    workspace.register_action(move |workspace, _: &FocusLineColumn, window, cx| {
-        let Some(target) = workspace
-            .pane()
-            .read(cx)
-            .active_item()
-            .map(|item| item.boxed_clone())
-        else {
-            return;
-        };
-        line_column_bar.update(cx, |bar, cx| bar.focus_line_column(target, window, cx));
+    workspace.register_action(move |_workspace, _: &FocusLineColumn, window, cx| {
+        line_column_bar.update(cx, |bar, cx| bar.focus_line_column(window, cx));
+    });
+    let symbols_bar = top_bar.clone();
+    workspace.register_action(move |_workspace, _: &FocusSymbols, window, cx| {
+        symbols_bar.update(cx, |bar, cx| bar.focus_symbols(window, cx));
     });
     let recent_projects = top_bar.read(cx).recent_projects.clone();
     workspace.register_action(move |_workspace, _: &ToggleRecentProjects, window, cx| {

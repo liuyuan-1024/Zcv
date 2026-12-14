@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::{QuietWatcher, empty_workspace};
+use crate::test_support::{QuietWatcher, empty_workspace, workspace_with_project};
 use std::{cell::Cell, fs, rc::Rc};
 use zcv_actions::{PickerCancel, PickerConfirm, PickerSelectNext};
 
@@ -217,36 +217,23 @@ fn line_column_entry_reuses_input_and_normal_search_does_not_offer_navigation(
             other: cx.focus_handle(),
         }
     });
-    let (search, workspace, other) = cx.read_entity(&host, |host, _| {
-        (
-            host.search.clone(),
-            host._workspace.clone(),
-            host.other.clone(),
-        )
-    });
+    let (search, other) =
+        cx.read_entity(&host, |host, _| (host.search.clone(), host.other.clone()));
     let original_input = cx.read_entity(&search, |search, cx| {
         search.picker.read(cx).search_input().clone()
     });
-    workspace.update_in(cx, |workspace, window, cx| {
-        let target = workspace
-            .pane()
-            .read(cx)
-            .active_item()
-            .expect("测试文档应为活动项")
-            .boxed_clone();
-        search.update(cx, |search, cx| {
-            search.focus_line_column(target, window, cx)
-        });
+    search.update_in(cx, |search, window, cx| {
+        search.focus_line_column(window, cx);
     });
     search.update_in(cx, |search, _, cx| {
         search.picker.update(cx, |picker, cx| {
-            assert!(matches!(picker.delegate().mode, AccessMode::LineColumn(_)));
-            picker.set_query("1", cx);
+            assert_eq!(picker.search_input().text(cx), ":");
+            picker.set_query(":1", cx);
             assert_eq!(
                 picker.delegate().results,
                 vec![SearchResult::LineColumn { line: 0, column: 0 }]
             );
-            picker.set_query("阿斯顿佛12南山大佛34还有56", cx);
+            picker.set_query(":阿斯顿佛12南山大佛34还有56", cx);
             assert_eq!(
                 picker.delegate().results,
                 vec![SearchResult::LineColumn {
@@ -261,8 +248,11 @@ fn line_column_entry_reuses_input_and_normal_search_does_not_offer_navigation(
     cx.run_until_parked();
     search.update_in(cx, |search, _, cx| {
         search.picker.update(cx, |picker, cx| {
-            assert!(matches!(picker.delegate().mode, AccessMode::LineColumn(_)));
-            picker.set_query("sad分12阿斯顿发记录4", cx);
+            assert!(matches!(
+                input_mode(&picker.search_input().text(cx)),
+                InputMode::LineColumn(_)
+            ));
+            picker.set_query(":sad分12阿斯顿发记录4", cx);
             assert_eq!(
                 picker.delegate().results,
                 vec![SearchResult::LineColumn {
@@ -280,7 +270,10 @@ fn line_column_entry_reuses_input_and_normal_search_does_not_offer_navigation(
         search.picker.update(cx, |picker, cx| {
             assert!(Arc::ptr_eq(&original_input, picker.search_input()));
             picker.set_query("1", cx);
-            assert!(matches!(picker.delegate().mode, AccessMode::Mixed));
+            assert!(matches!(
+                input_mode(&picker.search_input().text(cx)),
+                InputMode::Mixed { .. }
+            ));
             assert!(
                 !picker
                     .delegate()
@@ -433,10 +426,10 @@ fn asynchronous_files_refresh_current_picker_query_and_keep_single_input(cx: &mu
             "后台扫描应已完成"
         );
         assert!(picker.delegate().results.iter().any(
-            |result| matches!(result, SearchResult::File(candidate) if candidate.path == file)
+            |result| matches!(result, SearchResult::File { file: candidate, .. } if candidate.path == file)
         ));
         assert!(!picker.delegate().results.iter().any(
-            |result| matches!(result, SearchResult::File(candidate) if candidate.name == "first.rs")
+            |result| matches!(result, SearchResult::File { file: candidate, .. } if candidate.name == "first.rs")
         ));
     });
 }
@@ -465,15 +458,20 @@ fn line_column_entry_for_unsupported_item_has_no_navigation_result(cx: &mut Test
             other: cx.focus_handle(),
         }
     });
-    let search = cx.read_entity(&host, |host, _| host.search.clone());
-    search.update_in(cx, |search, window, cx| {
+    let (search, workspace) = cx.read_entity(&host, |host, _| {
+        (host.search.clone(), host._workspace.clone())
+    });
+    workspace.update_in(cx, |workspace, window, cx| {
         let item = cx.new(|cx| UnsupportedItem {
             focus: cx.focus_handle(),
         });
-        search.focus_line_column(Box::new(item), window, cx);
+        workspace.open_item(Box::new(item), window, cx);
+    });
+    search.update_in(cx, |search, window, cx| {
+        search.focus_line_column(window, cx);
         search.picker.update(cx, |picker, cx| {
-            assert!(!picker.delegate().mode.line_column_supported(cx));
-            picker.set_query("42:8", cx);
+            assert!(!picker.delegate().active_item_supports_line_column(cx));
+            picker.set_query(":42:8", cx);
             assert!(picker.delegate().results.is_empty());
         });
     });
@@ -521,23 +519,41 @@ fn matches_file_name_and_project_relative_path() {
     assert_eq!(
         search("SEARCH.RS"),
         vec![
-            SearchResult::File(files[2].clone()),
-            SearchResult::File(files[1].clone())
+            SearchResult::File {
+                file: files[2].clone(),
+                location: None,
+            },
+            SearchResult::File {
+                file: files[1].clone(),
+                location: None,
+            }
         ]
     );
     assert_eq!(
         search("test/search"),
-        vec![SearchResult::File(files[1].clone())]
+        vec![SearchResult::File {
+            file: files[1].clone(),
+            location: None,
+        }]
     );
     assert_eq!(
         search("qckaccs"),
-        vec![SearchResult::File(files[0].clone())]
+        vec![SearchResult::File {
+            file: files[0].clone(),
+            location: None,
+        }]
     );
     assert_eq!(
         search("srchrs"),
         vec![
-            SearchResult::File(files[2].clone()),
-            SearchResult::File(files[1].clone())
+            SearchResult::File {
+                file: files[2].clone(),
+                location: None,
+            },
+            SearchResult::File {
+                file: files[1].clone(),
+                location: None,
+            }
         ]
     );
     assert!(search("not-found").is_empty());
@@ -549,11 +565,25 @@ fn empty_query_does_not_show_arbitrary_project_files() {
 }
 
 #[test]
-fn prefixes_only_filter_the_default_mixed_results() {
+fn unified_prefixes_route_mixed_commands_line_column_and_symbols() {
     assert_eq!(input_mode("  "), InputMode::Empty);
-    assert_eq!(input_mode("src/main"), InputMode::Mixed("src/main"));
+    assert_eq!(
+        input_mode("src/main"),
+        InputMode::Mixed {
+            query: "src/main",
+            location: None,
+        }
+    );
+    assert_eq!(
+        input_mode("src/main.rs:42:8"),
+        InputMode::Mixed {
+            query: "src/main.rs",
+            location: Some((41, 7)),
+        }
+    );
     assert_eq!(input_mode("> save"), InputMode::Commands("save"));
-    assert_eq!(input_mode(":42:8"), InputMode::Mixed(":42:8"));
+    assert_eq!(input_mode(":42:8"), InputMode::LineColumn("42:8"));
+    assert_eq!(input_mode("@render"), InputMode::Symbols("render"));
     let files = [Arc::new(FileCandidate::new(
         PathBuf::from("/project/save.rs"),
         &[PathBuf::from("/project")],
@@ -566,8 +596,18 @@ fn prefixes_only_filter_the_default_mixed_results() {
     };
     let commands = [&SAVE_CMD];
     let mixed = ranked_results(&files, &commands, "save");
-    assert!(mixed.contains(&SearchResult::File(files[0].clone())));
+    assert!(mixed.contains(&SearchResult::File {
+        file: files[0].clone(),
+        location: None,
+    }));
     assert!(mixed.contains(&SearchResult::Command(0)));
+    assert_eq!(
+        ranked_results(&files, &commands, "save.rs:12:3"),
+        vec![SearchResult::File {
+            file: files[0].clone(),
+            location: Some((11, 2)),
+        }]
+    );
     assert_eq!(
         ranked_results(&files, &commands, ">save"),
         vec![SearchResult::Command(0)]
@@ -581,6 +621,7 @@ fn prefixes_only_filter_the_default_mixed_results() {
         vec![SearchResult::Command(0)]
     );
     assert!(ranked_results(&files, &commands, ":42").is_empty());
+    assert!(ranked_results(&files, &commands, "@main").is_empty());
 }
 
 #[test]
@@ -647,7 +688,10 @@ fn numeric_query_only_offers_matching_files_and_commands() {
     );
     assert_eq!(
         ranked_results(&files, &names, "42"),
-        vec![SearchResult::File(files[0].clone())]
+        vec![SearchResult::File {
+            file: files[0].clone(),
+            location: None,
+        }]
     );
 }
 
@@ -680,6 +724,9 @@ fn command_candidates_come_from_described_actions(cx: &mut TestAppContext) {
         );
         assert!(search.commands.iter().any(|command| {
             command.action_name == "workspace::FocusLineColumn" && command.title == "跳转到行列"
+        }));
+        assert!(search.commands.iter().any(|command| {
+            command.action_name == "workspace::FocusSymbols" && command.title == "跳转到符号"
         }));
         assert!(
             !search
@@ -809,9 +856,10 @@ fn ranked_file_result_survives_file_cache_replacement() {
         "刷新缓存后不应继续产出旧候选"
     );
 
-    let SearchResult::File(file) = &results[0] else {
+    let SearchResult::File { file, location } = &results[0] else {
         panic!("文件搜索结果应保留文件候选");
     };
+    assert_eq!(*location, None);
     assert_eq!(file.path, Path::new("/project/src/main.rs"));
     assert_eq!(file.name, "main.rs");
     assert_eq!(file.parent, "src");
@@ -1021,4 +1069,343 @@ fn palette_layout_and_result_typography_follow_window_zoom(cx: &mut TestAppConte
             );
         }
     }
+}
+
+#[test]
+fn split_file_location_handles_line_column_and_preserves_non_location_colons() {
+    assert_eq!(
+        split_file_location("pane.rs:42"),
+        ("pane.rs", Some((41, 0)))
+    );
+    assert_eq!(
+        split_file_location("pane.rs:42:8"),
+        ("pane.rs", Some((41, 7)))
+    );
+    assert_eq!(
+        split_file_location("pane.rs:42:"),
+        ("pane.rs", Some((41, 0)))
+    );
+    assert_eq!(split_file_location("pane.rs:"), ("pane.rs", None));
+    assert_eq!(
+        split_file_location("workspace::Save"),
+        ("workspace::Save", None)
+    );
+    assert_eq!(split_file_location("workspace::"), ("workspace::", None));
+    assert_eq!(
+        split_file_location(r"C:\project\pane.rs:12"),
+        (r"C:\project\pane.rs", Some((11, 0)))
+    );
+    assert_eq!(
+        split_file_location(r"C:\project\pane.rs:12:3"),
+        (r"C:\project\pane.rs", Some((11, 2)))
+    );
+    assert_eq!(
+        split_file_location(r"C:\project\pane.rs"),
+        (r"C:\project\pane.rs", None)
+    );
+    assert_eq!(split_file_location("pane.rs:0"), ("pane.rs:0", None));
+}
+
+#[gpui::test]
+fn focus_symbols_command_has_no_default_shortcut(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let languages = Arc::new(LanguageRegistry::new());
+    cx.update(|cx| {
+        zcv_editor::init(cx, languages.clone());
+        zcv_keymap::init(cx).expect("内置快捷键应加载成功");
+    });
+    cx.read(|cx| {
+        assert_eq!(
+            zcv_keymap::display_shortcut(&zcv_actions::FocusSymbols, cx),
+            None,
+            "符号跳转仅作为命令暴露，不绑定默认快捷键"
+        );
+    });
+}
+
+struct RecordingFileItem {
+    focus: FocusHandle,
+    path: PathBuf,
+    multi_buffer: Entity<zcv_multi_buffer::MultiBuffer>,
+    navigated_line_column: Arc<std::sync::Mutex<Option<(usize, usize)>>>,
+    navigated_anchor_range:
+        Arc<std::sync::Mutex<Option<Range<zcv_multi_buffer::MultiBufferAnchor>>>>,
+}
+
+impl Focusable for RecordingFileItem {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl EventEmitter<()> for RecordingFileItem {}
+
+impl crate::Item for RecordingFileItem {
+    type Event = ();
+
+    fn tab_content_text(&self, _: &App) -> SharedString {
+        self.path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+            .into()
+    }
+
+    fn item_path(&self, _: &App) -> Option<PathBuf> {
+        Some(self.path.clone())
+    }
+
+    fn multi_buffer(&self, _: &App) -> Option<Entity<zcv_multi_buffer::MultiBuffer>> {
+        Some(self.multi_buffer.clone())
+    }
+
+    fn can_navigate_to_line_column(&self, _: &App) -> bool {
+        true
+    }
+
+    fn navigate_to_line_column(
+        &mut self,
+        line: usize,
+        column: usize,
+        _: &mut Context<Self>,
+    ) -> bool {
+        *self.navigated_line_column.lock().unwrap() = Some((line, column));
+        true
+    }
+
+    fn navigate_to_anchor_range(
+        &mut self,
+        range: Range<zcv_multi_buffer::MultiBufferAnchor>,
+        _: &mut Context<Self>,
+    ) -> bool {
+        *self.navigated_anchor_range.lock().unwrap() = Some(range);
+        true
+    }
+}
+
+impl Render for RecordingFileItem {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().track_focus(&self.focus)
+    }
+}
+
+struct RecordingFileProvider {
+    navigated_line_column: Arc<std::sync::Mutex<Option<(usize, usize)>>>,
+    navigated_anchor_range:
+        Arc<std::sync::Mutex<Option<Range<zcv_multi_buffer::MultiBufferAnchor>>>>,
+}
+
+impl crate::ItemProvider for RecordingFileProvider {
+    fn supports(&self, path: &Path, _: &App) -> bool {
+        path.extension().and_then(|ext| ext.to_str()) == Some("rs")
+    }
+
+    fn load(
+        &self,
+        path: PathBuf,
+        project: Entity<Project>,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<crate::LoadedFile>> {
+        let navigated_line_column = self.navigated_line_column.clone();
+        let navigated_anchor_range = self.navigated_anchor_range.clone();
+        let language_buffer = match project.update(cx, |project, cx| project.open_buffer(&path, cx))
+        {
+            Ok(buffer) => buffer,
+            Err(error) => return Task::ready(Err(error.into())),
+        };
+        let multi_buffer =
+            cx.new(|cx| zcv_multi_buffer::MultiBuffer::singleton(language_buffer, cx));
+        let loaded = crate::LoadedFile::new(path.clone(), move |cx| {
+            let item = cx.new(|cx| RecordingFileItem {
+                focus: cx.focus_handle(),
+                path,
+                multi_buffer,
+                navigated_line_column,
+                navigated_anchor_range,
+            });
+            Box::new(item) as Box<dyn crate::ItemHandle>
+        });
+        Task::ready(Ok(loaded))
+    }
+}
+
+#[gpui::test]
+fn file_with_line_column_opens_file_at_target_location(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let languages = Arc::new(LanguageRegistry::new());
+    let navigated_line_column = Arc::new(std::sync::Mutex::new(None));
+    let navigated_anchor_range = Arc::new(std::sync::Mutex::new(None));
+    cx.update(|cx| {
+        zcv_editor::init(cx, languages.clone());
+        crate::register_item_provider(
+            RecordingFileProvider {
+                navigated_line_column: navigated_line_column.clone(),
+                navigated_anchor_range: navigated_anchor_range.clone(),
+            },
+            cx,
+        );
+    });
+    let temp = tempfile::tempdir().expect("应创建临时目录");
+    let root = temp.path().to_path_buf();
+    let file = root.join("target.rs");
+    fs::write(&file, "line1\nline2\nabcdefg\n").expect("应写入测试文件");
+
+    let (host, visual) = cx.add_window_view(|window, cx| {
+        let project = cx.new(|cx| {
+            Project::new_with_watcher(
+                vec![root.clone()],
+                Arc::new(QuietWatcher),
+                languages.clone(),
+                cx,
+            )
+            .expect("应创建本地项目")
+        });
+        let workspace = cx.new(|cx| workspace_with_project(project.clone(), window, cx));
+        let pane = workspace.read(cx).pane().clone();
+        FocusHost {
+            search: cx.new(|cx| {
+                QuickAccess::new(
+                    project,
+                    pane,
+                    workspace.downgrade(),
+                    PopoverLayer::default(),
+                    window,
+                    cx,
+                )
+            }),
+            _workspace: workspace,
+            previous: cx.focus_handle(),
+            other: cx.focus_handle(),
+        }
+    });
+    let search = visual.read_entity(&host, |host, _| host.search.clone());
+    visual.run_until_parked();
+    search.update_in(visual, |search, window, cx| {
+        search.focus(window, cx);
+        search.picker.update(cx, |picker, cx| {
+            picker.set_query("target.rs:3:4", cx);
+        });
+    });
+    visual.run_until_parked();
+    visual.dispatch_action(PickerConfirm);
+    visual.run_until_parked();
+
+    assert_eq!(
+        *navigated_line_column.lock().unwrap(),
+        Some((2, 3)),
+        "输入 target.rs:3:4 确认后应打开文件并定位到第 3 行第 4 列"
+    );
+}
+
+#[gpui::test]
+fn symbol_prefix_lists_filters_and_navigates_active_editor_symbols(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let languages = Arc::new(LanguageRegistry::new());
+    let navigated_line_column = Arc::new(std::sync::Mutex::new(None));
+    let navigated_anchor_range = Arc::new(std::sync::Mutex::new(None));
+    cx.update(|cx| {
+        zcv_editor::init(cx, languages.clone());
+        crate::register_item_provider(
+            RecordingFileProvider {
+                navigated_line_column: navigated_line_column.clone(),
+                navigated_anchor_range: navigated_anchor_range.clone(),
+            },
+            cx,
+        );
+    });
+    let temp = tempfile::tempdir().expect("应创建临时目录");
+    let root = temp.path().to_path_buf();
+    let file = root.join("demo.rs");
+    fs::write(
+        &file,
+        "struct Alpha;\n\nfn first_fn() {}\n\nfn target_helper() {}\n",
+    )
+    .expect("应写入 Rust 测试文件");
+
+    let (host, visual) = cx.add_window_view(|window, cx| {
+        let project = cx.new(|cx| {
+            Project::new_with_watcher(
+                vec![root.clone()],
+                Arc::new(QuietWatcher),
+                languages.clone(),
+                cx,
+            )
+            .expect("应创建本地项目")
+        });
+        let workspace = cx.new(|cx| workspace_with_project(project.clone(), window, cx));
+        let pane = workspace.read(cx).pane().clone();
+        FocusHost {
+            search: cx.new(|cx| {
+                QuickAccess::new(
+                    project,
+                    pane,
+                    workspace.downgrade(),
+                    PopoverLayer::default(),
+                    window,
+                    cx,
+                )
+            }),
+            _workspace: workspace,
+            previous: cx.focus_handle(),
+            other: cx.focus_handle(),
+        }
+    });
+    let (search, workspace) = visual.read_entity(&host, |host, _| {
+        (host.search.clone(), host._workspace.clone())
+    });
+    visual.run_until_parked();
+    workspace.update_in(visual, |workspace, window, cx| {
+        workspace.open_path(
+            file.clone(),
+            OpenOptions {
+                focus: true,
+                transient: false,
+            },
+            window,
+            cx,
+        );
+    });
+    visual.run_until_parked();
+
+    search.update_in(visual, |search, window, cx| {
+        search.focus_symbols(window, cx);
+    });
+    visual.run_until_parked();
+    visual.read_entity(&search, |search, cx| {
+        let picker = search.picker.read(cx);
+        assert_eq!(picker.search_input().text(cx), "@");
+        assert!(
+            picker.delegate().results.len() >= 3,
+            "空 @ 应列出当前文件的全部语法符号"
+        );
+    });
+
+    search.update_in(visual, |search, _, cx| {
+        search.picker.update(cx, |picker, cx| {
+            picker.set_query("@target_helper", cx);
+        });
+    });
+    visual.run_until_parked();
+    let expected_range = visual.read_entity(&search, |search, cx| {
+        let picker = search.picker.read(cx);
+        let Some(SearchResult::Symbol { symbol, .. }) = picker.delegate().results.first() else {
+            panic!("应匹配到 target_helper 符号");
+        };
+        assert_eq!(symbol.entry.item.name, "target_helper");
+        assert_eq!(symbol.line, Some(5));
+        symbol.entry.item.name_range.clone()
+    });
+
+    visual.dispatch_action(PickerConfirm);
+    visual.run_until_parked();
+
+    assert_eq!(
+        navigated_anchor_range.lock().unwrap().take(),
+        Some(expected_range),
+        "确认符号后应定位到该符号的名称锚点范围"
+    );
+    visual.read_entity(&search, |search, _| {
+        assert!(!search.host.is_open(), "确认符号跳转后应关闭浮层");
+    });
 }

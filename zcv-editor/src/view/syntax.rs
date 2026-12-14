@@ -81,17 +81,17 @@ impl Editor {
             .collect()
     }
 
-    /// 将大纲项的稳定名称锚点解析到当前组合快照后定位。
-    pub fn navigate_to_outline_item(
+    /// 将组合快照中的稳定锚点范围解析后定位并选中。
+    pub fn navigate_to_anchor_range(
         &mut self,
-        item: &OutlineItem<MultiBufferAnchor>,
+        range: Range<MultiBufferAnchor>,
         cx: &mut Context<Self>,
     ) -> bool {
         let snapshot = self.display_snapshot(cx);
         let buffer = snapshot.buffer_snapshot();
         let (Ok(Some(start)), Ok(Some(end))) = (
-            buffer.projected_anchor_offset(&item.name_range.start),
-            buffer.projected_anchor_offset(&item.name_range.end),
+            buffer.projected_anchor_offset(&range.start),
+            buffer.projected_anchor_offset(&range.end),
         ) else {
             return false;
         };
@@ -101,5 +101,14 @@ impl Editor {
         self.select_byte_range(start.get()..end.get(), cx);
         self.request_scroll_to_top(NAVIGATION_TOP_OFFSET, cx);
         true
+    }
+
+    /// 将大纲项的稳定名称锚点解析到当前组合快照后定位。
+    pub fn navigate_to_outline_item(
+        &mut self,
+        item: &OutlineItem<MultiBufferAnchor>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.navigate_to_anchor_range(item.name_range.clone(), cx)
     }
 }

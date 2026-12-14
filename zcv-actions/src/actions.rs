@@ -129,6 +129,7 @@ described_actions!(
         FocusCommands,
         Cancel,
         FocusLineColumn => ("跳转到行列", "跳转到当前文档的指定行和列"),
+        FocusSymbols => ("跳转到符号", "搜索并跳转到当前文档的语法符号"),
         GitFetch => ("获取远程更新", "从远程仓库获取最新提交"),
         GitPull => ("拉取远程更新", "将远程更新合入当前分支"),
         GitPush => ("推送当前分支", "将本地提交推送到远程仓库"),

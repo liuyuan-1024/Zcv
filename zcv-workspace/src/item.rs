@@ -120,6 +120,15 @@ pub trait Item: Focusable + EventEmitter<Self::Event> + Render + Sized + 'static
         false
     }
 
+    /// 把 Item 定位到源锚点范围（如语法符号名称）；不支持的 Item 返回 false。
+    fn navigate_to_anchor_range(
+        &mut self,
+        _range: Range<MultiBufferAnchor>,
+        _cx: &mut Context<Self>,
+    ) -> bool {
+        false
+    }
+
     /// 定位到 0-indexed 逻辑行列；列按 Unicode scalar value 计数。
     fn navigate_to_line_column(
         &mut self,
@@ -214,6 +223,7 @@ pub trait ItemHandle: Send + 'static {
     fn navigate_to_byte_range(&self, range: Range<usize>, cx: &mut App) -> bool;
     fn visible_source_anchor(&self, cx: &mut App) -> Option<MultiBufferAnchor>;
     fn reveal_source_anchor(&self, anchor: MultiBufferAnchor, cx: &mut App) -> bool;
+    fn navigate_to_anchor_range(&self, range: Range<MultiBufferAnchor>, cx: &mut App) -> bool;
     fn navigate_to_line_column(&self, line: usize, column: usize, cx: &mut App) -> bool;
     fn can_navigate_to_line_column(&self, cx: &App) -> bool;
     fn as_preview_item(&self, cx: &App) -> Option<Box<dyn PreviewItemHandle>>;
@@ -321,6 +331,10 @@ impl<T: Item> ItemHandle for Entity<T> {
 
     fn reveal_source_anchor(&self, anchor: MultiBufferAnchor, cx: &mut App) -> bool {
         self.update(cx, |item, cx| item.reveal_source_anchor(anchor, cx))
+    }
+
+    fn navigate_to_anchor_range(&self, range: Range<MultiBufferAnchor>, cx: &mut App) -> bool {
+        self.update(cx, |item, cx| item.navigate_to_anchor_range(range, cx))
     }
 
     fn navigate_to_line_column(&self, line: usize, column: usize, cx: &mut App) -> bool {

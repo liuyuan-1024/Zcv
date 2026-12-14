@@ -28,12 +28,11 @@ impl Watcher for QuietWatcher {
 }
 
 /// 每个工作区使用独立的持久化目录；夹具不读取或覆盖用户布局。
-pub(crate) fn empty_workspace(
-    languages: Arc<LanguageRegistry>,
+pub(crate) fn workspace_with_project(
+    project: Entity<Project>,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Workspace {
-    let project = empty_project(languages, cx);
     let directory = tempfile::tempdir().expect("应创建独立的工作区存储目录");
     let layout_directory = directory.path().to_path_buf();
     let bounds_path = directory.path().join("bounds.json");
@@ -48,6 +47,16 @@ pub(crate) fn empty_workspace(
         cx,
         |_, _, _| {},
     )
+}
+
+/// 每个工作区使用独立的持久化目录；夹具不读取或覆盖用户布局。
+pub(crate) fn empty_workspace(
+    languages: Arc<LanguageRegistry>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> Workspace {
+    let project = empty_project(languages, cx);
+    workspace_with_project(project, window, cx)
 }
 
 pub(crate) fn empty_project(languages: Arc<LanguageRegistry>, cx: &mut App) -> Entity<Project> {

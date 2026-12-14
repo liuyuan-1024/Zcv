@@ -114,6 +114,14 @@ impl Item for Editor {
         true
     }
 
+    fn navigate_to_anchor_range(
+        &mut self,
+        range: Range<MultiBufferAnchor>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        Editor::navigate_to_anchor_range(self, range, cx)
+    }
+
     fn navigate_to_line_column(
         &mut self,
         line: usize,

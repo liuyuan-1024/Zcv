@@ -1288,6 +1288,7 @@ fn removed_item_stops_reporting_errors_and_reopen_subscribes_once(cx: &mut TestA
 
 #[gpui::test]
 fn tab_right_click_context_menu_supports_path_copy_and_batch_close(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("应创建临时目录");
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (pane, cx) = cx.add_window_view(|_, cx| test_pane(cx));
 
@@ -1299,7 +1300,7 @@ fn tab_right_click_context_menu_supports_path_copy_and_batch_close(cx: &mut Test
                 cx.new(|cx| LanguageBuffer::new(text, None, Arc::new(LanguageRegistry::new()), cx));
             cx.new(|cx| MultiBuffer::singleton(lang, cx))
         });
-        let path = PathBuf::from(format!("/workspace/{name}"));
+        let path = directory.path().join(name);
         let item = cx.new(|cx| TestSourceItem::new(buffer, path, cx));
         let item_id = item.entity_id();
         cx.update(|window, cx| {
@@ -1342,7 +1343,7 @@ fn tab_right_click_context_menu_supports_path_copy_and_batch_close(cx: &mut Test
     assert!(!pane.read_with(cx, |pane, _| pane.context_menu.is_open()));
     assert_eq!(
         cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
-        Some("/workspace/a.rs".to_owned())
+        Some(directory.path().join("a.rs").to_string_lossy().into_owned())
     );
 
     // 对 b.rs 选“关闭右侧所有标签”：启用项 0=向右分屏，1=向下分屏，2=关闭当前标签，3=关闭其他标签，4=关闭左侧所有标签，5=关闭右侧所有标签。

@@ -207,7 +207,11 @@ fn incoming_files_share_pending_workspace_window(cx: &mut TestAppContext) {
                     .collect::<Vec<_>>();
                 let mut expected = files
                     .iter()
-                    .map(|file| std::fs::canonicalize(file).unwrap())
+                    .map(|file| {
+                        zcv_path::AbsolutePathBuf::canonicalize(file)
+                            .expect("文件应可规范化")
+                            .into_path_buf()
+                    })
                     .collect::<Vec<_>>();
                 opened.sort();
                 expected.sort();

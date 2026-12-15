@@ -119,8 +119,9 @@ fn multi_root_breadcrumbs_prefix_the_disambiguated_root_label() {
 
 #[test]
 fn collapsed_breadcrumbs_keep_directory_targets_aligned() {
+    let directory = tempfile::tempdir().expect("应创建临时目录");
     let relative = PathBuf::from("a/b/c/d/e/f/g/h/i/j/k/l/m/file.rs");
-    let active = Path::new("/project").join(&relative);
+    let active = directory.path().join(&relative);
     let segments = breadcrumb_segments(
         relative
             .components()
@@ -320,16 +321,15 @@ fn resolved_file_path_distinguishes_in_project_and_external_paths(cx: &mut TestA
         assert_eq!(resolved_external.relative, None);
     });
 
-    let from_parts =
-        ResolvedFilePath::from_parts(Path::new("/repo/src/lib.rs"), Path::new("src/lib.rs"))
-            .expect("组合文档文件头路径应可解析");
-    assert_eq!(from_parts.absolute, PathBuf::from("/repo/src/lib.rs"));
+    let source = root.as_path().join("src/lib.rs");
+    let from_parts = ResolvedFilePath::from_parts(&source, Path::new("src/lib.rs"))
+        .expect("组合文档文件头路径应可解析");
+    assert_eq!(from_parts.absolute, source);
     assert_eq!(from_parts.relative, Some(PathBuf::from("src/lib.rs")));
 
     let external_parts =
-        ResolvedFilePath::from_parts(Path::new("/tmp/a.txt"), Path::new("/tmp/a.txt"))
-            .expect("外部显示路径应可解析");
-    assert_eq!(external_parts.absolute, PathBuf::from("/tmp/a.txt"));
+        ResolvedFilePath::from_parts(&external, &external).expect("外部显示路径应可解析");
+    assert_eq!(external_parts.absolute, external);
     assert_eq!(external_parts.relative, None);
 }
 

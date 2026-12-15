@@ -1,26 +1,19 @@
-//! 文件文本边界：UTF-8/BOM 解码与 Buffer 的加载 / 保存。
+//! 文件文本边界：文件 IO 与 Buffer 的加载 / 保存。
 //!
-//! `zcv-text::Buffer` 在接收文本时统一换行；保存按快照的换行元数据写入。
+//! 编码算法与元数据归属 `zcv-text::TextEncoding`；本模块只负责文件读写、版本校验与错误分类。
 
 use std::{
     error::Error,
     fmt::{self, Display, Formatter},
     io::{self, Write},
     path::PathBuf,
-    str,
 };
+
 use zcv_language::{FileDiskState, FileHandle};
-
 use zcv_text::{
-    BufferVersion, ByteOffset, LineEnding, Snapshot, TextError, TextRange, TextRead,
-    TransactionError,
+    BufferVersion, ByteOffset, DecodeError, LineEnding, Snapshot, TextEncoding, TextError,
+    TextRange, TextRead, TransactionError,
 };
-
-/// 单次 `read` 系统调用最多吃多少字节。
-const READ_BUFFER_SIZE: usize = 64 * 1024;
-
-/// UTF-8 BOM 字节序列。
-const UTF8_BOM: &[u8; 3] = b"\xEF\xBB\xBF";
 
 /// 文件内容不能进入文本管线的原因；工作区与 Git 修订共享同一解码边界。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +61,21 @@ impl From<io::Error> for BufferLoadError {
 impl From<TextError> for BufferLoadError {
     fn from(value: TextError) -> Self {
         Self::Text(value)
+    }
+}
+
+impl From<DecodeError> for BufferLoadError {
+    fn from(value: DecodeError) -> Self {
+        match value {
+            DecodeError::Binary => Self::Binary,
+            DecodeError::InvalidUtf8 {
+                valid_up_to,
+                error_len,
+            } => Self::InvalidUtf8 {
+                valid_up_to,
+                error_len,
+            },
+        }
     }
 }
 
@@ -129,6 +137,10 @@ pub enum BufferSaveError {
     Io(io::Error),
     Text(TextError),
     Conflict(PathBuf),
+    UnencodableCharacter {
+        encoding: TextEncoding,
+        character: char,
+    },
 }
 
 impl From<io::Error> for BufferSaveError {
@@ -149,6 +161,16 @@ impl Display for BufferSaveError {
             Self::Io(error) => write!(f, "文件保存 IO 失败：{error}"),
             Self::Text(error) => write!(f, "文件保存校验失败：{error}"),
             Self::Conflict(path) => write!(f, "文件在磁盘上已改动：{}", path.display()),
+            Self::UnencodableCharacter {
+                encoding,
+                character,
+            } => write!(
+                f,
+                "内容包含无法使用 {} 编码保存的字符 '{}'（U+{:04X}）",
+                encoding.label(),
+                character,
+                u32::from(*character)
+            ),
         }
     }
 }
@@ -158,7 +180,7 @@ impl Error for BufferSaveError {
         match self {
             Self::Io(error) => Some(error),
             Self::Text(error) => Some(error),
-            Self::Conflict(_) => None,
+            Self::Conflict(_) | Self::UnencodableCharacter { .. } => None,
         }
     }
 }
@@ -169,6 +191,7 @@ impl BufferSaveError {
             Self::Io(error) => FileErrorDiagnostic::io(error),
             Self::Text(_) => FileErrorDiagnostic::category("文本模型校验失败"),
             Self::Conflict(_) => FileErrorDiagnostic::category("磁盘内容冲突"),
+            Self::UnencodableCharacter { .. } => FileErrorDiagnostic::category("编码不兼容"),
         }
     }
 }
@@ -208,90 +231,31 @@ impl Display for FileErrorDiagnostic {
     }
 }
 
-/// 流式解码 `reader` 为 UTF-8 文本，剥离 BOM 并拒绝非法 UTF-8；换行格式由 Buffer 识别。
-///
-/// 不完整 UTF-8 codepoint（最多 3 字节）保留在读缓冲首端，下一轮拼接。
-pub(crate) fn decode_to_string<R: io::Read>(mut reader: R) -> Result<String, BufferLoadError> {
-    let mut output = String::new();
-    let mut buffer = vec![0u8; READ_BUFFER_SIZE];
-    let mut fill_idx = 0usize;
-
-    let mut consumed_bytes = 0usize;
-    let mut pending_bom_check = true;
-
-    loop {
-        let read_count = reader.read(&mut buffer[fill_idx..])?;
-        let eof = read_count == 0;
-        fill_idx += read_count;
-
-        // BOM 检查（first-time only）——必须在 UTF-8 校验之前。
-        // 因为 BOM 本身是合法 UTF-8（U+FEFF），不剥离会让它落进文本首字符。
-        if pending_bom_check {
-            if fill_idx >= UTF8_BOM.len() {
-                if buffer.starts_with(UTF8_BOM) {
-                    buffer.copy_within(UTF8_BOM.len()..fill_idx, 0);
-                    fill_idx -= UTF8_BOM.len();
-                }
-                pending_bom_check = false;
-            } else if eof {
-                pending_bom_check = false;
-            } else {
-                continue;
-            }
-        }
-
-        if buffer[..fill_idx].contains(&0) {
-            return Err(BufferLoadError::Binary);
-        }
-
-        let valid = classify_utf8(&buffer[..fill_idx]);
-        if valid.valid_count > 0 {
-            // SAFETY: 上一行已通过 `std::str::from_utf8` / `classify_utf8` 校验过这段字节是合法 UTF-8。
-            let text = unsafe { str::from_utf8_unchecked(&buffer[..valid.valid_count]) };
-            output.push_str(text);
-            consumed_bytes += valid.valid_count;
-        }
-
-        match valid.tail_kind {
-            TailKind::AllValid | TailKind::IncompleteCodepoint => {
-                let remaining = fill_idx - valid.valid_count;
-                if remaining > 0 {
-                    buffer.copy_within(valid.valid_count..fill_idx, 0);
-                }
-                fill_idx = remaining;
-            }
-            TailKind::InvalidBytes(bad_len) => {
-                return Err(BufferLoadError::InvalidUtf8 {
-                    valid_up_to: consumed_bytes,
-                    error_len: Some(bad_len),
-                });
-            }
-        }
-
-        if eof {
-            if fill_idx > 0 {
-                // 最后一段 incomplete codepoint 没有续命机会了。
-                return Err(BufferLoadError::InvalidUtf8 {
-                    valid_up_to: consumed_bytes,
-                    error_len: None,
-                });
-            }
-            break;
-        }
-
-        // 缓冲被一个迭代填满且无法消费——按 ropey 同样的逻辑视为非法（codepoint 不会到 64 KiB）。
-        if fill_idx == READ_BUFFER_SIZE {
-            return Err(BufferLoadError::InvalidUtf8 {
-                valid_up_to: consumed_bytes,
-                error_len: None,
-            });
-        }
-    }
-
-    Ok(output)
+/// 读取并自动探测编码解码 `reader`，返回文本与探测出的编码。
+pub(crate) fn decode_to_text<R: io::Read>(
+    mut reader: R,
+) -> Result<(String, TextEncoding), BufferLoadError> {
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes)?;
+    Ok(TextEncoding::detect_and_decode(&bytes)?)
 }
 
-/// 按快照的换行格式写入 `writer`，先校验调用方持有的版本仍然新鲜。
+/// 解码 `reader` 为文本（仅返回正文，供不需要保留编码元数据的消费方使用）。
+pub(crate) fn decode_to_string<R: io::Read>(reader: R) -> Result<String, BufferLoadError> {
+    decode_to_text(reader).map(|(text, _)| text)
+}
+
+/// 按用户显式指定的编码重新解码 `reader`（用于「通过编码重新打开」）。
+pub(crate) fn decode_with_encoding<R: io::Read>(
+    mut reader: R,
+    encoding: TextEncoding,
+) -> Result<String, BufferLoadError> {
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes)?;
+    Ok(encoding.decode(&bytes))
+}
+
+/// 按快照的编码与换行格式写入 `writer`，先校验版本与无损可编码性，避免写盘中途失败损毁原文件。
 ///
 /// 只消费只读快照；宿主完成真实写盘后由文档实体标记保存点。
 pub(crate) fn write_buffer_to<W: Write>(
@@ -308,18 +272,43 @@ pub(crate) fn write_buffer_to<W: Write>(
         )));
     }
 
+    let encoding = snapshot.encoding();
     let range = TextRange::new(ByteOffset::ZERO, snapshot.len_bytes()).map_err(TextError::from)?;
-    let chunks = snapshot.chunks(range)?;
-    for chunk in chunks {
+    encoding
+        .validate_encodable(snapshot.chunks(range)?)
+        .map_err(|character| BufferSaveError::UnencodableCharacter {
+            encoding,
+            character,
+        })?;
+
+    let bom = encoding.bom();
+    if !bom.is_empty() {
+        writer.write_all(bom)?;
+    }
+
+    let mut encoded = Vec::new();
+    let mut write_slice = |slice: &str| -> Result<(), BufferSaveError> {
+        encoded.clear();
+        encoding
+            .encode_into(slice, &mut encoded)
+            .map_err(|character| BufferSaveError::UnencodableCharacter {
+                encoding,
+                character,
+            })?;
+        writer.write_all(&encoded)?;
+        Ok(())
+    };
+
+    for chunk in snapshot.chunks(range)? {
         match snapshot.line_ending() {
-            LineEnding::Lf => writer.write_all(chunk.as_bytes())?,
+            LineEnding::Lf => write_slice(chunk)?,
             LineEnding::Crlf => {
                 for part in chunk.split_inclusive('\n') {
                     if let Some(content) = part.strip_suffix('\n') {
-                        writer.write_all(content.as_bytes())?;
-                        writer.write_all(b"\r\n")?;
+                        write_slice(content)?;
+                        write_slice("\r\n")?;
                     } else {
-                        writer.write_all(part.as_bytes())?;
+                        write_slice(part)?;
                     }
                 }
             }
@@ -329,42 +318,9 @@ pub(crate) fn write_buffer_to<W: Write>(
     Ok(())
 }
 
-struct ValidPrefix {
-    valid_count: usize,
-    tail_kind: TailKind,
-}
-
-enum TailKind {
-    AllValid,
-    /// 尾部是合法 UTF-8 多字节序列的开头（≤3 字节），等待下一 chunk 续命。
-    IncompleteCodepoint,
-    /// 尾部存在 `n` 字节不可恢复非法序列。
-    InvalidBytes(usize),
-}
-
 #[cfg(test)]
 #[path = "tests/text_file_tests.rs"]
 mod tests;
-
-fn classify_utf8(bytes: &[u8]) -> ValidPrefix {
-    match str::from_utf8(bytes) {
-        Ok(_) => ValidPrefix {
-            valid_count: bytes.len(),
-            tail_kind: TailKind::AllValid,
-        },
-        Err(error) => {
-            let valid_count = error.valid_up_to();
-            let tail_kind = match error.error_len() {
-                None => TailKind::IncompleteCodepoint,
-                Some(length) => TailKind::InvalidBytes(length),
-            };
-            ValidPrefix {
-                valid_count,
-                tail_kind,
-            }
-        }
-    }
-}
 
 /// 本地文件元数据只在文件边界读取；缺失与读取失败具有不同语义。
 pub(crate) fn local_file_handle(path: PathBuf) -> io::Result<FileHandle> {

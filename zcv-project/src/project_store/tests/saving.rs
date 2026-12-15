@@ -520,3 +520,87 @@ fn line_ending_switch_writes_crlf_and_lf_without_truncation(cx: &mut TestAppCont
         });
     }
 }
+
+#[gpui::test]
+async fn encoding_save_and_reopen_roundtrip_and_rejects_dirty_reopen(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("编码.txt");
+    fs::write(&path, "你好\n").unwrap();
+    let project = test_project(directory.path().to_path_buf(), cx);
+    let buffer = project
+        .update(cx, |project, cx| project.open_buffer(&path, cx))
+        .unwrap();
+    assert_eq!(
+        buffer.read_with(cx, |source, _| source.encoding()),
+        zcv_text::TextEncoding::Utf8
+    );
+
+    // 切换编码保存为 GB18030，磁盘字节按 GB18030 写入。
+    buffer.update(cx, |source, cx| {
+        source
+            .set_encoding(zcv_text::TextEncoding::Gb18030, cx)
+            .unwrap()
+    });
+    assert!(buffer.read_with(cx, |source, _| source.is_dirty()));
+    // 脏文档不允许直接按编码重新打开。
+    let dirty_reopen = project
+        .update(cx, |project, cx| {
+            project.reopen_buffer_with_encoding(buffer.clone(), zcv_text::TextEncoding::Utf8, cx)
+        })
+        .await;
+    assert!(dirty_reopen.is_err());
+
+    project
+        .update(cx, |project, cx| {
+            project.save_file_buffers(
+                vec![(buffer.clone(), path.clone())],
+                FileSaveConflictPolicy::Reject,
+                cx,
+            )
+        })
+        .unwrap();
+    let raw = fs::read(&path).unwrap();
+    let mut expected_gb18030 = Vec::new();
+    zcv_text::TextEncoding::Gb18030
+        .encode_into("你好\n", &mut expected_gb18030)
+        .unwrap();
+    assert_eq!(raw, expected_gb18030);
+    assert!(!buffer.read_with(cx, |source, _| source.is_dirty()));
+
+    // 干净文档按指定编码重新打开（如按 ISO-8859-1 再按 GB18030 重新解码）。
+    project
+        .update(cx, |project, cx| {
+            project.reopen_buffer_with_encoding(
+                buffer.clone(),
+                zcv_text::TextEncoding::Iso88591,
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+    let read_text = |source: &zcv_language::LanguageBuffer| {
+        let snap = source.text_snapshot();
+        snap.slice_text(zcv_text::TextRange::new(ByteOffset::ZERO, snap.len_bytes()).unwrap())
+            .unwrap()
+            .as_str()
+            .to_owned()
+    };
+    buffer.read_with(cx, |source, _| {
+        assert_eq!(source.encoding(), zcv_text::TextEncoding::Iso88591);
+        assert!(!source.is_dirty());
+        assert_ne!(read_text(source), "你好\n");
+    });
+
+    project
+        .update(cx, |project, cx| {
+            project.reopen_buffer_with_encoding(buffer.clone(), zcv_text::TextEncoding::Gb18030, cx)
+        })
+        .await
+        .unwrap();
+    buffer.read_with(cx, |source, _| {
+        assert_eq!(source.encoding(), zcv_text::TextEncoding::Gb18030);
+        assert!(!source.is_dirty());
+        assert_eq!(read_text(source), "你好\n");
+    });
+}

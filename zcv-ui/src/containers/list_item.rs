@@ -10,9 +10,13 @@ use zcv_theme::{color, radius, scale};
 
 use crate::{Text, TextSize, TextTone, row_height};
 
-/// 行内光标：禁用行不给出可点击提示，其余行提示可点击。
-fn cursor_for_state(disabled: bool) -> Option<CursorStyle> {
-    (!disabled).then_some(CursorStyle::PointingHand)
+/// 行内光标：禁用行显示禁用光标，其余行提示可点击。
+fn cursor_for_state(disabled: bool) -> CursorStyle {
+    if disabled {
+        CursorStyle::OperationNotAllowed
+    } else {
+        CursorStyle::PointingHand
+    }
 }
 
 /// 通用列表项。
@@ -44,7 +48,7 @@ impl ListItem {
         }
     }
 
-    /// 禁用时使用默认光标，内容置灰由调用方负责。
+    /// 禁用时显示禁用光标并置灰文本。
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -122,11 +126,9 @@ impl RenderOnce for ListItem {
                 row.hover(move |style| style.text_color(colors.text))
             })
             .when(self.rounded, |row| row.rounded(Self::CORNER_RADIUS))
+            .cursor(cursor_for_state(disabled))
             // test cfg 下注册 debug bounds，供行高断言使用。
             .debug_selector(|| "list-item".into());
-        if let Some(cursor) = cursor_for_state(disabled) {
-            row = row.cursor(cursor);
-        }
         if self.selected {
             row = row.bg(colors.element_selected);
         }

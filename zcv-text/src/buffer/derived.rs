@@ -67,6 +67,7 @@ impl Buffer {
             state.edit_log.clone(),
             state.insertions.clone(),
             self.line_ending,
+            self.encoding,
         );
         Ok(EditedBufferSnapshot {
             base_version,

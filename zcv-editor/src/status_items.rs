@@ -6,19 +6,21 @@
 use std::{num::NonZeroUsize, time::Duration};
 
 use gpui::{
-    Context, DismissEvent, Entity, EventEmitter, FocusHandle, IntoElement, Render, Subscription,
-    WeakEntity, Window, div, prelude::*,
+    AnyElement, App, Context, DismissEvent, Div, Entity, EventEmitter, FocusHandle, IntoElement,
+    KeyDownEvent, Render, SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
-use zcv_actions::FocusLineColumn;
+use zcv_actions::{FocusLineColumn, PickerConfirm, PickerSecondaryConfirm};
 use zcv_keymap::display_shortcut;
 use zcv_language::LanguageBuffer;
+use zcv_picker::{Picker, PickerDelegate, PickerPopover};
+use zcv_project::Project;
 use zcv_settings::TabConfig;
-use zcv_text::LineEnding;
-use zcv_theme::{radius, scale};
+use zcv_text::{LineEnding, TextEncoding};
+use zcv_theme::{color, radius, scale};
 use zcv_ui::{
     Button, ButtonSize, ButtonStyle, Checkbox, ContextMenu, ContextMenuEntry, ContextMenuHost,
-    Divider, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Stepper, Surface, Text,
-    TextSize, TextTone, ToastKind, overlay,
+    Divider, ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Shortcut, Stepper,
+    Surface, SvgIcon, Text, TextSize, TextTone, ToastKind, overlay,
 };
 use zcv_workspace::{ItemHandle, StatusItemView, Workspace};
 
@@ -136,29 +138,35 @@ impl Render for ActiveBufferLanguage {
 /// 当前源文档的快捷设置；文档事实按需读取，不在状态栏保存可写副本。
 struct BufferSettings {
     editor: Option<WeakEntity<Editor>>,
+    project: Option<WeakEntity<Project>>,
+    layer: PopoverLayer,
     menu: ContextMenuHost,
     indentation: PopoverHost,
     indentation_panel: Option<(Entity<IndentationSettings>, Subscription)>,
+    encoding: Option<PickerPopover<EncodingPickerDelegate>>,
     _subscription: Option<Subscription>,
 }
 
 impl BufferSettings {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(project: Option<WeakEntity<Project>>, cx: &mut Context<Self>) -> Self {
         let layer = PopoverLayer::default();
         Self {
             editor: None,
+            project,
             menu: ContextMenuHost::in_layer(cx.focus_handle(), layer.clone()),
-            indentation: PopoverHost::new(cx.focus_handle(), layer),
+            indentation: PopoverHost::new(cx.focus_handle(), layer.clone()),
             indentation_panel: None,
+            encoding: None,
+            layer,
             _subscription: None,
         }
     }
 
-    fn active_buffer(&self, cx: &gpui::App) -> Option<(Entity<LanguageBuffer>, bool)> {
+    fn active_buffer(&self, cx: &App) -> Option<(Entity<LanguageBuffer>, bool)> {
         self.editor.as_ref()?.upgrade()?.read(cx).active_buffer(cx)
     }
 
-    fn editable_buffer(&self, cx: &gpui::App) -> Option<Entity<LanguageBuffer>> {
+    fn editable_buffer(&self, cx: &App) -> Option<Entity<LanguageBuffer>> {
         let (buffer, editable) = self.active_buffer(cx)?;
         (editable && !buffer.read(cx).is_read_only()).then_some(buffer)
     }
@@ -183,17 +191,8 @@ impl BufferSettings {
                         .handler(move |_, window, cx| {
                             if let Ok(Err(error)) =
                                 target.update(cx, |buffer, cx| buffer.set_line_ending(value, cx))
-                                && let Some(workspace) = window.root::<Workspace>().flatten()
                             {
-                                workspace.update(cx, |workspace, cx| {
-                                    workspace.show_toast(
-                                        ToastKind::Error,
-                                        format!("切换换行符失败：{error:#}"),
-                                        vec![],
-                                        Some(Duration::from_secs(5)),
-                                        cx,
-                                    );
-                                });
+                                show_status_error(window, format!("切换换行符失败：{error:#}"), cx);
                             }
                         }),
                 );
@@ -201,6 +200,7 @@ impl BufferSettings {
             menu.select_checked_or_first()
         });
         self.indentation_panel = None;
+        self.encoding = None;
         self.menu.deploy(
             menu,
             OverlayAnchor::AtTrigger,
@@ -229,12 +229,53 @@ impl BufferSettings {
         let dismiss = cx.subscribe_in(&panel, window, |this, _, _: &DismissEvent, window, cx| {
             this.dismiss_indentation(window, cx);
         });
+        self.encoding = None;
         self.indentation_panel = Some((panel, dismiss));
         self.indentation.toggle(focus.clone(), focus, window, cx);
         cx.notify();
     }
 
-    fn render_indentation(&self, window: &Window) -> Option<gpui::Div> {
+    fn dismiss_encoding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(popover) = self.encoding.take() {
+            popover.dismiss(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn toggle_encoding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.encoding.as_ref().is_some_and(PickerPopover::is_open) {
+            self.dismiss_encoding(window, cx);
+            return;
+        }
+        let Some(source) = self.editable_buffer(cx) else {
+            return;
+        };
+        let project = self.project.clone().or_else(|| {
+            window
+                .root::<Workspace>()
+                .flatten()
+                .map(|workspace| workspace.read(cx).project().downgrade())
+        });
+        let delegate = EncodingPickerDelegate::new(source, project, cx);
+        let picker = cx.new(|cx| Picker::new(delegate, px(300.0), window, cx));
+        let popover = PickerPopover::with_on_dismiss(
+            picker,
+            self.layer.clone(),
+            Self::dismiss_encoding,
+            window,
+            cx,
+        );
+        self.indentation_panel = None;
+        popover.toggle(window, cx);
+        self.encoding = Some(popover);
+        cx.notify();
+    }
+
+    fn render_encoding(&self, window: &Window, cx: &App) -> Option<Div> {
+        self.encoding.as_ref()?.render(window, cx)
+    }
+
+    fn render_indentation(&self, window: &Window) -> Option<Div> {
         if !self.indentation.is_open() {
             return None;
         }
@@ -264,8 +305,10 @@ impl StatusItemView for BufferSettings {
         self._subscription = None;
         let layer = PopoverLayer::default();
         self.menu = ContextMenuHost::in_layer(cx.focus_handle(), layer.clone());
-        self.indentation = PopoverHost::new(cx.focus_handle(), layer);
+        self.indentation = PopoverHost::new(cx.focus_handle(), layer.clone());
         self.indentation_panel = None;
+        self.encoding = None;
+        self.layer = layer;
         self.editor = editor.as_ref().map(Entity::downgrade);
         if let Some(editor) = editor {
             self._subscription = Some(cx.observe(&editor, |_, _, cx| cx.notify()));
@@ -283,6 +326,7 @@ impl Render for BufferSettings {
         let tab = source.snapshot().settings.tab;
         let disabled = !editable || source.is_read_only();
         let indentation = format!("缩进:{}", tab.tab_size);
+        let encoding = source.encoding().label();
         let ending = source.line_ending().label();
         div()
             .relative()
@@ -302,6 +346,20 @@ impl Render for BufferSettings {
                             })),
                     )
                     .children(self.render_indentation(window)),
+            )
+            .child(
+                div()
+                    .relative()
+                    .child(
+                        Button::text("status-bar.encoding", encoding)
+                            .label("设置当前文档的编码")
+                            .disabled(disabled)
+                            .keyboard_focusable()
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_encoding(window, cx)),
+                            ),
+                    )
+                    .children(self.render_encoding(window, cx)),
             )
             .child(
                 div()
@@ -336,12 +394,12 @@ impl IndentationSettings {
         target: &WeakEntity<LanguageBuffer>,
         text: &str,
         direction: i8,
-        cx: &mut gpui::App,
-    ) -> Result<(), gpui::SharedString> {
+        cx: &mut App,
+    ) -> Result<(), SharedString> {
         let value = text
             .trim()
             .parse::<usize>()
-            .map_err(|_| gpui::SharedString::from("请输入 1–8 的整数"))?;
+            .map_err(|_| SharedString::from("请输入 1–8 的整数"))?;
         if !(1..=8).contains(&value) {
             return Err("缩进宽度须为 1–8".into());
         }
@@ -367,7 +425,7 @@ impl IndentationSettings {
                 );
                 Ok(())
             })
-            .map_err(|_| gpui::SharedString::from("当前文档已关闭"))?
+            .map_err(|_| SharedString::from("当前文档已关闭"))?
     }
 
     fn new(source: Entity<LanguageBuffer>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -465,7 +523,7 @@ impl Render for IndentationSettings {
                 });
             });
         }
-        let row = |title: &'static str, control: gpui::AnyElement| {
+        let row = |title: &'static str, control: AnyElement| {
             div()
                 .flex()
                 .items_center()
@@ -486,7 +544,7 @@ impl Render for IndentationSettings {
             .track_focus(&self.focus)
             .key_context("IndentationSettings")
             .on_action(cx.listener(|_, _: &zcv_actions::menu::Cancel, _, cx| cx.emit(DismissEvent)))
-            .on_key_down(cx.listener(|_, event: &gpui::KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     cx.emit(DismissEvent);
                     cx.stop_propagation();
@@ -518,12 +576,255 @@ impl Render for IndentationSettings {
     }
 }
 
+/// 编码选择器数据源：支持按编码名称或别名过滤，底部提供重开与转换保存操作。
+struct EncodingPickerDelegate {
+    source: WeakEntity<LanguageBuffer>,
+    project: Option<WeakEntity<Project>>,
+    matches: Vec<TextEncoding>,
+    selected: usize,
+}
+
+impl EncodingPickerDelegate {
+    fn new(source: Entity<LanguageBuffer>, project: Option<WeakEntity<Project>>, cx: &App) -> Self {
+        let current = source.read(cx).encoding();
+        let matches = TextEncoding::ALL.to_vec();
+        let selected = matches
+            .iter()
+            .position(|&encoding| encoding == current)
+            .unwrap_or(0);
+        Self {
+            source: source.downgrade(),
+            project,
+            matches,
+            selected,
+        }
+    }
+
+    fn selected_encoding(&self) -> Option<TextEncoding> {
+        self.matches.get(self.selected).copied()
+    }
+
+    fn can_save(&self, cx: &App) -> bool {
+        self.selected_encoding().is_some()
+            && self
+                .source
+                .upgrade()
+                .is_some_and(|buffer| !buffer.read(cx).is_read_only())
+    }
+
+    fn can_reopen(&self, cx: &App) -> bool {
+        self.can_save(cx)
+            && self
+                .project
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .is_some()
+            && self
+                .source
+                .upgrade()
+                .is_some_and(|buffer| buffer.read(cx).file_path().is_some())
+    }
+
+    fn save_with_selected(&self, window: &mut Window, cx: &mut Context<Picker<Self>>) {
+        let Some(encoding) = self.selected_encoding() else {
+            return;
+        };
+        let Some(source) = self.source.upgrade() else {
+            cx.emit(DismissEvent);
+            return;
+        };
+        if let Err(error) = source.update(cx, |buffer, cx| buffer.set_encoding(encoding, cx)) {
+            show_status_error(window, format!("切换编码失败：{error:#}"), cx);
+            return;
+        }
+        cx.emit(DismissEvent);
+    }
+
+    fn reopen_with_selected(&self, window: &mut Window, cx: &mut Context<Picker<Self>>) {
+        let Some(encoding) = self.selected_encoding() else {
+            return;
+        };
+        let Some(source) = self.source.upgrade() else {
+            cx.emit(DismissEvent);
+            return;
+        };
+        let Some(project) = self.project.as_ref().and_then(WeakEntity::upgrade) else {
+            show_status_error(window, "当前文档无法重新打开".to_owned(), cx);
+            return;
+        };
+        let task = project.update(cx, |project, cx| {
+            project.reopen_buffer_with_encoding(source, encoding, cx)
+        });
+        cx.spawn_in(window, async move |picker, cx| {
+            let result = task.await;
+            let _ = picker.update_in(cx, |_, window, cx| match result {
+                Ok(()) => cx.emit(DismissEvent),
+                Err(error) => {
+                    show_status_error(window, format!("按编码重新打开失败：{error:#}"), cx);
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+impl PickerDelegate for EncodingPickerDelegate {
+    fn match_count(&self) -> usize {
+        self.matches.len()
+    }
+
+    fn selected_index(&self) -> usize {
+        self.selected
+    }
+
+    fn set_selected_index(&mut self, ix: usize) {
+        self.selected = ix;
+    }
+
+    fn placeholder_text(&self) -> &str {
+        "搜索编码..."
+    }
+
+    fn update_matches(&mut self, query: String, cx: &mut Context<Picker<Self>>) {
+        let normalized = normalize_encoding_query(&query);
+        self.matches = if normalized.is_empty() {
+            TextEncoding::ALL.to_vec()
+        } else {
+            TextEncoding::ALL
+                .iter()
+                .copied()
+                .filter(|encoding| {
+                    let label = normalize_encoding_query(encoding.label());
+                    let aliases = normalize_encoding_query(encoding.search_aliases());
+                    label.contains(&normalized) || aliases.contains(&normalized)
+                })
+                .collect()
+        };
+        let current = self
+            .source
+            .upgrade()
+            .map(|source| source.read(cx).encoding());
+        self.selected = current
+            .and_then(|current| self.matches.iter().position(|&item| item == current))
+            .unwrap_or(0);
+    }
+
+    fn confirm(&mut self, window: &mut Window, cx: &mut Context<Picker<Self>>) {
+        if self.can_save(cx) {
+            self.save_with_selected(window, cx);
+        }
+    }
+
+    fn confirm_secondary(&mut self, window: &mut Window, cx: &mut Context<Picker<Self>>) {
+        if self.can_reopen(cx) {
+            self.reopen_with_selected(window, cx);
+        }
+    }
+
+    fn render_match(
+        &self,
+        ix: usize,
+        selected: bool,
+        _window: &mut Window,
+        cx: &mut Context<Picker<Self>>,
+    ) -> AnyElement {
+        let encoding = self.matches[ix];
+        let is_current = self
+            .source
+            .upgrade()
+            .is_some_and(|source| source.read(cx).encoding() == encoding);
+        ListItem::new(("encoding-match", ix))
+            .rounded()
+            .toggle_state(selected)
+            .child(encoding.label())
+            .when(is_current, |item| {
+                item.end_slot(SvgIcon::new("icons/check.svg").color(color::current(cx).icon_accent))
+            })
+            .into_any_element()
+    }
+
+    fn footer_count(&self) -> usize {
+        2
+    }
+
+    fn render_footer_item(
+        &self,
+        ix: usize,
+        selected: bool,
+        _window: &mut Window,
+        cx: &mut Context<Picker<Self>>,
+    ) -> AnyElement {
+        let (id, label, enabled, shortcut) = match ix {
+            0 => (
+                "encoding-save",
+                "通过编码保存",
+                self.can_save(cx),
+                display_shortcut(&PickerConfirm, cx),
+            ),
+            _ => (
+                "encoding-reopen",
+                "通过编码重新打开",
+                self.can_reopen(cx),
+                display_shortcut(&PickerSecondaryConfirm, cx),
+            ),
+        };
+        div()
+            .debug_selector(move || id.into())
+            .child(
+                ListItem::new(id)
+                    .rounded()
+                    .toggle_state(selected)
+                    .disabled(!enabled)
+                    .child(label)
+                    .when_some(shortcut, |item, text| {
+                        item.end_slot(Shortcut::new(text).disabled(!enabled))
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn confirm_footer_item(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Picker<Self>>,
+    ) {
+        match ix {
+            0 if self.can_save(cx) => self.save_with_selected(window, cx),
+            1 if self.can_reopen(cx) => self.reopen_with_selected(window, cx),
+            _ => {}
+        }
+    }
+}
+
+fn normalize_encoding_query(text: &str) -> String {
+    text.chars()
+        .filter(|ch| !matches!(ch, '-' | '_' | ' '))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn show_status_error(window: &mut Window, message: String, cx: &mut App) {
+    if let Some(workspace) = window.root::<Workspace>().flatten() {
+        workspace.update(cx, |workspace, cx| {
+            workspace.show_toast(
+                ToastKind::Error,
+                message,
+                vec![],
+                Some(Duration::from_secs(5)),
+                cx,
+            );
+        });
+    }
+}
+
 /// 把编辑器状态项注册到工作区底栏右侧。
 pub fn install_status_items(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
+    let project = workspace.project().downgrade();
     let status_bar = workspace.status_bar().clone();
     status_bar.update(cx, |bar, cx| {
         bar.add_right_item(cx.new(|_| CursorPosition::new()), cx);
-        bar.add_right_item(cx.new(BufferSettings::new), cx);
+        bar.add_right_item(cx.new(|cx| BufferSettings::new(Some(project), cx)), cx);
         bar.add_right_item(cx.new(|_| ActiveBufferLanguage::new()), cx);
     });
 }

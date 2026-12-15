@@ -26,6 +26,7 @@ zcv-language.workspace = true
 zcv-buffer-diff.workspace = true
 zcv-multi-buffer.workspace = true
 zcv-path.workspace = true
+zcv-picker.workspace = true
 zcv-project.workspace = true
 zcv-settings.workspace = true
 zcv-theme.workspace = true

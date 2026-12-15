@@ -10,7 +10,7 @@
 //! - `validation`：Buffer 级边界校验
 
 use crate::{
-    BufferConfig, BufferId, BufferVersion, LineEnding, TransactionId,
+    BufferConfig, BufferId, BufferVersion, LineEnding, TextEncoding, TransactionId,
     storage::RopeStorage,
     text_changes::TextChangeTopic,
     tracking::{EditLog, InsertionIndex},
@@ -42,6 +42,7 @@ pub struct Buffer {
     buffer_id: BufferId,
     read_only: bool,
     line_ending: LineEnding,
+    encoding: TextEncoding,
     config: BufferConfig,
     storage: RopeStorage,
     version: BufferVersion,

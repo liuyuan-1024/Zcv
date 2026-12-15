@@ -45,7 +45,8 @@ use super::{
     git_store::GitStore,
     search::{self, SearchResults},
     text_file::{
-        BufferLoadError, BufferSaveError, decode_to_string, local_file_handle, write_buffer_to,
+        BufferLoadError, BufferSaveError, decode_to_text, decode_with_encoding, local_file_handle,
+        write_buffer_to,
     },
     worktree::WorktreeEntry,
 };
@@ -633,9 +634,9 @@ impl Project {
                         .background_executor()
                         .spawn(async move {
                             let file = File::open(load_path.as_path())?;
-                            let text = decode_to_string(file)?;
+                            let (text, encoding) = decode_to_text(file)?;
                             let file = local_file_handle(load_path.into_path_buf())?;
-                            Ok::<_, BufferLoadError>((text, file))
+                            Ok::<_, BufferLoadError>((text, encoding, file))
                         })
                         .await;
                     let Ok(step) = project.update(&mut cx, |project, cx| {
@@ -645,8 +646,9 @@ impl Project {
                         if project.buffer_store.path_for_buffer(&buffer).as_ref() != Some(&path) {
                             return ReloadStep::Done;
                         }
-                        let loaded = loaded
-                            .map(|(text, file)| (text, project.file_with_project_location(file)));
+                        let loaded = loaded.map(|(text, encoding, file)| {
+                            (text, encoding, project.file_with_project_location(file))
+                        });
                         let mut reloaded = false;
                         let step = buffer.update(cx, |buffer, cx| {
                             if buffer.is_dirty() {
@@ -657,8 +659,9 @@ impl Project {
                                 return ReloadStep::ReadAgain;
                             }
                             match loaded {
-                                Ok((text, file)) => {
-                                    reloaded = buffer.replace_text(text, cx).is_ok();
+                                Ok((text, encoding, file)) => {
+                                    reloaded =
+                                        buffer.replace_decoded_text(text, encoding, cx).is_ok();
                                     if reloaded {
                                         buffer.file_updated(file, cx);
                                     }
@@ -862,7 +865,7 @@ impl Project {
                 .map(|path| {
                     let file = File::open(&path)
                         .with_context(|| format!("无法读取磁盘文件：{}", path.display()))?;
-                    decode_to_string(file)
+                    decode_to_text(file)
                         .with_context(|| format!("无法解码磁盘文件：{}", path.display()))
                 })
                 .collect::<anyhow::Result<Vec<_>>>()
@@ -879,18 +882,93 @@ impl Project {
                                 == Some(&indexed_path)
                                 && buffer.read(cx).version() == snapshot.version()
                                 && buffer.read(cx).line_ending() == snapshot.line_ending()
+                                && buffer.read(cx).encoding() == snapshot.encoding()
                                 && buffer.read(cx).has_disk_conflict(),
                             "还原期间文档已变化：{}",
                             path.display()
                         );
                     }
-                    for ((buffer, _, _), text) in sources.into_iter().zip(texts) {
-                        buffer.update(cx, |buffer, cx| buffer.replace_text(text, cx))?;
+                    for ((buffer, _, _), (text, encoding)) in sources.into_iter().zip(texts) {
+                        buffer.update(cx, |buffer, cx| {
+                            buffer.replace_decoded_text(text, encoding, cx)
+                        })?;
                         project.remember_disk_text(
                             buffer.entity_id(),
                             &buffer.read(cx).text_snapshot(),
                         );
                     }
+                    Ok(())
+                })?
+            }
+        })
+    }
+
+    /// 用指定编码重新读取磁盘文件并替换当前文档正文；仅允许干净的可写文件文档。
+    pub fn reopen_buffer_with_encoding(
+        &mut self,
+        buffer: Entity<LanguageBuffer>,
+        encoding: zcv_text::TextEncoding,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<()>> {
+        let Some(path) = self.buffer_store.path_for_buffer(&buffer) else {
+            return Task::ready(Err(anyhow::anyhow!(
+                "当前文档尚未关联磁盘文件，无法按编码重新打开"
+            )));
+        };
+        let source = buffer.read(cx);
+        if source.is_read_only() {
+            return Task::ready(Err(anyhow::anyhow!("当前文档为只读状态，无法重新打开")));
+        }
+        if source.is_dirty() {
+            return Task::ready(Err(anyhow::anyhow!(
+                "当前文档存在未保存修改，请先保存或放弃修改后再按编码重新打开"
+            )));
+        }
+        let baseline = source.text_snapshot();
+        let read_path = path.clone();
+        let read_task = cx.background_executor().spawn(async move {
+            let file = File::open(read_path.as_path())
+                .with_context(|| format!("无法读取磁盘文件：{}", read_path.display()))?;
+            let text = decode_with_encoding(file, encoding).with_context(|| {
+                format!(
+                    "无法按 {} 解码文件：{}",
+                    encoding.label(),
+                    read_path.display()
+                )
+            })?;
+            let handle = local_file_handle(read_path.into_path_buf())
+                .with_context(|| "无法读取文件元数据")?;
+            Ok::<_, anyhow::Error>((text, handle))
+        });
+        let weak_buffer = buffer.downgrade();
+        cx.spawn(move |this: WeakEntity<Self>, asynccx: &mut AsyncApp| {
+            let mut cx = asynccx.clone();
+            async move {
+                let (text, handle) = read_task.await?;
+                this.update(&mut cx, |project, cx| {
+                    let Some(buffer) = weak_buffer.upgrade() else {
+                        return Ok(());
+                    };
+                    anyhow::ensure!(
+                        project.buffer_store.path_for_buffer(&buffer).as_ref() == Some(&path),
+                        "重新打开期间文件路径已变化"
+                    );
+                    let source = buffer.read(cx);
+                    anyhow::ensure!(
+                        !source.is_dirty()
+                            && source.version() == baseline.version()
+                            && source.line_ending() == baseline.line_ending()
+                            && source.encoding() == baseline.encoding(),
+                        "重新打开期间文档已发生变化，已取消覆盖"
+                    );
+                    let handle = project.file_with_project_location(handle);
+                    buffer.update(cx, |source, cx| {
+                        source.replace_decoded_text(text, encoding, cx)?;
+                        source.file_updated(handle, cx);
+                        Ok::<_, zcv_text::TextError>(())
+                    })?;
+                    project
+                        .remember_disk_text(buffer.entity_id(), &buffer.read(cx).text_snapshot());
                     Ok(())
                 })?
             }

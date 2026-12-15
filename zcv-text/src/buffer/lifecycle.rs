@@ -4,30 +4,45 @@
 
 use super::{Buffer, history};
 use crate::{
-    BufferConfig, BufferId, BufferVersion, LineEnding, TextResult, TransactionId,
+    BufferConfig, BufferId, BufferVersion, LineEnding, TextEncoding, TextResult, TransactionId,
     line_endings::normalize_to_lf,
     storage::{RopeStorage, TextRead},
     tracking::InsertionIndex,
 };
 
 impl Buffer {
-    /// 从已有文本创建匿名来源 Buffer；内部换行统一为 LF。
+    /// 从已有文本创建匿名来源 Buffer；内部换行统一为 LF，默认编码为 UTF-8。
     pub fn from_text(text: String, config: BufferConfig) -> TextResult<Self> {
+        Self::from_text_with_encoding(text, TextEncoding::Utf8, config)
+    }
+
+    /// 从已解码文本与源编码创建 Buffer；内部换行统一为 LF。
+    pub fn from_text_with_encoding(
+        text: String,
+        encoding: TextEncoding,
+        config: BufferConfig,
+    ) -> TextResult<Self> {
         let line_ending = LineEnding::detect(&text);
         let text = normalize_to_lf(text);
         let storage = RopeStorage::new(text);
-        Ok(Self::from_parts(storage, config, line_ending))
+        Ok(Self::from_parts(storage, config, line_ending, encoding))
     }
 
     /// Buffer 构造的共享路径：绑定存储与默认状态。
     ///
     /// Buffer 字段默认值变更只需改这一处。
-    fn from_parts(storage: RopeStorage, config: BufferConfig, line_ending: LineEnding) -> Self {
+    fn from_parts(
+        storage: RopeStorage,
+        config: BufferConfig,
+        line_ending: LineEnding,
+        encoding: TextEncoding,
+    ) -> Self {
         let insertions = InsertionIndex::with_text(storage.read().len_bytes().get());
         let mut buffer = Self {
             buffer_id: BufferId::next_local(),
             read_only: false,
             line_ending,
+            encoding,
             config,
             storage,
             version: BufferVersion::INITIAL,
@@ -58,6 +73,16 @@ impl Buffer {
     pub fn set_line_ending(&mut self, line_ending: LineEnding) -> TextResult<()> {
         self.ensure_writable()?;
         self.line_ending = line_ending;
+        Ok(())
+    }
+
+    pub fn encoding(&self) -> TextEncoding {
+        self.encoding
+    }
+
+    pub fn set_encoding(&mut self, encoding: TextEncoding) -> TextResult<()> {
+        self.ensure_writable()?;
+        self.encoding = encoding;
         Ok(())
     }
 

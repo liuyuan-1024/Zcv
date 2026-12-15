@@ -13,10 +13,10 @@ use zcv_actions::{DeleteGitBranch, SelectGitBranch};
 use zcv_fuzzy::Matcher;
 use zcv_git::Branch;
 use zcv_keymap::display_shortcut;
-use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, picker_popover, toggle_picker};
+use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover};
 use zcv_project::{GitStore, GitStoreEvent};
 use zcv_theme::color;
-use zcv_ui::{Button, ListItem, PopoverHost, PopoverLayer, SvgIcon};
+use zcv_ui::{Button, ListItem, PopoverLayer, SvgIcon};
 
 // ═══ 回调 ════════════════════════════════════════════════════════
 
@@ -200,11 +200,9 @@ impl PickerDelegate for BranchPickerDelegate {
 /// 按钮显示当前分支名；空仓库没有分支或 HEAD，由宿主不渲染该按钮。
 /// detached HEAD 显示 8 位短 SHA。
 pub(crate) struct BranchPicker {
-    host: PopoverHost,
-    picker: Entity<Picker<BranchPickerDelegate>>,
+    popover: PickerPopover<BranchPickerDelegate>,
     git_store: Entity<GitStore>,
     _git_subscription: Subscription,
-    _dismiss_subscription: Subscription,
 }
 
 /// 按钮显示名：分支名 → 8 位短 SHA（detached HEAD）。
@@ -225,21 +223,17 @@ impl BranchPicker {
         let delegate = BranchPickerDelegate::new(Vec::new(), on_select);
 
         let picker = cx.new(|cx| Picker::new(delegate, PICKER_WIDTH, window, cx));
-        let host = PopoverHost::new(cx.focus_handle(), picker_layer);
-        let dismiss_subscription =
-            cx.subscribe_in(&picker, window, |host, _, _: &DismissEvent, window, cx| {
-                host.host.dismiss(window, cx);
-            });
+        let popover = PickerPopover::new(picker, picker_layer, window, cx);
 
         let git_subscription =
             cx.subscribe(&git_store, |picker, store, _event: &GitStoreEvent, cx| {
-                if picker.host.is_open() {
+                if picker.popover.is_open() {
                     let branches = store
                         .read(cx)
                         .active_branch_list()
                         .map(<[Branch]>::to_vec)
                         .unwrap_or_default();
-                    picker.picker.update(cx, |picker, cx| {
+                    picker.popover.picker().update(cx, |picker, cx| {
                         picker.delegate_mut().reload(branches);
                         picker.matches_updated(cx);
                     });
@@ -248,11 +242,9 @@ impl BranchPicker {
             });
 
         Self {
-            host,
-            picker,
+            popover,
             git_store,
             _git_subscription: git_subscription,
-            _dismiss_subscription: dismiss_subscription,
         }
     }
 
@@ -264,7 +256,7 @@ impl BranchPicker {
 
     /// 外部切换（快捷键/点击等）。
     pub(crate) fn toggle(&mut self, window: &mut Window, cx: &mut App) {
-        if !self.host.is_open() {
+        if !self.popover.is_open() {
             // 打开时用 GitStore 最新快照重建列表，清空搜索框。
             let branches = self
                 .git_store
@@ -272,12 +264,12 @@ impl BranchPicker {
                 .active_branch_list()
                 .map(<[Branch]>::to_vec)
                 .unwrap_or_default();
-            self.picker.update(cx, |picker, cx| {
+            self.popover.picker().update(cx, |picker, cx| {
                 picker.delegate_mut().reload(branches);
                 picker.set_query("", cx);
             });
         }
-        toggle_picker(&self.host, &self.picker, window, cx);
+        self.popover.toggle(window, cx);
     }
 
     fn handle_delete_branch(
@@ -286,7 +278,7 @@ impl BranchPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.picker.update(cx, |picker, cx| {
+        self.popover.picker().update(cx, |picker, cx| {
             picker.delegate().delete_selected(window, cx);
         });
     }
@@ -306,18 +298,27 @@ impl Render for BranchPicker {
         )
         .label("分支")
         .shortcut(display_shortcut(&SelectGitBranch, cx))
-        .selected(self.host.is_open())
+        .selected(self.popover.is_open())
         .wrap_text()
         .on_click(cx.listener(|picker, _, window, cx| picker.toggle(window, cx)));
 
         div()
-            .track_focus(&self.host.focus_handle())
+            .flex()
+            .items_start()
+            .min_w_0()
+            .max_w_full()
+            .track_focus(&self.popover.focus_handle())
             // 复合 context 让 Picker 分组的快捷键与 Editor 同深度竞争。
             .key_context("GitBranchSelector")
             .on_action(cx.listener(Self::handle_delete_branch))
-            .relative()
-            .child(button)
-            .children(picker_popover(&self.host, &self.picker, window, cx))
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .max_w_full()
+                    .child(button)
+                    .children(self.popover.render(window, cx)),
+            )
     }
 }
 

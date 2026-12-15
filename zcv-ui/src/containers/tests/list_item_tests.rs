@@ -3,9 +3,9 @@ use gpui::{Context, Render, TestAppContext, Window, px, size};
 use super::*;
 
 #[test]
-fn disabled_rows_do_not_advertise_clicking() {
-    assert_eq!(cursor_for_state(true), None);
-    assert_eq!(cursor_for_state(false), Some(CursorStyle::PointingHand));
+fn disabled_rows_show_not_allowed_cursor() {
+    assert_eq!(cursor_for_state(true), CursorStyle::OperationNotAllowed);
+    assert_eq!(cursor_for_state(false), CursorStyle::PointingHand);
 }
 
 struct ShortRow;

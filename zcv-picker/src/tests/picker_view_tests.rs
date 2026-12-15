@@ -1,6 +1,6 @@
 use std::{cell::Cell, rc::Rc};
 
-use crate::{PICKER_WIDTH, picker_popover, toggle_picker};
+use crate::{PICKER_WIDTH, PickerPopover};
 use gpui::{
     AppContext, Entity, FocusHandle, KeyBinding, ScrollDelta, ScrollEvent, TestAppContext, actions,
     anchored, deferred, point, px, size,
@@ -494,8 +494,7 @@ fn picker_list_scrolls_with_mouse_wheel(cx: &mut TestAppContext) {
 }
 
 struct HostPopoverWrapper {
-    host: PopoverHost,
-    picker: Entity<Picker<ScrollDelegate>>,
+    popover: PickerPopover<ScrollDelegate>,
 }
 
 struct ScrollbarPickerWrapper {
@@ -605,15 +604,19 @@ fn picker_scrollbar_does_not_intercept_short_results(cx: &mut TestAppContext) {
 
 impl Render for HostPopoverWrapper {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().children(picker_popover(&self.host, &self.picker, window, cx))
+        div().child(
+            div()
+                .relative()
+                .h(px(24.0))
+                .children(self.popover.render(window, cx)),
+        )
     }
 }
 
 struct FocusPopoverHost {
-    first: PopoverHost,
-    first_picker: Entity<Picker<ScrollDelegate>>,
-    second: PopoverHost,
-    second_picker: Entity<Picker<ScrollDelegate>>,
+    first: PickerPopover<ScrollDelegate>,
+    second: PickerPopover<ScrollDelegate>,
+    persistent: PopoverHost,
     previous: FocusHandle,
     other: FocusHandle,
 }
@@ -625,13 +628,9 @@ impl Render for FocusPopoverHost {
             .child(div().track_focus(&self.other))
             .child(div().track_focus(&self.first.focus_handle()))
             .child(div().track_focus(&self.second.focus_handle()))
-            .children(picker_popover(&self.first, &self.first_picker, window, cx))
-            .children(picker_popover(
-                &self.second,
-                &self.second_picker,
-                window,
-                cx,
-            ))
+            .child(div().track_focus(&self.persistent.focus_handle()))
+            .children(self.first.render(window, cx))
+            .children(self.second.render(window, cx))
     }
 }
 
@@ -641,8 +640,8 @@ fn picker_restores_the_original_focus_without_overwriting_a_new_target(cx: &mut 
     init(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
         let layer = PopoverLayer::default();
-        let mut new_picker = |cx: &mut Context<FocusPopoverHost>| {
-            cx.new(|cx| {
+        let mut new_popover = |cx: &mut Context<FocusPopoverHost>| {
+            let picker = cx.new(|cx| {
                 Picker::new(
                     ScrollDelegate {
                         selected_index: Rc::new(Cell::new(0)),
@@ -651,13 +650,13 @@ fn picker_restores_the_original_focus_without_overwriting_a_new_target(cx: &mut 
                     window,
                     cx,
                 )
-            })
+            });
+            PickerPopover::new(picker, layer.clone(), window, cx)
         };
         FocusPopoverHost {
-            first: PopoverHost::new(cx.focus_handle(), layer.clone()),
-            first_picker: new_picker(cx),
-            second: PopoverHost::new(cx.focus_handle(), layer),
-            second_picker: new_picker(cx),
+            first: new_popover(cx),
+            second: new_popover(cx),
+            persistent: PopoverHost::new(cx.focus_handle(), layer),
             previous: cx.focus_handle(),
             other: cx.focus_handle(),
         }
@@ -667,18 +666,18 @@ fn picker_restores_the_original_focus_without_overwriting_a_new_target(cx: &mut 
 
     cx.update(|window, cx| window.focus(&previous, cx));
     host.update_in(cx, |host, window, cx| {
-        toggle_picker(&host.first, &host.first_picker, window, cx);
+        host.first.toggle(window, cx);
     });
     cx.run_until_parked();
     host.update_in(cx, |host, window, cx| {
-        toggle_picker(&host.second, &host.second_picker, window, cx);
+        host.second.toggle(window, cx);
     });
     cx.run_until_parked();
     host.update_in(cx, |host, window, cx| host.second.dismiss(window, cx));
     cx.update(|window, _| assert!(previous.is_focused(window)));
 
     host.update_in(cx, |host, window, cx| {
-        toggle_picker(&host.first, &host.first_picker, window, cx);
+        host.first.toggle(window, cx);
     });
     cx.run_until_parked();
     cx.update(|window, cx| window.focus(&other, cx));
@@ -692,21 +691,23 @@ fn persistent_input_and_picker_share_the_original_focus(cx: &mut TestAppContext)
     init(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
         let layer = PopoverLayer::default();
-        let picker = cx.new(|cx| {
-            Picker::new(
-                ScrollDelegate {
-                    selected_index: Rc::new(Cell::new(0)),
-                },
-                px(300.0),
-                window,
-                cx,
-            )
-        });
+        let mut new_popover = |cx: &mut Context<FocusPopoverHost>| {
+            let picker = cx.new(|cx| {
+                Picker::new(
+                    ScrollDelegate {
+                        selected_index: Rc::new(Cell::new(0)),
+                    },
+                    px(300.0),
+                    window,
+                    cx,
+                )
+            });
+            PickerPopover::new(picker, layer.clone(), window, cx)
+        };
         FocusPopoverHost {
-            first: PopoverHost::new(cx.focus_handle(), layer.clone()),
-            first_picker: picker.clone(),
-            second: PopoverHost::new(cx.focus_handle(), layer),
-            second_picker: picker,
+            first: new_popover(cx),
+            second: new_popover(cx),
+            persistent: PopoverHost::new(cx.focus_handle(), layer),
             previous: cx.focus_handle(),
             other: cx.focus_handle(),
         }
@@ -714,19 +715,19 @@ fn persistent_input_and_picker_share_the_original_focus(cx: &mut TestAppContext)
     let previous = cx.read_entity(&host, |host, _| host.previous.clone());
     cx.update(|window, cx| window.focus(&previous, cx));
     host.update_in(cx, |host, window, cx| {
-        toggle_picker(&host.first, &host.first_picker, window, cx);
-        host.second.activate(window, cx);
-        window.focus(&host.second.focus_handle(), cx);
+        host.first.toggle(window, cx);
+        host.persistent.activate(window, cx);
+        window.focus(&host.persistent.focus_handle(), cx);
         assert!(!host.first.is_open());
     });
-    host.update_in(cx, |host, window, cx| host.second.dismiss(window, cx));
+    host.update_in(cx, |host, window, cx| host.persistent.dismiss(window, cx));
     cx.update(|window, _| assert!(previous.is_focused(window)));
 
     host.update_in(cx, |host, window, cx| {
-        host.second.activate(window, cx);
-        window.focus(&host.second.focus_handle(), cx);
-        toggle_picker(&host.first, &host.first_picker, window, cx);
-        assert!(!host.second.is_open());
+        host.persistent.activate(window, cx);
+        window.focus(&host.persistent.focus_handle(), cx);
+        host.first.toggle(window, cx);
+        assert!(!host.persistent.is_open());
     });
     host.update_in(cx, |host, window, cx| host.first.dismiss(window, cx));
     cx.update(|window, _| assert!(previous.is_focused(window)));
@@ -747,13 +748,13 @@ fn picker_list_scrolls_inside_host_overlay(cx: &mut TestAppContext) {
                 cx,
             )
         });
-        let host = PopoverHost::new(cx.focus_handle(), PopoverLayer::default());
-        toggle_picker(&host, &picker, window, cx);
-        HostPopoverWrapper { host, picker }
+        let popover = PickerPopover::new(picker, PopoverLayer::default(), window, cx);
+        popover.toggle(window, cx);
+        HostPopoverWrapper { popover }
     });
     cx.simulate_window_resize(cx.windows()[0], size(px(500.0), px(300.0)));
 
-    let picker = cx.read_entity(&wrapper, |wrapper, _| wrapper.picker.clone());
+    let picker = cx.read_entity(&wrapper, |wrapper, _| wrapper.popover.picker().clone());
     let list_bounds = cx.debug_bounds("picker-list").expect("列表容器应参与布局");
     let list_state = cx.read_entity(&picker, |picker, _| picker.list_state.clone());
     assert_eq!(list_state.viewport_bounds(), list_bounds);
@@ -797,9 +798,9 @@ fn picker_overlay_shrinks_in_narrow_window(cx: &mut TestAppContext) {
                 cx,
             )
         });
-        let host = PopoverHost::new(cx.focus_handle(), PopoverLayer::default());
-        toggle_picker(&host, &picker, window, cx);
-        HostPopoverWrapper { host, picker }
+        let popover = PickerPopover::new(picker, PopoverLayer::default(), window, cx);
+        popover.toggle(window, cx);
+        HostPopoverWrapper { popover }
     });
     // 窗口 300px 窄于选择器固定宽 360px：浮层应收缩到窗口内。
     cx.simulate_window_resize(cx.windows()[0], size(px(300.0), px(300.0)));
@@ -1025,4 +1026,206 @@ fn composite_context_binding_wins_over_editor(cx: &mut TestAppContext) {
         "复合 context 应优先于 Editor 的 cmd-backspace 绑定"
     );
     assert!(!editor_fired.get());
+}
+
+struct FooterScrollDelegate {
+    selected_index: usize,
+}
+
+impl PickerDelegate for FooterScrollDelegate {
+    fn match_count(&self) -> usize {
+        40
+    }
+
+    fn selected_index(&self) -> usize {
+        self.selected_index
+    }
+
+    fn set_selected_index(&mut self, ix: usize) {
+        self.selected_index = ix;
+    }
+
+    fn update_matches(&mut self, _: String, _: &mut Context<Picker<Self>>) {}
+
+    fn confirm(&mut self, _: &mut Window, _: &mut Context<Picker<Self>>) {}
+
+    fn render_match(
+        &self,
+        ix: usize,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Picker<Self>>,
+    ) -> AnyElement {
+        div()
+            .h(px(28.0))
+            .child(format!("项 {ix}"))
+            .into_any_element()
+    }
+
+    fn footer_count(&self) -> usize {
+        1
+    }
+
+    fn render_footer_item(
+        &self,
+        _: usize,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Picker<Self>>,
+    ) -> AnyElement {
+        div().h(px(24.0)).child("固定操作").into_any_element()
+    }
+}
+
+#[gpui::test]
+fn picker_footer_stays_pinned_while_list_scrolls(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init(cx);
+    let (picker, cx) = cx.add_window_view(|window, cx| {
+        Picker::new(
+            FooterScrollDelegate { selected_index: 0 },
+            px(300.0),
+            window,
+            cx,
+        )
+    });
+    cx.simulate_window_resize(cx.windows()[0], size(px(400.0), px(300.0)));
+
+    let list_bounds = cx.debug_bounds("picker-list").expect("列表应可见");
+    let footer_before = cx.debug_bounds("picker-footer").expect("底栏应可见");
+    assert!(
+        footer_before.top() >= list_bounds.bottom(),
+        "底栏应位于列表下方：{footer_before:?} vs {list_bounds:?}"
+    );
+
+    cx.simulate_event(ScrollEvent {
+        position: list_bounds.center(),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-400.0))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+
+    let offset = cx.read_entity(&picker, |picker, _| picker.list_state.logical_scroll_top());
+    assert!(
+        offset.item_ix > 0 || offset.offset_in_item > px(0.0),
+        "滚轮应滚动列表内容"
+    );
+    let footer_after = cx
+        .debug_bounds("picker-footer")
+        .expect("滚动后底栏仍应可见");
+    assert_eq!(footer_after, footer_before, "列表滚动时底栏位置不得漂移");
+}
+
+struct InteractiveFooterDelegate {
+    selected_index: usize,
+    primary_confirmed: Rc<Cell<Option<usize>>>,
+    secondary_confirmed: Rc<Cell<Option<usize>>>,
+    footer_confirmed: Rc<Cell<Option<usize>>>,
+}
+
+impl PickerDelegate for InteractiveFooterDelegate {
+    fn match_count(&self) -> usize {
+        3
+    }
+
+    fn selected_index(&self) -> usize {
+        self.selected_index
+    }
+
+    fn set_selected_index(&mut self, ix: usize) {
+        self.selected_index = ix;
+    }
+
+    fn update_matches(&mut self, _: String, _: &mut Context<Picker<Self>>) {}
+
+    fn confirm(&mut self, _: &mut Window, _: &mut Context<Picker<Self>>) {
+        self.primary_confirmed.set(Some(self.selected_index));
+    }
+
+    fn confirm_secondary(&mut self, _: &mut Window, _: &mut Context<Picker<Self>>) {
+        self.secondary_confirmed.set(Some(self.selected_index));
+    }
+
+    fn render_match(
+        &self,
+        ix: usize,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Picker<Self>>,
+    ) -> AnyElement {
+        div().child(format!("候选 {ix}")).into_any_element()
+    }
+
+    fn footer_count(&self) -> usize {
+        2
+    }
+
+    fn render_footer_item(
+        &self,
+        ix: usize,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Picker<Self>>,
+    ) -> AnyElement {
+        div().child(format!("动作 {ix}")).into_any_element()
+    }
+
+    fn confirm_footer_item(&mut self, ix: usize, _: &mut Window, _: &mut Context<Picker<Self>>) {
+        self.footer_confirmed.set(Some(ix));
+    }
+}
+
+#[gpui::test]
+fn picker_tab_cycles_between_list_and_footer_and_supports_secondary_confirm(
+    cx: &mut TestAppContext,
+) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init(cx);
+    let primary_confirmed = Rc::new(Cell::new(None));
+    let secondary_confirmed = Rc::new(Cell::new(None));
+    let footer_confirmed = Rc::new(Cell::new(None));
+    let (picker, visual) = cx.add_window_view(|window, cx| {
+        Picker::new(
+            InteractiveFooterDelegate {
+                selected_index: 0,
+                primary_confirmed: primary_confirmed.clone(),
+                secondary_confirmed: secondary_confirmed.clone(),
+                footer_confirmed: footer_confirmed.clone(),
+            },
+            px(300.0),
+            window,
+            cx,
+        )
+    });
+    visual.update(|window, cx| {
+        window.activate_window();
+        window.focus(&picker.read(cx).focus_handle(), cx);
+    });
+    visual.run_until_parked();
+
+    // 在列表区域向下移动选中第 1 项。
+    visual.dispatch_action(PickerSelectNext);
+    assert_eq!(
+        picker.read_with(visual, |picker, _| picker.delegate().selected_index()),
+        1
+    );
+
+    // Tab 切到底栏，再向下移动到第 2 个底栏项，按 Enter 触发底栏确认而非列表确认。
+    visual.dispatch_action(PickerCycleSection);
+    visual.dispatch_action(PickerSelectNext);
+    visual.dispatch_action(PickerConfirm);
+    assert_eq!(footer_confirmed.get(), Some(1));
+    assert_eq!(primary_confirmed.get(), None);
+    assert_eq!(
+        picker.read_with(visual, |picker, _| picker.delegate().selected_index()),
+        1,
+        "底栏上下移动不得改写列表选中项"
+    );
+
+    // Tab 切回列表，Shift+Enter 触发次确认，Enter 触发主确认。
+    visual.dispatch_action(PickerCycleSection);
+    visual.dispatch_action(PickerSecondaryConfirm);
+    assert_eq!(secondary_confirmed.get(), Some(1));
+    visual.dispatch_action(PickerConfirm);
+    assert_eq!(primary_confirmed.get(), Some(1));
 }

@@ -135,7 +135,7 @@ fn open_indentation_settings(
     cx.set_global(SettingsStore::new(UserSettings::default()));
     cx.update(|cx| crate::init(cx, Arc::new(LanguageRegistry::new())));
     let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
-    let settings = cx.new(BufferSettings::new);
+    let settings = cx.new(|cx| BufferSettings::new(None, cx));
     settings.update(cx, |settings, cx| {
         settings.set_active_pane_item(Some(&editor), cx)
     });
@@ -215,7 +215,7 @@ fn status_settings_release_source_when_active_item_is_cleared(cx: &mut TestAppCo
     cx.set_global(SettingsStore::new(UserSettings::default()));
     cx.update(|cx| crate::init(cx, Arc::new(LanguageRegistry::new())));
     let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
-    let settings = cx.new(BufferSettings::new);
+    let settings = cx.new(|cx| BufferSettings::new(None, cx));
     settings.update(cx, |settings, cx| {
         settings.set_active_pane_item(Some(&editor), cx);
         assert!(settings.active_buffer(cx).is_some());
@@ -241,7 +241,7 @@ fn read_only_source_cannot_deploy_status_settings_menu(cx: &mut TestAppContext) 
     });
     let multi = cx.new(|cx| zcv_multi_buffer::MultiBuffer::singleton(source.clone(), cx));
     let editor = cx.new(|cx| Editor::for_multi_buffer(multi, cx));
-    let settings = cx.new(BufferSettings::new);
+    let settings = cx.new(|cx| BufferSettings::new(None, cx));
     settings.update(cx, |settings, cx| {
         settings.set_active_pane_item(Some(&editor), cx)
     });
@@ -253,6 +253,8 @@ fn read_only_source_cannot_deploy_status_settings_menu(cx: &mut TestAppContext) 
         settings.update(cx, |settings, cx| {
             settings.toggle_indentation(window, cx);
             assert!(!settings.indentation.is_open());
+            settings.toggle_encoding(window, cx);
+            assert!(settings.encoding.is_none());
             settings.deploy_line_ending(window, cx);
             assert!(!settings.menu.is_open());
         })
@@ -398,4 +400,99 @@ fn indentation_inherit_checkbox_toggles_override(cx: &mut TestAppContext) {
     click_debug(visual, "indent-inherit");
     assert!(is_inherited(visual));
     assert_eq!(tab_size(&editor, visual), 4);
+}
+
+struct TestWatcher;
+
+impl zcv_fs_watch::Watcher for TestWatcher {
+    fn add(&self, _path: &std::path::Path) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn remove(&self, _path: &std::path::Path) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn watch(&self, _latency: Duration) -> zcv_fs_watch::FsEventStream {
+        Box::pin(futures::stream::pending())
+    }
+}
+
+#[gpui::test]
+fn encoding_picker_searches_and_supports_save_and_reopen_in_footer(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    cx.update(|cx| crate::init(cx, Arc::new(LanguageRegistry::new())));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.txt");
+    std::fs::write(&path, "你好\n").unwrap();
+    let project = cx.new(|cx| {
+        Project::new_with_watcher(
+            vec![dir.path().to_path_buf()],
+            Arc::new(TestWatcher),
+            Arc::new(LanguageRegistry::new()),
+            cx,
+        )
+        .unwrap()
+    });
+    let source = project
+        .update(cx, |project, cx| project.open_buffer(&path, cx))
+        .unwrap();
+    let multi = cx.new(|cx| zcv_multi_buffer::MultiBuffer::singleton(source.clone(), cx));
+    let editor = cx.new(|cx| Editor::for_multi_buffer(multi, cx));
+    let settings = cx.new(|cx| BufferSettings::new(Some(project.downgrade()), cx));
+    settings.update(cx, |settings, cx| {
+        settings.set_active_pane_item(Some(&editor), cx)
+    });
+    let (_, visual) = cx.add_window_view(|_, _| SettingsTestHost {
+        editor: editor.clone(),
+        settings: settings.clone(),
+    });
+    visual.update(|window, cx| {
+        window.activate_window();
+        window.focus(&editor.read(cx).focus_handle(), cx);
+        settings.update(cx, |settings, cx| settings.toggle_encoding(window, cx));
+    });
+    visual.run_until_parked();
+    assert!(settings.read_with(visual, |settings, _| {
+        settings
+            .encoding
+            .as_ref()
+            .is_some_and(PickerPopover::is_open)
+    }));
+    assert!(visual.debug_bounds("picker-footer").is_some());
+
+    // 搜索 gbk 命中 GB18030，点击 footer 的「通过编码保存」。
+    visual.simulate_input("gbk");
+    visual.run_until_parked();
+    click_debug(visual, "encoding-save");
+    assert!(settings.read_with(visual, |settings, _| settings.encoding.is_none()));
+    source.read_with(visual, |source, _| {
+        assert_eq!(source.encoding(), TextEncoding::Gb18030);
+        assert!(source.is_dirty());
+    });
+    visual.update(|window, cx| assert!(editor.read(cx).focus_handle().is_focused(window)));
+
+    // 落盘后再次打开编码选择器，搜索 latin1 并用 Shift+Enter（PickerSecondaryConfirm）重新打开。
+    project
+        .update(visual, |project, cx| {
+            project.save_file_buffers(
+                vec![(source.clone(), path.clone())],
+                zcv_project::FileSaveConflictPolicy::Reject,
+                cx,
+            )
+        })
+        .unwrap();
+    visual.update(|window, cx| {
+        settings.update(cx, |settings, cx| settings.toggle_encoding(window, cx));
+    });
+    visual.run_until_parked();
+    visual.simulate_input("latin1");
+    visual.run_until_parked();
+    visual.dispatch_action(zcv_actions::PickerSecondaryConfirm);
+    visual.run_until_parked();
+    assert!(settings.read_with(visual, |settings, _| settings.encoding.is_none()));
+    source.read_with(visual, |source, _| {
+        assert_eq!(source.encoding(), TextEncoding::Windows1252);
+        assert!(!source.is_dirty());
+    });
 }

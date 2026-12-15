@@ -7,6 +7,7 @@
 mod buffer;
 mod config;
 mod diff;
+mod encoding;
 mod errors;
 mod indent;
 mod line_endings;
@@ -28,6 +29,7 @@ pub use buffer::{
 };
 pub use config::{BufferConfig, LargeFilePolicy, LargeTransactionPolicy, WordBoundaryPolicy};
 pub use diff::diff_edits;
+pub use encoding::{DecodeError, TextEncoding};
 pub use errors::{
     AnchorError, CoordinateError, EditError, StorageError, TextError, TextResult, TransactionError,
 };

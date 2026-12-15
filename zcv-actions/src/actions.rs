@@ -108,6 +108,8 @@ actions!(
         PickerSelectNext,
         PickerSelectPrev,
         PickerConfirm,
+        PickerSecondaryConfirm,
+        PickerCycleSection,
         PickerCancel
     ]
 );

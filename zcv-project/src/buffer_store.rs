@@ -14,7 +14,7 @@ use std::{
 
 use crate::{
     document_index::DocumentIndex,
-    text_file::{BufferLoadError, decode_to_string},
+    text_file::{BufferLoadError, decode_to_text},
 };
 use gpui::{App, AppContext, Entity, EntityId, Subscription, Task};
 use zcv_language::{LanguageBuffer, LanguageRegistry};
@@ -35,8 +35,9 @@ pub(crate) fn load_buffer(path: &Path) -> Result<Buffer, BufferLoadError> {
     let started = Instant::now();
     let result = (|| {
         let file = File::open(path)?;
-        let text = decode_to_string(file)?;
-        Buffer::from_text(text, BufferConfig::default()).map_err(BufferLoadError::Text)
+        let (text, encoding) = decode_to_text(file)?;
+        Buffer::from_text_with_encoding(text, encoding, BufferConfig::default())
+            .map_err(BufferLoadError::Text)
     })();
     if let Err(error) = &result {
         log::debug!(

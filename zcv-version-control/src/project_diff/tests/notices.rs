@@ -241,9 +241,9 @@ fn unsupported_revisions_and_working_files_keep_file_navigation(cx: &mut TestApp
     run_in(&root, &["git", "commit", "-qm", "二进制基准"]);
     fs::remove_file(root.join("old.bin")).unwrap();
     run_in(&root, &["git", "add", "old.bin"]);
-    fs::write(root.join("index.dat"), [0xff, 0xfe]).unwrap();
+    fs::write(root.join("index.dat"), [0x80, 0xff]).unwrap();
     run_in(&root, &["git", "add", "index.dat"]);
-    fs::write(root.join("working.dat"), [0xff, 0xfe]).unwrap();
+    fs::write(root.join("working.dat"), [0x80, 0xff]).unwrap();
     let project = test_project(root.clone(), cx);
     let staged = cx.new(|cx| DiffView::new(ProjectDiffKind::Staged, project.clone(), cx));
     let unstaged = cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));

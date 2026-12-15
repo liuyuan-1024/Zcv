@@ -6,8 +6,8 @@ use std::{borrow::Cow, cmp::Ordering, ops::Range};
 
 use crate::{
     Affinity, Anchor, BufferConfig, BufferVersion, ByteOffset, CharOffset, Line, LineEnding,
-    MovementDirection, MovementUnit, Position, TextChangeBatch, TextRange, TextResult, Utf16Offset,
-    WordBoundaryPolicy,
+    MovementDirection, MovementUnit, Position, TextChangeBatch, TextEncoding, TextRange,
+    TextResult, Utf16Offset, WordBoundaryPolicy,
     errors::{AnchorError, TextError},
     position_map::PositionMap,
     slicing::{LineContent, LineSlice, TextSlice},
@@ -23,6 +23,7 @@ pub struct Snapshot {
     version: BufferVersion,
     config: BufferConfig,
     line_ending: LineEnding,
+    encoding: TextEncoding,
     /// Buffer 在该版本时可见的版本化编辑日志，供 edits_since 增量同步。
     edit_log: EditLog,
     /// 单棵 `SumTree<Fragment>`：稳定插入身份、O(log F) 锚点解析与版本化可见性索引。
@@ -37,6 +38,7 @@ impl Snapshot {
         edit_log: EditLog,
         insertions: InsertionIndex,
         line_ending: LineEnding,
+        encoding: TextEncoding,
     ) -> Self {
         Self {
             storage,
@@ -45,11 +47,16 @@ impl Snapshot {
             edit_log,
             insertions,
             line_ending,
+            encoding,
         }
     }
 
     pub fn line_ending(&self) -> LineEnding {
         self.line_ending
+    }
+
+    pub fn encoding(&self) -> TextEncoding {
+        self.encoding
     }
 
     pub fn version(&self) -> BufferVersion {

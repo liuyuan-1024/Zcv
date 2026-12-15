@@ -18,14 +18,12 @@ fn bom_is_stripped() {
 
 #[test]
 fn decoding_preserves_line_endings_across_read_boundaries() {
-    let mut bytes = vec![b'a'; READ_BUFFER_SIZE - 1];
+    let prefix_len = 64 * 1024 - 1;
+    let mut bytes = vec![b'a'; prefix_len];
     bytes.extend_from_slice(b"\r\nb\rc");
 
     let decoded = decode(&bytes).expect("文本应可解码");
-    assert_eq!(
-        decoded,
-        format!("{}\r\nb\rc", "a".repeat(READ_BUFFER_SIZE - 1))
-    );
+    assert_eq!(decoded, format!("{}\r\nb\rc", "a".repeat(prefix_len)));
 }
 
 #[test]
@@ -111,4 +109,61 @@ fn crlf_writer_converts_newlines_across_rope_chunks_without_changing_utf8() {
     let mut output = Vec::new();
     write_buffer_to(&snapshot, snapshot.version(), &mut output).unwrap();
     assert_eq!(output, text.as_bytes());
+}
+
+#[test]
+fn encoding_roundtrip_supports_utf8_bom_utf16_and_gb18030() {
+    for encoding in [
+        TextEncoding::Utf8,
+        TextEncoding::Utf8Bom,
+        TextEncoding::Utf16Le,
+        TextEncoding::Utf16Be,
+        TextEncoding::Gb18030,
+    ] {
+        let buffer = Buffer::from_text_with_encoding(
+            "你好，世界\r\n第二行\r\n".to_string(),
+            encoding,
+            BufferConfig::default(),
+        )
+        .unwrap();
+        let snapshot = buffer.snapshot();
+        let mut output = Vec::new();
+        write_buffer_to(&snapshot, snapshot.version(), &mut output).unwrap();
+        assert!(output.starts_with(encoding.bom()));
+        let (decoded, detected) = decode_to_text(Cursor::new(output)).unwrap();
+        assert_eq!(detected, encoding);
+        assert_eq!(decoded, "你好，世界\r\n第二行\r\n");
+    }
+}
+
+#[test]
+fn write_rejects_unencodable_characters_without_writing_partial_output() {
+    let buffer = Buffer::from_text_with_encoding(
+        "hello 中文".to_string(),
+        TextEncoding::Windows1252,
+        BufferConfig::default(),
+    )
+    .unwrap();
+    let snapshot = buffer.snapshot();
+    let mut output = Vec::new();
+    let error = write_buffer_to(&snapshot, snapshot.version(), &mut output).unwrap_err();
+    assert!(matches!(
+        error,
+        BufferSaveError::UnencodableCharacter {
+            encoding: TextEncoding::Windows1252,
+            character: '中'
+        }
+    ));
+    assert!(output.is_empty(), "不可无损编码时不得写出半截数据");
+}
+
+#[test]
+fn decode_with_explicit_encoding_reinterprets_bytes() {
+    let mut gbk_bytes = Vec::new();
+    TextEncoding::Gb18030
+        .encode_into("中文测试", &mut gbk_bytes)
+        .unwrap();
+    let decoded = decode_with_encoding(Cursor::new(gbk_bytes), TextEncoding::Gb18030)
+        .expect("显式按 GB18030 解码应成功");
+    assert_eq!(decoded, "中文测试");
 }

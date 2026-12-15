@@ -6,16 +6,25 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, DismissEvent, EventEmitter, FocusHandle, ListAlignment, ListOffset,
-    ListSizingBehavior, ListState, Pixels, Render, Subscription, Window, div, list, prelude::*, px,
+    AnyElement, App, Context, DismissEvent, Div, EventEmitter, FocusHandle, ListAlignment,
+    ListOffset, ListSizingBehavior, ListState, Pixels, Render, Subscription, Window, div, list,
+    prelude::*, px,
 };
 use zcv_actions::{
-    MoveDown, MoveUp, PickerCancel, PickerConfirm, PickerSelectNext, PickerSelectPrev,
+    MoveDown, MoveUp, PickerCancel, PickerConfirm, PickerCycleSection, PickerSecondaryConfirm,
+    PickerSelectNext, PickerSelectPrev,
 };
 use zcv_theme::color;
-use zcv_ui::{EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, Scrollbar, search_box};
+use zcv_ui::{Divider, EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, Scrollbar, search_box};
 
 use super::{PICKER_LIST_PADDING, PICKER_MAX_HEIGHT};
+
+/// 键盘导航当前所在的区域：候选列表或固定底栏。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PickerSection {
+    List,
+    Footer(usize),
+}
 
 /// Picker 数据源接口。
 ///
@@ -28,6 +37,9 @@ pub trait PickerDelegate: 'static + Sized {
     fn update_matches(&mut self, query: String, cx: &mut Context<Picker<Self>>);
     /// 业务决定是否发出 DismissEvent；空结果和未完成的操作可以保持选择器打开。
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Picker<Self>>);
+
+    /// 可选次确认（默认 Shift+Enter）；不需要双确认的选择器保持空实现。
+    fn confirm_secondary(&mut self, _window: &mut Window, _cx: &mut Context<Picker<Self>>) {}
 
     /// 渲染第 `ix` 行。使用 `selected` 标记鼠标与键盘共享的当前项。
     ///
@@ -53,6 +65,31 @@ pub trait PickerDelegate: 'static + Sized {
                 .into_any_element(),
         )
     }
+
+    /// 固定底栏的动作行数量（默认 0，表示无底栏）。
+    fn footer_count(&self) -> usize {
+        0
+    }
+
+    /// 渲染第 `ix` 条固定底栏动作行；`selected` 标记当前键盘/鼠标高亮项。
+    fn render_footer_item(
+        &self,
+        _ix: usize,
+        _selected: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Picker<Self>>,
+    ) -> AnyElement {
+        div().into_any_element()
+    }
+
+    /// 触发第 `ix` 条底栏动作行（鼠标点击或键盘在底栏按 Enter）。
+    fn confirm_footer_item(
+        &mut self,
+        _ix: usize,
+        _window: &mut Window,
+        _cx: &mut Context<Picker<Self>>,
+    ) {
+    }
 }
 
 pub struct Picker<D: PickerDelegate> {
@@ -67,6 +104,7 @@ pub struct Picker<D: PickerDelegate> {
     result_measurement_basis: (Pixels, Pixels),
     item_height_hint: Option<Pixels>,
     height_hint_pending: bool,
+    active_section: PickerSection,
     _input_subscription: Subscription,
 }
 
@@ -102,6 +140,7 @@ impl<D: PickerDelegate> Picker<D> {
             result_measurement_basis: (width, window.rem_size()),
             item_height_hint: None,
             height_hint_pending: false,
+            active_section: PickerSection::List,
             _input_subscription: input_subscription,
         };
         picker.scroll_to_selection();
@@ -132,6 +171,7 @@ impl<D: PickerDelegate> Picker<D> {
 
     /// 从唯一输入读取查询并更新匹配；异步业务完成后同样从此入口重建结果。
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.active_section = PickerSection::List;
         let query = self.search_input.text(cx);
         self.delegate.update_matches(query, cx);
         self.matches_updated(cx);
@@ -163,28 +203,60 @@ impl<D: PickerDelegate> Picker<D> {
         });
     }
 
-    fn select_next(&mut self, _: &PickerSelectNext, _: &mut Window, cx: &mut Context<Self>) {
-        let count = self.delegate.match_count();
-        if count == 0 {
+    fn cycle_section(&mut self, cx: &mut Context<Self>) {
+        if self.delegate.footer_count() == 0 {
             return;
         }
-        let next = (self.delegate.selected_index() + 1) % count;
-        self.select_match(next, true, cx);
+        self.active_section = match self.active_section {
+            PickerSection::List => PickerSection::Footer(0),
+            PickerSection::Footer(_) => {
+                if self.delegate.match_count() > 0 {
+                    PickerSection::List
+                } else {
+                    PickerSection::Footer(0)
+                }
+            }
+        };
+        cx.notify();
     }
 
-    fn select_prev(&mut self, _: &PickerSelectPrev, _: &mut Window, cx: &mut Context<Self>) {
-        let count = self.delegate.match_count();
-        if count == 0 {
-            return;
+    fn step_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        match self.active_section {
+            PickerSection::List => {
+                let count = self.delegate.match_count();
+                if count == 0 {
+                    return;
+                }
+                let next = self
+                    .delegate
+                    .selected_index()
+                    .wrapping_add_signed(delta.rem_euclid(count as isize))
+                    % count;
+                self.select_match(next, true, cx);
+            }
+            PickerSection::Footer(ix) => {
+                let count = self.delegate.footer_count();
+                if count == 0 {
+                    self.active_section = PickerSection::List;
+                    cx.notify();
+                    return;
+                }
+                let current = ix.min(count - 1);
+                let next = current.wrapping_add_signed(delta.rem_euclid(count as isize)) % count;
+                self.active_section = PickerSection::Footer(next);
+                cx.notify();
+            }
         }
-        let prev = (self.delegate.selected_index() + count - 1) % count;
-        self.select_match(prev, true, cx);
     }
 
     fn select_match(&mut self, index: usize, reveal: bool, cx: &mut Context<Self>) {
-        if self.delegate.selected_index() == index && !reveal {
+        if self.active_section == PickerSection::List
+            && self.delegate.selected_index() == index
+            && !reveal
+        {
             return;
         }
+        self.active_section = PickerSection::List;
         self.delegate.set_selected_index(index);
         if reveal {
             self.list_state.scroll_to_reveal_item(index);
@@ -192,39 +264,50 @@ impl<D: PickerDelegate> Picker<D> {
         cx.notify();
     }
 
-    fn editor_move_down(&mut self, _: &MoveDown, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_next(&PickerSelectNext, window, cx);
-    }
-
-    fn editor_move_up(&mut self, _: &MoveUp, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_prev(&PickerSelectPrev, window, cx);
-    }
-
     fn confirm_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.active_section {
+            PickerSection::List => {
+                if self.delegate.match_count() > 0 {
+                    self.delegate.confirm(window, cx);
+                    cx.notify();
+                }
+            }
+            PickerSection::Footer(ix) => {
+                let count = self.delegate.footer_count();
+                if count > 0 {
+                    self.delegate
+                        .confirm_footer_item(ix.min(count - 1), window, cx);
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn confirm_secondary_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.delegate.match_count() > 0 {
-            self.delegate.confirm(window, cx);
+            self.delegate.confirm_secondary(window, cx);
             cx.notify();
         }
     }
 
-    fn confirm(&mut self, _: &PickerConfirm, window: &mut Window, cx: &mut Context<Self>) {
-        self.confirm_selection(window, cx);
-    }
-
-    fn cancel(&mut self, _: &PickerCancel, _window: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
-    }
-
-    fn controls(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn controls(&self, cx: &mut Context<Self>) -> Div {
         div()
             .track_focus(&self.focus_handle)
             .key_context("Picker")
-            .on_action(cx.listener(Self::select_next))
-            .on_action(cx.listener(Self::select_prev))
-            .on_action(cx.listener(Self::editor_move_down))
-            .on_action(cx.listener(Self::editor_move_up))
-            .on_action(cx.listener(Self::confirm))
-            .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(|this, _: &PickerSelectNext, _, cx| this.step_selection(1, cx)))
+            .on_action(cx.listener(|this, _: &PickerSelectPrev, _, cx| this.step_selection(-1, cx)))
+            .on_action(cx.listener(|this, _: &MoveDown, _, cx| this.step_selection(1, cx)))
+            .on_action(cx.listener(|this, _: &MoveUp, _, cx| this.step_selection(-1, cx)))
+            .on_action(
+                cx.listener(|this, _: &PickerConfirm, window, cx| {
+                    this.confirm_selection(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &PickerSecondaryConfirm, window, cx| {
+                this.confirm_secondary_selection(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &PickerCycleSection, _, cx| this.cycle_section(cx)))
+            .on_action(cx.listener(|_, _: &PickerCancel, _, cx| cx.emit(DismissEvent)))
     }
 
     /// 将唯一查询编辑器挂载到宿主输入区域；结果区域由 render_results 独立呈现。
@@ -235,8 +318,94 @@ impl<D: PickerDelegate> Picker<D> {
             .into_any_element()
     }
 
-    /// 只呈现候选列表，不挂载查询编辑器；列表交互仍由同一个 Picker 处理。
+    /// 呈现候选列表与可选固定底栏，不挂载查询编辑器；供输入框外置的宿主使用。
     pub fn render_results(
+        &mut self,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.render_panel(div(), width, None, window, cx)
+            .into_any_element()
+    }
+
+    /// 统一三段式面板布局：可选顶部搜索框 + 可滚动候选列表 + 可选固定底栏。
+    fn render_panel(
+        &mut self,
+        container: Div,
+        width: Pixels,
+        header: Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let body = self.render_body(width, window, cx);
+        let footer = self.render_footer_section(window, cx);
+        container
+            .w(width)
+            .min_h_0()
+            .max_h(PICKER_MAX_HEIGHT.min(window.viewport_size().height))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .when_some(header, |el, header| el.child(header))
+            .child(body)
+            .when_some(footer, |el, footer| el.child(footer))
+    }
+
+    fn render_footer_section(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let count = self.delegate.footer_count();
+        if count == 0 {
+            return None;
+        }
+        let selected_footer = match self.active_section {
+            PickerSection::Footer(ix) => Some(ix.min(count - 1)),
+            PickerSection::List => None,
+        };
+        let rows: Vec<_> = (0..count)
+            .map(|index| {
+                div()
+                    .id(("picker-footer-item", index))
+                    .on_mouse_move(cx.listener(move |picker, _, _, cx| {
+                        if picker.active_section != PickerSection::Footer(index) {
+                            picker.active_section = PickerSection::Footer(index);
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |picker, _, window, cx| {
+                        picker.active_section = PickerSection::Footer(index);
+                        picker.delegate.confirm_footer_item(index, window, cx);
+                        cx.notify();
+                        cx.stop_propagation();
+                    }))
+                    .child(self.delegate.render_footer_item(
+                        index,
+                        selected_footer == Some(index),
+                        window,
+                        cx,
+                    ))
+            })
+            .collect();
+        Some(
+            div()
+                .flex_none()
+                .debug_selector(|| "picker-footer".into())
+                .child(Divider::horizontal(cx))
+                .child(
+                    div()
+                        .p(PICKER_LIST_PADDING)
+                        .flex()
+                        .flex_col()
+                        .children(rows),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn render_body(
         &mut self,
         width: Pixels,
         window: &mut Window,
@@ -293,7 +462,8 @@ impl<D: PickerDelegate> Picker<D> {
                     }))
                     .child(picker.delegate.render_match(
                         index,
-                        index == picker.delegate.selected_index(),
+                        picker.active_section == PickerSection::List
+                            && index == picker.delegate.selected_index(),
                         window,
                         cx,
                     ))
@@ -316,11 +486,10 @@ impl<D: PickerDelegate> Picker<D> {
             .child(div().absolute().inset_0().child(self.scrollbar.clone()));
 
         div()
-            .w(width)
-            .min_h_0()
-            .max_h(PICKER_MAX_HEIGHT.min(window.viewport_size().height))
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h_0()
             .overflow_hidden()
             .when_some(no_match, |el, n| el.child(n))
             .child(results)
@@ -332,16 +501,9 @@ impl<D: PickerDelegate> EventEmitter<DismissEvent> for Picker<D> {}
 
 impl<D: PickerDelegate> Render for Picker<D> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let results = self.render_results(self.width, window, cx);
-        self.controls(cx)
-            .w(self.width)
-            .min_h_0()
-            .max_h(PICKER_MAX_HEIGHT.min(window.viewport_size().height))
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .child(search_box(self.search_input.render(), window, cx))
-            .child(div().flex().flex_col().flex_1().min_h_0().child(results))
+        let header = search_box(self.search_input.render(), window, cx).into_any_element();
+        let controls = self.controls(cx);
+        self.render_panel(controls, self.width, Some(header), window, cx)
     }
 }
 

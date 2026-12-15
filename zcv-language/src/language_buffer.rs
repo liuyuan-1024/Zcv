@@ -9,8 +9,8 @@ use gpui::{App, AppContext, Context, EventEmitter, Task};
 use zcv_settings::{SettingsStore, TabConfig};
 use zcv_text::{
     Buffer, BufferId, BufferVersion, ByteOffset, Edit, EditedBufferSnapshot, HistoryEditOutcome,
-    Line, LineEnding, Snapshot, TextRange, TextResult, TextSubscription, TransactionError,
-    TransactionId, TransactionMetadata,
+    Line, LineEnding, Snapshot, TextEncoding, TextRange, TextResult, TextSubscription,
+    TransactionError, TransactionId, TransactionMetadata,
 };
 
 use crate::{
@@ -73,6 +73,7 @@ pub struct EditedLanguageBufferSnapshot {
     syntax: Option<SyntaxSnapshot>,
     did_edit: bool,
     line_ending: Option<LineEnding>,
+    encoding: Option<TextEncoding>,
 }
 
 impl EditedLanguageBufferSnapshot {
@@ -104,6 +105,7 @@ pub struct LanguageBuffer {
     /// 最近一次保存或从磁盘重载时的文本版本。
     saved_version: BufferVersion,
     saved_line_ending: LineEnding,
+    saved_encoding: TextEncoding,
     /// 记忆化 `has_edits_since(saved_version)`：内容为 (版本, 是否有未保存编辑)。
     has_unsaved_edits: Cell<(BufferVersion, bool)>,
     /// 磁盘事件到达时文档有未保存编辑；恢复干净后再请求重载。
@@ -133,6 +135,7 @@ impl LanguageBuffer {
         .detach();
 
         let saved_line_ending = buffer.line_ending();
+        let saved_encoding = buffer.encoding();
         let mut this = Self {
             buffer,
             state: Mutex::new(LanguageState {
@@ -146,6 +149,7 @@ impl LanguageBuffer {
             parse_task: None,
             saved_version: snapshot.version(),
             saved_line_ending,
+            saved_encoding,
             has_unsaved_edits: Cell::new((snapshot.version(), false)),
             disk_changed_while_dirty: false,
         };
@@ -223,9 +227,11 @@ impl LanguageBuffer {
         has_edits
     }
 
-    /// 正文编辑或换行格式与实际保存点不同。
+    /// 正文编辑、换行格式或编码与实际保存点不同。
     pub fn is_dirty(&self) -> bool {
-        self.has_unsaved_edits() || self.buffer.line_ending() != self.saved_line_ending
+        self.has_unsaved_edits()
+            || self.buffer.line_ending() != self.saved_line_ending
+            || self.buffer.encoding() != self.saved_encoding
     }
 
     /// 当前文档的未保存编辑与磁盘上的外部修改发生冲突。
@@ -251,6 +257,27 @@ impl LanguageBuffer {
             return Ok(());
         }
         self.buffer.set_line_ending(line_ending)?;
+        cx.emit(LanguageBufferEvent::MetadataChanged);
+        if self.disk_changed_while_dirty && !self.is_dirty() {
+            cx.emit(LanguageBufferEvent::ReloadNeeded);
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    pub fn encoding(&self) -> TextEncoding {
+        self.buffer.encoding()
+    }
+
+    pub fn set_encoding(
+        &mut self,
+        encoding: TextEncoding,
+        cx: &mut Context<Self>,
+    ) -> TextResult<()> {
+        if self.buffer.encoding() == encoding {
+            return Ok(());
+        }
+        self.buffer.set_encoding(encoding)?;
         cx.emit(LanguageBufferEvent::MetadataChanged);
         if self.disk_changed_while_dirty && !self.is_dirty() {
             cx.emit(LanguageBufferEvent::ReloadNeeded);
@@ -373,8 +400,19 @@ impl LanguageBuffer {
 
     /// 用外部文本重载：文本变化时推进语法，随后把新版本标记为保存点。
     pub fn replace_text(&mut self, text: String, cx: &mut Context<Self>) -> TextResult<()> {
+        self.replace_decoded_text(text, self.buffer.encoding(), cx)
+    }
+
+    /// 用已解码文本与编码整体替换正文并重置保存点（用于磁盘重载、冲突还原与按编码重新打开）。
+    pub fn replace_decoded_text(
+        &mut self,
+        text: String,
+        encoding: TextEncoding,
+        cx: &mut Context<Self>,
+    ) -> TextResult<()> {
         let before = self.buffer.version();
         self.buffer.replace_text(text)?;
+        self.buffer.set_encoding(encoding)?;
         if self.buffer.version() != before {
             self.did_edit(cx);
         }
@@ -413,6 +451,7 @@ impl LanguageBuffer {
                 syntax: None,
                 did_edit: false,
                 line_ending: None,
+                encoding: None,
             }));
         }
 
@@ -430,6 +469,7 @@ impl LanguageBuffer {
                 syntax,
                 did_edit: true,
                 line_ending: None,
+                encoding: None,
             })
         })
     }
@@ -441,6 +481,16 @@ impl LanguageBuffer {
     pub fn snapshot_with_text(
         &self,
         text: String,
+        cx: &mut Context<Self>,
+    ) -> Task<TextResult<EditedLanguageBufferSnapshot>> {
+        self.snapshot_with_decoded_text(text, self.buffer.encoding(), cx)
+    }
+
+    /// 基于已解码的文本与编码在后台派生快照，用于外部磁盘重载或按指定编码重新打开。
+    pub fn snapshot_with_decoded_text(
+        &self,
+        text: String,
+        encoding: TextEncoding,
         cx: &mut Context<Self>,
     ) -> Task<TextResult<EditedLanguageBufferSnapshot>> {
         let line_ending = LineEnding::detect(&text);
@@ -464,6 +514,7 @@ impl LanguageBuffer {
                 syntax: None,
                 did_edit: false,
                 line_ending: Some(line_ending),
+                encoding: Some(encoding),
             }));
         }
 
@@ -486,6 +537,7 @@ impl LanguageBuffer {
             });
             next_task.await.map(|mut edited| {
                 edited.line_ending = Some(line_ending);
+                edited.encoding = Some(encoding);
                 edited
             })
         })
@@ -507,8 +559,14 @@ impl LanguageBuffer {
         if let Some(ending) = edited.line_ending {
             self.buffer.set_line_ending(ending)?;
         }
+        let encoding_changed = edited
+            .encoding
+            .is_some_and(|encoding| encoding != self.buffer.encoding());
+        if let Some(encoding) = edited.encoding {
+            self.buffer.set_encoding(encoding)?;
+        }
         if !edited.did_edit || self.buffer.version() == before {
-            if line_ending_changed {
+            if line_ending_changed || encoding_changed {
                 cx.emit(LanguageBufferEvent::MetadataChanged);
                 cx.notify();
             }
@@ -598,6 +656,7 @@ impl LanguageBuffer {
         let version = snapshot.version();
         self.saved_version = version;
         self.saved_line_ending = snapshot.line_ending();
+        self.saved_encoding = snapshot.encoding();
         self.has_unsaved_edits.set((version, false));
         self.disk_changed_while_dirty = false;
         cx.emit(LanguageBufferEvent::MetadataChanged);

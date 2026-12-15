@@ -48,3 +48,26 @@ fn line_ending_change_rejects_read_only_buffer() {
     assert!(buffer.set_line_ending(LineEnding::Crlf).is_err());
     assert_eq!(buffer.line_ending(), LineEnding::Lf);
 }
+
+#[test]
+fn encoding_metadata_preserves_snapshot_and_rejects_read_only() {
+    let mut buffer = Buffer::from_text_with_encoding(
+        "中文\n".into(),
+        TextEncoding::Gb18030,
+        BufferConfig::default(),
+    )
+    .unwrap();
+    let before = buffer.snapshot();
+    buffer.set_encoding(TextEncoding::Utf8).unwrap();
+    assert_eq!(before.encoding(), TextEncoding::Gb18030);
+    assert_eq!(buffer.snapshot().encoding(), TextEncoding::Utf8);
+    assert_eq!(buffer.version(), before.version());
+
+    let mut config = BufferConfig::default();
+    config.large_file.large_file_threshold_bytes = 1;
+    config.large_file.auto_read_only_on_large_file = true;
+    let mut read_only =
+        Buffer::from_text_with_encoding("内容\n".into(), TextEncoding::Utf8, config).unwrap();
+    assert!(read_only.set_encoding(TextEncoding::Gb18030).is_err());
+    assert_eq!(read_only.encoding(), TextEncoding::Utf8);
+}

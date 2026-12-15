@@ -21,10 +21,10 @@ use zcv_actions::{
 };
 use zcv_fuzzy::Matcher;
 use zcv_keymap::display_shortcut;
-use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, picker_popover, toggle_picker};
+use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover};
 use zcv_project::{GitStoreEvent, Project, ProjectEvent};
 use zcv_theme::{color, scale};
-use zcv_ui::{Button, Divider, ListItem, PopoverHost, PopoverLayer, Shortcut, SvgIcon, ToastKind};
+use zcv_ui::{Button, ListItem, PopoverLayer, Shortcut, SvgIcon, ToastKind};
 
 use crate::{
     Workspace,
@@ -237,11 +237,7 @@ impl RecentProjectsDelegate {
         }
         self.selected_index = self
             .selected_index
-            .min(self.total_row_count().saturating_sub(1));
-    }
-
-    fn total_row_count(&self) -> usize {
-        self.filtered.len() + LocalAction::ALL.len()
+            .min(self.filtered.len().saturating_sub(1));
     }
 
     /// 移除 filtered 索引对应的最近项目；当前项目提示后保留，落盘失败时不改动内存列表。
@@ -277,7 +273,7 @@ impl RecentProjectsDelegate {
 
 impl PickerDelegate for RecentProjectsDelegate {
     fn match_count(&self) -> usize {
-        self.total_row_count()
+        self.filtered.len()
     }
 
     fn selected_index(&self) -> usize {
@@ -300,14 +296,6 @@ impl PickerDelegate for RecentProjectsDelegate {
             let cb = self.on_selected.clone();
             cb(entry.paths.iter().map(PathBuf::from).collect(), window, cx);
             cx.emit(DismissEvent);
-            return;
-        }
-        if let Some(action) = LocalAction::ALL
-            .get(self.selected_index.saturating_sub(self.filtered.len()))
-            .copied()
-        {
-            action.dispatch(window, cx);
-            cx.emit(DismissEvent);
         }
     }
 
@@ -318,29 +306,6 @@ impl PickerDelegate for RecentProjectsDelegate {
         _window: &mut Window,
         cx: &mut Context<Picker<Self>>,
     ) -> AnyElement {
-        if let Some(action_index) = index.checked_sub(self.filtered.len()) {
-            let action = LocalAction::ALL[action_index];
-            let show_divider = action_index == 0 && !self.filtered.is_empty();
-            let item = ListItem::new(action.id())
-                .rounded()
-                .toggle_state(is_selected)
-                .child(action.label())
-                .when_some(action.shortcut(cx), |item, text| {
-                    item.end_slot(Shortcut::new(text))
-                });
-            let row = div()
-                .debug_selector(move || action.debug_selector().into())
-                .child(item);
-            if show_divider {
-                return div()
-                    .flex()
-                    .flex_col()
-                    .child(div().py(scale::S4).child(Divider::horizontal(cx)))
-                    .child(row)
-                    .into_any_element();
-            }
-            return row.into_any_element();
-        }
         let entry = &self.projects[self.filtered[index]];
         let is_current = self.is_current_project(entry, cx);
         let on_error = self.on_error.clone();
@@ -404,6 +369,44 @@ impl PickerDelegate for RecentProjectsDelegate {
     fn placeholder_text(&self) -> &str {
         "搜索..."
     }
+
+    fn footer_count(&self) -> usize {
+        LocalAction::ALL.len()
+    }
+
+    fn render_footer_item(
+        &self,
+        ix: usize,
+        selected: bool,
+        _window: &mut Window,
+        cx: &mut Context<Picker<Self>>,
+    ) -> AnyElement {
+        let action = LocalAction::ALL[ix];
+        div()
+            .debug_selector(move || action.debug_selector().into())
+            .child(
+                ListItem::new(action.id())
+                    .rounded()
+                    .toggle_state(selected)
+                    .child(action.label())
+                    .when_some(action.shortcut(cx), |item, text| {
+                        item.end_slot(Shortcut::new(text))
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn confirm_footer_item(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Picker<Self>>,
+    ) {
+        if let Some(action) = LocalAction::ALL.get(ix) {
+            action.dispatch(window, cx);
+            cx.emit(DismissEvent);
+        }
+    }
 }
 
 // ═══ Entity ═════════════════════════════════════════════════════
@@ -412,8 +415,7 @@ impl PickerDelegate for RecentProjectsDelegate {
 ///
 /// 显示当前项目名称，并提供最近项目切换入口。
 pub struct RecentProjects {
-    host: PopoverHost,
-    picker: Entity<Picker<RecentProjectsDelegate>>,
+    popover: PickerPopover<RecentProjectsDelegate>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -465,29 +467,24 @@ impl RecentProjects {
         let delegate = RecentProjectsDelegate::new(project, projects, on_selected, on_error, cx);
 
         let picker = cx.new(|cx| Picker::new(delegate, PICKER_WIDTH, window, cx));
-        let host = PopoverHost::new(cx.focus_handle(), picker_layer);
-        let dismiss_subscription =
-            cx.subscribe_in(&picker, window, |host, _, _: &DismissEvent, window, cx| {
-                host.host.dismiss(window, cx);
-            });
+        let popover = PickerPopover::new(picker, picker_layer, window, cx);
 
         Self {
-            host,
-            picker,
-            _subscriptions: vec![git_subscription, project_subscription, dismiss_subscription],
+            popover,
+            _subscriptions: vec![git_subscription, project_subscription],
         }
     }
 
     /// 外部切换（快捷键/按钮等）。
     pub fn toggle(&mut self, window: &mut Window, cx: &mut App) {
-        if !self.host.is_open() {
+        if !self.popover.is_open() {
             // 打开时从磁盘重新加载最近项目列表
-            self.picker.update(cx, |picker, cx| {
+            self.popover.picker().update(cx, |picker, cx| {
                 picker.delegate_mut().reload_projects(cx);
                 picker.set_query("", cx);
             });
         }
-        toggle_picker(&self.host, &self.picker, window, cx);
+        self.popover.toggle(window, cx);
     }
 
     /// 删除当前选中的最近项目（快捷键 cmd-backspace，仅 picker 打开时绑定生效）。
@@ -497,7 +494,7 @@ impl RecentProjects {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let result = self.picker.update(cx, |picker, cx| {
+        let result = self.popover.picker().update(cx, |picker, cx| {
             if picker.delegate().match_count() == 0 {
                 return Ok(false);
             }
@@ -509,7 +506,7 @@ impl RecentProjects {
             result
         });
         if let Err(error) = result {
-            let reporter = self.picker.read(cx).delegate().on_error.clone();
+            let reporter = self.popover.picker().read(cx).delegate().on_error.clone();
             reporter(format!("删除最近项目失败：{error:#}"), cx);
         }
         window.refresh();
@@ -518,7 +515,7 @@ impl RecentProjects {
 
 impl Render for RecentProjects {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let project = self.picker.read(cx).delegate().project.clone();
+        let project = self.popover.picker().read(cx).delegate().project.clone();
         let (button_name, button_suffix) = project_button_parts(project.read(cx), cx);
         let button_content = div()
             .debug_selector(|| "recent-projects-label".into())
@@ -537,23 +534,25 @@ impl Render for RecentProjects {
             });
 
         let button = Button::custom("recent-projects", button_content)
-            .selected(self.host.is_open())
+            .selected(self.popover.is_open())
             .label("最近项目")
             .shortcut(display_shortcut(&ToggleRecentProjects, cx))
             .on_click(cx.listener(|picker, _, window, cx| picker.toggle(window, cx)));
 
         div()
-            .track_focus(&self.host.focus_handle())
+            .flex()
+            .items_start()
+            .track_focus(&self.popover.focus_handle())
             // 复合 context 让 Picker 分组的快捷键与 Editor 同深度竞争
             .key_context("RecentProjects")
             .on_action(cx.listener(Self::handle_delete_recent))
-            .relative()
             .child(
                 div()
+                    .relative()
                     .debug_selector(|| "recent-projects-button".into())
-                    .child(button),
+                    .child(button)
+                    .children(self.popover.render(window, cx)),
             )
-            .children(picker_popover(&self.host, &self.picker, window, cx))
     }
 }
 

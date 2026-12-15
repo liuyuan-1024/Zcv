@@ -261,12 +261,15 @@
 
       "up": "picker::PickerSelectPrev",
       "down": "picker::PickerSelectNext",
+      "tab": "picker::PickerCycleSection",
+      "shift-tab": "picker::PickerCycleSection",
 
       // =========================
       // 确认 / 取消
       // =========================
 
       "enter": "picker::PickerConfirm",
+      "shift-enter": "picker::PickerSecondaryConfirm",
       "escape": "picker::PickerCancel"
     }
   },

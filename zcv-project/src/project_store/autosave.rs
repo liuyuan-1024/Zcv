@@ -13,13 +13,14 @@ use zcv_language::LanguageBuffer;
 use zcv_settings::{AutosaveSetting, SettingsStore};
 use zcv_text::{ByteOffset, LineEnding, Snapshot, TextRange, TextRead, normalize_to_lf};
 
-use super::{BufferLoadError, BufferSaveError, Project, ProjectEvent, SaveMode, decode_to_string};
+use super::{BufferLoadError, BufferSaveError, Project, ProjectEvent, SaveMode, decode_to_text};
 
 impl Project {
     pub(super) fn remember_disk_text(&mut self, id: EntityId, snapshot: &Snapshot) {
         let range =
             TextRange::new(ByteOffset::ZERO, snapshot.len_bytes()).expect("文件快照范围必须有序");
         let mut hash = Sha256::new();
+        hash.update(snapshot.encoding().label().as_bytes());
         hash.update(snapshot.line_ending().label().as_bytes());
         for chunk in snapshot.chunks(range).expect("文件快照必须可读取") {
             hash.update(chunk.as_bytes());
@@ -166,9 +167,10 @@ fn open_regular_file(path: &Path, options: &OpenOptions) -> io::Result<Option<Fi
 }
 
 fn disk_text_hash(file: &mut File) -> io::Result<Option<[u8; 32]>> {
-    match decode_to_string(file) {
-        Ok(text) => {
+    match decode_to_text(file) {
+        Ok((text, encoding)) => {
             let mut hash = Sha256::new();
+            hash.update(encoding.label().as_bytes());
             hash.update(LineEnding::detect(&text).label().as_bytes());
             hash.update(normalize_to_lf(text).as_bytes());
             Ok(Some(hash.finalize().into()))

@@ -8,10 +8,10 @@ use std::rc::Rc;
 use gpui::{App, Context, DismissEvent, Entity, Render, Subscription, Window, div, prelude::*};
 use zcv_fuzzy::Matcher;
 use zcv_path::AbsolutePathBuf;
-use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, picker_popover, toggle_picker};
+use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover};
 use zcv_project::{GitStore, GitStoreEvent};
 use zcv_theme::color;
-use zcv_ui::{Button, IconFrame, ListItem, PopoverHost, PopoverLayer, SvgIcon};
+use zcv_ui::{Button, IconFrame, ListItem, PopoverLayer, SvgIcon};
 
 pub(crate) type OnRepositorySelected = Rc<dyn Fn(AbsolutePathBuf, &mut Window, &mut App)>;
 
@@ -168,11 +168,9 @@ impl PickerDelegate for RepositoryPickerDelegate {
 }
 
 pub(crate) struct RepositoryPicker {
-    host: PopoverHost,
-    picker: Entity<Picker<RepositoryPickerDelegate>>,
+    popover: PickerPopover<RepositoryPickerDelegate>,
     git_store: Entity<GitStore>,
     _git_subscription: Subscription,
-    _dismiss_subscription: Subscription,
 }
 
 impl RepositoryPicker {
@@ -187,11 +185,7 @@ impl RepositoryPicker {
         let delegate = RepositoryPickerDelegate::new(repositories, active, on_select);
 
         let picker = cx.new(|cx| Picker::new(delegate, PICKER_WIDTH, window, cx));
-        let host = PopoverHost::new(cx.focus_handle(), picker_layer);
-        let dismiss_subscription =
-            cx.subscribe_in(&picker, window, |host, _, _: &DismissEvent, window, cx| {
-                host.host.dismiss(window, cx);
-            });
+        let popover = PickerPopover::new(picker, picker_layer, window, cx);
 
         let git_subscription =
             cx.subscribe(&git_store, |picker, store, event: &GitStoreEvent, cx| {
@@ -200,14 +194,14 @@ impl RepositoryPicker {
                     GitStoreEvent::Repositories | GitStoreEvent::ActiveRepositoryChanged
                 ) {
                     let (repositories, active) = repository_choices(&store, cx);
-                    if picker.host.is_open() {
-                        let query = picker.picker.read(cx).search_input().text(cx);
-                        picker.picker.update(cx, |picker, cx| {
+                    if picker.popover.is_open() {
+                        let query = picker.popover.picker().read(cx).search_input().text(cx);
+                        picker.popover.picker().update(cx, |picker, cx| {
                             picker.delegate_mut().reload(repositories, active, &query);
                             picker.matches_updated(cx);
                         });
                     } else {
-                        picker.picker.update(cx, |picker, _| {
+                        picker.popover.picker().update(cx, |picker, _| {
                             picker.delegate_mut().active = active;
                         });
                     }
@@ -216,11 +210,9 @@ impl RepositoryPicker {
             });
 
         Self {
-            host,
-            picker,
+            popover,
             git_store,
             _git_subscription: git_subscription,
-            _dismiss_subscription: dismiss_subscription,
         }
     }
 
@@ -229,14 +221,14 @@ impl RepositoryPicker {
     }
 
     pub(crate) fn toggle(&mut self, window: &mut Window, cx: &mut App) {
-        if !self.host.is_open() {
+        if !self.popover.is_open() {
             let (repositories, active) = repository_choices(&self.git_store, cx);
-            self.picker.update(cx, |picker, cx| {
+            self.popover.picker().update(cx, |picker, cx| {
                 picker.delegate_mut().reload(repositories, active, "");
                 picker.set_query("", cx);
             });
         }
-        toggle_picker(&self.host, &self.picker, window, cx);
+        self.popover.toggle(window, cx);
     }
 }
 
@@ -270,15 +262,24 @@ impl Render for RepositoryPicker {
             display_name,
         )
         .label("选择活动仓库")
-        .selected(self.host.is_open())
+        .selected(self.popover.is_open())
         .wrap_text()
         .on_click(cx.listener(|picker, _, window, cx| picker.toggle(window, cx)));
 
         div()
-            .track_focus(&self.host.focus_handle())
+            .flex()
+            .items_start()
+            .min_w_0()
+            .max_w_full()
+            .track_focus(&self.popover.focus_handle())
             .key_context("GitRepositorySelector")
-            .relative()
-            .child(button)
-            .children(picker_popover(&self.host, &self.picker, window, cx))
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .max_w_full()
+                    .child(button)
+                    .children(self.popover.render(window, cx)),
+            )
     }
 }

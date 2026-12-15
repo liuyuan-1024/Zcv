@@ -17,6 +17,7 @@ impl Buffer {
             self.edit_log.clone(),
             self.insertions.clone(),
             self.line_ending,
+            self.encoding,
         )
     }
 }

@@ -622,3 +622,48 @@ async fn snapshot_with_text_updates_line_ending_when_normalized_body_is_unchange
         assert!(!source.is_dirty());
     });
 }
+
+#[gpui::test]
+async fn encoding_dirty_state_and_decoded_reload_track_saved_snapshot(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let source = cx.new(|cx| {
+        LanguageBuffer::new(
+            Buffer::from_text_with_encoding(
+                "中文\n".into(),
+                zcv_text::TextEncoding::Gb18030,
+                BufferConfig::default(),
+            )
+            .unwrap(),
+            None,
+            test_registry(),
+            cx,
+        )
+    });
+    source.update(cx, |source, cx| {
+        let saved = source.text_snapshot();
+        assert_eq!(source.encoding(), zcv_text::TextEncoding::Gb18030);
+        source
+            .set_encoding(zcv_text::TextEncoding::Utf8, cx)
+            .unwrap();
+        assert!(source.is_dirty());
+        source.did_save(&saved, cx);
+        assert!(source.is_dirty(), "写入旧快照不能清除其后的编码修改");
+        source
+            .set_encoding(zcv_text::TextEncoding::Gb18030, cx)
+            .unwrap();
+        assert!(!source.is_dirty());
+    });
+    let edited = source
+        .update(cx, |source, cx| {
+            source.snapshot_with_decoded_text("中文\n".into(), zcv_text::TextEncoding::Utf8Bom, cx)
+        })
+        .await
+        .unwrap();
+    source.update(cx, |source, cx| {
+        source.fast_forward(edited, cx).unwrap();
+        assert_eq!(source.encoding(), zcv_text::TextEncoding::Utf8Bom);
+        assert!(source.is_dirty());
+        source.did_save(&source.text_snapshot(), cx);
+        assert!(!source.is_dirty());
+    });
+}

@@ -380,7 +380,7 @@ fn current_project_is_selected_by_path_and_check_stays_after_its_name(cx: &mut T
     );
     assert_eq!(
         cx.read_entity(&picker, |picker, _| picker.delegate().match_count()),
-        1 + LocalAction::ALL.len()
+        1
     );
     assert!(
         cx.debug_bounds("current-project-check").is_none(),
@@ -408,11 +408,12 @@ fn reopening_selects_current_project_and_clears_previous_search(cx: &mut TestApp
     });
     selector.update(cx, |selector, cx| {
         selector
-            .picker
+            .popover
+            .picker()
             .update(cx, |picker, cx| picker.set_query("不会匹配的搜索", cx))
     });
     cx.update(|window, cx| selector.update(cx, |selector, cx| selector.toggle(window, cx)));
-    let picker = cx.read_entity(&selector, |selector, _| selector.picker.clone());
+    let picker = cx.read_entity(&selector, |selector, _| selector.popover.picker().clone());
     cx.read_entity(&picker, |picker, cx| {
         let delegate = picker.delegate();
         let selected = &delegate.projects[delegate.filtered[delegate.selected_index()]];
@@ -437,7 +438,8 @@ fn reopening_selects_current_project_and_clears_previous_search(cx: &mut TestApp
     cx.update(|window, cx| selector.update(cx, |selector, cx| selector.toggle(window, cx)));
     selector.update(cx, |selector, cx| {
         selector
-            .picker
+            .popover
+            .picker()
             .update(cx, |picker, cx| picker.set_query("另一次搜索", cx))
     });
     cx.update(|window, cx| selector.update(cx, |selector, cx| selector.toggle(window, cx)));

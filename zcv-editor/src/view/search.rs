@@ -6,8 +6,9 @@ use zcv_multi_buffer::{
     AppendedExcerpts, MultiBufferAnchor, MultiBufferCoordinateCursor, MultiBufferRange,
     MultiBufferSnapshot,
 };
-use zcv_project::{RegexSearchResult, SearchQuery, SearchQueryResult, SearchResult};
-use zcv_text::{Affinity, BufferVersion};
+use zcv_text::{
+    Affinity, BufferVersion, RegexSearchResult, SearchQuery, SearchQueryResult, SearchResult,
+};
 use zcv_workspace::{Direction, SearchEvent, SearchableItem};
 
 use crate::{display_map::SearchDecorationInput, selection::EditOutcome};

@@ -13,7 +13,6 @@ use gpui::{
     Task, TextRun, UniformListScrollHandle, WeakEntity, Window, canvas, div, point, prelude::*, px,
     uniform_list,
 };
-use regex::RegexBuilder;
 use zcv_actions::{
     Backtab, DeployFind, FindNext, FindPrevious, Tab, ToggleCaseSensitive, ToggleRegex,
     ToggleWholeWord,
@@ -21,8 +20,9 @@ use zcv_actions::{
 use zcv_git::GraphCommit;
 
 use crate::graph::{GraphLayoutState, GraphLine, GraphRowLayout};
-use zcv_project::{GitStoreEvent, Project, SearchQuery};
+use zcv_project::{GitStoreEvent, Project};
 use zcv_search::{SearchBar, SearchBarBinding, SearchBarConfig, SearchBarPresentation};
+use zcv_text::{SearchQuery, WordBoundaryPolicy};
 use zcv_theme::{
     color::{self, ThemeColors},
     fixed, radius, scale, typography,
@@ -800,21 +800,12 @@ impl GitGraphView {
             return;
         }
 
-        let pattern = if query.regex {
-            query.query.clone()
-        } else if query.whole_word {
-            format!(r"\b(?:{})\b", regex::escape(&query.query))
-        } else {
-            regex::escape(&query.query)
-        };
-        let Ok(regex) = RegexBuilder::new(&pattern)
-            .case_insensitive(!query.case_sensitive)
-            .build()
-        else {
+        let Ok(prepared) = query.prepare() else {
             cx.emit(SearchEvent::MatchesInvalidated);
             cx.notify();
             return;
         };
+        let word_boundary = WordBoundaryPolicy::default();
 
         for (index, row) in self.rows.iter().enumerate() {
             let commit = &row.commit;
@@ -825,7 +816,7 @@ impl GitGraphView {
                 commit.oid,
                 commit.refs.join(" ")
             );
-            if regex.is_match(&haystack) {
+            if prepared.is_match_str(&haystack, word_boundary) {
                 self.search_matches.push(index);
             }
         }

@@ -4,9 +4,9 @@ use criterion::{
 mod common;
 
 use common::cached_rust_document;
-use zcv_project::{SearchQuery, SearchQueryResult, regex_replacements_in_text};
 use zcv_text::{
-    Buffer, BufferConfig, ByteOffset, Edit, Line, TransactionMetadata, WordBoundaryPolicy,
+    Buffer, BufferConfig, ByteOffset, Edit, Line, SearchQuery, SearchQueryResult,
+    TransactionMetadata, WordBoundaryPolicy, regex_replacements_in_text,
 };
 
 const DOCUMENT_SIZES: [usize; 3] = [64 * 1024, 1024 * 1024, 16 * 1024 * 1024];

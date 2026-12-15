@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use zcv_editor::Editor;
-use zcv_project::SearchQuery;
+use zcv_text::SearchQuery;
 use zcv_workspace::{Direction, Item, SearchEvent, SearchableItem, SearchableItemHandle};
 
 use crate::SearchBarBinding;

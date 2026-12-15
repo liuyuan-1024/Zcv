@@ -21,16 +21,15 @@ use gpui::{
     WeakEntity,
 };
 use zcv_fs_watch::{FsWatcher, PathEvent, PathEventKind, Watcher};
-use zcv_git::{ConflictChoice, FileStatus, parse_conflict_regions, resolve_conflict};
+use zcv_git::{ConflictChoice, parse_conflict_regions, resolve_conflict};
 use zcv_language::{FileHandle, LanguageBuffer, LanguageBufferEvent, LanguageRegistry};
 use zcv_path::{AbsolutePathBuf, DisplayPath, ProjectRootId, normalize_for_comparison};
 use zcv_settings::SettingsStore;
-use zcv_text::{ByteOffset, Edit, Snapshot, TextRange, TextResult, TransactionMetadata};
-
-use crate::{
-    image_store::{ImageDocument, ImageStore},
-    search::SearchQuery,
+use zcv_text::{
+    ByteOffset, Edit, SearchQuery, Snapshot, TextRange, TextResult, TransactionMetadata,
 };
+
+use crate::image_store::{ImageDocument, ImageStore};
 
 mod autosave;
 mod discard;
@@ -781,11 +780,7 @@ impl Project {
                     language_buffer.update(cx, format_buffer_for_save)?;
                 }
                 let snapshot = language_buffer.read(cx).text_snapshot();
-                let is_unmerged = self
-                    .git_store
-                    .read(cx)
-                    .status_for_path(&path)
-                    .is_some_and(|entry| entry.status == FileStatus::Unmerged);
+                let is_unmerged = self.git_store.read(cx).is_path_unmerged(&path);
                 if is_unmerged {
                     let range = TextRange::new(ByteOffset::ZERO, snapshot.len_bytes())
                         .expect("文本快照的全文范围必须有效");

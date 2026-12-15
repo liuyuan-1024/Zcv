@@ -13,7 +13,6 @@ zcv-activity.workspace = true
 anyhow.workspace = true
 futures.workspace = true
 gpui.workspace = true
-regex.workspace = true
 serde_json.workspace = true
 zcv-actions.workspace = true
 zcv-editor.workspace = true

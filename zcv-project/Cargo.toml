@@ -15,7 +15,6 @@ async-channel.workspace = true
 globset.workspace = true
 gpui.workspace = true
 futures.workspace = true
-regex.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 trash.workspace = true

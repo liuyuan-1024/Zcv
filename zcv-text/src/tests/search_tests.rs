@@ -1,9 +1,8 @@
-use zcv_text::{
+use crate::{
     Buffer, BufferConfig, ByteOffset, Edit, TextRange, TransactionMetadata, WordBoundaryPolicy,
 };
 
 use super::*;
-use crate::search::error::SearchError;
 
 fn buffer(text: &str) -> Buffer {
     Buffer::from_text(text.to_string(), BufferConfig::default()).unwrap()
@@ -210,4 +209,58 @@ fn regex_replacement_should_expand_captures() {
     buffer.edit(edits, TransactionMetadata::default()).unwrap();
 
     assert_eq!(buffer_text(&buffer), "one(1) two(22)");
+}
+
+#[test]
+fn prepared_query_is_match_str_respects_case_whole_word_and_regex() {
+    let policy = WordBoundaryPolicy::default();
+
+    let whole_word = SearchQuery {
+        query: "fix".to_string(),
+        case_sensitive: false,
+        whole_word: true,
+        regex: false,
+    }
+    .prepare()
+    .unwrap();
+    assert!(whole_word.is_match_str("FIX: crash on startup", policy));
+    assert!(!whole_word.is_match_str("prefix suffix", policy));
+    assert!(!whole_word.is_match_str("fix_up", policy));
+
+    let case_sensitive = SearchQuery {
+        query: "Fix".to_string(),
+        case_sensitive: true,
+        whole_word: true,
+        regex: false,
+    }
+    .prepare()
+    .unwrap();
+    assert!(case_sensitive.is_match_str("Fix: issue", policy));
+    assert!(!case_sensitive.is_match_str("fix: issue", policy));
+
+    let regex = SearchQuery {
+        query: r"issue #\d+".to_string(),
+        case_sensitive: false,
+        whole_word: false,
+        regex: true,
+    }
+    .prepare()
+    .unwrap();
+    assert!(regex.is_match_str("Close ISSUE #42", policy));
+    assert!(!regex.is_match_str("Close issue #abc", policy));
+}
+
+#[test]
+fn escape_regex_literal_escapes_metacharacters() {
+    let escaped = SearchQuery::escape_regex_literal("a.b+c*(d)?[e]");
+    let prepared = SearchQuery {
+        query: escaped,
+        case_sensitive: true,
+        whole_word: false,
+        regex: true,
+    }
+    .prepare()
+    .unwrap();
+    assert!(prepared.is_match_str("prefix a.b+c*(d)?[e] suffix", WordBoundaryPolicy::default()));
+    assert!(!prepared.is_match_str("prefix axb+c*(d)?[e] suffix", WordBoundaryPolicy::default()));
 }

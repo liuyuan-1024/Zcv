@@ -206,6 +206,32 @@ fn downloaded_digest_and_size_are_both_verified() {
 }
 
 #[test]
+fn streaming_download_verifier_checks_chunks_size_and_digest() {
+    let sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let asset = ReleaseAsset {
+        url: "https://example.com/Zcv.zip".to_owned(),
+        size: 3,
+        sha256: sha256.to_owned(),
+    };
+
+    let mut verifier = DownloadVerifier::new(&asset);
+    assert_eq!(verifier.update(b"a").unwrap(), 1);
+    assert_eq!(verifier.update(b"bc").unwrap(), 3);
+    assert!(verifier.finish().is_ok());
+
+    let mut oversized = DownloadVerifier::new(&asset);
+    assert!(oversized.update(b"abcd").is_err(), "超长流必须立即拒绝");
+
+    let mut truncated = DownloadVerifier::new(&asset);
+    assert_eq!(truncated.update(b"ab").unwrap(), 2);
+    assert!(truncated.finish().is_err(), "截断流必须在结束时拒绝");
+
+    let mut corrupted = DownloadVerifier::new(&asset);
+    assert_eq!(corrupted.update(b"abd").unwrap(), 3);
+    assert!(corrupted.finish().is_err(), "内容被篡改必须在结束时拒绝");
+}
+
+#[test]
 fn acknowledgement_path_is_shared_by_app_and_helper() {
     let directory = tempfile::tempdir().unwrap();
     let path = acknowledgement_path(directory.path(), "7-9");

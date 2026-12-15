@@ -16,7 +16,7 @@ use anyhow::{Context as _, Result, ensure};
 use async_zip::base::read::mem::ZipFileReader;
 use base64::Engine as _;
 use ring::{digest, signature};
-use semver::Version;
+pub use semver::Version;
 use serde::{Deserialize, Serialize};
 mod helper;
 mod platform;
@@ -119,6 +119,14 @@ pub fn verify_and_parse_manifest(
     serde_json::from_slice(manifest_bytes).context("更新清单不是合法 JSON")
 }
 
+fn digest_hex(digest: digest::Digest) -> String {
+    digest
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut file =
         fs::File::open(path).with_context(|| format!("无法打开更新产物 {}", path.display()))?;
@@ -133,12 +141,44 @@ pub fn sha256_file(path: &Path) -> Result<String> {
         }
         context.update(&buffer[..read]);
     }
-    Ok(context
-        .finish()
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(digest_hex(context.finish()))
+}
+
+/// 流式下载的完整性校验器：边接收边约束大小上限，结束时校验精确大小与 SHA-256。
+pub struct DownloadVerifier<'a> {
+    asset: &'a ReleaseAsset,
+    context: digest::Context,
+    downloaded: u64,
+}
+
+impl<'a> DownloadVerifier<'a> {
+    pub fn new(asset: &'a ReleaseAsset) -> Self {
+        Self {
+            asset,
+            context: digest::Context::new(&digest::SHA256),
+            downloaded: 0,
+        }
+    }
+
+    /// 喂入一段下载数据，返回当前累计下载字节数；超出清单声明大小时立即失败。
+    pub fn update(&mut self, chunk: &[u8]) -> Result<u64> {
+        self.downloaded = self
+            .downloaded
+            .checked_add(chunk.len() as u64)
+            .context("更新下载大小溢出")?;
+        ensure!(
+            self.downloaded <= self.asset.size,
+            "更新下载超过清单声明大小"
+        );
+        self.context.update(chunk);
+        Ok(self.downloaded)
+    }
+
+    /// 结束流式下载并校验最终大小与 SHA-256。
+    pub fn finish(self) -> Result<()> {
+        let actual = digest_hex(self.context.finish());
+        verify_downloaded(self.downloaded, &actual, self.asset)
+    }
 }
 
 pub fn verify_downloaded_asset(path: &Path, asset: &ReleaseAsset) -> Result<()> {

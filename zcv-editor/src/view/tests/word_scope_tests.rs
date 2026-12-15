@@ -3,8 +3,7 @@ use zcv_language::{LanguageBuffer, LanguageRegistry};
 
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferOffset, MultiBufferRange};
-use zcv_project::SearchQuery;
-use zcv_text::{Buffer, BufferConfig};
+use zcv_text::{Buffer, BufferConfig, SearchQuery};
 use zcv_workspace::SearchableItem;
 
 use super::test_support::{buffer_text, focus_editor, test_file};

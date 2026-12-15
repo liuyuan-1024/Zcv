@@ -1,7 +1,6 @@
 //! 普通文件编辑器的 Git 差异投影与冲突标记。
 
 use gpui::{Context, Entity};
-use zcv_git::FileStatus;
 use zcv_language::{LanguageBuffer, LanguageBufferEvent};
 use zcv_multi_buffer::{DiffExcerptRanges, DiffFile};
 use zcv_project::{GitStore, GitStoreEvent};
@@ -103,12 +102,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let path = working.read(cx).file_path();
-        let Some(_) = path.filter(|path| {
-            store
-                .read(cx)
-                .status_for_path(path)
-                .is_some_and(|entry| entry.status == FileStatus::Unmerged)
-        }) else {
+        let Some(_) = path.filter(|path| store.read(cx).is_path_unmerged(path)) else {
             self.file_conflict_set = None;
             self.set_editor_hunks(Vec::new(), cx);
             return;

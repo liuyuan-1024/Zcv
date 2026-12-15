@@ -13,7 +13,8 @@ use gpui::{
 use zcv_actions::{DeployFind, DeployProjectSearch};
 use zcv_editor::{Editor, EditorEvent};
 use zcv_multi_buffer::{ExcerptLocation, ExcerptRange, MultiBuffer};
-use zcv_project::{FileSaveConflictPolicy, Project, SearchQuery};
+use zcv_project::{FileSaveConflictPolicy, Project};
+use zcv_text::SearchQuery;
 use zcv_theme::color;
 use zcv_ui::{Button, MatchOptions};
 use zcv_workspace::{

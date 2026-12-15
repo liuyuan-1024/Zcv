@@ -1,7 +1,7 @@
 //! 搜索能力域错误：查询、匹配、替换与版本守卫的错误语义。
 
+use crate::{CoordinateError, TextError};
 use thiserror::Error;
-use zcv_text::{CoordinateError, TextError};
 
 /// 搜索查询、匹配与替换相关错误。
 #[derive(Debug, Error, PartialEq, Eq)]

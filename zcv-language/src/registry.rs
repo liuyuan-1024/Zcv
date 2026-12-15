@@ -11,7 +11,7 @@ use zcv_text::{BufferVersion, WordBoundaryPolicy};
 
 use crate::{
     AutoClosePair, BlockCommentConfig, JsxTagAutoCloseConfig, LanguageInputConfig,
-    OrderedListConfig, TaskListConfig,
+    OrderedListMatch, TaskListConfig,
     available_languages::{
         LanguageQuerySources, LanguageSpec, LanguageSupport as LanguageSupportSpec,
         builtin_languages,
@@ -26,9 +26,16 @@ pub struct Language {
     auto_close_pairs: &'static [AutoClosePair],
     autoclose_before: &'static str,
     input: LanguageInputConfig,
+    ordered_lists: Box<[CompiledOrderedList]>,
     word_characters: &'static str,
     word_character_overrides: &'static [(&'static str, &'static str)],
     jsx_tag_auto_close: Option<JsxTagAutoCloseConfig>,
+}
+
+#[derive(Debug)]
+struct CompiledOrderedList {
+    regex: regex::Regex,
+    format: &'static str,
 }
 
 #[derive(Debug)]
@@ -188,8 +195,29 @@ impl InputScope<'_> {
         self.language.input.unordered_list
     }
 
-    pub fn ordered_list(&self) -> &'static [OrderedListConfig] {
-        self.language.input.ordered_list
+    pub fn match_ordered_list(&self, body: &str) -> Option<OrderedListMatch> {
+        for item in &self.language.ordered_lists {
+            let Some(captures) = item.regex.captures(body) else {
+                continue;
+            };
+            let Some(matched) = captures.get(0) else {
+                continue;
+            };
+            if matched.start() != 0 {
+                continue;
+            }
+            let number = captures.get(1)?.as_str().parse::<u64>().ok()?;
+            let continuation = item
+                .format
+                .replace("{1}", &number.checked_add(1)?.to_string());
+            let empty_continuation = item.format.replace("{1}", "1");
+            return Some(OrderedListMatch {
+                marker_len: matched.len(),
+                continuation,
+                empty_continuation,
+            });
+        }
+        None
     }
 
     pub fn task_list(&self) -> Option<TaskListConfig> {
@@ -333,12 +361,22 @@ impl LanguageSpec {
                 }
             }
         };
+        let ordered_lists = self
+            .input
+            .ordered_list
+            .iter()
+            .map(|config| CompiledOrderedList {
+                regex: regex::Regex::new(config.pattern).expect("内置有序列表正则必须合法"),
+                format: config.format,
+            })
+            .collect();
         Language {
             name: self.name,
             syntax,
             auto_close_pairs: self.auto_close_pairs,
             autoclose_before: self.autoclose_before,
             input: self.input,
+            ordered_lists,
             word_characters: self.word_characters,
             word_character_overrides: self.word_character_overrides,
             jsx_tag_auto_close: self.jsx_tag_auto_close,

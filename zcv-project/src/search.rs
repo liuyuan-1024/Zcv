@@ -16,21 +16,13 @@ use zcv_path::{
     AbsolutePathBuf, DisplayPath, ProjectPath, ProjectRootDisplay, ProjectRootId,
     compare_natural_paths,
 };
-use zcv_text::{ByteOffset, Line, Snapshot, TextRange, WordBoundaryPolicy};
+use zcv_text::{
+    ByteOffset, Line, PreparedSearchQuery, SearchQuery, Snapshot, TextRange, WordBoundaryPolicy,
+};
 
 use crate::{
     buffer_store::load_buffer,
     worktree::{WorktreeSearchPlan, discover_git_repository},
-};
-
-mod buffer_search;
-mod error;
-mod versioned;
-
-pub(crate) use buffer_search::PreparedSearchQuery;
-pub use buffer_search::{
-    RegexSearchResult, SearchQuery, SearchQueryResult, SearchResult, regex_replacement_for_match,
-    regex_replacements_in_text,
 };
 
 const CONTEXT_LINES: usize = 2;

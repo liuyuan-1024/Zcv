@@ -1,13 +1,9 @@
-use crate::{
-    Project,
-    search::{FileSearchResult, SearchQuery},
-    test_support::test_project,
-};
+use crate::{Project, search::FileSearchResult, test_support::test_project};
 use gpui::{AppContext as _, Entity, TestAppContext};
 use std::{fs, path::PathBuf, process::Command};
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_text::{ByteOffset, TextRange};
+use zcv_text::{ByteOffset, SearchQuery, TextRange};
 
 /// 收集一次流式搜索的全部命中（直到后台关闭通道）。
 async fn collect_search(

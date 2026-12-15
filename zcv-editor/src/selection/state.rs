@@ -10,9 +10,9 @@ use std::{collections::BTreeMap, sync::Arc};
 use zcv_multi_buffer::{
     MultiBufferAnchor, MultiBufferOffset, MultiBufferRange, MultiBufferSnapshot,
 };
-use zcv_project::{RegexSearchResult, SearchResult, regex_replacement_for_match};
 use zcv_text::{
-    ByteOffset, CoordinateError, Edit, PositionMap, TextError, TextRead, TextResult, TransactionId,
+    ByteOffset, CoordinateError, Edit, PositionMap, RegexSearchResult, SearchResult, TextError,
+    TextRead, TextResult, TransactionId, regex_replacement_for_match, regex_replacements_in_text,
 };
 
 use super::{Selection, SelectionSet};
@@ -138,7 +138,7 @@ impl<'a> EditPlan<'a> {
         replacement: &str,
     ) -> TextResult<EditOutcome> {
         self.require_search_version(result.version(), "replace_all_regex_matches")?;
-        let edits = zcv_project::regex_replacements_in_text(self.snapshot, result, replacement)
+        let edits = regex_replacements_in_text(self.snapshot, result, replacement)
             .map_err(|error| TextError::InvariantViolation {
                 location: "EditPlan::replace_all_regex_matches",
                 detail: format!("正则替换生成失败：{error}"),

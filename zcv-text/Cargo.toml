@@ -10,6 +10,7 @@ path = "src/text.rs"
 [dependencies]
 encoding_rs.workspace = true
 imara-diff.workspace = true
+regex.workspace = true
 sum-tree.workspace = true
 thiserror.workspace = true
 unicode-segmentation.workspace = true

@@ -4,15 +4,16 @@
 
 use regex::{Regex, RegexBuilder, bytes as regex_bytes};
 
-use zcv_text::{
+use crate::{
     BufferVersion, ByteOffset, CoordinateError, Snapshot, TextError, TextRange, TextRead,
     WordBoundaryPolicy,
 };
 
-use super::{
-    error::{SearchError, SearchTextResult},
-    versioned::VersionedResult,
-};
+mod error;
+mod versioned;
+
+pub use self::error::SearchError;
+use self::{error::SearchTextResult, versioned::VersionedResult};
 
 /// 与宿主和搜索范围无关的统一文本查询。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -24,7 +25,12 @@ pub struct SearchQuery {
 }
 
 impl SearchQuery {
-    /// 预编译一次查询，供跨多个快照的后台搜索复用正则机。
+    /// 将字面量文本转义为等价的正则模式字符串。
+    pub fn escape_regex_literal(text: &str) -> String {
+        regex::escape(text)
+    }
+
+    /// 预编译一次查询，供跨多个快照或字符串列表的搜索复用。
     pub fn prepare(&self) -> SearchTextResult<PreparedSearchQuery> {
         if self.query.is_empty() {
             return Err(SearchError::EmptyQuery);
@@ -38,9 +44,12 @@ impl SearchQuery {
                 )
             })
             .transpose()?;
+        let folded_query = (!self.regex && !self.case_sensitive)
+            .then(|| self.query.chars().flat_map(char::to_lowercase).collect());
         Ok(PreparedSearchQuery {
             query: self.clone(),
             regex,
+            folded_query,
         })
     }
 
@@ -66,10 +75,11 @@ impl SearchQuery {
     }
 }
 
-/// 已完成语法解析的查询；跨文件搜索时只需复用其中的正则自动机。
+/// 已完成语法解析的查询；跨文件搜索或列表过滤时只需复用其中的正则自动机与折叠结果。
 pub struct PreparedSearchQuery {
     query: SearchQuery,
     regex: Option<regex_bytes::Regex>,
+    folded_query: Option<String>,
 }
 
 impl PreparedSearchQuery {
@@ -129,6 +139,28 @@ impl PreparedSearchQuery {
             )
             .map(SearchQueryResult::Literal)
         }
+    }
+
+    /// 判断字符串是否命中已编译查询，复用与文档搜索一致的大小写、全词与正则规则。
+    pub fn is_match_str(&self, haystack: &str, word_boundary: WordBoundaryPolicy) -> bool {
+        if let Some(regex) = &self.regex {
+            return regex.is_match(haystack.as_bytes());
+        }
+        if self.query.case_sensitive {
+            return haystack.match_indices(&self.query.query).any(|(start, _)| {
+                !self.query.whole_word
+                    || passes_whole_word_str(
+                        haystack,
+                        start,
+                        start + self.query.query.len(),
+                        word_boundary,
+                    )
+            });
+        }
+        let Some(folded_query) = self.folded_query.as_deref() else {
+            return false;
+        };
+        matches_case_insensitive_str(haystack, folded_query, self.query.whole_word, word_boundary)
     }
 }
 
@@ -915,6 +947,63 @@ fn next_regex_search_start(haystack: &str, start: usize, end: usize) -> usize {
     next_char_boundary_after(haystack, end)
 }
 
+fn passes_whole_word_str(
+    haystack: &str,
+    start: usize,
+    end: usize,
+    word_boundary: WordBoundaryPolicy,
+) -> bool {
+    let before = haystack[..start].chars().next_back();
+    let after = haystack[end..].chars().next();
+    !before.is_some_and(|ch| word_boundary.is_identifier_continue(ch))
+        && !after.is_some_and(|ch| word_boundary.is_identifier_continue(ch))
+}
+
+fn matches_case_insensitive_str(
+    haystack: &str,
+    folded_query: &str,
+    whole_word: bool,
+    word_boundary: WordBoundaryPolicy,
+) -> bool {
+    let folded_query_bytes = folded_query.as_bytes();
+    let q_len = folded_query_bytes.len();
+    if q_len == 0 {
+        return false;
+    }
+
+    let mut folded_buf: Vec<u8> = Vec::with_capacity(q_len * 4);
+    let mut origs: Vec<usize> = Vec::with_capacity(q_len * 4);
+    let mut encode_buf = [0u8; 4];
+
+    for (orig_start, ch) in haystack.char_indices() {
+        let orig_end = orig_start + ch.len_utf8();
+        for folded_ch in ch.to_lowercase() {
+            let folded_str = folded_ch.encode_utf8(&mut encode_buf);
+            for &b in folded_str.as_bytes() {
+                folded_buf.push(b);
+                origs.push(orig_start);
+            }
+        }
+        if folded_buf.len() >= q_len {
+            let tail_start = folded_buf.len() - q_len;
+            if &folded_buf[tail_start..] == folded_query_bytes {
+                let match_start = origs[tail_start];
+                if !whole_word
+                    || passes_whole_word_str(haystack, match_start, orig_end, word_boundary)
+                {
+                    return true;
+                }
+            }
+        }
+        if folded_buf.len() > q_len * 8 {
+            let to_drop = folded_buf.len() - q_len * 2;
+            folded_buf.drain(..to_drop);
+            origs.drain(..to_drop);
+        }
+    }
+    false
+}
+
 #[cfg(test)]
-#[path = "tests/buffer_search_tests.rs"]
+#[path = "tests/search_tests.rs"]
 mod tests;

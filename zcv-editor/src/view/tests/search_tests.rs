@@ -4,8 +4,7 @@ use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferOffset, MultiBufferRange};
 
 use gpui::{AppContext, Rgba, TestAppContext, VisualTestContext};
-use zcv_project::SearchQuery;
-use zcv_text::{Buffer, BufferConfig, ByteOffset, TextRange};
+use zcv_text::{Buffer, BufferConfig, ByteOffset, SearchQuery, TextRange};
 use zcv_theme::color;
 use zcv_workspace::{Direction, SearchableItem};
 

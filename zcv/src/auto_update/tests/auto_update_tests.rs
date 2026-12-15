@@ -26,25 +26,6 @@ fn installation_selects_current_platform_asset() {
 }
 
 #[test]
-fn declared_size_and_digest_are_both_required() {
-    let content = b"zcv";
-    let mut digest = Sha256::new();
-    digest.update(content);
-    let digest = digest
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    let asset = zcv_update::ReleaseAsset {
-        url: "https://example.com/Zcv.zip".to_owned(),
-        size: content.len() as u64,
-        sha256: digest.clone(),
-    };
-    assert!(verify_downloaded(content.len() as u64, &digest, &asset).is_ok());
-    assert!(verify_downloaded(1, &digest, &asset).is_err());
-}
-
-#[test]
 fn each_update_failure_is_notified_only_once() {
     let idle = UpdateStatus::Idle;
     let failed = UpdateStatus::Failed {

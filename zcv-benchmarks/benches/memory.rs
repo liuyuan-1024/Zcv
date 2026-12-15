@@ -21,8 +21,7 @@ use injection_stress::cached_injection_stress_document;
 use zcv_language::{
     LanguageRegistry, SnippetHighlightCancellation, highlight_snippet_with_cancellation,
 };
-use zcv_project::SearchQuery;
-use zcv_text::{Buffer, BufferConfig, WordBoundaryPolicy};
+use zcv_text::{Buffer, BufferConfig, SearchQuery, WordBoundaryPolicy};
 
 struct CountingAllocator;
 

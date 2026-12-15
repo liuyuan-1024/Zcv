@@ -19,16 +19,14 @@ use gpui::{
     prelude::*,
 };
 use gpui_util::new_std_command;
-use semver::Version;
-use sha2::{Digest as _, Sha256};
 use smol::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use zcv_actions::{CheckForUpdates, RestartToUpdate};
 use zcv_settings::config_dir;
 use zcv_ui::{Button, ToastKind};
 use zcv_update::{
-    SelectedRelease, UpdateInstallation, UpdateResult, UpdateResultStatus, UpdateTransaction,
-    atomic_write_json, extract_verified_archive, prepare_helper, take_update_result,
-    update_result_path, verify_and_parse_manifest, verify_app, verify_downloaded,
+    DownloadVerifier, SelectedRelease, UpdateInstallation, UpdateResult, UpdateResultStatus,
+    UpdateTransaction, Version, atomic_write_json, extract_verified_archive, prepare_helper,
+    take_update_result, update_result_path, verify_and_parse_manifest, verify_app,
     verify_downloaded_asset, write_acknowledgement,
 };
 use zcv_workspace::Workspace;
@@ -552,8 +550,7 @@ async fn download_release(
         )));
     }
 
-    let mut digest = Sha256::new();
-    let mut downloaded = 0_u64;
+    let mut verifier = DownloadVerifier::new(&release.asset);
     let mut last_percent = None;
     let mut buffer = [0_u8; 64 * 1024];
     loop {
@@ -565,13 +562,9 @@ async fn download_release(
         if read == 0 {
             break;
         }
-        downloaded += read as u64;
-        if downloaded > release.asset.size {
-            return Err(CheckFailure::Permanent(anyhow::anyhow!(
-                "更新下载超过清单声明大小"
-            )));
-        }
-        digest.update(&buffer[..read]);
+        let downloaded = verifier
+            .update(&buffer[..read])
+            .map_err(CheckFailure::Permanent)?;
         file.write_all(&buffer[..read])
             .await
             .map_err(|error| CheckFailure::Permanent(error.into()))?;
@@ -584,12 +577,7 @@ async fn download_release(
     file.flush()
         .await
         .map_err(|error| CheckFailure::Permanent(error.into()))?;
-    let actual = digest
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    verify_downloaded(downloaded, &actual, &release.asset).map_err(CheckFailure::Permanent)?;
+    verifier.finish().map_err(CheckFailure::Permanent)?;
     smol::fs::rename(&partial, archive_path)
         .await
         .map_err(|error| CheckFailure::Permanent(error.into()))?;

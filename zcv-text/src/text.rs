@@ -14,6 +14,7 @@ mod line_endings;
 mod movement;
 mod position_map;
 mod save_format;
+mod search;
 mod slicing;
 mod snapshot;
 mod storage;
@@ -37,6 +38,10 @@ pub use indent::LineIndent;
 pub use line_endings::{LineEnding, normalize_arc_to_lf, normalize_to_lf};
 pub use movement::{MovementDirection, MovementUnit};
 pub use position_map::{Affinity, MappingResult, PositionMap, Stickiness};
+pub use search::{
+    PreparedSearchQuery, RegexSearchResult, SearchError, SearchMatch, SearchQuery,
+    SearchQueryResult, SearchResult, regex_replacement_for_match, regex_replacements_in_text,
+};
 pub use slicing::{LineContent, LineSlice, TextSlice};
 pub use snapshot::Snapshot;
 pub use storage::{TextRead, TextSummary};

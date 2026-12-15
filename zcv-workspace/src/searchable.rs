@@ -3,7 +3,7 @@
 //! 搜索条只面向此 trait 编程，Editor 等 Item 提供搜索执行与匹配跳转。
 
 use gpui::{App, Context, Entity, EntityId, EventEmitter, Subscription, WeakEntity, Window};
-use zcv_project::SearchQuery;
+use zcv_text::SearchQuery;
 
 use crate::item::{Item, ItemHandle};
 

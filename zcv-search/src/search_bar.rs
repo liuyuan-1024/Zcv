@@ -18,7 +18,7 @@ use zcv_actions::{
 use zcv_editor::{Editor, EditorEvent};
 use zcv_keymap::display_shortcut;
 use zcv_language::LanguageRegistry;
-use zcv_project::SearchQuery;
+use zcv_text::SearchQuery;
 use zcv_theme::{color, scale};
 use zcv_ui::{Button, MatchOption, MatchOptions, ReplaceInput, SearchInput};
 use zcv_workspace::{Direction, SearchableItemHandle, WeakSearchableItemHandle};
@@ -231,7 +231,7 @@ impl SearchBar {
         if let Some(seed) = seed {
             // 正则模式下先转义原始文本，避免选区中的元字符改变查询语义。
             let seed = if self.options.regex {
-                regex::escape(&seed)
+                SearchQuery::escape_regex_literal(&seed)
             } else {
                 seed
             };

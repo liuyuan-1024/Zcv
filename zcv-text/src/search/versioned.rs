@@ -2,7 +2,7 @@
 //!
 //! 本模块只表达版本绑定与过期判断，不携带任何业务 payload 语义。
 
-use zcv_text::BufferVersion;
+use crate::BufferVersion;
 
 /// 与 `BufferVersion` 绑定的泛型结果载体。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

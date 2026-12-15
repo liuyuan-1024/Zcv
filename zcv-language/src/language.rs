@@ -83,6 +83,14 @@ pub struct OrderedListConfig {
     pub format: &'static str,
 }
 
+/// 命中行首有序列表标记后计算出的续行信息。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrderedListMatch {
+    pub marker_len: usize,
+    pub continuation: String,
+    pub empty_continuation: String,
+}
+
 /// 语言配置中的任务列表续行格式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TaskListConfig {

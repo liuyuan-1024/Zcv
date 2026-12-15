@@ -766,6 +766,12 @@ impl GitStore {
         self.status_index.status_for_path(path.as_path())
     }
 
+    /// 路径当前是否处于未合并（冲突）状态。
+    pub fn is_path_unmerged(&self, path: &Path) -> bool {
+        self.status_for_path(path)
+            .is_some_and(|entry| entry.status == FileStatus::Unmerged)
+    }
+
     /// 文件是否属于已发现的仓库且未被忽略。
     /// 干净文件没有 status 条目，因此不能用变更状态决定是否建立修订差异。
     pub fn has_diff_context_for_path(&self, path: &Path) -> bool {

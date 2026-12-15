@@ -932,29 +932,14 @@ fn list_continuation(
             tab_size,
         );
     }
-    for config in scope.ordered_list() {
-        let regex = regex::Regex::new(config.pattern).expect("内置有序列表正则必须合法");
-        let Some(captures) = regex.captures(body) else {
-            continue;
-        };
-        let Some(matched) = captures.get(0) else {
-            continue;
-        };
-        if matched.start() != 0 {
-            continue;
-        }
-        let number = captures.get(1)?.as_str().parse::<u64>().ok()?;
-        let continuation = config
-            .format
-            .replace("{1}", &number.checked_add(1)?.to_string());
-        let empty_continuation = config.format.replace("{1}", "1");
+    if let Some(ordered) = scope.match_ordered_list(body) {
         return list_action(
             line,
             cursor,
             leading_len,
-            matched.len(),
-            &continuation,
-            &empty_continuation,
+            ordered.marker_len,
+            &ordered.continuation,
+            &ordered.empty_continuation,
             tab_size,
         );
     }

@@ -173,7 +173,15 @@ fn markdown_list_position_uses_host_input_scope() {
     assert_eq!(scope.language_name(), "Markdown");
     assert_eq!(scope.override_name(), None);
     assert_eq!(scope.unordered_list(), &["- ", "* ", "+ "]);
-    assert_eq!(scope.ordered_list()[0].format, "{1}. ");
+    assert_eq!(
+        scope.match_ordered_list("12. item"),
+        Some(crate::OrderedListMatch {
+            marker_len: 4,
+            continuation: "13. ".to_string(),
+            empty_continuation: "1. ".to_string(),
+        })
+    );
+    assert_eq!(scope.match_ordered_list("not a list"), None);
     assert!(scope.task_list().is_some());
 }
 

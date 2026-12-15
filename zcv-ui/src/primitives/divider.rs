@@ -39,11 +39,11 @@ impl Divider {
             .bg(DividerTone::Structural.color(cx))
     }
 
-    /// 垂直弱分隔线（`1px` × 全高，`colors.border_variant`）。
+    /// 垂直弱分隔线（`1px` × 交叉轴自适应高度，`colors.border_variant`）。
     pub fn vertical_subtle(cx: &App) -> Div {
         div()
             .w(fixed::HAIRLINE)
-            .h_full()
+            .self_stretch()
             .flex_shrink_0()
             .bg(DividerTone::Subtle.color(cx))
     }

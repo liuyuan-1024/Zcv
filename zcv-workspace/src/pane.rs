@@ -1217,7 +1217,7 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
             div()
                 .flex()
                 .items_center()
-                .gap(scale::S2)
+                .gap(scale::S6)
                 .children(params.reopen_button)
                 .children(params.trailing.map(|trailing| trailing(cx)))
                 .children(params.tab_bar_controls),

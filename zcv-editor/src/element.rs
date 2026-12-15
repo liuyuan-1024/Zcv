@@ -718,14 +718,6 @@ fn build_crease_toggles(
     toggles
 }
 
-impl IntoElement for EditorElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for EditorElement {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;
@@ -1602,8 +1594,8 @@ impl Element for EditorElement {
                     }
                 }
             }
-            // crease 折叠开关：Button 组件（chevron 图标 + tooltip + 点击），prepaint 已按 gutter 绝对坐标布局，这里在 gutter 区域内绘制。
-            window.paint_layer(gutter.bounds, |window| {
+            // crease 折叠开关：Button 组件（chevron 图标 + tooltip + 点击），prepaint 已按 gutter 绝对坐标布局，这里在独立绘制层中绘制。
+            window.paint_layer(|window| {
                 for toggle in prepaint.crease_toggles.iter_mut().flatten() {
                     toggle.paint(window, cx);
                 }

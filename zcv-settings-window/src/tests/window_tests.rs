@@ -110,10 +110,11 @@ fn sidebar_highlights_hover_and_selects_a_page_on_click(cx: &mut gpui::TestAppCo
             visual.update(|window, _| {
                 let row = row.scale(window.scale_factor());
                 let expected = expected.into();
-                window
-                    .painted_quads()
-                    .iter()
-                    .any(|quad| quad.bounds == row && quad.background == expected)
+                window.painted_quads().iter().any(|quad| {
+                    quad.bounds == row
+                        && quad.background == expected
+                        && quad.content_mask.bounds.contains(&row.center())
+                })
             })
         };
     let (hover_bg, selected_bg) = visual.update(|_, cx| {

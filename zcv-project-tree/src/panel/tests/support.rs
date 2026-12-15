@@ -7,8 +7,8 @@ use std::{
 };
 
 use gpui::{
-    AppContext, Context, Entity, FocusHandle, Render, TestAppContext, VisualTestContext, Window,
-    div,
+    AppContext, Context, Entity, FocusHandle, Render, TestAppContext, VisualTestContext,
+    WeakEntity, Window, div,
 };
 
 use zcv_fs_watch::{FsEventStream, FsWatcher, Watcher};
@@ -67,23 +67,7 @@ pub(super) fn test_tree(
     project: Entity<Project>,
     cx: &mut Context<ProjectTreePanel>,
 ) -> ProjectTreePanel {
-    let owner_project = project.clone();
-    let owner = cx
-        .open_window(gpui::WindowOptions::default(), move |window, cx| {
-            cx.new(|cx| {
-                init_test_storage(cx);
-                Workspace::new_with_project(
-                    owner_project,
-                    WindowZoom::default(),
-                    window,
-                    cx,
-                    |_, _, _| {},
-                )
-            })
-        })
-        .expect("应创建测试工作区窗口");
-    let workspace = owner.root(cx).expect("应读取测试工作区");
-    ProjectTreePanel::new(project, workspace.downgrade(), cx)
+    ProjectTreePanel::new(project, WeakEntity::new_invalid(), cx)
 }
 
 pub(super) fn abs(path: impl Into<PathBuf>) -> AbsolutePathBuf {

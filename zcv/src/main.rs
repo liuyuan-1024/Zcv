@@ -17,8 +17,7 @@ use std::{ffi::OsString, path::PathBuf, sync::Arc};
 use futures::{StreamExt, channel::mpsc};
 use gpui::{App, Application};
 use workspace::{
-    default_file_watcher_factory, handle_open_paths, open_empty_workspace,
-    open_empty_workspace_with_error, open_project_window,
+    default_file_watcher_factory, handle_open_paths, open_empty_workspace, open_project_window,
 };
 use zcv_assets::Assets;
 use zcv_language::LanguageRegistry;
@@ -56,27 +55,37 @@ fn open_initial(
 ) {
     match initial {
         InitialOpen::Project(roots) => {
-            if let Err(error) = open_project_window(
+            let task = open_project_window(
                 roots,
                 Arc::clone(&languages),
                 Arc::clone(&watcher_factory),
                 cx,
-            ) {
-                log::error!("event=打开项目失败");
-                open_empty_workspace_with_error(
-                    format!("打开项目失败：{error:#}"),
-                    languages,
-                    watcher_factory,
-                    cx,
-                )
-                .expect("空工作区窗口应能创建");
-            }
+            );
+            cx.spawn(async move |cx| {
+                if let Err(error) = task.await {
+                    log::error!("event=打开项目失败");
+                    let fallback = cx.update(|cx| {
+                        open_empty_workspace(
+                            Some(format!("打开项目失败：{error:#}")),
+                            languages,
+                            watcher_factory,
+                            cx,
+                        )
+                    });
+                    fallback.await.expect("空工作区窗口应能创建");
+                }
+            })
+            .detach();
         }
         InitialOpen::File(paths) => {
             handle_open_paths(paths, vec![], languages, watcher_factory, cx);
         }
         InitialOpen::Empty => {
-            open_empty_workspace(languages, watcher_factory, cx).expect("空工作区窗口应能创建");
+            let task = open_empty_workspace(None, languages, watcher_factory, cx);
+            cx.spawn(async move |_| {
+                task.await.expect("空工作区窗口应能创建");
+            })
+            .detach();
         }
     }
 }

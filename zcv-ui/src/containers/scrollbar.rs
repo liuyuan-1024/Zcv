@@ -235,14 +235,6 @@ pub struct ScrollbarElement<T: ScrollableHandle> {
     origin: Point<Pixels>,
 }
 
-impl<T: ScrollableHandle> IntoElement for ScrollbarElement<T> {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 #[derive(Clone)]
 /// 滚动条在布局阶段计算出的交互区域与滑块位置。
 pub struct ScrollbarLayout {

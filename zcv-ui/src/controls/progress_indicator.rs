@@ -89,24 +89,31 @@ fn ring(
     .flex_shrink_0()
 }
 
+fn arc_point(center: Point<Pixels>, radius: Pixels, turns: f32) -> Point<Pixels> {
+    let (sin, cos) = (turns * TAU).sin_cos();
+    center + point(radius * sin, -radius * cos)
+}
+
 fn arc_path(
     center: Point<Pixels>,
     radius: Pixels,
     stroke_width: Pixels,
     start: f32,
     fraction: f32,
-) -> Option<Path<Pixels>> {
-    let point_at = |turns: f32| {
-        let (sin, cos) = (turns * TAU).sin_cos();
-        center + point(radius * sin, -radius * cos)
-    };
+) -> Option<Path> {
     let mut builder = PathBuilder::stroke(stroke_width);
     let radii = point(radius, radius);
-    let first = point_at(start);
+    let first = arc_point(center, radius, start);
     builder.move_to(first);
     if fraction == 1.0 {
         // 完整圆周需要两段弧，首尾重合的单段弧不会形成圆。
-        builder.arc_to(radii, px(0.0), false, true, point_at(start + 0.5));
+        builder.arc_to(
+            radii,
+            px(0.0),
+            false,
+            true,
+            arc_point(center, radius, start + 0.5),
+        );
         builder.arc_to(radii, px(0.0), false, true, first);
         builder.close();
     } else {
@@ -115,7 +122,7 @@ fn arc_path(
             px(0.0),
             fraction > 0.5,
             true,
-            point_at(start + fraction),
+            arc_point(center, radius, start + fraction),
         );
     }
     builder.build().ok()

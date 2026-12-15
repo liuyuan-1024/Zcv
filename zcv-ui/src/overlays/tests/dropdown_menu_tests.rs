@@ -160,16 +160,24 @@ fn dropdown_panel_keeps_its_rounded_surface_outside_the_anchor_clip(cx: &mut Tes
     visual.update(|window, cx| {
         let bounds = panel.scale(window.scale_factor());
         let background = color::current(cx).elevated_surface_background.into();
-        let surface = window
+        let surfaces = window
             .painted_quads()
             .into_iter()
-            .find(|quad| quad.bounds == bounds && quad.background == background)
-            .expect("应绘制菜单面板背景");
-        assert!(surface.corner_radii.top_left.as_f32() > 0.0);
+            .filter(|quad| quad.bounds == bounds && quad.background == background)
+            .collect::<Vec<_>>();
         assert!(
-            surface.content_mask.bounds.bottom() > bounds.bottom(),
-            "菜单外框的绘制区域应允许阴影延伸到面板下方"
+            surfaces
+                .iter()
+                .any(|surface| surface.corner_radii.top_left.as_f32() > 0.0),
+            "菜单面板背景应保留圆角"
         );
+        // GPUI 会拆分圆角背景，各片段只保留自身的裁剪区域。
+        let visible_bounds = surfaces
+            .iter()
+            .map(|surface| surface.bounds.intersect(&surface.content_mask.bounds))
+            .reduce(|visible, fragment| visible.union(&fragment))
+            .expect("应绘制菜单面板背景");
+        assert_eq!(visible_bounds, bounds, "菜单面板不应被锚点的裁剪区域截断");
     });
 }
 

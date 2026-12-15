@@ -292,8 +292,15 @@ fn resolved_file_path_distinguishes_in_project_and_external_paths(cx: &mut TestA
         .as_path()
         .join("notes.txt");
 
-    let project =
-        cx.new(|cx| Project::new(vec![root.clone()], Arc::new(LanguageRegistry::new()), cx));
+    let project = cx.new(|cx| {
+        Project::new_with_watcher(
+            vec![root.as_path().to_path_buf()],
+            Arc::new(crate::test_support::QuietWatcher),
+            Arc::new(LanguageRegistry::new()),
+            cx,
+        )
+        .expect("测试项目应创建成功")
+    });
     cx.run_until_parked();
 
     cx.read_entity(&project, |project, _| {
@@ -333,8 +340,15 @@ fn breadcrumbs_right_click_opens_context_menu_and_copies_paths(cx: &mut TestAppC
     let root = AbsolutePathBuf::canonicalize(dir.path()).expect("项目根应可规范化");
     let file = root.as_path().join("src/main.rs");
 
-    let project =
-        cx.new(|cx| Project::new(vec![root.clone()], Arc::new(LanguageRegistry::new()), cx));
+    let project = cx.new(|cx| {
+        Project::new_with_watcher(
+            vec![root.as_path().to_path_buf()],
+            Arc::new(crate::test_support::QuietWatcher),
+            Arc::new(LanguageRegistry::new()),
+            cx,
+        )
+        .expect("测试项目应创建成功")
+    });
     cx.run_until_parked();
     let item = cx.new(|cx| PathTestItem::new(file.clone(), cx));
     let (breadcrumbs, visual) = cx.add_window_view(|_, cx| Breadcrumbs::new(project.clone(), cx));

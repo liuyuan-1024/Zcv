@@ -154,11 +154,3 @@ impl Element for RecordingElement {
     ) {
     }
 }
-
-impl IntoElement for RecordingElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}

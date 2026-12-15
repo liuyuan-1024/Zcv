@@ -147,14 +147,6 @@ struct FocusTrapCollector {
     child: AnyElement,
 }
 
-impl IntoElement for FocusTrapCollector {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for FocusTrapCollector {
     type RequestLayoutState = ();
     type PrepaintState = ();

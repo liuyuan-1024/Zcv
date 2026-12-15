@@ -24,7 +24,7 @@ fn prompt_remains_answerable_until_dismissed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn open_settings_centers_on_active_display_and_reuses_window(cx: &mut TestAppContext) {
+async fn open_settings_centers_on_active_display_and_reuses_window(cx: &mut TestAppContext) {
     use gpui::{Bounds, WindowBounds, WindowOptions, point, px, size};
     use zcv_settings_window::SettingsWindow;
 
@@ -35,7 +35,7 @@ fn open_settings_centers_on_active_display_and_reuses_window(cx: &mut TestAppCon
         crate::settings_window::install(cx, test_languages(), quiet_watcher_factory());
     });
     let main_bounds = Bounds::new(point(px(200.0), px(90.0)), size(px(1200.0), px(900.0)));
-    let owner = cx.update(|cx| {
+    let owner_task = cx.update(|cx| {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(main_bounds)),
@@ -54,8 +54,8 @@ fn open_settings_centers_on_active_display_and_reuses_window(cx: &mut TestAppCon
                 })
             },
         )
-        .expect("应创建工作区窗口")
     });
+    let owner = owner_task.await.expect("应创建工作区窗口");
     let mut visual = gpui::VisualTestContext::from_window(owner.into(), cx);
     let display_center = visual.update(|window, cx| {
         window.activate_window();
@@ -125,14 +125,17 @@ fn opening_files_from_settings_window_uses_the_workspaces_pane(cx: &mut TestAppC
             let path = path.clone();
             let languages = languages.clone();
             move |cx| {
-                super::open_paths_in_workspace(
+                let task = super::open_paths_in_workspace(
                     vec![path],
                     vec![],
                     languages,
                     quiet_watcher_factory(),
                     cx,
-                )
-                .expect("应从独立窗口委托工作区打开文件");
+                );
+                cx.spawn(async move |_| {
+                    task.await.expect("应从独立窗口委托工作区打开文件");
+                })
+                .detach();
             }
         });
     });

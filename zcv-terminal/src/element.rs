@@ -10,7 +10,7 @@ use alacritty_terminal::vte::ansi::{Color, CursorShape};
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, DispatchPhase, Element, ElementId, Entity, Font,
     GlobalElementId, HighlightStyle, Hsla, InspectorElementId, InteractiveElement, Interactivity,
-    IntoElement, LayoutId, PaintQuad, Pixels, Point, Rgba, ShapedLine, StatefulInteractiveElement,
+    LayoutId, PaintQuad, Pixels, Point, Rgba, ShapedLine, StatefulInteractiveElement,
     StrikethroughStyle, TextAlign, TextRun, UnderlineStyle, Window, fill, outline, px, relative,
     size,
 };
@@ -273,14 +273,6 @@ impl InteractiveElement for TerminalElement {
 }
 
 impl StatefulInteractiveElement for TerminalElement {}
-
-impl IntoElement for TerminalElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
 
 impl Element for TerminalElement {
     type RequestLayoutState = ();

@@ -144,14 +144,6 @@ struct TriggerOverlay {
     suggested_width: Option<Pixels>,
 }
 
-impl IntoElement for TriggerOverlay {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for TriggerOverlay {
     type RequestLayoutState = ();
     type PrepaintState = ();

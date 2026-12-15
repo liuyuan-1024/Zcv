@@ -97,10 +97,11 @@ fn application_menu_switches_on_hover(cx: &mut TestAppContext) {
         let center = row.center().scale(window.scale_factor());
         let highlight = color::current(cx).element_selected.into();
         assert!(
-            window
-                .painted_quads()
-                .iter()
-                .any(|quad| { quad.background == highlight && quad.bounds.contains(&center) }),
+            window.painted_quads().iter().any(|quad| {
+                quad.background == highlight
+                    && quad.bounds.contains(&center)
+                    && quad.content_mask.bounds.contains(&center)
+            }),
             "键盘应跳过禁用项与分隔线"
         );
     });

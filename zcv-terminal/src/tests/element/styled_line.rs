@@ -4,7 +4,7 @@ use alacritty_terminal::{
     term::cell::Flags,
     vte::ansi::{Color, NamedColor, Rgb},
 };
-use gpui::{Context, TestAppContext, div};
+use gpui::{Context, IntoElement, TestAppContext, div};
 
 #[derive(Default)]
 struct EmptyView;

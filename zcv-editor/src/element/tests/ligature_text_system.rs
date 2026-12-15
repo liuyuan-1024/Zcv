@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use gpui::{
     Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId, LineLayout, NoopTextSystem,
-    Pixels, PlatformTextSystem, RenderGlyphParams, Size, TextRenderingMode,
+    Pixels, PlatformTextSystem, RenderGlyphParams, ShapedGlyphs, Size, TextRenderingMode,
 };
 
 /// 将 `<=` 塑形成一个覆盖两个字符的字形，其余行为使用确定性的测试字体。
@@ -33,11 +33,13 @@ impl PlatformTextSystem for LigatureTextSystem {
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
         let mut line = NoopTextSystem.layout_line(text, font_size, runs);
         for run in &mut line.runs {
-            run.glyphs.retain(|glyph| {
+            let mut glyphs = std::mem::take(&mut run.glyphs).into_vec();
+            glyphs.retain(|glyph| {
                 !text
                     .match_indices("<=")
                     .any(|(start, _)| glyph.index == start + 1)
             });
+            run.glyphs = ShapedGlyphs::from_vec(glyphs);
         }
         line
     }

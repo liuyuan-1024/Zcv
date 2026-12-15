@@ -121,14 +121,6 @@ impl Element for FileHeader {
     }
 }
 
-impl IntoElement for FileHeader {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl FileHeader {
     fn render_inner(&mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = *color::current(cx);

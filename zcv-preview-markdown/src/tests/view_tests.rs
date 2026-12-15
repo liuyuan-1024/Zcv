@@ -276,20 +276,19 @@ fn inline_code_chip_outsets_text_and_uses_rounded_background(cx: &mut TestAppCon
         .expect("行内代码终点应存在");
     let content_width = code_end.x - code_start.x;
 
+    // GPUI 会把圆角背景拆成矩形内部和圆角边缘，不能依赖场景片段的顺序。
     let chip = cx.update(|window, _| {
         window
             .painted_quads()
             .into_iter()
-            .find(|quad| quad.background == chip_color.into())
-            .expect("应绘制行内代码背景")
+            .find(|quad| {
+                quad.background == chip_color.into() && quad.corner_radii.top_left.as_f32() > 0.
+            })
+            .expect("应绘制带圆角的行内代码背景")
     });
     assert!(
         chip.bounds.size.width.as_f32() > content_width.as_f32(),
         "行内代码背景应比文字本身更宽"
-    );
-    assert!(
-        chip.corner_radii.top_left.as_f32() > 0.,
-        "行内代码背景应使用圆角"
     );
 }
 
@@ -733,7 +732,13 @@ fn list_marker_height_matches_the_first_line_of_a_wrapped_item(cx: &mut TestAppC
                 cx: app,
             };
             let mut next_key = 0;
-            render_block(&blocks[0], &mut next_key, 0, 0, &render_context)
+            div().w(px(400.)).child(render_block(
+                &blocks[0],
+                &mut next_key,
+                0,
+                0,
+                &render_context,
+            ))
         },
     );
 

@@ -113,12 +113,12 @@ impl GraphLayoutState {
         }
 
         // 竖直贯穿：与本提交无关、仍在等待各自父出现的 active lane。
-        for lane in 0..self.lanes.len() {
+        for (lane, state) in self.lanes.iter().enumerate() {
             if lane == commit_lane || incoming.contains(&lane) {
                 continue;
             }
-            if self.lanes[lane].waiting.is_some() {
-                let color = self.lanes[lane].color;
+            if state.waiting.is_some() {
+                let color = state.color;
                 lines.push(GraphLine::Pass { lane, color });
             }
         }

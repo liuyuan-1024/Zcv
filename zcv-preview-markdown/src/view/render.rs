@@ -809,14 +809,6 @@ impl Element for MarkdownInlineText {
     }
 }
 
-impl gpui::IntoElement for MarkdownInlineText {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 /// 绘制选区高亮：连续行轮廓走共享形状原语（圆角、阶梯、行尾延伸），与 Editor 视觉一致。
 fn paint_text_selection(
     layout: &TextLayout,

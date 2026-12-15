@@ -181,7 +181,7 @@ pub fn content_line(cx: &App) -> Pixels {
 /// 墨迹实测值；0（尚未测量）时回退黄金比例行高。
 fn ink_or_golden(ink: f32, size: f32) -> Pixels {
     if ink == 0. {
-        px((size * 1.618_034).round())
+        px((size * std::f32::consts::GOLDEN_RATIO).round())
     } else {
         px(ink)
     }

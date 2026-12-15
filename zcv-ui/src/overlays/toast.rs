@@ -171,14 +171,6 @@ struct ToastStackAnimationState {
     start_offset: Pixels,
 }
 
-impl IntoElement for ToastStackContent {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for ToastStackContent {
     type RequestLayoutState = Vec<LayoutId>;
     type PrepaintState = ();

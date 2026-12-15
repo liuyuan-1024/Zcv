@@ -353,19 +353,18 @@ fn main() {
                 unconsumed_scrolls: unconsumed_scrolls.clone(),
             });
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-            let handle = cx
-                .open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        focus: true,
-                        show: true,
-                        ..Default::default()
-                    },
-                    move |_, _| root,
-                )
-                .expect("探针窗口应能创建");
-            cx.activate(true);
+            let open_window = cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    focus: true,
+                    show: true,
+                    ..Default::default()
+                },
+                move |_, _| root,
+            );
             cx.spawn(async move |cx| {
+                let handle = open_window.await.expect("探针窗口应能创建");
+                cx.update(|cx| cx.activate(true));
                 run_probe(
                     cx,
                     handle,

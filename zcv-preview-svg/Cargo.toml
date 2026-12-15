@@ -11,7 +11,7 @@ path = "src/preview_svg.rs"
 anyhow.workspace = true
 gpui.workspace = true
 image = { version = "0.25", default-features = false }
-resvg.workspace = true
+resvg = { workspace = true, features = ["raster-images"] }
 zcv-multi-buffer.workspace = true
 zcv-project.workspace = true
 zcv-theme.workspace = true

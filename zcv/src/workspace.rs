@@ -5,9 +5,10 @@
 use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result, anyhow};
+use futures::{FutureExt as _, future::Shared};
 use gpui::{
-    App, Context, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, prelude::*,
-    px, size,
+    App, Context, Global, Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions,
+    prelude::*, px, size,
 };
 use zcv_fs_watch::{FsWatcher, Watcher};
 use zcv_language::LanguageRegistry;
@@ -28,6 +29,14 @@ pub(crate) use opening::{
 };
 
 use assembly::assemble_workspace;
+
+type SharedWindowTask = Shared<Task<Result<WindowHandle<Workspace>, Arc<anyhow::Error>>>>;
+
+/// 正在异步创建中的工作区窗口；供同时到达的文件打开请求复用，避免重复建窗。
+#[derive(Default)]
+struct PendingWorkspaceWindow(Option<SharedWindowTask>);
+
+impl Global for PendingWorkspaceWindow {}
 
 /// 新建工作区所需的文件监听后端工厂。
 ///
@@ -143,12 +152,16 @@ pub(crate) fn open_project_window(
     languages: Arc<LanguageRegistry>,
     watcher_factory: FileWatcherFactory,
     cx: &mut App,
-) -> Result<()> {
+) -> Task<Result<WindowHandle<Workspace>>> {
     // 逐根规范化；任一根无效则启动失败，不打开半成品工作区。
-    let roots = roots
+    let roots = match roots
         .into_iter()
         .map(canonical_project_root)
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Result<Vec<_>>>()
+    {
+        Ok(roots) => roots,
+        Err(error) => return Task::ready(Err(error)),
+    };
     let recent_paths: Vec<PathBuf> = roots
         .iter()
         .map(|root| root.as_path().to_path_buf())
@@ -156,25 +169,22 @@ pub(crate) fn open_project_window(
     let startup_error = add_to_recent(&recent_paths, cx)
         .err()
         .map(|error| format!("更新最近项目列表失败：{error:#}"));
-    open_workspace_window(roots, languages, startup_error, watcher_factory, cx).map(|_| ())
+    open_workspace_window(roots, languages, startup_error, watcher_factory, cx)
 }
 
-/// 打开不绑定任何目录的空工作区。
+/// 打开不绑定任何目录的空工作区，可携带启动失败提示。
 pub(crate) fn open_empty_workspace(
+    startup_error: Option<String>,
     languages: Arc<LanguageRegistry>,
     watcher_factory: FileWatcherFactory,
     cx: &mut App,
-) -> Result<()> {
-    open_workspace_window(Vec::new(), languages, None, watcher_factory, cx).map(|_| ())
+) -> Task<Result<WindowHandle<Workspace>>> {
+    open_workspace_window(Vec::new(), languages, startup_error, watcher_factory, cx)
 }
 
-pub(crate) fn open_empty_workspace_with_error(
-    message: String,
-    languages: Arc<LanguageRegistry>,
-    watcher_factory: FileWatcherFactory,
-    cx: &mut App,
-) -> Result<()> {
-    open_workspace_window(Vec::new(), languages, Some(message), watcher_factory, cx).map(|_| ())
+fn pending_workspace_window(cx: &App) -> Option<Task<Result<WindowHandle<Workspace>>>> {
+    let pending = cx.try_global::<PendingWorkspaceWindow>()?.0.clone()?;
+    Some(cx.spawn(async move |_| pending.await.map_err(|error| anyhow!("{error:#}"))))
 }
 
 /// 项目与空工作区共用同一条窗口创建路径；差异只在 Project 是否含 worktree。
@@ -184,7 +194,7 @@ fn open_workspace_window(
     startup_error: Option<String>,
     watcher_factory: FileWatcherFactory,
     cx: &mut App,
-) -> Result<WindowHandle<Workspace>> {
+) -> Task<Result<WindowHandle<Workspace>>> {
     // 窗口边界恢复：工作区记录 → 全局默认 → 初始居中。
     let identity_paths: Vec<PathBuf> = roots
         .iter()
@@ -193,12 +203,12 @@ fn open_workspace_window(
     let (window_bounds, display_id) =
         load_window_bounds(&identity_paths, cx).unwrap_or_else(|| {
             (
-                WindowBounds::centered(size(px(1200.0), px(900.0)), cx),
+                WindowBounds::centered(None, size(px(1200.0), px(900.0)), cx),
                 None,
             )
         });
 
-    cx.open_window(
+    let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(window_bounds),
             display_id,
@@ -209,7 +219,7 @@ fn open_workspace_window(
             }),
             ..Default::default()
         },
-        |window, cx| {
+        move |window, cx| {
             crate::appearance::observe_window(window);
             let workspace = cx.new(|cx| {
                 let workspace = build_workspace(
@@ -241,7 +251,21 @@ fn open_workspace_window(
             });
             workspace
         },
-    )
+    );
+    if cx.default_global::<PendingWorkspaceWindow>().0.is_some() {
+        return opening;
+    }
+    let shared = cx
+        .spawn(async move |cx| {
+            let result = opening.await.map_err(Arc::new);
+            cx.update(|cx| {
+                cx.global_mut::<PendingWorkspaceWindow>().0 = None;
+            });
+            result
+        })
+        .shared();
+    cx.global_mut::<PendingWorkspaceWindow>().0 = Some(shared.clone());
+    cx.spawn(async move |_| shared.await.map_err(|error| anyhow!("{error:#}")))
 }
 
 /// 在给定窗口内创建并装配工作区；窗口创建与「切换项目」的根替换共用（须在 cx.new 闭包内调用）。

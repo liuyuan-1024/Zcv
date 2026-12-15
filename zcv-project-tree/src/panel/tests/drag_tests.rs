@@ -37,16 +37,16 @@ fn drag_preview_cards_follow_window_zoom(cx: &mut gpui::TestAppContext) {
         visual.update(|window, cx| {
             let background = color::current(cx).elevated_surface_background.into();
             let line_height = typography::ui_line_at(px(size), cx).scale(window.scale_factor());
-            let cards = window
-                .painted_quads()
-                .into_iter()
-                .filter(|quad| quad.background == background)
-                .collect::<Vec<_>>();
+            // 圆角背景可能拆成多个绘制片段，同一张卡片的片段共享完整边界。
+            let mut cards = Vec::new();
+            for quad in window.painted_quads() {
+                if quad.background == background && !cards.contains(&quad.bounds) {
+                    cards.push(quad.bounds);
+                }
+            }
             assert_eq!(cards.len(), 2, "前景和后景应各绘制一张卡片");
             assert!(
-                cards
-                    .iter()
-                    .all(|card| card.bounds.size.height == line_height),
+                cards.iter().all(|card| card.size.height == line_height),
                 "拖影卡片行高应跟随窗口字号"
             );
         });

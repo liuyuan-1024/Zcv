@@ -111,14 +111,6 @@ struct CanvasViewportElement {
     center_after_layout: Rc<Cell<bool>>,
 }
 
-impl IntoElement for CanvasViewportElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for CanvasViewportElement {
     type RequestLayoutState = ();
     type PrepaintState = Option<AnyElement>;

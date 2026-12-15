@@ -28,18 +28,26 @@ pub(crate) fn install(
         let languages = Arc::clone(&languages);
         let watcher_factory = Arc::clone(&watcher_factory);
         cx.defer(move |cx| {
-            let result = zcv_settings::ensure_user_settings_file().and_then(|path| {
-                workspace::open_paths_in_workspace(
-                    vec![path],
-                    vec![],
-                    languages,
-                    watcher_factory,
-                    cx,
-                )
-            });
-            if let Err(error) = result {
-                report_error(format!("打开设置文件失败：{error:#}"), cx);
-            }
+            let path = match zcv_settings::ensure_user_settings_file() {
+                Ok(path) => path,
+                Err(error) => {
+                    report_error(format!("打开设置文件失败：{error:#}"), cx);
+                    return;
+                }
+            };
+            let task = workspace::open_paths_in_workspace(
+                vec![path],
+                vec![],
+                languages,
+                watcher_factory,
+                cx,
+            );
+            cx.spawn(async move |cx| {
+                if let Err(error) = task.await {
+                    cx.update(|cx| report_error(format!("打开设置文件失败：{error:#}"), cx));
+                }
+            })
+            .detach();
         });
     });
 }
@@ -60,12 +68,18 @@ fn open(cx: &mut App) -> anyhow::Result<()> {
         })?,
         None => None,
     };
-    cx.open_window(SettingsWindow::options(display_id, cx), |window, cx| {
+    let task = cx.open_window(SettingsWindow::options(display_id, cx), |window, cx| {
         crate::appearance::observe_window(window);
         let settings = cx.new(|cx| SettingsWindow::new(window, cx));
         let focus = settings.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         settings
-    })?;
+    });
+    cx.spawn(async move |cx| {
+        if let Err(error) = task.await {
+            cx.update(|cx| report_error(format!("打开设置窗口失败：{error:#}"), cx));
+        }
+    })
+    .detach();
     Ok(())
 }

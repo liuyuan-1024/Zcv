@@ -110,8 +110,7 @@ fn startup_file_opens_in_empty_workspace(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui::test]
-fn incoming_file_reuses_existing_window(cx: &mut TestAppContext) {
+fn assert_incoming_file_reuses_workspace(cx: &mut TestAppContext, wait_for_window: bool) {
     let directory = tempfile::tempdir().expect("应创建临时目录");
     let file = directory.path().join("第二个文件.md");
     std::fs::write(&file, "内容").expect("应创建文件");
@@ -126,6 +125,11 @@ fn incoming_file_reuses_existing_window(cx: &mut TestAppContext) {
             quiet_watcher_factory(),
             cx,
         );
+    });
+    if wait_for_window {
+        cx.run_until_parked();
+    }
+    cx.update(|cx| {
         open_initial(
             InitialOpen::File(vec![file.clone()]),
             languages,
@@ -156,6 +160,64 @@ fn incoming_file_reuses_existing_window(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn incoming_file_reuses_pending_workspace_window(cx: &mut TestAppContext) {
+    assert_incoming_file_reuses_workspace(cx, false);
+}
+
+#[gpui::test]
+fn incoming_file_reuses_existing_window(cx: &mut TestAppContext) {
+    assert_incoming_file_reuses_workspace(cx, true);
+}
+
+#[gpui::test]
+fn incoming_files_share_pending_workspace_window(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("应创建临时目录");
+    let files = [
+        directory.path().join("第一个.md"),
+        directory.path().join("第二个.md"),
+    ];
+    for file in &files {
+        std::fs::write(file, "内容").expect("应创建文件");
+    }
+    let languages = std::sync::Arc::new(LanguageRegistry::new());
+    cx.update(|cx| {
+        init_test_settings(cx);
+        zcv_editor::init(cx, languages.clone());
+        crate::app_menus::install(cx);
+        for file in &files {
+            open_initial(
+                InitialOpen::File(vec![file.clone()]),
+                languages.clone(),
+                quiet_watcher_factory(),
+                cx,
+            );
+        }
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let windows = cx.windows();
+        assert_eq!(windows.len(), 1);
+        windows[0]
+            .update(cx, |_, window, cx| {
+                let workspace = window.root::<Workspace>().flatten().unwrap();
+                let pane = workspace.read(cx).active_pane().read(cx);
+                let mut opened = pane
+                    .tabs()
+                    .filter_map(|item| item.item_path(cx))
+                    .collect::<Vec<_>>();
+                let mut expected = files
+                    .iter()
+                    .map(|file| std::fs::canonicalize(file).unwrap())
+                    .collect::<Vec<_>>();
+                opened.sort();
+                expected.sort();
+                assert_eq!(opened, expected);
+            })
+            .unwrap();
+    });
+}
+
+#[gpui::test]
 fn closed_last_window_can_open_a_workspace_again(cx: &mut TestAppContext) {
     let languages = std::sync::Arc::new(LanguageRegistry::new());
     cx.update(|cx| {
@@ -168,8 +230,9 @@ fn closed_last_window_can_open_a_workspace_again(cx: &mut TestAppContext) {
             quiet_watcher_factory(),
             cx,
         );
-        assert_eq!(cx.windows().len(), 1);
     });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(cx.windows().len(), 1));
 
     let window = cx.update(|cx| cx.windows().pop().expect("应有一个工作区窗口"));
     cx.update(|cx| {
@@ -182,8 +245,9 @@ fn closed_last_window_can_open_a_workspace_again(cx: &mut TestAppContext) {
     cx.update(|cx| {
         assert!(cx.windows().is_empty());
         open_initial(InitialOpen::Empty, languages, quiet_watcher_factory(), cx);
-        assert_eq!(cx.windows().len(), 1);
     });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(cx.windows().len(), 1));
 }
 
 /// Panel 键盘命令使用单一带参 Action，不为每个 Panel 声明类型。

@@ -31,7 +31,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         unsafe { System.dealloc(pointer, layout) };
         if MEASURING.load(Ordering::Relaxed) {
-            let _ = LIVE_BYTES.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |live| {
+            let _ = LIVE_BYTES.try_update(Ordering::Relaxed, Ordering::Relaxed, |live| {
                 Some(live.saturating_sub(layout.size()))
             });
         }
@@ -47,7 +47,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
                 let live = LIVE_BYTES.fetch_add(increase, Ordering::Relaxed) + increase;
                 PEAK_LIVE_BYTES.fetch_max(live, Ordering::Relaxed);
             } else {
-                let _ = LIVE_BYTES.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |live| {
+                let _ = LIVE_BYTES.try_update(Ordering::Relaxed, Ordering::Relaxed, |live| {
                     Some(live.saturating_sub(layout.size() - new_size))
                 });
             }

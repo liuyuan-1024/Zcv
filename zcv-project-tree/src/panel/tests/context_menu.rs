@@ -15,10 +15,11 @@ fn assert_selected_menu_row(cx: &mut VisualTestContext, selector: &'static str) 
         let center = row.center().scale(window.scale_factor());
         let highlight = zcv_theme::color::current(cx).element_selected.into();
         assert!(
-            window
-                .painted_quads()
-                .iter()
-                .any(|quad| { quad.background == highlight && quad.bounds.contains(&center) }),
+            window.painted_quads().iter().any(|quad| {
+                quad.background == highlight
+                    && quad.bounds.contains(&center)
+                    && quad.content_mask.bounds.contains(&center)
+            }),
             "应高亮菜单项 {selector}"
         );
     });

@@ -96,7 +96,8 @@ impl TerminalPanel {
             | PaneEvent::ReopenClosedTab
             | PaneEvent::SplitRequested { .. }
             | PaneEvent::MoveItemToPane { .. }
-            | PaneEvent::DropItemToSplit { .. } => {}
+            | PaneEvent::DropItemToSplit { .. }
+            | PaneEvent::CloseSaveNeedsAttention { .. } => {}
         });
         TerminalPanel {
             maximization: cx.new(|_| PanelMaximization::default()),

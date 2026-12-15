@@ -38,7 +38,7 @@ impl Switch {
 }
 
 impl RenderOnce for Switch {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = *color::current(cx);
         let (track, border, hover_track, hover_border, thumb) = if self.checked {
             (
@@ -58,9 +58,13 @@ impl RenderOnce for Switch {
             )
         };
 
+        let switch_id = self.base.id();
         keyboard_focus(
+            switch_id,
             self.base.render_root(cx).rounded(radius::FULL),
             colors.border_focused,
+            window,
+            cx,
         )
         .group(SWITCH_HIT_GROUP)
         .child(

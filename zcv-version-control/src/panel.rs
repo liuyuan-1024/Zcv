@@ -53,6 +53,10 @@ pub(crate) enum VersionControlEvent {
     Branch(GitBranchAction),
     OpenFile(PathBuf),
     TrashFiles(Vec<AbsolutePathBuf>),
+    DiscardFiles {
+        workdir: PathBuf,
+        paths: Vec<AbsolutePathBuf>,
+    },
     Error(String),
 }
 

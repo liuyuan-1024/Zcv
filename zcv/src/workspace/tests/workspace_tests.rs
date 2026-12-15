@@ -366,14 +366,19 @@ fn about_action_displays_current_version(cx: &mut TestAppContext) {
     visual.dispatch_action(About);
     visual.run_until_parked();
 
+    assert!(visual.pending_prompt().is_none(), "关于信息不应阻塞式弹窗");
+    visual.update(|window, _| window.refresh());
+    let copy_button = visual
+        .debug_bounds("toast-action-0-0")
+        .expect("关于提示应带复制版本号按钮");
+    visual.simulate_click(copy_button.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
     assert_eq!(
-        cx.pending_prompt(),
-        Some((
-            "关于 Zcv".to_owned(),
-            format!("当前版本：{}", env!("CARGO_PKG_VERSION"))
-        ))
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(env!("CARGO_PKG_VERSION"))
     );
-    cx.simulate_prompt_answer("知道了");
 }
 
 fn test_languages() -> Arc<LanguageRegistry> {
@@ -726,8 +731,15 @@ fn switching_projects_can_be_cancelled_before_creating_a_new_watcher(cx: &mut Te
     let switch = super::switch_project_callback(languages, factory);
     visual.update(|window, cx| switch(vec![directory.path().to_path_buf()], window, cx));
     visual.run_until_parked();
-    assert_eq!(visual.pending_prompt().unwrap().0, "存在未保存的文件");
-    visual.simulate_prompt_answer("取消");
+    assert!(
+        visual.pending_prompt().is_none(),
+        "切换项目未保存确认不应弹阻塞式系统框"
+    );
+    visual.update(|window, _| window.refresh());
+    let cancel = visual
+        .debug_bounds("confirm-overlay-cancel")
+        .expect("应显示应用内确认浮层的取消按钮");
+    visual.simulate_click(cancel.center(), gpui::Modifiers::none());
     visual.run_until_parked();
     visual.update(|window, cx| {
         assert_eq!(
@@ -904,9 +916,10 @@ fn closing_file_with_autosave_conflict_waits_for_discard(cx: &mut TestAppContext
 
     visual.dispatch_action(CloseTab);
     visual.run_until_parked();
-    assert_eq!(visual.pending_prompt().unwrap().0, "自动保存未完成");
-    visual.simulate_prompt_answer("保留标签页");
-    visual.run_until_parked();
+    assert!(
+        visual.pending_prompt().is_none(),
+        "关闭保存失败不应弹阻塞式系统框"
+    );
     assert!(visual.read_entity(&workspace, |workspace, cx| {
         workspace
             .active_pane()
@@ -916,9 +929,14 @@ fn closing_file_with_autosave_conflict_waits_for_discard(cx: &mut TestAppContext
             .is_dirty(cx)
     }));
 
-    visual.dispatch_action(CloseTab);
-    visual.run_until_parked();
-    visual.simulate_prompt_answer("放弃编辑");
+    visual.update(|window, cx| {
+        cx.set_reduce_motion(true);
+        window.refresh();
+    });
+    let discard = visual
+        .debug_bounds("toast-action-1-0")
+        .expect("应显示放弃编辑并关闭操作按钮（toast-1）");
+    visual.simulate_click(discard.center(), gpui::Modifiers::none());
     visual.run_until_parked();
     assert!(visual.read_entity(&workspace, |workspace, cx| {
         workspace.active_pane().read(cx).is_empty()

@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use gpui::{Context, PromptLevel, Window, prelude::*};
+use gpui::{ClipboardItem, Context, Window, prelude::*};
 use zcv_actions::{
     About, FocusCommands, FocusLineColumn, FocusQuickAccess, FocusSymbols, ToggleHarnessMode,
     ToggleRecentProjects,
@@ -12,15 +12,13 @@ use zcv_language::LanguageRegistry;
 use zcv_outline::OutlinePanel;
 use zcv_project::GitStore;
 use zcv_settings::GlobalSettingsErrorReporter;
-use zcv_ui::ToastKind;
+use zcv_ui::{ToastAction, ToastKind};
 use zcv_workspace::{
     ActivityIndicator, Breadcrumbs, DockPosition, PanelButtons, PreviewButton, TopBar, Workspace,
 };
 
 use super::{FileWatcherFactory, switch_project_callback};
-use crate::{
-    auto_update::UpdateButton, feedback::retain_prompt_until_answer, harness::HarnessButton,
-};
+use crate::{auto_update::UpdateButton, harness::HarnessButton};
 
 pub(super) fn assemble_workspace(
     workspace: &mut Workspace,
@@ -73,15 +71,17 @@ pub(super) fn assemble_workspace(
 
     // 面板的创建顺序同时决定 Dock 中的排列顺序。
     zcv_project_tree::install(workspace, DockPosition::Left, window, cx);
-    workspace.register_action(|_, _: &About, window, cx| {
-        let prompt = window.prompt(
-            PromptLevel::Info,
-            "关于 Zcv",
-            Some(&format!("当前版本：{}", env!("CARGO_PKG_VERSION"))),
-            &["知道了"],
+    workspace.register_action(|workspace, _: &About, _window, cx| {
+        let version = env!("CARGO_PKG_VERSION");
+        workspace.show_toast(
+            ToastKind::Info,
+            format!("Zcv v{version}"),
+            vec![ToastAction::new("复制版本号", move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(version.to_owned()));
+            })],
+            Some(Duration::from_secs(6)),
             cx,
         );
-        retain_prompt_until_answer(prompt, cx);
     });
     crate::auto_update::install_workspace(workspace);
 

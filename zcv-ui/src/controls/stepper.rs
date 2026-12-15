@@ -233,6 +233,9 @@ impl Render for StepperInput {
                 .debug_selector(|| "stepper-input".into())
                 .w(scale::structural(64.0))
                 .px(scale::S4)
+                .on_action(cx.listener(|this, _: &zcv_actions::Cancel, window, cx| {
+                    this.finish(true, window, cx);
+                }))
                 .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                     match event.keystroke.key.as_str() {
                         "enter" => this.commit(true, window, cx),

@@ -101,7 +101,9 @@ fn context_menu_directory_discard_filters_out_new_files() {
 }
 
 #[gpui::test]
-fn context_menu_discard_cancel_keeps_the_new_file(cx: &mut gpui::TestAppContext) {
+fn context_menu_trash_new_file_rejects_stale_repo_without_blocking_prompt(
+    cx: &mut gpui::TestAppContext,
+) {
     use std::sync::Arc;
     use zcv_language::LanguageRegistry;
     use zcv_settings::{SettingsStore, UserSettings};
@@ -121,13 +123,13 @@ fn context_menu_discard_cancel_keeps_the_new_file(cx: &mut gpui::TestAppContext)
         is_dir: false,
         files: vec![(path, FileStatus::Untracked)],
     };
-    cx.update(|window, cx| {
-        panel.update(cx, |panel, cx| {
-            panel.confirm_discard(target, MenuCommand::TrashNewFile, window, cx)
-        })
+    cx.update(|_, cx| {
+        panel.update(cx, |panel, cx| panel.trash_new_files(target, cx));
     });
-    assert_eq!(cx.pending_prompt().unwrap().0, "删除新增文件");
-    cx.simulate_prompt_answer("取消");
+    assert!(
+        cx.pending_prompt().is_none(),
+        "移到回收站不应弹阻塞式系统框"
+    );
     cx.run_until_parked();
     assert_eq!(std::fs::read_to_string(file).unwrap(), "新增内容");
 }

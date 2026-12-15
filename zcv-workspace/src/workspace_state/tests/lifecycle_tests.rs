@@ -105,6 +105,18 @@ fn prepare(
     result
 }
 
+fn click_confirm(visual: &mut VisualTestContext, selector: &'static str) {
+    assert!(
+        visual.pending_prompt().is_none(),
+        "工作区生命周期确认不应弹阻塞式系统框"
+    );
+    visual.update(|window, _| window.refresh());
+    let bounds = visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("应显示应用内确认浮层按钮 {selector}"));
+    visual.simulate_click(bounds.center(), gpui::Modifiers::none());
+}
+
 #[gpui::test]
 fn replacing_workspace_with_autosave_off_can_be_cancelled(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -116,8 +128,7 @@ fn replacing_workspace_with_autosave_off_can_be_cancelled(cx: &mut TestAppContex
     let dirty = add_dirty(&owner, visual, false);
     let result = prepare(&owner, visual, CloseIntent::ReplaceWorkspace);
     assert_eq!(result.get(), None);
-    assert_eq!(visual.pending_prompt().unwrap().0, "存在未保存的文件");
-    visual.simulate_prompt_answer("取消");
+    click_confirm(visual, "confirm-overlay-cancel");
     visual.run_until_parked();
     assert_eq!(result.get(), Some(false));
     assert!(dirty.get());
@@ -137,7 +148,7 @@ fn closing_saves_dirty_items_before_committing_layout(cx: &mut TestAppContext) {
     let (owner, visual) = cx.add_window_view(|window, cx| workspace(dir.path(), window, cx));
     let dirty = add_dirty(&owner, visual, false);
     let result = prepare(&owner, visual, CloseIntent::CloseWindow);
-    visual.simulate_prompt_answer("保存全部");
+    click_confirm(visual, "confirm-overlay-confirm");
     visual.run_until_parked();
     assert_eq!(result.get(), Some(true));
     assert!(!dirty.get());
@@ -155,7 +166,7 @@ fn saving_failure_prevents_workspace_destruction(cx: &mut TestAppContext) {
     let (owner, visual) = cx.add_window_view(|window, cx| workspace(dir.path(), window, cx));
     let dirty = add_dirty(&owner, visual, true);
     let result = prepare(&owner, visual, CloseIntent::ReplaceWorkspace);
-    visual.simulate_prompt_answer("保存全部");
+    click_confirm(visual, "confirm-overlay-confirm");
     visual.run_until_parked();
     assert_eq!(result.get(), Some(false));
     assert!(dirty.get());
@@ -172,7 +183,7 @@ fn explicit_discard_allows_close_without_saving_content(cx: &mut TestAppContext)
     let (owner, visual) = cx.add_window_view(|window, cx| workspace(dir.path(), window, cx));
     let dirty = add_dirty(&owner, visual, false);
     let result = prepare(&owner, visual, CloseIntent::CloseWindow);
-    visual.simulate_prompt_answer("放弃编辑");
+    click_confirm(visual, "confirm-overlay-skip");
     visual.run_until_parked();
     assert_eq!(result.get(), Some(true));
     assert!(dirty.get(), "放弃只授权关闭，不伪造文档保存点");
@@ -198,7 +209,7 @@ fn quitting_checks_other_workspaces_before_allowing_exit(cx: &mut TestAppContext
     });
     visual.run_until_parked();
     assert_eq!(result.get(), None);
-    visual.simulate_prompt_answer("取消");
+    click_confirm(visual, "confirm-overlay-cancel");
     visual.run_until_parked();
     assert_eq!(result.get(), Some(false));
     assert!(dirty.get());
@@ -218,14 +229,14 @@ fn native_close_can_be_cancelled_and_retried(cx: &mut TestAppContext) {
         workspace.close_window(window, cx);
     });
     visual.run_until_parked();
-    visual.simulate_prompt_answer("取消");
+    click_confirm(visual, "confirm-overlay-cancel");
     visual.run_until_parked();
     assert!(dirty.get());
     owner.update_in(visual, |workspace, window, cx| {
         workspace.close_window(window, cx)
     });
     visual.run_until_parked();
-    visual.simulate_prompt_answer("保存全部");
+    click_confirm(visual, "confirm-overlay-confirm");
     visual.run_until_parked();
     assert!(!dirty.get());
     assert!(cx.windows().is_empty(), "保存成功后应关闭窗口");

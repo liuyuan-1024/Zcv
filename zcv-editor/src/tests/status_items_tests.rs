@@ -133,7 +133,10 @@ fn open_indentation_settings(
     &mut gpui::VisualTestContext,
 ) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    cx.update(|cx| crate::init(cx, Arc::new(LanguageRegistry::new())));
+    cx.update(|cx| {
+        crate::init(cx, Arc::new(LanguageRegistry::new()));
+        cx.bind_keys([gpui::KeyBinding::new("escape", zcv_actions::Cancel, None)]);
+    });
     let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
     let settings = cx.new(|cx| BufferSettings::new(None, cx));
     settings.update(cx, |settings, cx| {
@@ -205,7 +208,7 @@ fn status_settings_menu_changes_document_and_restores_editor_focus(cx: &mut Test
         assert!(editor.read(cx).focus_handle().is_focused(window));
         settings.update(cx, |settings, cx| settings.toggle_indentation(window, cx));
     });
-    visual.dispatch_action(zcv_actions::menu::Cancel);
+    visual.dispatch_action(zcv_actions::Cancel);
     visual.run_until_parked();
     visual.update(|window, cx| assert!(editor.read(cx).focus_handle().is_focused(window)));
 }
@@ -332,6 +335,60 @@ fn indentation_input_commits_on_blur_and_does_not_rewrite_source_text(cx: &mut T
         assert!(editor.text(cx).is_empty());
     });
     assert!(!settings.read_with(visual, |settings, _| settings.indentation.is_open()));
+}
+
+#[gpui::test]
+fn indentation_popover_traps_tab_and_shift_tab_focus(cx: &mut TestAppContext) {
+    let (_editor, settings, visual) = open_indentation_settings(cx);
+    let panel_focus = settings.read_with(visual, |settings, cx| {
+        settings
+            .indentation_panel
+            .as_ref()
+            .expect("缩进浮层应已打开")
+            .0
+            .read(cx)
+            .focus
+            .clone()
+    });
+
+    for _ in 0..12 {
+        visual.simulate_keystrokes("tab");
+        visual.update(|window, cx| {
+            assert!(
+                panel_focus.contains_focused(window, cx),
+                "Tab 焦点不应逃逸到缩进浮层之外（如状态栏缩进按钮）"
+            );
+        });
+    }
+    for _ in 0..12 {
+        visual.simulate_keystrokes("shift-tab");
+        visual.update(|window, cx| {
+            assert!(
+                panel_focus.contains_focused(window, cx),
+                "Shift+Tab 焦点不应逃逸到缩进浮层之外"
+            );
+        });
+    }
+}
+
+#[gpui::test]
+fn indentation_popover_closes_on_workspace_cancel_escape_binding(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.bind_keys([gpui::KeyBinding::new(
+            "escape",
+            zcv_actions::Cancel,
+            Some("Workspace"),
+        )]);
+    });
+    let (_editor, settings, visual) = open_indentation_settings(cx);
+    assert!(settings.read_with(visual, |settings, _| settings.indentation.is_open()));
+    visual.simulate_keystrokes("tab");
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(
+        !settings.read_with(visual, |settings, _| settings.indentation.is_open()),
+        "在加载 Workspace Cancel 快捷键时，按 Escape 必须关闭缩进浮层"
+    );
 }
 
 #[gpui::test]

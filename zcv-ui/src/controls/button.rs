@@ -182,6 +182,7 @@ impl RenderOnce for Button {
         let corner_radius = self
             .corner_radius
             .unwrap_or_else(|| self.size.corner_radius());
+        let button_id = self.base.id();
         let element = self
             .base
             .padding(self.size.padding())
@@ -204,7 +205,7 @@ impl RenderOnce for Button {
             .line_height(ui_line)
             .text_color(text_color);
         let element = element.when(self.keyboard_focusable && !disabled, |element| {
-            keyboard_focus(element, colors.border_focused)
+            keyboard_focus(button_id, element, colors.border_focused, window, cx)
         });
         // 内容形态；图标统一经 SvgIcon 渲染。
         element.child(match self.content {

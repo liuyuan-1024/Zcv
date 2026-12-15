@@ -5,12 +5,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FontWeight, Hsla, IntoElement, Pixels, RenderOnce, SharedString, ViewElement,
-    Window, div, prelude::*, px,
+    App, ElementId, FocusHandle, FontWeight, Hsla, IntoElement, Pixels, RenderOnce, SharedString,
+    ViewElement, Window, div, prelude::*, px,
 };
 use zcv_theme::{color, scale};
 
-use crate::{Button, ButtonSize, ButtonStyle, Surface, Text};
+use crate::{Button, ButtonSize, ButtonStyle, FocusTrap, Surface, Text};
 
 /// 浮层三键选择的答案。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,8 +37,9 @@ pub struct ConfirmOverlay {
     message: SharedString,
     detail: Option<SharedString>,
     confirm_label: SharedString,
-    skip_label: SharedString,
+    skip_label: Option<SharedString>,
     cancel_label: SharedString,
+    focus: Option<FocusHandle>,
     on_answer: AnswerHandler,
 }
 
@@ -50,8 +51,9 @@ impl ConfirmOverlay {
             message: message.into(),
             detail: None,
             confirm_label: "确认".into(),
-            skip_label: "跳过".into(),
+            skip_label: Some("跳过".into()),
             cancel_label: "取消".into(),
+            focus: None,
             // 默认空回调：未接线时点击静默，保证渲染与交互安全。
             on_answer: Rc::new(|_, _, _| {}),
         }
@@ -71,13 +73,25 @@ impl ConfirmOverlay {
 
     /// 设置跳过按钮文案。
     pub fn skip_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.skip_label = label.into();
+        self.skip_label = Some(label.into());
+        self
+    }
+
+    /// 隐藏中间的跳过按钮，切换为两键确认模式（确认 / 取消）。
+    pub fn without_skip(mut self) -> Self {
+        self.skip_label = None;
         self
     }
 
     /// 设置取消按钮文案。
     pub fn cancel_label(mut self, label: impl Into<SharedString>) -> Self {
         self.cancel_label = label.into();
+        self
+    }
+
+    /// 绑定焦点句柄以启用浮层内键盘快捷路径（Enter 确认、Escape 取消）。
+    pub fn focus_handle(mut self, focus: FocusHandle) -> Self {
+        self.focus = Some(focus);
         self
     }
 
@@ -101,35 +115,52 @@ impl RenderOnce for ConfirmOverlay {
         let colors = *color::current(cx);
         let on_answer = self.on_answer;
 
-        // 三个按钮共用同一回调：各自携带答案分发（id 派生自 overlay id，保证多浮层不冲突）。
+        // 按钮使用统一的 keyboard_focusable 焦点与键盘激活契约；
+        // 焦点循环由 FocusTrap 统一封闭管理。
         let confirm = {
             let on_answer = Rc::clone(&on_answer);
-            Button::text(
-                ElementId::from((self.id.clone(), "confirm")),
-                self.confirm_label.to_string(),
-            )
-            .style(ButtonStyle::Solid)
-            .on_click(move |_, window, cx| on_answer(ConfirmAnswer::Confirm, window, cx))
+            div()
+                .debug_selector(|| "confirm-overlay-confirm".into())
+                .child(
+                    Button::text(
+                        ElementId::from((self.id.clone(), "confirm")),
+                        self.confirm_label.to_string(),
+                    )
+                    .style(ButtonStyle::Solid)
+                    .keyboard_focusable()
+                    .on_click(move |_, window, cx| on_answer(ConfirmAnswer::Confirm, window, cx)),
+                )
         };
-        let skip = {
+        let skip = self.skip_label.map(|skip_label| {
             let on_answer = Rc::clone(&on_answer);
-            Button::text(
-                ElementId::from((self.id.clone(), "skip")),
-                self.skip_label.to_string(),
-            )
-            .on_click(move |_, window, cx| on_answer(ConfirmAnswer::Skip, window, cx))
-        };
+            div()
+                .debug_selector(|| "confirm-overlay-skip".into())
+                .child(
+                    Button::text(
+                        ElementId::from((self.id.clone(), "skip")),
+                        skip_label.to_string(),
+                    )
+                    .keyboard_focusable()
+                    .on_click(move |_, window, cx| on_answer(ConfirmAnswer::Skip, window, cx)),
+                )
+        });
         let cancel = {
             let on_answer = Rc::clone(&on_answer);
-            Button::text(
-                ElementId::from((self.id.clone(), "cancel")),
-                self.cancel_label.to_string(),
-            )
-            .on_click(move |_, window, cx| on_answer(ConfirmAnswer::Cancel, window, cx))
+            div()
+                .debug_selector(|| "confirm-overlay-cancel".into())
+                .child(
+                    Button::text(
+                        ElementId::from((self.id.clone(), "cancel")),
+                        self.cancel_label.to_string(),
+                    )
+                    .keyboard_focusable()
+                    .on_click(move |_, window, cx| on_answer(ConfirmAnswer::Cancel, window, cx)),
+                )
         };
 
         let card = Surface::modal(cx)
             .nested(ButtonSize::Loose.corner_radius(), scale::S10)
+            .debug_selector(|| "confirm-overlay-card".into())
             .flex()
             .flex_col()
             .gap(scale::S8)
@@ -151,11 +182,20 @@ impl RenderOnce for ConfirmOverlay {
                     .justify_end()
                     .gap(scale::S6)
                     .child(confirm)
-                    .child(skip)
+                    .when_some(skip, |row, skip| row.child(skip))
                     .child(cancel),
             );
 
-        // 遮罩：绝对定位铺满宿主容器，边框色的半透明变体作语义中性的压暗层。
+        let content = if let Some(focus) = self.focus {
+            FocusTrap::new((self.id, "focus-trap"), focus, card)
+                .arrow_navigation(true)
+                .auto_focus_first(true)
+                .into_any_element()
+        } else {
+            card.into_any_element()
+        };
+
+        // 遮罩：绝对定位铺满宿主容器并居中承载卡片，边框色的半透明变体作语义中性的压暗层。
         div()
             .absolute()
             .inset_0()
@@ -163,7 +203,10 @@ impl RenderOnce for ConfirmOverlay {
             .items_center()
             .justify_center()
             .bg(Hsla::from(colors.border).opacity(0.5))
-            .child(card)
+            .on_action(move |_: &zcv_actions::Cancel, window, cx| {
+                on_answer(ConfirmAnswer::Cancel, window, cx);
+            })
+            .child(content)
     }
 }
 

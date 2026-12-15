@@ -31,7 +31,7 @@ use zcv_project::{
 };
 use zcv_settings::{AutosaveSetting, SettingsStore};
 use zcv_theme::{color, typography, typography::Typography};
-use zcv_ui::{ToastAction, ToastId, ToastKind, ToastLayer};
+use zcv_ui::{ConfirmAnswer, ConfirmOverlay, ToastAction, ToastId, ToastKind, ToastLayer};
 
 use crate::{
     ItemHandle, WindowZoom, ZoomChange, ZoomTarget,
@@ -115,6 +115,21 @@ enum Restoration {
     Complete { protected_layout: Option<PathBuf> },
 }
 
+struct ConfirmButtons {
+    confirm: SharedString,
+    skip: Option<SharedString>,
+    cancel: SharedString,
+}
+
+struct PendingConfirm {
+    sequence: usize,
+    message: SharedString,
+    detail: Option<SharedString>,
+    buttons: ConfirmButtons,
+    focus: FocusHandle,
+    answer_tx: futures::channel::oneshot::Sender<ConfirmAnswer>,
+}
+
 pub struct Workspace {
     restoration: Restoration,
     pending_opens: Vec<OpenRequest>,
@@ -127,6 +142,8 @@ pub struct Workspace {
     pane_initializers: Vec<PaneInitializer>,
     status_bar: Entity<StatusBar>,
     toast_layer: Entity<ToastLayer>,
+    pending_confirm: Option<PendingConfirm>,
+    next_confirm_sequence: usize,
     conflict_toasts: HashMap<EntityId, ToastId>,
     project: Entity<Project>,
     autosave_focus_subscriptions: HashMap<EntityId, [Subscription; 2]>,
@@ -352,6 +369,8 @@ impl Workspace {
             pane_initializers: Vec::new(),
             status_bar,
             toast_layer,
+            pending_confirm: None,
+            next_confirm_sequence: 0,
             conflict_toasts: HashMap::new(),
             project,
             autosave_focus_subscriptions: HashMap::new(),
@@ -534,6 +553,62 @@ impl Workspace {
         })
     }
 
+    /// 在工作区根层展示两键应用内确认浮层（确认 / 取消），替代阻塞式系统对话框。
+    pub fn confirm_action(
+        &mut self,
+        message: impl Into<SharedString>,
+        detail: Option<String>,
+        confirm_label: impl Into<SharedString>,
+        cancel_label: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> futures::channel::oneshot::Receiver<ConfirmAnswer> {
+        self.request_confirm(
+            message,
+            detail,
+            ConfirmButtons {
+                confirm: confirm_label.into(),
+                skip: None,
+                cancel: cancel_label.into(),
+            },
+            window,
+            cx,
+        )
+    }
+
+    /// 在工作区根层展示应用内确认浮层，返回异步答案通道。
+    fn request_confirm(
+        &mut self,
+        message: impl Into<SharedString>,
+        detail: Option<String>,
+        buttons: ConfirmButtons,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> futures::channel::oneshot::Receiver<ConfirmAnswer> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let sequence = self.next_confirm_sequence;
+        self.next_confirm_sequence = self.next_confirm_sequence.wrapping_add(1);
+        self.pending_confirm = Some(PendingConfirm {
+            sequence,
+            message: message.into(),
+            detail: detail.map(SharedString::from),
+            buttons,
+            focus,
+            answer_tx: tx,
+        });
+        cx.notify();
+        rx
+    }
+
+    fn resolve_confirm(&mut self, answer: ConfirmAnswer, cx: &mut Context<Self>) {
+        if let Some(pending) = self.pending_confirm.take() {
+            let _ = pending.answer_tx.send(answer);
+            cx.notify();
+        }
+    }
+
     /// 关闭指定提示，不影响同一工作区中的其他提示。
     pub(crate) fn dismiss_toast(&self, id: ToastId, cx: &mut App) {
         self.toast_layer.update(cx, |toast, cx| toast.hide(id, cx));
@@ -625,6 +700,21 @@ impl Workspace {
                     message.clone(),
                     vec![],
                     Some(Duration::from_secs(5)),
+                    cx,
+                );
+            }
+            PaneEvent::CloseSaveNeedsAttention { item_id } => {
+                let item_id = *item_id;
+                let pane = pane.downgrade();
+                self.show_toast(
+                    ToastKind::Warning,
+                    "自动保存未完成，已保留标签页。处理保存问题后可再次关闭，或直接放弃未保存编辑。",
+                    vec![ToastAction::new("放弃编辑并关闭", move |window, cx| {
+                        let _ = pane.update(cx, |pane, cx| {
+                            pane.discard_and_close_tab(item_id, window, cx);
+                        });
+                    })],
+                    Some(Duration::from_secs(10)),
                     cx,
                 );
             }
@@ -1514,6 +1604,29 @@ impl Render for Workspace {
             &self.toast_layer,
             cx,
         ))
+        .when_some(self.pending_confirm.as_ref(), |element, confirm| {
+            let workspace = cx.weak_entity();
+            let mut overlay = ConfirmOverlay::new(
+                ("workspace-confirm", confirm.sequence),
+                confirm.message.clone(),
+            )
+            .confirm_label(confirm.buttons.confirm.clone())
+            .cancel_label(confirm.buttons.cancel.clone())
+            .focus_handle(confirm.focus.clone())
+            .on_answer(Rc::new(move |answer, _, cx| {
+                let _ = workspace.update(cx, |workspace, cx| {
+                    workspace.resolve_confirm(answer, cx);
+                });
+            }));
+            overlay = match confirm.buttons.skip.clone() {
+                Some(skip_label) => overlay.skip_label(skip_label),
+                None => overlay.without_skip(),
+            };
+            if let Some(detail) = confirm.detail.clone() {
+                overlay = overlay.detail(detail);
+            }
+            element.child(overlay)
+        })
         .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
             this.close_window(window, cx);
         }))

@@ -1,7 +1,7 @@
 //! 工作区关闭准备：等待恢复、处理未保存内容，再提交窗口与布局状态。
 
 use anyhow::Context as _;
-use gpui::PromptLevel;
+use zcv_ui::ConfirmAnswer;
 
 use super::*;
 
@@ -76,23 +76,27 @@ impl Workspace {
                         break;
                     }
                     let answer = workspace
-                        .update_in(cx, |_, window, cx| {
+                        .update_in(cx, |workspace, window, cx| {
                             window.activate_window();
-                            window.prompt(
-                                PromptLevel::Warning,
+                            workspace.request_confirm(
                                 "存在未保存的文件",
-                                Some(&format!(
+                                Some(format!(
                                     "{}前，请保存文件或明确放弃未保存编辑。",
                                     intent.description()
                                 )),
-                                &["保存全部", "放弃编辑", "取消"],
+                                ConfirmButtons {
+                                    confirm: "保存全部".into(),
+                                    skip: Some("放弃编辑".into()),
+                                    cancel: "取消".into(),
+                                },
+                                window,
                                 cx,
                             )
                         })?
                         .await?;
                     match answer {
-                        1 => break,
-                        0 => {
+                        ConfirmAnswer::Skip => break,
+                        ConfirmAnswer::Confirm => {
                             for item in dirty {
                                 let task = workspace.update_in(cx, |workspace, window, cx| {
                                     if !item.is_dirty(cx) {
@@ -109,7 +113,7 @@ impl Workspace {
                                 task.await.context("保存文件失败")?;
                             }
                         }
-                        _ => return Ok(false),
+                        ConfirmAnswer::Cancel => return Ok(false),
                     }
                 }
                 workspace.update_in(cx, |workspace, window, cx| {

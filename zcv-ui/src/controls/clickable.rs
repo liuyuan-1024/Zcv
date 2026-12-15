@@ -243,6 +243,11 @@ impl IntoElement for Clickable {
 }
 
 impl Clickable {
+    /// 底层元素标识，供键盘焦点状态持久化复用。
+    pub(crate) fn id(&self) -> ElementId {
+        self.id.clone()
+    }
+
     /// 渲染正方形紧凑交互热区：外层按 [`ButtonSize::Compact`] 正方形尺寸布局并居中承载内层视觉图形，实现视觉尺寸与交互热区的解耦。
     pub(crate) fn render_compact_target(self, window: &Window, cx: &App) -> Stateful<Div> {
         let hit_size = ButtonSize::Compact.square_size(window, cx);
@@ -326,14 +331,31 @@ impl RenderOnce for Clickable {
     }
 }
 
-pub(crate) fn keyboard_focus(element: Stateful<Div>, ring: Rgba) -> Stateful<Div> {
-    element.tab_index(0).focus_visible(move |style| {
-        style.shadow(vec![
-            BoxShadow::new(Pixels::ZERO, Pixels::ZERO, ring.into())
-                .spread_radius(px(1.0))
-                .inset(),
-        ])
-    })
+pub(crate) fn keyboard_focus(
+    id: ElementId,
+    element: Stateful<Div>,
+    ring: Rgba,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let focus = window
+        .use_keyed_state((id, "keyboard-focus"), cx, |_, cx| {
+            cx.focus_handle().tab_stop(true)
+        })
+        .read(cx)
+        .clone();
+    crate::overlays::register_focus_stop(&focus);
+    element
+        .track_focus(&focus)
+        .tab_index(0)
+        .focus_visible(move |style| {
+            // ButtonStyle::Solid 自带 1px border，会遮挡同宽的 inset shadow；同时覆盖 border_color 确保实体与幽灵按钮均有清晰聚焦框。
+            style.border_color(ring).shadow(vec![
+                BoxShadow::new(Pixels::ZERO, Pixels::ZERO, ring.into())
+                    .spread_radius(px(1.0))
+                    .inset(),
+            ])
+        })
 }
 
 #[cfg(test)]

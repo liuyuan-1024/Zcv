@@ -7,6 +7,8 @@ use zcv_theme::{color, radius};
 
 use crate::{Clickable, SvgIcon, TooltipSpec};
 
+use super::clickable::keyboard_focus;
+
 const CHECKBOX_HIT_GROUP: &str = "checkbox-hit-target";
 /// 未勾选边框使用弱化前景色的半透明值，使空心框在深浅主题与选中行上均保持一致对比度。
 const BORDER_OPACITY: f32 = 0.45;
@@ -15,6 +17,7 @@ pub struct Checkbox {
     id: ElementId,
     base: Clickable,
     checked: bool,
+    keyboard_focusable: bool,
 }
 
 impl Checkbox {
@@ -25,7 +28,14 @@ impl Checkbox {
             base: Clickable::new(id.clone()).without_hover_fill(),
             id,
             checked,
+            keyboard_focusable: false,
         }
+    }
+
+    /// 复选框是否加入所在作用域的键盘焦点顺序。
+    pub fn keyboard_focusable(mut self) -> Self {
+        self.keyboard_focusable = true;
+        self
     }
 
     /// 设置悬停提示文字。
@@ -67,40 +77,43 @@ impl RenderOnce for Checkbox {
         let hover_bg = (!self.checked).then_some(colors.element_hover);
         let active_bg = colors.element_active;
 
-        self.base
+        let target = self
+            .base
             .render_compact_target(window, cx)
-            .group(CHECKBOX_HIT_GROUP)
-            .child(
-                div()
-                    .id((self.id, "box"))
-                    .debug_selector(|| "checkbox-box".into())
-                    .size(ui_size)
-                    .rounded(radius::R2)
-                    .when_else(
-                        self.checked,
-                        |el| el.bg(colors.element_selected),
-                        |el| {
-                            el.border_1()
-                                .border_color(colors.icon_muted.opacity(BORDER_OPACITY))
-                        },
-                    )
-                    .group_hover(CHECKBOX_HIT_GROUP, move |el| {
-                        let el = el.border_1().border_color(hover_border);
-                        if let Some(bg) = hover_bg {
-                            el.bg(bg)
-                        } else {
-                            el
-                        }
-                    })
-                    .active(move |el| el.border_1().border_color(hover_border).bg(active_bg))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_shrink_0()
-                    .when(self.checked, |el| {
-                        el.child(SvgIcon::new("icons/check.svg").color(colors.icon_accent))
-                    }),
-            )
+            .when(self.keyboard_focusable, |element| {
+                keyboard_focus(self.id.clone(), element, colors.border_focused, window, cx)
+            });
+        target.group(CHECKBOX_HIT_GROUP).child(
+            div()
+                .id((self.id, "box"))
+                .debug_selector(|| "checkbox-box".into())
+                .size(ui_size)
+                .rounded(radius::R2)
+                .when_else(
+                    self.checked,
+                    |el| el.bg(colors.element_selected),
+                    |el| {
+                        el.border_1()
+                            .border_color(colors.icon_muted.opacity(BORDER_OPACITY))
+                    },
+                )
+                .group_hover(CHECKBOX_HIT_GROUP, move |el| {
+                    let el = el.border_1().border_color(hover_border);
+                    if let Some(bg) = hover_bg {
+                        el.bg(bg)
+                    } else {
+                        el
+                    }
+                })
+                .active(move |el| el.border_1().border_color(hover_border).bg(active_bg))
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .when(self.checked, |el| {
+                    el.child(SvgIcon::new("icons/check.svg").color(colors.icon_accent))
+                }),
+        )
     }
 }
 

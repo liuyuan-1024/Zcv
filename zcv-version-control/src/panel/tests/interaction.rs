@@ -487,10 +487,18 @@ fn discard_shortcut_requires_tree_focus_and_keeps_confirmation(cx: &mut TestAppC
     cx.update(|window, cx| {
         panel.update(cx, |panel, cx| window.focus(&panel.changes_tree_focus, cx))
     });
+    let requested = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&requested);
+    cx.update(|_, cx| {
+        cx.subscribe(&panel, move |_, event, _| {
+            if let VersionControlEvent::DiscardFiles { paths, .. } = event {
+                captured.borrow_mut().extend(paths.iter().cloned());
+            }
+        })
+        .detach();
+    });
     cx.simulate_keystrokes("cmd-backspace");
-    assert_eq!(cx.pending_prompt().unwrap().0, "放弃未暂存更改");
+    assert!(cx.pending_prompt().is_none(), "放弃修改不应弹阻塞式系统框");
+    assert_eq!(requested.borrow().len(), 1);
     assert_eq!(fs::read_to_string(&file).unwrap(), "修改后的内容\n");
-    cx.simulate_prompt_answer("取消");
-    cx.run_until_parked();
-    assert_eq!(fs::read_to_string(file).unwrap(), "修改后的内容\n");
 }

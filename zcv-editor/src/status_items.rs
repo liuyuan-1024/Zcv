@@ -7,7 +7,7 @@ use std::{num::NonZeroUsize, time::Duration};
 
 use gpui::{
     AnyElement, App, Context, DismissEvent, Div, Entity, EventEmitter, FocusHandle, IntoElement,
-    KeyDownEvent, Render, SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
+    Render, SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use zcv_actions::{FocusLineColumn, PickerConfirm, PickerSecondaryConfirm};
 use zcv_keymap::display_shortcut;
@@ -19,8 +19,8 @@ use zcv_text::{LineEnding, TextEncoding};
 use zcv_theme::{color, radius, scale};
 use zcv_ui::{
     Button, ButtonSize, ButtonStyle, Checkbox, ContextMenu, ContextMenuEntry, ContextMenuHost,
-    Divider, ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Shortcut, Stepper,
-    Surface, SvgIcon, Text, TextSize, TextTone, ToastKind, overlay,
+    Divider, FocusTrap, ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer,
+    Shortcut, Stepper, Surface, SvgIcon, Text, TextSize, TextTone, ToastKind, overlay,
 };
 use zcv_workspace::{ItemHandle, StatusItemView, Workspace};
 
@@ -505,8 +505,9 @@ impl Render for IndentationSettings {
                         })
                 }),
             );
-        let mut inherit_checkbox =
-            Checkbox::new("indent-inherit", inherited).tooltip(if inherited {
+        let mut inherit_checkbox = Checkbox::new("indent-inherit", inherited)
+            .keyboard_focusable()
+            .tooltip(if inherited {
                 "当前跟随语言默认缩进设置"
             } else {
                 "恢复跟随语言默认缩进设置"
@@ -536,29 +537,11 @@ impl Render for IndentationSettings {
                 )
                 .child(control)
         };
-        Surface::floating(cx)
+        let panel = Surface::floating(cx)
             .nested(radius::R4, scale::S10)
             .id("indentation-settings")
             .debug_selector(|| "indentation-settings".into())
             .min_w(scale::structural(220.0))
-            .track_focus(&self.focus)
-            .key_context("IndentationSettings")
-            .on_action(cx.listener(|_, _: &zcv_actions::menu::Cancel, _, cx| cx.emit(DismissEvent)))
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.emit(DismissEvent);
-                    cx.stop_propagation();
-                }
-                if event.keystroke.key == "tab" {
-                    if event.keystroke.modifiers.shift {
-                        window.focus_prev(cx);
-                    } else {
-                        window.focus_next(cx);
-                    }
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }))
             .flex()
             .flex_col()
             .gap(scale::S8)
@@ -571,6 +554,14 @@ impl Render for IndentationSettings {
                     .debug_selector(|| "indent-inherit".into())
                     .child(inherit_checkbox)
                     .into_any_element(),
+            ));
+        div()
+            .key_context("IndentationSettings")
+            .on_action(cx.listener(|_, _: &zcv_actions::Cancel, _, cx| cx.emit(DismissEvent)))
+            .child(FocusTrap::new(
+                "indentation-settings-trap",
+                self.focus.clone(),
+                panel,
             ))
             .into_any_element()
     }

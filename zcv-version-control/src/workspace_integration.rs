@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui::{Context, Entity, Task, Window, prelude::*};
 use zcv_actions::{GitFetch, GitPull, GitPush, SelectGitBranch};
 use zcv_project::{GitOperationKind, GitOperationOutcome, GitStoreEvent};
-use zcv_ui::{ToastAction, ToastKind};
+use zcv_ui::{ConfirmAnswer, ToastAction, ToastKind};
 use zcv_workspace::{OpenOptions, Workspace};
 
 use crate::{
@@ -45,9 +45,83 @@ pub fn install(
                 cx,
             ),
             VersionControlEvent::TrashFiles(paths) => {
+                let count = paths.len();
                 for path in paths {
                     workspace.trash_path(path.as_path(), window, cx);
                 }
+                if count > 0 {
+                    workspace.show_toast(
+                        ToastKind::Info,
+                        format!("已将 {count} 个新增文件移到回收站"),
+                        vec![],
+                        Some(Duration::from_secs(4)),
+                        cx,
+                    );
+                }
+            }
+            VersionControlEvent::DiscardFiles { workdir, paths } => {
+                let names = paths
+                    .iter()
+                    .map(|path| {
+                        path.as_path()
+                            .strip_prefix(workdir)
+                            .expect("路径属于仓库")
+                            .display()
+                            .to_string()
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let detail = format!(
+                    "将以下 {} 个文件恢复到暂存区版本，覆盖其未保存编辑；保留已暂存内容，不删除未跟踪文件。\n\n{names}",
+                    paths.len()
+                );
+                let answer = workspace.confirm_action(
+                    "放弃未暂存更改",
+                    Some(detail),
+                    "放弃更改",
+                    "取消",
+                    window,
+                    cx,
+                );
+                let workdir = workdir.clone();
+                let paths = paths.clone();
+                let project = workspace.project().clone();
+                cx.spawn_in(window, async move |workspace, cx| {
+                    if answer.await.ok() != Some(ConfirmAnswer::Confirm) {
+                        return;
+                    }
+                    let valid = project.read_with(cx, |project, cx| {
+                        project.git_store().read(cx).active_repository_workdir()
+                            == Some(workdir.as_path())
+                    });
+                    if !valid {
+                        let _ = workspace.update(cx, |workspace, cx| {
+                            workspace.show_toast(
+                                ToastKind::Error,
+                                "操作已取消：活动仓库已改变",
+                                vec![],
+                                Some(Duration::from_secs(6)),
+                                cx,
+                            );
+                        });
+                        return;
+                    }
+                    let task = project.update(cx, |project, cx| {
+                        project.discard_unstaged_files(paths, cx)
+                    });
+                    if let Err(error) = task.await {
+                        let _ = workspace.update(cx, |workspace, cx| {
+                            workspace.show_toast(
+                                ToastKind::Error,
+                                format!("放弃未暂存更改失败：{error:#}"),
+                                vec![],
+                                Some(Duration::from_secs(8)),
+                                cx,
+                            );
+                        });
+                    }
+                })
+                .detach();
             }
             VersionControlEvent::Error(message) => {
                 workspace.show_toast(

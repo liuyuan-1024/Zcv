@@ -17,8 +17,8 @@ use anyhow::Context as _;
 
 use gpui::{
     AnyElement, AnyView, App, Bounds, Context, DragMoveEvent, Entity, EntityId, EventEmitter, Fill,
-    FocusHandle, IntoElement, Pixels, Point, PromptLevel, Render, ScrollHandle, StyleRefinement,
-    Subscription, Task, Window, div, prelude::*, px,
+    FocusHandle, IntoElement, Pixels, Point, Render, ScrollHandle, StyleRefinement, Subscription,
+    Task, Window, div, prelude::*, px,
 };
 use zcv_actions::{CloseTab, NextTab, PrevTab, ReopenClosedTab};
 use zcv_project::Project;
@@ -73,6 +73,10 @@ pub enum PaneEvent {
     },
     ItemError {
         message: String,
+    },
+    /// 关闭标签页时自动保存未完成，需提示用户保留或放弃编辑。
+    CloseSaveNeedsAttention {
+        item_id: EntityId,
     },
 }
 
@@ -731,27 +735,28 @@ impl Pane {
                     .context("无法在标签所属窗口完成关闭")?;
                 }
                 SaveOutcome::NeedsAttention => {
-                    let answer = pane
-                        .update_in(cx, |_, window, cx| {
-                            window.prompt(
-                                PromptLevel::Warning,
-                                "自动保存未完成",
-                                Some("保留标签页以处理保存问题，或放弃未保存编辑并关闭。"),
-                                &["保留标签页", "放弃编辑"],
-                                cx,
-                            )
-                        })
-                        .context("无法在标签所属窗口确认关闭")?;
-                    if answer.await.context("标签关闭确认未完成")? == 1 {
-                        pane.update_in(cx, |pane, window, cx| {
-                            pane.finish_close_tab(item_id, window, cx);
-                        })
-                        .context("无法在标签所属窗口放弃编辑并关闭")?;
-                    }
+                    pane.update_in(cx, |pane, window, cx| {
+                        if pane.index_for_item(item_id).is_some() {
+                            pane.activate_tab(item_id, window, cx);
+                            cx.emit(PaneEvent::CloseSaveNeedsAttention { item_id });
+                        }
+                    })
+                    .context("无法在标签所属窗口提示保存未完成")?;
                 }
             }
             Ok(())
         })
+    }
+
+    pub(crate) fn discard_and_close_tab(
+        &mut self,
+        item_id: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.index_for_item(item_id).is_some() {
+            self.finish_close_tab(item_id, window, cx);
+        }
     }
 
     /// 移除一个展示视图不应要求保存其他视图仍承载的源文档。

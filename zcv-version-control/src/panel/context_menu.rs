@@ -1,6 +1,6 @@
 //! 变更树菜单：固定仓库、分组与文件清单，并交给共享宿主部署。
 use super::*;
-use gpui::{Pixels, Point, PromptLevel};
+use gpui::{Pixels, Point};
 use zcv_keymap::display_shortcut;
 use zcv_ui::{ContextMenu, ContextMenuEntry};
 
@@ -326,106 +326,55 @@ impl VersionControlPanel {
                     self.context_error(format!("在系统文件管理器中打开失败：{error:#}"), cx);
                 }
             }
-            MenuCommand::Discard | MenuCommand::TrashNewFile => {
-                self.confirm_discard(target, command, window, cx)
-            }
+            MenuCommand::TrashNewFile => self.trash_new_files(target, cx),
+            MenuCommand::Discard => self.confirm_discard(target, cx),
         }
     }
-    fn confirm_discard(
-        &mut self,
-        target: MenuTarget,
-        command: MenuCommand,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let paths = if command == MenuCommand::TrashNewFile {
-            target.files.iter().map(|(path, _)| path.clone()).collect()
-        } else {
-            target.tracked_paths()
-        };
+
+    fn trash_new_files(&mut self, target: MenuTarget, cx: &mut Context<Self>) {
+        let paths: Vec<AbsolutePathBuf> = target.files.into_iter().map(|(path, _)| path).collect();
         if paths.is_empty() {
             return;
         }
-        let title = if command == MenuCommand::TrashNewFile {
-            "删除新增文件"
-        } else {
-            "放弃未暂存更改"
-        };
-        let names = paths
-            .iter()
-            .map(|path| {
-                path.as_path()
-                    .strip_prefix(&target.workdir)
-                    .expect("路径属于仓库")
-                    .display()
-                    .to_string()
+        let valid_repo = self
+            .project
+            .read(cx)
+            .git_store()
+            .read(cx)
+            .active_repository_workdir()
+            == Some(target.workdir.as_path());
+        if !valid_repo {
+            self.context_error("操作已取消：活动仓库已改变".into(), cx);
+            return;
+        }
+        let still_untracked = {
+            let store = self.project.read(cx).git_store();
+            let store = store.read(cx);
+            paths.iter().all(|path| {
+                store
+                    .status_for_path(path.as_path())
+                    .is_some_and(|entry| entry.status == FileStatus::Untracked)
             })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let detail = if command == MenuCommand::TrashNewFile {
-            format!(
-                "将以下 {} 个新增文件移到回收站。编辑器中的未保存内容不会写入回收站。\n\n{names}",
-                paths.len()
-            )
-        } else {
-            format!(
-                "将以下 {} 个文件恢复到暂存区版本，覆盖其未保存编辑；保留已暂存内容，不删除未跟踪文件。\n\n{names}",
-                paths.len()
-            )
         };
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            title,
-            Some(&detail),
-            &["取消", title],
-            cx,
-        );
-        let project = self.project.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            if answer.await.ok() != Some(1) {
-                return;
-            }
-            let valid = project.read_with(cx, |project, cx| {
-                project.git_store().read(cx).active_repository_workdir()
-                    == Some(target.workdir.as_path())
-            });
-            if !valid {
-                let _ = this.update(cx, |panel, cx| {
-                    panel.context_error("操作已取消：活动仓库已改变".into(), cx)
-                });
-                return;
-            }
-            if command == MenuCommand::TrashNewFile {
-                let still_untracked = project.read_with(cx, |project, cx| {
-                    paths.iter().all(|path| {
-                        project
-                            .git_store()
-                            .read(cx)
-                            .status_for_path(path.as_path())
-                            .is_some_and(|entry| entry.status == FileStatus::Untracked)
-                    })
-                });
-                if !still_untracked {
-                    let _ = this.update(cx, |panel, cx| {
-                        panel.context_error(
-                            "删除新增文件已取消：文件状态已改变，请刷新后重试".into(),
-                            cx,
-                        )
-                    });
-                    return;
-                }
-                let _ = this.update(cx, |_, cx| cx.emit(VersionControlEvent::TrashFiles(paths)));
-            } else {
-                let task =
-                    project.update(cx, |project, cx| project.discard_unstaged_files(paths, cx));
-                if let Err(error) = task.await {
-                    let _ = this.update(cx, |panel, cx| {
-                        panel.context_error(format!("放弃未暂存更改失败：{error:#}"), cx)
-                    });
-                }
-            }
-        })
-        .detach();
+        if !still_untracked {
+            self.context_error(
+                "删除新增文件已取消：文件状态已改变，请刷新后重试".into(),
+                cx,
+            );
+            return;
+        }
+        cx.emit(VersionControlEvent::TrashFiles(paths));
+    }
+
+    fn confirm_discard(&mut self, target: MenuTarget, cx: &mut Context<Self>) {
+        let paths = target.tracked_paths();
+        if paths.is_empty() {
+            return;
+        }
+        cx.emit(VersionControlEvent::DiscardFiles {
+            workdir: target.workdir,
+            paths,
+        });
     }
 }
 

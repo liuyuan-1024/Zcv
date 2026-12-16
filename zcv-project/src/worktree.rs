@@ -139,12 +139,11 @@ impl Worktree {
         &mut self,
         directory: AbsolutePathBuf,
         entries: Vec<WorktreeEntry>,
-    ) -> (bool, bool) {
+    ) -> bool {
         self.dirty.remove(&directory);
         let previous = self.children.insert(directory.clone(), entries);
         let current = &self.children[&directory];
         let changed = previous.as_ref() != Some(current);
-        let existing_changed = previous.is_some() && changed;
         let removed_directories = previous
             .into_iter()
             .flatten()
@@ -160,7 +159,7 @@ impl Worktree {
             self.children.retain(|path, _| !path.starts_with(&removed));
             self.dirty.retain(|path| !path.starts_with(&removed));
         }
-        (changed, existing_changed)
+        changed
     }
 
     pub(crate) fn visible_entries(

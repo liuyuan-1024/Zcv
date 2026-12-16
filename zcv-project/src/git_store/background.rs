@@ -1,13 +1,6 @@
 //! 后台执行层：所有 git 命令在这里同步阻塞运行，扫描/合并为纯函数（可脱离 gpui 单测）。
 
-use std::{
-    collections::HashMap,
-    fs::File,
-    path::{Path, PathBuf},
-    sync::Arc,
-    thread,
-    time::Duration,
-};
+use std::{collections::HashMap, fs::File, path::PathBuf, sync::Arc, thread, time::Duration};
 
 use zcv_git::{
     Branch, DiffStat, FileStatus, GitCancellation, GitRepository, GitStatus, parse_conflict_regions,
@@ -380,27 +373,23 @@ fn scan_repository_sync(repository: &Arc<dyn GitRepository>) -> anyhow::Result<R
     })
 }
 
-/// 后台线程：对变更路径重查状态。
-///
-/// 快路径：批次不含 `.git` 相关路径时跳过 head/branch/remote 重读
-/// （纯文件变化不涉及引用；`.git` 相关变化仍全查，兜底外部 checkout）。
+/// 后台按已分类的范围重查状态；Index 变化不触发 HEAD、分支和远程元数据查询。
 fn refresh_repository_data_sync(
     repository: &Arc<dyn GitRepository>,
     paths: &[RelativePathBuf],
 ) -> anyhow::Result<RefreshData> {
-    let native_paths = native_paths(paths);
-    let touches_git = paths
-        .iter()
-        .any(|path| path.as_path().as_os_str().is_empty() || is_git_state_path(path.as_path()));
+    let scope = super::fs_changes::RefreshScope::new(paths);
+    let native_paths = native_paths(&scope.paths);
+    let refresh_metadata = scope.metadata;
     let statuses = repository.status(&native_paths)?;
     let clean_conflicts = clean_conflict_paths(repository, &statuses.statuses);
     // 分支名来自 status 头行（零附加进程）；head oid 与最近提交 subject 由 head_commit 一次查询。
-    let (head, last_commit_message) = if touches_git {
+    let (head, last_commit_message) = if refresh_metadata {
         repository.head_commit().unwrap_or_default()
     } else {
         (None, None)
     };
-    let branch = touches_git
+    let branch = refresh_metadata
         .then(|| {
             statuses
                 .branch
@@ -409,7 +398,7 @@ fn refresh_repository_data_sync(
         })
         .flatten();
     // 分支列表与 head 同批次重读：checkout/新建分支都落在 .git 路径上（fs 事件已过滤），外部操作经增量路径即可刷新选择器列表。
-    let branches = if touches_git {
+    let branches = if refresh_metadata {
         repository.branches().unwrap_or_default()
     } else {
         Vec::new()
@@ -422,13 +411,13 @@ fn refresh_repository_data_sync(
         .diff_stat(false, &native_paths)
         .unwrap_or_default();
     Ok(RefreshData {
-        paths: paths.to_vec(),
-        head_queried: touches_git,
+        paths: scope.paths,
+        head_queried: refresh_metadata,
         branch,
         head,
         last_commit_message,
         // status 失败归零与 head 失败语义一致（瞬态，下次成功刷新自愈）。
-        has_remote: touches_git && repository.has_remote().unwrap_or(false),
+        has_remote: refresh_metadata && repository.has_remote().unwrap_or(false),
         ahead: statuses.branch.as_ref().map_or(0, |branch| branch.ahead),
         behind: statuses.branch.as_ref().map_or(0, |branch| branch.behind),
         branches,
@@ -484,12 +473,6 @@ fn native_paths(paths: &[RelativePathBuf]) -> Vec<PathBuf> {
 }
 
 /// 仓库相对路径是否为 `.git` 状态相关（快路径判定：`.git` 下一切路径都算）。
-fn is_git_state_path(rel: &Path) -> bool {
-    rel.components()
-        .next()
-        .is_some_and(|component| component.as_os_str() == ".git")
-}
-
 /// 纯函数：把增量刷新数据合并进旧快照（原位更新，不克隆整张状态表）。
 ///
 /// 只更新刷新路径覆盖的条目：新 status 中的路径插入/更新，旧快照中

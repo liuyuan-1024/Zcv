@@ -1067,36 +1067,23 @@ impl Project {
         }
         self.reload_images(changed_images, cx);
 
-        // git 状态刷新：删除/失步走全量扫描（涉及条目消失），文件变化走增量。
-        // `.git/` 内只放行影响 git 状态的路径（HEAD/refs/index/packed-refs）：
-        // 保住外部 checkout 兜底（HEAD/refs 变化触发 head 重读），砍掉 git 操作期间的对象/日志噪声风暴。
         let worktree_events: Vec<_> = events
             .iter()
             .filter(|event| self.is_worktree_path(event.path.as_path()))
             .collect();
-        let structural = worktree_events.iter().any(|event| {
-            matches!(
-                event.kind,
-                Some(PathEventKind::Removed | PathEventKind::Rescan) | None
-            )
-        });
-        let changed: Vec<PathBuf> = worktree_events
-            .iter()
-            .filter(|event| {
-                matches!(
-                    event.kind,
-                    Some(PathEventKind::Changed | PathEventKind::Created)
-                )
-            })
-            .map(|event| event.path.clone().into_path_buf())
-            .filter(|path| keep_git_state_event(path))
-            .collect();
         if !worktree_events.is_empty() {
+            let repositories = self
+                .git_store
+                .read(cx)
+                .repositories()
+                .map(|(path, _)| path.to_path_buf())
+                .collect::<Vec<_>>();
+            let changes = crate::git_store::GitFsChanges::new(&worktree_events, &repositories);
             self.git_store.update(cx, |store, cx| {
-                if structural {
+                if changes.rediscover {
                     store.schedule_scan(cx);
-                } else if !changed.is_empty() {
-                    store.refresh_statuses_for_paths(&changed, cx);
+                } else if !changes.paths.is_empty() {
+                    store.refresh_statuses_for_paths(&changes.paths, cx);
                 }
             });
             // 事件只是失效提示；Worktree 核对已加载目录后才发布真实条目变化。
@@ -1175,25 +1162,6 @@ fn format_buffer_for_save(
 }
 
 impl EventEmitter<ProjectEvent> for Project {}
-
-/// `.git` 内路径只放行影响 git 状态的（HEAD/refs/index/packed-refs），其余丢弃。
-///
-/// git fetch/pull/push 期间 `.git` 下有大量对象/日志写入，全量进入增量 job 会触发无谓的 git 进程风暴；
-/// HEAD/refs 变化仍放行，外部 checkout 的兜底语义不丢。
-fn keep_git_state_event(path: &Path) -> bool {
-    let mut components = path.components();
-    while let Some(component) = components.next() {
-        if component.as_os_str() == ".git" {
-            let rest = components.as_path();
-            return rest == Path::new("HEAD")
-                || rest.starts_with("refs")
-                || rest == Path::new("index")
-                || rest == Path::new("packed-refs");
-        }
-    }
-    // 非 .git 内路径一律放行。
-    true
-}
 
 fn write_buffer_to_path(snapshot: &Snapshot, path: &Path) -> Result<(), BufferSaveError> {
     write_snapshot_to_file(snapshot, &mut File::create(path)?)

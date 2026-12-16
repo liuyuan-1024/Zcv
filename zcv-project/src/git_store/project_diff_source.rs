@@ -87,10 +87,10 @@ impl ProjectDiffSource {
             | GitStoreEvent::Head
             | GitStoreEvent::RevisionSupportChanged
             | GitStoreEvent::ActiveRepositoryChanged
-            | GitStoreEvent::StatusRefreshFinished => {
-                if this.is_ready(cx) {
-                    this.reconcile(cx);
-                }
+            | GitStoreEvent::StatusRefreshFinished
+                if this.is_ready(cx) =>
+            {
+                this.reconcile(cx);
             }
             _ => {}
         });

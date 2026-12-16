@@ -221,6 +221,46 @@ fn cancelling_running_push_allows_clean_retry_after_process_exit(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn staging_refreshes_only_the_requested_repository_and_paths(cx: &mut TestAppContext) {
+    let (root, _directory) = test_git_repo();
+    let (other, _other_directory) = test_git_repo();
+    let path = root.join("tracked.txt");
+    fs::write(&path, "changed\n").unwrap();
+    let store = cx.new(|cx| GitStore::new(vec![root.clone(), other.clone()], test_registry(), cx));
+    store.update(cx, |store, cx| store.schedule_scan(cx));
+    cx.run_until_parked();
+
+    let unrelated_path = root.join("unrelated.txt");
+    let other_path = other.join("untracked.txt");
+    fs::write(&unrelated_path, "unobserved\n").unwrap();
+    fs::write(&other_path, "unobserved\n").unwrap();
+    store.update(cx, |store, cx| {
+        store.stage_paths(vec![absolute(path.clone())], cx)
+    });
+    cx.run_until_parked();
+    cx.read_entity(&store, |store, _| {
+        assert!(store.status_for_path(&path).unwrap().status.has_staged());
+        assert!(
+            store.status_for_path(&unrelated_path).is_none(),
+            "暂存不能隐式刷新无关路径"
+        );
+        assert!(
+            store.status_for_path(&other_path).is_none(),
+            "暂存不能隐式扫描无关仓库"
+        );
+    });
+    store.update(cx, |store, cx| {
+        store.unstage_paths(vec![absolute(path.clone())], cx)
+    });
+    cx.run_until_parked();
+    cx.read_entity(&store, |store, _| {
+        assert!(store.status_for_path(&path).unwrap().status.has_unstaged());
+        assert!(store.status_for_path(&unrelated_path).is_none());
+        assert!(store.status_for_path(&other_path).is_none());
+    });
+}
+
+#[gpui::test]
 fn stage_paths_moves_file_between_sections(cx: &mut TestAppContext) {
     let (root, _temp) = test_git_repo();
     fs::write(root.join("tracked.txt"), "修改后的内容\n").expect("应修改文件");

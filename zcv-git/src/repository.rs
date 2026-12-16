@@ -15,7 +15,7 @@ use std::{
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use crate::{
@@ -393,16 +393,10 @@ impl RealGitRepository {
 
     /// 执行命令并断言成功；失败返回带 stderr 的错误。
     fn run_command(&self, command: &mut Command, description: &str) -> Result<Output> {
-        let started = Instant::now();
         let output = command
             .stdin(Stdio::null())
             .output()
             .context("执行 git 命令失败")?;
-        log::debug!(
-            "event=Git命令完成 exit_code={:?} elapsed_us={}",
-            output.status.code(),
-            started.elapsed().as_micros()
-        );
         if !output.status.success() {
             bail!(
                 "{description} 失败：{}",

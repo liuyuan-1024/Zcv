@@ -525,14 +525,13 @@ fn failed_root_watch_does_not_claim_external_file_registration(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn fs_removal_events_trigger_full_rescan(cx: &mut TestAppContext) {
+fn fs_removal_events_remove_obsolete_git_status(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (root, _temp) = test_git_repo();
     let project = test_project(root.clone(), cx);
     cx.run_until_parked();
 
-    // 未跟踪文件出现，随后被删除：Removed 事件应触发全量扫描，
-    // 状态表不再包含该路径。
+    // 未跟踪文件删除后，定向刷新必须移除旧状态。
     let file = root.join("scratch.txt");
     fs::write(&file, "临时\n").expect("应创建文件");
     project.update(cx, |project, cx| {

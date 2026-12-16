@@ -246,7 +246,7 @@ impl GitStore {
                     self.schedule_scan(cx);
                 }
             }
-            (GitJob::StageFiles { stage, .. }, JobResult::GitOperation(result)) => {
+            (GitJob::StageFiles { stage, paths }, JobResult::GitOperation(result)) => {
                 if let Err(error) = result {
                     log::error!("event=Git文件暂存操作失败 stage={stage}");
                     let title = if *stage {
@@ -258,7 +258,7 @@ impl GitStore {
                         "{title}：{error:#}"
                     )));
                 }
-                self.schedule_scan(cx);
+                self.refresh_index_paths(paths, cx);
             }
             (GitJob::DiscardFiles { .. }, JobResult::GitOperation(_)) => {
                 self.schedule_scan(cx);

@@ -17,7 +17,9 @@ mod background;
 mod conflict_set;
 mod diff;
 mod diff_file_list;
+mod fs_changes;
 pub use diff_file_list::{DiffFileList, GitChangeFile, ProjectDiffKind, diff_file_list};
+pub(crate) use fs_changes::GitFsChanges;
 mod jobs;
 mod project_diff_source;
 pub use project_diff_source::{
@@ -64,9 +66,6 @@ use zcv_text::{Buffer, BufferConfig};
 use crate::text_file::UnsupportedTextReason;
 
 const UNCOMMITTED_DIFF_KEY: u64 = u64::MAX;
-
-/// 一次增量刷新最多累积的路径数，超过则升级为全量扫描。
-const MAX_INCREMENTAL_PATHS: usize = 500;
 
 fn coalesce_refresh_paths(mut paths: Vec<RelativePathBuf>) -> Vec<RelativePathBuf> {
     paths.sort_by(|left, right| {
@@ -715,7 +714,14 @@ impl GitStore {
             .any(|root| path.starts_with(root.as_path()))
     }
 
-    /// 增量刷新：对变更路径重查状态（fs 事件、保存操作后调用）。
+    /// Index 写入只刷新目标路径，不使工作区文档失效或重新发现仓库。
+    fn refresh_index_paths(&mut self, paths: &[AbsolutePathBuf], cx: &mut Context<Self>) {
+        self.paths_needing_status_update
+            .extend(paths.iter().cloned());
+        self.schedule_job(GitJob::RefreshStatuses, cx);
+    }
+
+    /// 根据文件系统事件重查路径状态，同时使对应工作区输入失效。
     pub fn refresh_statuses_for_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
         // 所有消费者使用同一份规范化后的文件身份，包括删除与符号链接路径。
         let paths = paths
@@ -736,29 +742,7 @@ impl GitStore {
         if !changed.is_empty() {
             cx.emit(GitStoreEvent::WorktreeChanged(changed));
         }
-        let paths: BTreeSet<AbsolutePathBuf> = paths
-            .into_iter()
-            .map(|path| {
-                // `.git` 元数据的变化会影响整个仓库的状态；
-                // 将其归一化为仓库根，让后台以空 pathspec 查询完整工作树，而不是查询 `.git/index` 本身。
-                let Some(repository) = self.repo_for_path(path.as_path()) else {
-                    return path;
-                };
-                let relative = repository_working_directory(repository.repository.as_ref())
-                    .relative_path(path.as_path());
-                if relative.is_some_and(|relative| {
-                    relative
-                        .as_path()
-                        .components()
-                        .next()
-                        .is_some_and(|component| component.as_os_str() == ".git")
-                }) {
-                    repository_working_directory(repository.repository.as_ref())
-                } else {
-                    path
-                }
-            })
-            .collect();
+        let paths: BTreeSet<AbsolutePathBuf> = paths.into_iter().collect();
         if paths.is_empty() {
             return;
         }
@@ -768,7 +752,7 @@ impl GitStore {
         });
         self.paths_needing_status_update.extend(paths);
         // 首次读取失败的仓库需要重新建立完整快照，增量只能合并到已有基线。
-        if needs_full_scan || self.paths_needing_status_update.len() >= MAX_INCREMENTAL_PATHS {
+        if needs_full_scan {
             self.schedule_scan(cx);
         } else {
             self.schedule_job(GitJob::RefreshStatuses, cx);
@@ -1187,7 +1171,11 @@ impl GitStore {
             let workdir = repository_working_directory(repository.repository.as_ref());
             grouped_paths[index].extend(paths.iter().filter_map(|path| {
                 // fs 事件路径可能未 canonicalize（如 macOS 的 /var → /private/var）。
-                path.starts_with(&workdir)
+                self.repo_for_path(path.as_path())
+                    .is_some_and(|owner| {
+                        owner.repository.working_directory()
+                            == repository.repository.working_directory()
+                    })
                     .then(|| workdir.relative_path(path.as_path()))
                     .flatten()
             }));

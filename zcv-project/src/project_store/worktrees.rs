@@ -501,7 +501,6 @@ impl WorktreeSet {
                         worktrees.scan_in_flight = false;
                         let rescan = invalidation_epoch != worktrees.invalidation_epoch;
                         let mut changed = false;
-                        let mut existing_changed = false;
                         for (id, directory, entries) in scans {
                             if let Some(worktree) =
                                 worktrees.entries.iter_mut().find(|tree| tree.id == id)
@@ -517,21 +516,15 @@ impl WorktreeSet {
                                         continue;
                                     }
                                 };
-                                let (entry_changed, prior_changed) =
+                                let entry_changed =
                                     worktree.snapshot.apply_scan(directory.clone(), entries);
                                 if rescan {
                                     worktree.snapshot.mark_scanned_directory_dirty(directory);
                                 }
                                 changed |= entry_changed;
-                                existing_changed |= prior_changed;
                             }
                         }
                         if changed {
-                            if existing_changed {
-                                project
-                                    .git_store
-                                    .update(cx, |store, cx| store.schedule_scan(cx));
-                            }
                             cx.emit(ProjectEvent::EntriesChanged);
                         } else {
                             cx.emit(ProjectEvent::WorktreeScanCompleted);

@@ -65,7 +65,7 @@ fn button(control: Control, enabled: bool, cx: &App) -> impl gpui::IntoElement {
         .justify_center()
         .text_size(px(10.0))
         .text_color(if enabled {
-            colors.text
+            colors.icon_muted
         } else {
             colors.text_disabled
         })

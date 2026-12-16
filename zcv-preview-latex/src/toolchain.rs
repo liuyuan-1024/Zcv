@@ -139,7 +139,7 @@ impl Toolchain {
 }
 
 fn run(command: &mut Command, operation: &str) -> Result<Output> {
-    command.output().with_context(|| {
+    platform::output(command).with_context(|| {
         format!(
             "{operation}失败（{}）",
             Path::new(command.get_program()).display()

@@ -240,7 +240,15 @@ fn recent_project_row(
     )
     .on_click(move |_, window, cx| {
         if let Some(open_project) = workspace.read(cx).project_opener() {
-            open_project(paths.clone(), window, cx);
+            open_project(
+                paths.clone(),
+                window
+                    .window_handle()
+                    .downcast::<Workspace>()
+                    .expect("首页必须属于工作区窗口"),
+                cx,
+            )
+            .detach();
         }
     })
     .child(

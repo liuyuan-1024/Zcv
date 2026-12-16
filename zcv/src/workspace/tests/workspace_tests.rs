@@ -674,7 +674,7 @@ fn empty_workspace_installs_all_panels(cx: &mut TestAppContext) {
     });
 }
 
-/// 真实项目切换回调必须先处理未保存内容，取消时保留根实体与监听器。
+/// 真实目录打开命令必须先处理未保存内容，取消时保留根实体与监听器。
 #[gpui::test]
 fn switching_projects_can_be_cancelled_before_creating_a_new_watcher(cx: &mut TestAppContext) {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -698,6 +698,7 @@ fn switching_projects_can_be_cancelled_before_creating_a_new_watcher(cx: &mut Te
         }));
         zcv_editor::init(cx, languages.clone());
         app_menus::install(cx);
+        super::install_open_actions(languages.clone(), factory.clone(), cx);
     });
     let (workspace, visual) = cx.add_window_view(|window, cx| {
         build_workspace(
@@ -731,8 +732,8 @@ fn switching_projects_can_be_cancelled_before_creating_a_new_watcher(cx: &mut Te
             .unwrap()
     });
     editor.update(visual, |editor, cx| editor.set_text("未保存编辑", cx));
-    let switch = super::switch_project_callback(languages, factory);
-    visual.update(|window, cx| switch(vec![directory.path().to_path_buf()], window, cx));
+    visual.dispatch_action(zcv_actions::OpenLocalDirectory);
+    visual.simulate_path_prompt_response(|_| Some(vec![directory.path().to_path_buf()]));
     visual.run_until_parked();
     assert!(
         visual.pending_prompt().is_none(),
@@ -757,6 +758,94 @@ fn switching_projects_can_be_cancelled_before_creating_a_new_watcher(cx: &mut Te
         "取消切换不能重新创建监听器"
     );
     assert_eq!(fs::read_to_string(file).unwrap(), "磁盘内容");
+}
+
+/// 保存目标无法写入时，目录打开流程不能销毁原工作区。
+#[gpui::test]
+fn switching_projects_preserves_workspace_when_saving_fails(cx: &mut TestAppContext) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use zcv_settings::{AutosaveSetting, UserSettings};
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("unsaved.txt");
+    fs::write(&file, "磁盘内容").unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let quiet = quiet_watcher_factory();
+    let factory: super::FileWatcherFactory = Arc::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        quiet()
+    });
+    let languages = test_languages();
+    cx.update(|cx| {
+        init_test_settings(cx);
+        cx.set_global(SettingsStore::new(UserSettings {
+            autosave: AutosaveSetting::Off,
+            ..Default::default()
+        }));
+        zcv_editor::init(cx, languages.clone());
+        app_menus::install(cx);
+        super::install_open_actions(languages.clone(), factory.clone(), cx);
+    });
+    let (workspace, visual) = cx.add_window_view(|window, cx| {
+        build_workspace(
+            &[],
+            languages.clone(),
+            factory.clone(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
+    });
+    workspace.update_in(visual, |workspace, window, cx| {
+        workspace.open_path(
+            file.clone(),
+            OpenOptions {
+                focus: true,
+                transient: false,
+            },
+            window,
+            cx,
+        )
+    });
+    visual.run_until_parked();
+    let editor = visual.read_entity(&workspace, |workspace, cx| {
+        workspace
+            .active_pane()
+            .read(cx)
+            .active_item()
+            .unwrap()
+            .act_as::<zcv_editor::Editor>(cx)
+            .unwrap()
+    });
+    editor.update(visual, |editor, cx| editor.set_text("未保存编辑", cx));
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    visual.dispatch_action(zcv_actions::OpenLocalDirectory);
+    visual.simulate_path_prompt_response(|_| Some(vec![directory.path().to_path_buf()]));
+    visual.run_until_parked();
+    assert!(
+        visual.pending_prompt().is_none(),
+        "切换项目未保存确认不应弹阻塞式系统框"
+    );
+    visual.update(|window, _| window.refresh());
+    let save = visual
+        .debug_bounds("confirm-overlay-confirm")
+        .expect("应显示应用内确认浮层的保存按钮");
+    visual.simulate_click(save.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        assert_eq!(
+            window.root::<Workspace>().flatten().unwrap().entity_id(),
+            workspace.entity_id()
+        );
+        assert!(editor.read(cx).is_dirty(cx));
+    });
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "保存失败不能重新创建监听器"
+    );
+    assert!(file.is_dir());
 }
 
 #[gpui::test]

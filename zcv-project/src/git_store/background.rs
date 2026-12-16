@@ -472,7 +472,6 @@ fn native_paths(paths: &[RelativePathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// 仓库相对路径是否为 `.git` 状态相关（快路径判定：`.git` 下一切路径都算）。
 /// 纯函数：把增量刷新数据合并进旧快照（原位更新，不克隆整张状态表）。
 ///
 /// 只更新刷新路径覆盖的条目：新 status 中的路径插入/更新，旧快照中

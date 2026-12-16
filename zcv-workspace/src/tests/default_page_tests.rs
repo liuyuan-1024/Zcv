@@ -166,6 +166,7 @@ fn empty_default_page_lists_valid_recent_projects_and_opens_on_click(cx: &mut Te
             |ws, _, _| {
                 ws.set_project_opener(Rc::new(move |paths, _, _| {
                     *selected_cb.borrow_mut() = Some(paths);
+                    gpui::Task::ready(())
                 }));
             },
         )

@@ -2,7 +2,7 @@
 //!
 //! 界面组合由 assembly 承担；工作区持有恢复与持久化生命周期，功能命令与订阅由各能力的安装入口实现。
 
-use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result, anyhow};
 use futures::{FutureExt as _, future::Shared};
@@ -15,9 +15,7 @@ use zcv_language::LanguageRegistry;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
 use zcv_ui::ToastKind;
-use zcv_workspace::{
-    CloseIntent, OnProjectSelected, WindowZoom, Workspace, add_to_recent, load_window_bounds,
-};
+use zcv_workspace::{WindowZoom, Workspace, add_to_recent, load_window_bounds};
 
 mod assembly;
 mod opening;
@@ -47,84 +45,6 @@ pub(crate) type FileWatcherFactory = Arc<dyn Fn() -> Arc<dyn Watcher> + Send + S
 /// 生产环境的文件监听后端工厂：每个工作区一份独立的 `FsWatcher`。
 pub(crate) fn default_file_watcher_factory() -> FileWatcherFactory {
     Arc::new(|| Arc::new(FsWatcher::new()) as Arc<dyn Watcher>)
-}
-
-/// 「切换项目」回调：在同一窗口内替换工作区根集合，窗口本体（尺寸/位置）保持不变。
-///
-/// 替换后的工作区必须继续使用应用级语言注册表，因此回调捕获同一份 Arc。
-fn switch_project_callback(
-    languages: Arc<LanguageRegistry>,
-    watcher_factory: FileWatcherFactory,
-) -> OnProjectSelected {
-    Rc::new(move |paths, window, app| {
-        let roots = match paths
-            .into_iter()
-            .map(canonical_project_root)
-            .collect::<Result<Vec<_>>>()
-        {
-            Ok(roots) => roots,
-            Err(error) => {
-                if let Some(workspace) = window.root::<Workspace>().flatten() {
-                    workspace.update(app, |workspace, cx| {
-                        workspace.show_toast(
-                            ToastKind::Error,
-                            format!("打开项目失败：{error:#}"),
-                            vec![],
-                            Some(Duration::from_secs(5)),
-                            cx,
-                        )
-                    });
-                }
-                return;
-            }
-        };
-        let workspace = window
-            .root::<Workspace>()
-            .flatten()
-            .expect("项目切换必须有工作区");
-        let owner = workspace.entity_id();
-        let prepare = workspace.update(app, |workspace, cx| {
-            workspace.prepare_to_close(CloseIntent::ReplaceWorkspace, window, cx)
-        });
-        let window = window.window_handle();
-        let languages = languages.clone();
-        let watcher_factory = watcher_factory.clone();
-        app.spawn(async move |cx| {
-            if !prepare.await {
-                return;
-            }
-            let _ = window.update(cx, |_, window, cx| {
-                let Some(previous) = window
-                    .root::<Workspace>()
-                    .flatten()
-                    .filter(|workspace| workspace.entity_id() == owner)
-                else {
-                    return;
-                };
-                let zoom = previous.read(cx).window_zoom();
-                let recent_paths = roots
-                    .iter()
-                    .map(|root| root.as_path().to_path_buf())
-                    .collect::<Vec<_>>();
-                let recent_error = add_to_recent(&recent_paths, cx).err();
-                window.replace_root(cx, move |window, cx| {
-                    let workspace =
-                        build_workspace(&roots, languages, watcher_factory, zoom, window, cx);
-                    if let Some(error) = recent_error {
-                        workspace.show_toast(
-                            ToastKind::Error,
-                            format!("更新最近项目列表失败：{error:#}"),
-                            vec![],
-                            Some(Duration::from_secs(5)),
-                            cx,
-                        );
-                    }
-                    workspace
-                });
-            });
-        })
-        .detach();
-    })
 }
 
 pub(crate) fn active_workspace_window(cx: &App) -> Option<WindowHandle<Workspace>> {

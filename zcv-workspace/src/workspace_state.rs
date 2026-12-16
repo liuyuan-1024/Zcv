@@ -17,7 +17,8 @@ use futures::{FutureExt as _, future::Shared};
 
 use gpui::{
     Action, AnyView, App, Context, Div, DragMoveEvent, Entity, EntityId, EventEmitter, FocusHandle,
-    Focusable, Render, SharedString, Stateful, Subscription, Task, Window, div, prelude::*,
+    Focusable, Render, SharedString, Stateful, Subscription, Task, Window, WindowHandle, div,
+    prelude::*,
 };
 use zcv_actions::{
     ActivateNextPane, ActivatePaneDown, ActivatePaneLeft, ActivatePaneRight, ActivatePaneUp,
@@ -40,10 +41,14 @@ use crate::{
     pane::{Pane, PaneEvent},
     pane_group::{PaneAxis, PaneGroup, PaneGroupNode, SplitDirection},
     panel::{Panel, PanelControls, PanelEvent, PanelHandle},
-    recent_projects::{self, OnProjectSelected, ProjectEntry},
+    recent_projects::{self, ProjectEntry},
     status_bar::StatusBar,
     window_bounds,
 };
+
+/// 向应用提交有序项目根集合和目标窗口；返回任务覆盖关闭准备、替换及错误反馈。
+/// 调用不会同步访问目标工作区，调用方负责持有任务或分离执行。
+pub type ProjectOpener = Rc<dyn Fn(Vec<PathBuf>, WindowHandle<Workspace>, &mut App) -> Task<()>>;
 
 mod layout;
 mod opening;
@@ -155,7 +160,7 @@ pub struct Workspace {
     /// 顶栏视图，由宿主注入。
     top_bar: Option<AnyView>,
     /// 宿主注入的项目切换回调，供顶栏与空态首页共用。
-    on_project_selected: Option<OnProjectSelected>,
+    project_opener: Option<ProjectOpener>,
     /// 最近项目列表的内存缓存，避免首页渲染逐帧读盘。
     recent_projects: Vec<ProjectEntry>,
     /// 宿主装配的订阅（git/settings/面板等）。
@@ -380,7 +385,7 @@ impl Workspace {
             right_dock,
             bottom_dock,
             top_bar: None,
-            on_project_selected: None,
+            project_opener: None,
             recent_projects: recent_projects::load_recent_projects(cx),
             _subscriptions: dock_layout_subscriptions
                 .into_iter()
@@ -1293,16 +1298,16 @@ impl Workspace {
     }
 
     /// 注入项目切换回调，供空态首页等工作区内部入口复用。
-    pub fn set_project_opener(&mut self, opener: OnProjectSelected) {
-        self.on_project_selected = Some(opener);
+    pub fn set_project_opener(&mut self, opener: ProjectOpener) {
+        self.project_opener = Some(opener);
     }
 
     pub(crate) fn recent_projects(&self) -> &[ProjectEntry] {
         &self.recent_projects
     }
 
-    pub(crate) fn project_opener(&self) -> Option<OnProjectSelected> {
-        self.on_project_selected.clone()
+    pub(crate) fn project_opener(&self) -> Option<ProjectOpener> {
+        self.project_opener.clone()
     }
 
     /// 注册 action handler 到 Workspace 根节点（焦点链顶端，快捷键全局可达）。

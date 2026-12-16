@@ -38,7 +38,7 @@ fn quick_access_leaves_room_for_top_bar_buttons_at_large_ui_sizes(cx: &mut TestA
         let pane = workspace.read(cx).active_pane().clone();
         let bar = cx.new(|cx| {
             TopBar::new(
-                Rc::new(|_, _, _| {}),
+                Rc::new(|_, _, _| gpui::Task::ready(())),
                 workspace.downgrade(),
                 project,
                 pane,

@@ -27,14 +27,11 @@ use zcv_theme::{color, scale};
 use zcv_ui::{Button, ListItem, PopoverLayer, Shortcut, SvgIcon, ToastKind};
 
 use crate::{
-    Workspace,
+    ProjectOpener, Workspace,
     recent_projects::{self, ProjectEntry},
 };
 
 // ═══ 回调 ════════════════════════════════════════════════════════
-
-/// 项目选中回调 —— 参数为工作区的有序根集合。
-pub type OnProjectSelected = Rc<dyn Fn(Vec<PathBuf>, &mut Window, &mut App)>;
 
 /// 最近项目向宿主上报用户可见错误的回调（由装配层决定 toast 呈现）。
 type ErrorReporter = Rc<dyn Fn(String, &mut App)>;
@@ -137,7 +134,7 @@ struct RecentProjectsDelegate {
     projects: Vec<ProjectEntry>,
     filtered: Vec<usize>,
     selected_index: usize,
-    on_selected: OnProjectSelected,
+    on_selected: ProjectOpener,
     on_error: ErrorReporter,
 }
 
@@ -145,7 +142,7 @@ impl RecentProjectsDelegate {
     fn new(
         project: Entity<Project>,
         mut projects: Vec<ProjectEntry>,
-        on_selected: OnProjectSelected,
+        on_selected: ProjectOpener,
         on_error: ErrorReporter,
         cx: &App,
     ) -> Self {
@@ -292,9 +289,17 @@ impl PickerDelegate for RecentProjectsDelegate {
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Picker<Self>>) {
         if let Some(&project_ix) = self.filtered.get(self.selected_index) {
             let entry = &self.projects[project_ix];
-            // 由回调（Workspace::switch_project）负责持久化最近项目
+            // 应用打开流程负责关闭准备、工作区替换与最近项目持久化。
             let cb = self.on_selected.clone();
-            cb(entry.paths.iter().map(PathBuf::from).collect(), window, cx);
+            cb(
+                entry.paths.iter().map(PathBuf::from).collect(),
+                window
+                    .window_handle()
+                    .downcast::<Workspace>()
+                    .expect("项目选择器必须属于工作区窗口"),
+                cx,
+            )
+            .detach();
             cx.emit(DismissEvent);
         }
     }
@@ -421,7 +426,7 @@ pub struct RecentProjects {
 
 impl RecentProjects {
     pub fn new(
-        on_selected: OnProjectSelected,
+        on_selected: ProjectOpener,
         project: Entity<Project>,
         workspace: WeakEntity<Workspace>,
         picker_layer: PopoverLayer,

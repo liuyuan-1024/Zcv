@@ -8,7 +8,7 @@ use zcv_title_bar::TitleBar;
 use zcv_ui::{Button, PopoverLayer};
 
 use crate::{
-    OnProjectSelected, Pane, Workspace, quick_access::QuickAccess, recent_projects::RecentProjects,
+    Pane, ProjectOpener, Workspace, quick_access::QuickAccess, recent_projects::RecentProjects,
 };
 
 mod application_menu;
@@ -26,7 +26,7 @@ pub struct TopBar {
 
 impl TopBar {
     pub fn new(
-        on_selected: OnProjectSelected,
+        on_selected: ProjectOpener,
         workspace: WeakEntity<Workspace>,
         project: Entity<Project>,
         initial_pane: Entity<Pane>,

@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{AppContext, Modifiers, TestAppContext, px, size};
+use gpui::{AppContext, Modifiers, Task, TestAppContext, px, size};
 use zcv_fs_watch::FsWatcher;
 use zcv_language::LanguageRegistry;
 use zcv_settings::{SettingsStore, UserSettings};
@@ -21,11 +21,13 @@ fn filter_query(delegate: &mut RecentProjectsDelegate, query: String) {
 
 fn confirm_delegate(delegate: RecentProjectsDelegate, cx: &mut TestAppContext) {
     cx.update(|cx| zcv_editor::init(cx, Arc::new(LanguageRegistry::new())));
-    let (picker, visual) =
-        cx.add_window_view(|window, cx| Picker::new(delegate, PICKER_WIDTH, window, cx));
-    let input = visual.read_entity(&picker, |picker, _| picker.search_input().clone());
-    visual.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
-    visual.dispatch_action(zcv_actions::PickerConfirm);
+    let (_, visual) = cx.add_window_view(|window, cx| {
+        empty_workspace(Arc::new(LanguageRegistry::new()), window, cx)
+    });
+    visual.update(|window, cx| {
+        let picker = cx.new(|cx| Picker::new(delegate, PICKER_WIDTH, window, cx));
+        picker.update(cx, |picker, cx| picker.delegate_mut().confirm(window, cx));
+    });
 }
 
 fn test_project(root: PathBuf, languages: Arc<LanguageRegistry>, cx: &mut App) -> Entity<Project> {
@@ -48,9 +50,12 @@ fn test_project_roots(
 fn confirm_invokes_on_selected(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let triggered = Rc::new(Cell::new(None::<Vec<PathBuf>>));
-    let on_selected: OnProjectSelected = {
+    let on_selected: ProjectOpener = {
         let triggered = triggered.clone();
-        Rc::new(move |paths, _window, _cx| triggered.set(Some(paths)))
+        Rc::new(move |paths, _window, _cx| {
+            triggered.set(Some(paths));
+            Task::ready(())
+        })
     };
     let delegate = cx.update(|cx| {
         RecentProjectsDelegate::new(
@@ -121,7 +126,7 @@ fn multi_root_entry_renders_each_path_on_its_own_line(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let languages = Arc::new(LanguageRegistry::new());
     cx.update(|cx| zcv_editor::init(cx, languages));
-    let on_selected: OnProjectSelected = Rc::new(|_, _, _| {});
+    let on_selected: ProjectOpener = Rc::new(|_, _, _| Task::ready(()));
     let (_picker, cx) = cx.add_window_view(|window, cx| {
         Picker::new(
             RecentProjectsDelegate::new(
@@ -155,7 +160,7 @@ fn multi_root_entry_renders_each_path_on_its_own_line(cx: &mut TestAppContext) {
 
 /// 构造 3 个项目的数据源，默认选中第一项。
 fn test_delegate(cx: &mut App) -> RecentProjectsDelegate {
-    let on_selected: OnProjectSelected = Rc::new(|_, _, _| {});
+    let on_selected: ProjectOpener = Rc::new(|_, _, _| Task::ready(()));
     RecentProjectsDelegate::new(
         cx.new(|cx| {
             Project::empty_with_watcher(
@@ -217,7 +222,7 @@ fn project_query_matches_noncontiguous_name_characters(cx: &mut TestAppContext) 
                     paths: vec!["/tmp/beta".into()],
                 },
             ],
-            Rc::new(|_, _, _| {}),
+            Rc::new(|_, _, _| Task::ready(())),
             Rc::new(|_, _| {}),
             cx,
         )
@@ -272,7 +277,7 @@ fn current_project_cannot_be_removed_from_recent_projects(cx: &mut TestAppContex
                     paths: vec![current.clone()],
                 },
             ],
-            Rc::new(|_, _, _| {}),
+            Rc::new(|_, _, _| Task::ready(())),
             {
                 let reported = reported.clone();
                 Rc::new(move |message, _| reported.set(Some(message)))
@@ -334,7 +339,7 @@ fn current_project_is_selected_by_path_and_check_stays_after_its_name(cx: &mut T
                     paths: vec![current],
                 },
             ],
-            Rc::new(|_, _, _| {}),
+            Rc::new(|_, _, _| Task::ready(())),
             Rc::new(|_, _| {}),
             cx,
         );
@@ -398,7 +403,7 @@ fn reopening_selects_current_project_and_clears_previous_search(cx: &mut TestApp
         let workspace = cx.new(|cx| empty_workspace(languages.clone(), window, cx));
         let project = test_project(directory.path().to_path_buf(), languages, cx);
         RecentProjects::new(
-            Rc::new(|_, _, _| {}),
+            Rc::new(|_, _, _| Task::ready(())),
             project,
             workspace.downgrade(),
             PopoverLayer::default(),
@@ -546,7 +551,7 @@ fn project_button_label_has_a_width_limit(cx: &mut TestAppContext) {
         let project = test_project_roots(vec![long_root, short_root], languages.clone(), cx);
         let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
         RecentProjects::new(
-            Rc::new(|_, _, _| {}),
+            Rc::new(|_, _, _| Task::ready(())),
             project,
             workspace.downgrade(),
             PopoverLayer::default(),

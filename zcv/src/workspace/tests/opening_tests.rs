@@ -1,14 +1,16 @@
-//! 独立工具窗口发起项目打开时，直接创建目标项目，不经过临时空工作区。
+//! 应用级打开路由：窗口选择、项目替换与请求完成。
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::TestAppContext;
 use zcv_settings_window::SettingsWindow;
+use zcv_workspace::WindowZoom;
 
 use super::*;
 use crate::{
     app_menus,
     test_support::{init_test_settings, quiet_watcher_factory},
+    workspace::{build_workspace, canonical_project_root},
 };
 
 async fn assert_project_created_once(action: OpenAction, cx: &mut TestAppContext) {
@@ -104,4 +106,138 @@ async fn explicit_new_windows_do_not_replace_the_pending_file_target(cx: &mut Te
                 .unwrap();
         }
     });
+}
+
+#[gpui::test]
+async fn opening_directory_replaces_existing_workspace_after_preparation(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let root = canonical_project_root(directory.path().to_path_buf()).unwrap();
+    let languages = Arc::new(LanguageRegistry::new());
+    let context = OpenContext {
+        languages: languages.clone(),
+        watcher_factory: quiet_watcher_factory(),
+    };
+    cx.update(|cx| {
+        init_test_settings(cx);
+        zcv_editor::init(cx, languages);
+        app_menus::install(cx);
+    });
+    let (original, visual) = cx.add_window_view(|window, cx| {
+        build_workspace(
+            &[],
+            context.languages.clone(),
+            context.watcher_factory.clone(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
+    });
+    let (target, task) = visual.update(|window, cx| {
+        let target = window.window_handle().downcast::<Workspace>().unwrap();
+        let task = apply_open(
+            OpenAction::Directory,
+            Some(target),
+            vec![root.as_path().to_path_buf()],
+            &context,
+            cx,
+        );
+        (target, task)
+    });
+    task.await.unwrap();
+    target
+        .update(cx, |workspace, _, cx| {
+            assert_ne!(cx.entity_id(), original.entity_id());
+            assert_eq!(
+                workspace.project().read(cx).main_root(),
+                Some(root.as_path())
+            );
+        })
+        .unwrap();
+    assert_eq!(cx.windows().len(), 1);
+}
+
+#[gpui::test]
+async fn invalid_project_path_keeps_existing_workspace(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let languages = Arc::new(LanguageRegistry::new());
+    let context = OpenContext {
+        languages: languages.clone(),
+        watcher_factory: quiet_watcher_factory(),
+    };
+    cx.update(|cx| {
+        init_test_settings(cx);
+        zcv_editor::init(cx, languages);
+        app_menus::install(cx);
+    });
+    let (original, visual) = cx.add_window_view(|window, cx| {
+        build_workspace(
+            &[],
+            context.languages.clone(),
+            context.watcher_factory.clone(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
+    });
+    let (target, task) = visual.update(|window, cx| {
+        let target = window.window_handle().downcast::<Workspace>().unwrap();
+        let task = apply_open(
+            OpenAction::Directory,
+            Some(target),
+            vec![directory.path().join("missing")],
+            &context,
+            cx,
+        );
+        (target, task)
+    });
+    assert!(task.await.is_err());
+    target
+        .update(cx, |_, _, cx| {
+            assert_eq!(cx.entity_id(), original.entity_id())
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+async fn project_opener_can_be_submitted_while_workspace_is_being_updated(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let root = canonical_project_root(directory.path().to_path_buf()).unwrap();
+    let languages = Arc::new(LanguageRegistry::new());
+    cx.update(|cx| {
+        init_test_settings(cx);
+        zcv_editor::init(cx, languages.clone());
+        app_menus::install(cx);
+    });
+    let (original, visual) = cx.add_window_view(|window, cx| {
+        build_workspace(
+            &[],
+            languages,
+            quiet_watcher_factory(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
+    });
+    let (target, task) = original.update_in(visual, |workspace, window, cx| {
+        let target = window.window_handle().downcast::<Workspace>().unwrap();
+        // 与首页、最近项目相同的应用注入入口；宿主工作区此时已经被借用。
+        let opener = project_opener(
+            workspace.project().read(cx).language_registry(),
+            quiet_watcher_factory(),
+        );
+        (
+            target,
+            opener(vec![root.as_path().to_path_buf()], target, cx),
+        )
+    });
+    task.await;
+    target
+        .update(cx, |workspace, _, cx| {
+            assert_ne!(cx.entity_id(), original.entity_id());
+            assert_eq!(
+                workspace.project().read(cx).main_root(),
+                Some(root.as_path())
+            );
+        })
+        .unwrap();
 }

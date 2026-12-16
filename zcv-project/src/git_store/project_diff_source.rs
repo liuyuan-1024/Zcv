@@ -51,6 +51,12 @@ impl FileLoad {
             revision_subscriptions: Vec::new(),
         }
     }
+
+    fn mark_pending_with_revisions(&mut self, support: Vec<bool>, versions: RevisionVersions) {
+        self.revision_support = support;
+        self.revision_versions = versions;
+        self.state = LoadState::Pending;
+    }
 }
 enum LoadState {
     Pending,
@@ -175,9 +181,7 @@ impl ProjectDiffSource {
                 || matches!(record.content, ProjectDiffContent::Failed(_))
             {
                 record.status = file.status;
-                record.revision_support = support;
-                record.revision_versions = versions;
-                record.state = LoadState::Pending;
+                record.mark_pending_with_revisions(support, versions);
             }
         }
         cx.emit(ProjectDiffSourceChanged);
@@ -201,11 +205,13 @@ impl ProjectDiffSource {
             .map(|document| {
                 let path = path.to_path_buf();
                 cx.observe(document, move |model, _, cx| {
+                    let support = model.revision_support(&path, cx);
                     let versions = model.revision_versions(&path, cx);
                     if let Some(record) = model.records.get_mut(&path)
-                        && record.revision_versions != versions
+                        && (record.revision_support != support
+                            || record.revision_versions != versions)
                     {
-                        record.state = LoadState::Pending;
+                        record.mark_pending_with_revisions(support, versions);
                         model.load_pending_files(cx);
                     }
                 })
@@ -215,17 +221,7 @@ impl ProjectDiffSource {
     }
     fn revision_support(&self, path: &Path, cx: &App) -> Vec<bool> {
         let store = self.project.read(cx).git_store();
-        self.snapshot
-            .kind
-            .revisions()
-            .iter()
-            .map(|revision| {
-                store
-                    .read(cx)
-                    .revision_unsupported_reason(*revision, path)
-                    .is_some()
-            })
-            .collect()
+        revision_support(store.read(cx), self.snapshot.kind, path)
     }
     fn invalidate_worktree_paths(&mut self, paths: &[PathBuf]) {
         if self.snapshot.kind == ProjectDiffKind::Staged {
@@ -292,14 +288,7 @@ impl ProjectDiffSource {
                     None
                 };
                 let revision_support = git_store.read_with(cx, |store, _| {
-                    kind.revisions()
-                        .iter()
-                        .map(|revision| {
-                            store
-                                .revision_unsupported_reason(*revision, &file.path)
-                                .is_some()
-                        })
-                        .collect::<Vec<_>>()
+                    revision_support(store, kind, &file.path)
                 });
                 unsupported |= revision_support.iter().any(|unsupported| *unsupported);
                 let loaded_versions = git_store.read_with(cx, |store, cx| {
@@ -352,7 +341,7 @@ impl ProjectDiffSource {
                         || current_support != revision_support
                     {
                         let record = model.records.get_mut(&file.path).unwrap();
-                        record.state = LoadState::Pending;
+                        record.mark_pending_with_revisions(current_support, current_versions);
                         model.load_pending_files(cx);
                         return;
                     }
@@ -402,6 +391,13 @@ fn revision_snapshot_text(snapshot: Snapshot) -> Arc<str> {
             .expect("修订全文必须可读")
             .as_str(),
     )
+}
+
+fn revision_support(store: &super::GitStore, kind: ProjectDiffKind, path: &Path) -> Vec<bool> {
+    kind.revisions()
+        .iter()
+        .map(|revision| store.revision_unsupported_reason(*revision, path).is_some())
+        .collect()
 }
 
 fn revision_versions(

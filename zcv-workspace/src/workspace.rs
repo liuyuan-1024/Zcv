@@ -64,7 +64,7 @@ pub use preview::{
 };
 pub use preview_controls::PreviewControls;
 pub use recent_projects::{
-    OnProjectSelected, RecentProjects, add_to_recent, most_recent_valid_project, remove_from_recent,
+    RecentProjects, add_to_recent, most_recent_valid_project, remove_from_recent,
 };
 pub use searchable::{
     Direction, SearchEvent, SearchableItem, SearchableItemHandle, WeakSearchableItemHandle,
@@ -73,7 +73,9 @@ pub use status_bar::StatusItemView;
 pub use top_bar::TopBar;
 pub use window_bounds::load_window_bounds;
 pub use window_zoom::{WindowZoom, ZoomChange, ZoomTarget};
-pub use workspace_state::{OpenOptions, Workspace, WorkspaceEvent, lifecycle::CloseIntent};
+pub use workspace_state::{
+    OpenOptions, ProjectOpener, Workspace, WorkspaceEvent, lifecycle::CloseIntent,
+};
 
 /// 读取窗口根工作区的排版快照。
 ///

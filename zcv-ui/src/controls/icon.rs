@@ -12,17 +12,6 @@ use zcv_theme::color;
 use crate::TooltipSpec;
 
 /// 图标，自带统一默认样式（主题色 + UI 字型尺寸）。
-///
-/// 需要自定义 color/size 时链式调用覆盖：
-/// ```ignore
-/// SvgIcon::new("icons/file.svg")
-///     .size(px(10.0))
-///     .color(color::current(cx).icon_muted)
-/// ```
-/// 需要悬停提示（label/shortcut）时先设置 id：
-/// ```ignore
-/// SvgIcon::new("icons/check.svg").id(("head", index)).label("当前分支")
-/// ```
 pub struct SvgIcon {
     id: Option<ElementId>,
     path: SharedString,

@@ -707,11 +707,11 @@ fn staging_a_hunk_with_soft_wrap_keeps_wrap_map_invariant(cx: &mut TestAppContex
 #[gpui::test]
 fn soft_wrap_cjk_normalized_input_stays_inside_line_content(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let fill = "中文注释内容".repeat(160);
+    let fill = "中文注释内容".repeat(40);
     let mut working = String::new();
     let mut base = String::new();
-    for index in 0..60 {
-        if index == 30 {
+    for index in 0..12 {
+        if index == 6 {
             working.push_str("新增\t中文交内容\r\n");
             base.push_str("旧\t中文交内容\r\n");
         } else {

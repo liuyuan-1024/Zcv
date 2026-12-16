@@ -78,9 +78,9 @@ impl Project {
                     project
                         .remember_disk_text(buffer.entity_id(), &buffer.read(cx).text_snapshot());
                 }
-                for path in &paths {
-                    project.invalidate_worktree_paths(&[(path.as_path(), false)], cx);
-                }
+                let invalidated: Vec<_> =
+                    paths.iter().map(|path| (path.as_path(), false)).collect();
+                project.invalidate_worktree_paths(&invalidated, cx);
                 Ok(())
             })?
         })

@@ -394,6 +394,18 @@ impl Project {
         cx.emit(ProjectEvent::FileSystemChanged);
     }
 
+    /// 项目内主动修改磁盘条目后的统一失效入口：同步失效 Worktree、在途文档加载与 Git 状态。
+    fn notify_worktree_mutation(&mut self, paths: &[(&Path, bool)], cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        self.invalidate_worktree_paths(paths, cx);
+        let git_paths: Vec<PathBuf> = paths.iter().map(|(path, _)| path.to_path_buf()).collect();
+        self.git_store.update(cx, |store, cx| {
+            store.refresh_statuses_for_paths(&git_paths, cx);
+        });
+    }
+
     /// 从已加载的 Worktree 快照收集指定展开目录集合下的可见条目。
     pub fn visible_worktree_entries(
         &self,

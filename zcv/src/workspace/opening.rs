@@ -2,15 +2,14 @@
 
 use anyhow::{Context as _, Result, anyhow, ensure};
 use gpui::{App, PathPromptOptions, Task, WindowHandle};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 use zcv_actions::{AddDirectoryToProject, OpenLocalDirectory, OpenLocalFile};
 use zcv_language::LanguageRegistry;
 use zcv_ui::ToastKind;
-use zcv_workspace::{OpenOptions, Workspace};
+use zcv_workspace::{CloseIntent, OpenOptions, ProjectOpener, Workspace, add_to_recent};
 
 use super::{
     FileWatcherFactory, active_workspace_window, open_workspace_window, pending_workspace_window,
-    switch_project_callback,
 };
 
 #[derive(Clone)]
@@ -149,16 +148,7 @@ fn apply_open(
             })
         }
         (OpenAction::Directory, Some(window)) => {
-            let switch =
-                switch_project_callback(context.languages.clone(), context.watcher_factory.clone());
-            if let Err(error) = window.update(cx, |_, window, cx| {
-                window.activate_window();
-                switch(paths, window, cx);
-            }) {
-                return Task::ready(Err(error));
-            }
-            cx.activate(true);
-            Task::ready(Ok(()))
+            replace_project(window, paths, context.clone(), cx)
         }
         (OpenAction::AddDirectory, Some(window)) => {
             let result = window
@@ -179,6 +169,86 @@ fn apply_open(
         }
         (OpenAction::File, target) => open_files_at(target, paths, Vec::new(), context, cx),
     }
+}
+
+/// 界面只提交目标窗口和路径；任务完成前不把打开请求视为完成。
+pub(super) fn project_opener(
+    languages: Arc<LanguageRegistry>,
+    watcher_factory: FileWatcherFactory,
+) -> ProjectOpener {
+    let context = OpenContext {
+        languages,
+        watcher_factory,
+    };
+    Rc::new(move |paths, target, cx| {
+        let task = apply_open(OpenAction::Directory, Some(target), paths, &context, cx);
+        cx.spawn(async move |cx| {
+            if let Err(error) = task.await {
+                cx.update(|cx| {
+                    crate::feedback::report_error(format!("打开项目失败：{error:#}"), cx)
+                });
+            }
+        })
+    })
+}
+
+/// 应用拥有替换流程，Workspace 拥有关闭准备和未保存内容的处理。
+fn replace_project(
+    target: WindowHandle<Workspace>,
+    paths: Vec<PathBuf>,
+    context: OpenContext,
+    cx: &mut App,
+) -> Task<Result<()>> {
+    cx.spawn(async move |cx| {
+        let roots = paths
+            .into_iter()
+            .map(super::canonical_project_root)
+            .collect::<Result<Vec<_>>>()?;
+        let (owner, prepare) = target.update(cx, |workspace, window, cx| {
+            window.activate_window();
+            (
+                cx.entity_id(),
+                workspace.prepare_to_close(CloseIntent::ReplaceWorkspace, window, cx),
+            )
+        })?;
+        if !prepare.await {
+            return Ok(());
+        }
+        target.update(cx, |workspace, window, cx| {
+            // 等待确认期间，窗口可能已由另一个请求替换。
+            if cx.entity_id() != owner {
+                return;
+            }
+            let zoom = workspace.window_zoom();
+            let recent_paths = roots
+                .iter()
+                .map(|root| root.as_path().to_path_buf())
+                .collect::<Vec<_>>();
+            let recent_error = add_to_recent(&recent_paths, cx).err();
+            window.replace_root(cx, move |window, cx| {
+                let workspace = super::build_workspace(
+                    &roots,
+                    context.languages,
+                    context.watcher_factory,
+                    zoom,
+                    window,
+                    cx,
+                );
+                if let Some(error) = recent_error {
+                    workspace.show_toast(
+                        ToastKind::Error,
+                        format!("更新最近项目列表失败：{error:#}"),
+                        vec![],
+                        Some(Duration::from_secs(5)),
+                        cx,
+                    );
+                }
+                workspace
+            });
+        })?;
+        cx.update(|cx| cx.activate(true));
+        Ok(())
+    })
 }
 
 pub(super) fn file_path_from_url(url: &str) -> Result<PathBuf> {

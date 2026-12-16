@@ -62,7 +62,7 @@ impl Project {
                 to: new_root_path,
             })
         } else {
-            self.invalidate_worktree_paths(&[(&from, true), (&to, true)], cx);
+            self.notify_worktree_mutation(&[(&from, true), (&to, true)], cx);
             None
         };
         self.relocate_documents(indexed_from.as_path(), &indexed_to, cx);
@@ -145,7 +145,7 @@ impl Project {
                 .create_new(true)
                 .open(&path)?;
         }
-        self.invalidate_worktree_paths(&[(&path, false)], cx);
+        self.notify_worktree_mutation(&[(&path, false)], cx);
         Ok(())
     }
 
@@ -165,7 +165,7 @@ impl Project {
             return Ok(());
         }
         fs::create_dir_all(&path)?;
-        self.invalidate_worktree_paths(&[(&path, false)], cx);
+        self.notify_worktree_mutation(&[(&path, false)], cx);
         Ok(())
     }
 
@@ -199,7 +199,7 @@ impl Project {
             return Ok(());
         }
         fs::remove_dir(&path)?;
-        self.invalidate_worktree_paths(&[(&path, true)], cx);
+        self.notify_worktree_mutation(&[(&path, true)], cx);
         Ok(())
     }
 
@@ -224,7 +224,7 @@ impl Project {
                         .await?;
                     project.update(&mut cx, |project, cx| {
                         let trash_id = project.trash_registry.insert(entry);
-                        project.invalidate_worktree_paths(&[(&path, true)], cx);
+                        project.notify_worktree_mutation(&[(&path, true)], cx);
                         cx.emit(ProjectEvent::PathsDeleted {
                             paths: vec![path.clone()],
                         });
@@ -266,7 +266,7 @@ impl Project {
                 })?;
                 let _ = project.update(&mut cx, |project, cx| {
                     project.trash_registry.remove(trash_id);
-                    project.invalidate_worktree_paths(&[(&restored, false)], cx);
+                    project.notify_worktree_mutation(&[(&restored, false)], cx);
                 });
                 Ok(restored)
             }
@@ -337,7 +337,7 @@ impl Project {
             to: to.as_path().to_path_buf(),
         });
         // from 不可能是根（校验已排除），条目变化无需区分 WorktreeRootChanged。
-        self.invalidate_worktree_paths(&[(&from, true), (&to, true)], cx);
+        self.notify_worktree_mutation(&[(&from, true), (&to, true)], cx);
         Ok(())
     }
 
@@ -424,7 +424,7 @@ impl Project {
                     match result {
                         Ok(()) => {
                             let _ = project.update(&mut cx, |project, cx| {
-                                project.invalidate_worktree_paths(&[(&target, true)], cx);
+                                project.notify_worktree_mutation(&[(&target, true)], cx);
                             });
                             Ok(())
                         }

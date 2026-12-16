@@ -440,6 +440,6 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::handle_reset_font_size))
             .relative()
             .child(TerminalElement::new(cx.entity()))
-            .child(div().absolute().inset_0().child(self.scrollbar.clone()))
+            .child(self.scrollbar.overlay())
     }
 }

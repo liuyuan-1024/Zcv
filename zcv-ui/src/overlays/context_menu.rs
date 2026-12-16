@@ -340,7 +340,7 @@ impl Render for ContextMenu {
         let viewport = window.viewport_size();
         let outer_padding = scale::to_pixels(scale::S4, window) * 2.0 + px(2.0);
         // 长菜单保留窗口上下文；边框和内边距也计入高度预算。
-        let max_height = (row_height(window, cx) * 12.0)
+        let max_height = (row_height(window, cx) * 18.0)
             .min(viewport.height * 0.75 - outer_padding)
             .max(Pixels::ZERO);
 
@@ -373,6 +373,7 @@ impl Render for ContextMenu {
         Surface::floating(cx)
             .nested(ListItem::CORNER_RADIUS, scale::S4)
             .id("context-menu")
+            .relative()
             .debug_selector(|| "context-menu".into())
             .max_h(max_height + outer_padding)
             .max_w((viewport.width - scale::to_pixels(scale::S12, window)).max(Pixels::ZERO))
@@ -388,20 +389,11 @@ impl Render for ContextMenu {
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
+            .child(rows)
             .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .min_h_0()
-                    .child(rows)
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .debug_selector(|| "context-menu-scrollbar".into())
-                            .child(self.scrollbar.clone()),
-                    ),
+                self.scrollbar
+                    .overlay()
+                    .debug_selector(|| "context-menu-scrollbar".into()),
             )
     }
 }

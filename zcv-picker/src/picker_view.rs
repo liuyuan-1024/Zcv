@@ -483,7 +483,7 @@ impl<D: PickerDelegate> Picker<D> {
             .overflow_hidden()
             .debug_selector(|| "picker-list".into())
             .child(list)
-            .child(div().absolute().inset_0().child(self.scrollbar.clone()));
+            .child(self.scrollbar.overlay());
 
         div()
             .flex()

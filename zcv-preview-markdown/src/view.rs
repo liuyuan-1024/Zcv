@@ -449,7 +449,7 @@ impl Render for MarkdownPreviewView {
                     .gap(scale::S16)
                     .children(content),
             )
-            .child(div().absolute().inset_0().child(self.scrollbar.clone()))
+            .child(self.scrollbar.overlay())
     }
 }
 

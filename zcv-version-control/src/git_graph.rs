@@ -637,13 +637,8 @@ impl Render for GitGraphView {
                 .relative()
                 .size_full()
                 .child(horizontal_scroll)
-                .child(div().absolute().inset_0().child(self.scrollbar.clone()))
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .child(self.horizontal_scrollbar.clone()),
-                ),
+                .child(self.scrollbar.overlay())
+                .child(self.horizontal_scrollbar.overlay()),
         )
         .children(self.context_menu.render_right_click(window))
     }

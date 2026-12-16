@@ -4,15 +4,17 @@ use core::panic::Location;
 use std::{any::Any, cell::Cell, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Corners, CursorStyle, DispatchPhase, Element, ElementId,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, ListState,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, Size,
-    Style, UniformListDecoration, UniformListScrollHandle, Window, fill, point, px, relative, size,
+    AnyElement, App, Bounds, Corners, CursorStyle, DefiniteLength, DispatchPhase, Div, Element,
+    ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    Point, ScrollHandle, Size, Style, Styled, UniformListDecoration, UniformListScrollHandle,
+    Window, div, fill, point, px, relative, size,
 };
-use zcv_theme::color;
+use zcv_theme::{color, scale};
 
 const WIDTH: Pixels = px(6.);
-const PADDING: Pixels = px(3.);
+/// 滑块距滚动视口边缘与轨道两端的统一留白（交互命中区同宽扩展到边缘）。
+const INSET: DefiniteLength = scale::S2;
 /// thumb 最小高度。
 pub(crate) const MIN_THUMB_SIZE: Pixels = px(25.);
 
@@ -152,6 +154,11 @@ impl<T: ScrollableHandle> Scrollbar<T> {
             interaction: Rc::new(ScrollbarInteraction::default()),
         }
     }
+
+    /// 以覆盖层形式挂载到相对定位的滚动容器上，统一对齐视口边界。
+    pub fn overlay(&self) -> Div {
+        div().absolute().inset_0().child(self.clone())
+    }
 }
 
 impl<T: ScrollableHandle> IntoElement for Scrollbar<T> {
@@ -279,12 +286,11 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
     ) -> Self::PrepaintState {
         let viewport_bounds = Bounds::new(bounds.origin + self.origin, bounds.size);
         let max_scroll = self.axis.max_offset(self.handle.max_offset());
+        let inset = scale::to_pixels(INSET, window);
         let track_length = match self.axis {
-            ScrollbarAxis::Vertical => {
-                (viewport_bounds.size.height - PADDING * 2.).max(Pixels::ZERO)
-            }
+            ScrollbarAxis::Vertical => (viewport_bounds.size.height - inset * 2.).max(Pixels::ZERO),
             ScrollbarAxis::Horizontal => {
-                (viewport_bounds.size.width - PADDING * 2.).max(Pixels::ZERO)
+                (viewport_bounds.size.width - inset * 2.).max(Pixels::ZERO)
             }
         };
         let (thumb_length, thumb_position, scroll_per_pixel) = thumb_geometry(
@@ -292,11 +298,11 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
             max_scroll,
             -self.axis.max_offset(self.handle.offset()),
         )?;
-        let thumb_position = PADDING + thumb_position;
+        let thumb_position = inset + thumb_position;
         let thumb_bounds = match self.axis {
             ScrollbarAxis::Vertical => Bounds::new(
                 point(
-                    viewport_bounds.right() - WIDTH - PADDING,
+                    viewport_bounds.right() - WIDTH - inset,
                     viewport_bounds.top() + thumb_position,
                 ),
                 size(WIDTH, thumb_length),
@@ -304,7 +310,7 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
             ScrollbarAxis::Horizontal => Bounds::new(
                 point(
                     viewport_bounds.left() + thumb_position,
-                    viewport_bounds.bottom() - WIDTH - PADDING,
+                    viewport_bounds.bottom() - WIDTH - inset,
                 ),
                 size(thumb_length, WIDTH),
             ),
@@ -312,17 +318,17 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
         // 可见滑块保持紧凑；交互区域扩展到右侧边缘，避免细滑块难以命中。
         let interaction_bounds = match self.axis {
             ScrollbarAxis::Vertical => Bounds::new(
-                point(thumb_bounds.left() - PADDING, thumb_bounds.top()),
+                point(thumb_bounds.left() - inset, thumb_bounds.top()),
                 size(
-                    thumb_bounds.size.width + PADDING * 2.,
+                    thumb_bounds.size.width + inset * 2.,
                     thumb_bounds.size.height,
                 ),
             ),
             ScrollbarAxis::Horizontal => Bounds::new(
-                point(thumb_bounds.left(), thumb_bounds.top() - PADDING),
+                point(thumb_bounds.left(), thumb_bounds.top() - inset),
                 size(
                     thumb_bounds.size.width,
-                    thumb_bounds.size.height + PADDING * 2.,
+                    thumb_bounds.size.height + inset * 2.,
                 ),
             ),
         };

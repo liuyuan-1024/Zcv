@@ -1,7 +1,7 @@
 use super::*;
 use std::{cell::Cell, rc::Rc};
 
-use gpui::{Context, Modifiers, Render, TestAppContext, Window, div, prelude::*};
+use gpui::{Context, Modifiers, Render, TestAppContext, Window, div};
 
 #[derive(Clone)]
 struct TestScrollHandle {

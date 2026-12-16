@@ -56,6 +56,10 @@ fn long_context_menu_stays_inside_window_and_scrolls_to_keyboard_selection(
             .expect("长菜单应挂载滚动条");
         assert!(scrollbar.size.height > px(0.0) && scrollbar.bottom() <= bounds.bottom());
         assert!(
+            (bounds.right() - scrollbar.right() - px(1.0)).abs() < px(0.1),
+            "滚动条轨道应贴菜单边框内侧，不叠加内容内边距"
+        );
+        assert!(
             bounds.top() >= px(0.0) && bounds.bottom() <= viewport.height,
             "菜单外框必须完整位于窗口内：{bounds:?}"
         );

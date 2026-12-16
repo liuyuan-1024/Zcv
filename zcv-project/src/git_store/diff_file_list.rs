@@ -12,6 +12,13 @@ pub enum ProjectDiffKind {
 }
 
 impl ProjectDiffKind {
+    pub fn revisions(self) -> &'static [GitRevision] {
+        match self {
+            Self::Staged => &[GitRevision::Head, GitRevision::Index],
+            Self::Unstaged => &[GitRevision::Index],
+            Self::Conflict => &[],
+        }
+    }
     pub fn includes(self, status: FileStatus) -> bool {
         match self {
             Self::Staged => status.has_staged(),

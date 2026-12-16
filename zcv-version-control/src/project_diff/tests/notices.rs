@@ -9,6 +9,66 @@ use super::{super::*, support::*};
 use crate::test_support::test_project;
 
 #[gpui::test]
+fn renaming_files_reconciles_membership_before_loading(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (_directory, root) = notice_repository();
+    let tracked = root.join("text.txt");
+    let untracked = root.join("untracked.txt");
+    fs::write(&tracked, "changed\n").unwrap();
+    fs::write(&untracked, "new\n").unwrap();
+    let project = test_project(root.clone(), cx);
+    let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project.clone(), cx));
+    let errors = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let observed = errors.clone();
+    let _subscription = cx.update(|cx| {
+        cx.subscribe(&view, move |_, event, _| {
+            if let DiffViewEvent::Editor(EditorEvent::Error(error)) = event {
+                observed.borrow_mut().push(error.clone());
+            }
+        })
+    });
+    cx.run_until_parked();
+
+    for (old, name) in [
+        (tracked, "renamed.txt"),
+        (root.join("renamed.txt"), "renamed-again.txt"),
+        (untracked, "renamed-new.txt"),
+        (root.join("renamed-new.txt"), "renamed-new-again.txt"),
+    ] {
+        let new = root.join(name);
+        let source = project.update(cx, |project, cx| project.open_buffer(&old, cx).unwrap());
+        project.update(cx, |project, cx| {
+            project.rename_path(&old, &new, cx).unwrap()
+        });
+        view.update(cx, |view, cx| {
+            view.refresh_files(cx);
+        });
+        cx.run_until_parked();
+        let relocated = project.update(cx, |project, cx| project.open_buffer(&new, cx).unwrap());
+        assert_eq!(
+            source.entity_id(),
+            relocated.entity_id(),
+            "重命名必须保留文档身份"
+        );
+        view.read_with(cx, |view, _| {
+            assert!(matches!(
+                view.document.content(&new),
+                Some(FileContent::Text(_))
+            ));
+            assert!(!matches!(
+                view.document.content(&old),
+                Some(FileContent::Failed(_))
+            ));
+        });
+        assert!(
+            errors.borrow().is_empty(),
+            "不应发布失效路径的加载错误：{:?}",
+            errors.borrow()
+        );
+    }
+}
+
+#[gpui::test]
 fn binary_files_remain_selectable_without_text_projection(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时仓库");

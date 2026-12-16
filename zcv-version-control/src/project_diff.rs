@@ -23,7 +23,9 @@ use zcv_git::{ConflictChoice, GitHunkOperation};
 use zcv_language::LanguageBuffer;
 use zcv_multi_buffer::{DiffHunkSource, ExcerptLocation, MultiBuffer};
 use zcv_path::AbsolutePathBuf;
-use zcv_project::{FileSaveConflictPolicy, GitStoreEvent, Project, ProjectDiffKind};
+use zcv_project::{
+    FileSaveConflictPolicy, GitStoreEvent, Project, ProjectDiffKind, ProjectDiffSource,
+};
 use zcv_text::Snapshot;
 use zcv_theme::{color, scale};
 use zcv_ui::{Button, ButtonSize, Checkbox, Surface, SvgIcon};
@@ -454,8 +456,10 @@ impl DiffView {
             editor
         });
         let git_store = project.read(cx).git_store();
+        let source = cx.new(|cx| ProjectDiffSource::new(kind, project.clone(), cx));
         let own = cx.entity();
         let subscriptions = vec![
+            cx.subscribe(&source, |view, _, _, cx| view.refresh_files(cx)),
             cx.subscribe(&own, |view, _, event, cx| {
                 if matches!(event, DiffViewEvent::DocumentChanged) {
                     view.sync_file_display(cx);
@@ -465,52 +469,36 @@ impl DiffView {
             // 此时重试待定位路径，避免首次点击只能停在默认的第一个文件，第二次点击才生效。
             cx.observe(&multi_buffer, |view, _, cx| view.sync_file_display(cx)),
             cx.subscribe(&editor, |_, _, event: &EditorEvent, cx| {
-                if matches!(event, EditorEvent::SelectionsChanged) {
+                if matches!(
+                    event,
+                    EditorEvent::SelectionsChanged
+                        | EditorEvent::DiffHunksExpandedChanged
+                        | EditorEvent::BufferFoldChanged
+                ) {
                     cx.notify();
                 }
                 cx.emit(DiffViewEvent::Editor(event.clone()));
             }),
-            // 展开状态变化由 MultiBuffer 自己按文件重物化并推显示链；视图只需跟随重绘，不再整体重建投影。
-            cx.subscribe(&editor, |_view, _, event: &EditorEvent, cx| match event {
-                EditorEvent::DiffHunksExpandedChanged | EditorEvent::BufferFoldChanged => {
-                    cx.notify()
-                }
-                EditorEvent::DocumentChanged
-                | EditorEvent::SelectionsChanged
-                | EditorEvent::Edited { .. }
-                | EditorEvent::PathChanged
-                | EditorEvent::DirtyChanged
-                | EditorEvent::OpenExcerptsRequested { .. }
-                | EditorEvent::Scrolled
-                | EditorEvent::Error(_) => {}
-            }),
             cx.subscribe(&git_store, |view, _, event, cx| match event {
-                GitStoreEvent::Repositories
-                | GitStoreEvent::RepositoryDiscoveryChanged
-                | GitStoreEvent::Statuses
-                | GitStoreEvent::Head => {
-                    if matches!(event, GitStoreEvent::Head) {
-                        // HEAD 变化后旧 hunk 的旧侧坐标空间失效：按默认策略重置展开状态，避免新 diff 按失效的行号误迁移状态。
-                        view.editor
-                            .update(cx, |editor, cx| editor.reset_diff_hunk_expansion_state(cx));
-                    }
-                    view.refresh_files(cx);
+                GitStoreEvent::Head => {
+                    view.editor
+                        .update(cx, |editor, cx| editor.reset_diff_hunk_expansion_state(cx));
                 }
-                GitStoreEvent::RevisionSupportChanged | GitStoreEvent::ActiveRepositoryChanged => {
-                    if matches!(event, GitStoreEvent::ActiveRepositoryChanged) {
-                        cx.emit(DiffViewEvent::RepositoryChanged);
-                    }
-                    view.refresh_files(cx);
-                }
-                GitStoreEvent::WorktreeChanged(paths) => {
-                    view.document.invalidate_worktree_paths(paths, cx);
+                GitStoreEvent::ActiveRepositoryChanged => {
+                    cx.emit(DiffViewEvent::RepositoryChanged);
                 }
                 GitStoreEvent::HunkOperationFailed(message) => {
                     cx.emit(DiffViewEvent::Editor(EditorEvent::Error(format!(
                         "变更块操作失败：{message}"
                     ))));
                 }
-                GitStoreEvent::JobsUpdated
+                GitStoreEvent::Repositories
+                | GitStoreEvent::RepositoryDiscoveryChanged
+                | GitStoreEvent::Statuses
+                | GitStoreEvent::RevisionSupportChanged
+                | GitStoreEvent::StatusRefreshFinished
+                | GitStoreEvent::WorktreeChanged(_)
+                | GitStoreEvent::JobsUpdated
                 | GitStoreEvent::Committed(_)
                 | GitStoreEvent::CommitFailed(_, _)
                 | GitStoreEvent::Uncommitted(_, _)
@@ -528,10 +516,11 @@ impl DiffView {
             editor: editor.clone(),
             multi_buffer: multi_buffer.clone(),
             document: DiffDocument::new(
-                kind,
                 project.clone(),
+                source,
                 editor.clone(),
                 multi_buffer.clone(),
+                cx,
             ),
             pending_navigation: None,
             find_bar: cx.new(move |cx| {
@@ -667,7 +656,10 @@ impl DiffView {
             .excerpt_location(cx)
             .is_some_and(|location| {
                 self.active_path(cx).as_ref() == Some(&location.path)
-                    && self.document.content(&location.path) == Some(&FileContent::Text)
+                    && matches!(
+                        self.document.content(&location.path),
+                        Some(FileContent::Text(_))
+                    )
             })
     }
 
@@ -709,7 +701,7 @@ impl DiffView {
             .update(cx, |buffer, cx| buffer.snapshot(cx));
         let mut excerpts = snapshot.excerpts();
         let Some(excerpt) = excerpts.find(|excerpt| excerpt.path() == path) else {
-            if self.document.content(path) == Some(&FileContent::Text)
+            if matches!(self.document.content(path), Some(FileContent::Text(_)))
                 && !self.document.calculated_paths(cx).contains(path)
             {
                 return;

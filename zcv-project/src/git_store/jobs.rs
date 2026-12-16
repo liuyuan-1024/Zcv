@@ -397,6 +397,13 @@ impl GitStore {
         if self.in_flight == Some(id) {
             self.in_flight = None;
         }
+        if matches!(
+            record.key,
+            GitJobKey::ReloadGitState | GitJobKey::RefreshStatuses
+        ) && !self.status_refresh_pending()
+        {
+            cx.emit(GitStoreEvent::StatusRefreshFinished);
+        }
         cx.emit(GitStoreEvent::JobsUpdated);
     }
 }

@@ -467,7 +467,8 @@ impl VersionControlPanel {
                 | GitStoreEvent::RevisionLoadFailed(_)
                 | GitStoreEvent::StatusScanFailed(_)
                 | GitStoreEvent::RevisionSupportChanged
-                | GitStoreEvent::WorktreeChanged(_) => {}
+                | GitStoreEvent::WorktreeChanged(_)
+                | GitStoreEvent::StatusRefreshFinished => {}
             }
             cx.notify();
         })

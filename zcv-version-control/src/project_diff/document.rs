@@ -1,53 +1,29 @@
 //! 会话内差异文档装配。状态与任务随宿主释放；交互、搜索和 Item 协议留在宿主。
 use super::{DiffView, DiffViewEvent};
-use gpui::{App, Context, Entity, Subscription, Task};
+use gpui::{App, Context, Entity, Subscription};
 use std::{
-    collections::{HashMap, HashSet, hash_map::Entry},
-    future::poll_fn,
+    collections::{HashMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
-    task::Poll,
 };
 use zcv_buffer_diff::{BufferDiff, BufferDiffEvent, BufferDiffInput, diff_line_boundary};
 use zcv_editor::{
     Editor, EditorEvent, EditorHunk, FileDisplay, FileDisplayContent, FileDisplayEntry,
 };
-use zcv_git::{FileStatus, GitRevision};
 use zcv_language::{LanguageBuffer, LanguageBufferEvent};
 use zcv_multi_buffer::{DiffExcerptRanges, DiffFile, ExcerptRange, MultiBuffer};
 
-async fn yield_now() {
-    let mut yielded = false;
-    poll_fn(|cx| {
-        if yielded {
-            Poll::Ready(())
-        } else {
-            yielded = true;
-            cx.waker().wake_by_ref();
-            Poll::Pending
-        }
-    })
-    .await;
-}
 use zcv_project::{
     ConflictSet, ConflictSetSnapshot, DiffFileList, GitChangeFile, Project, ProjectDiffKind,
-    diff_file_list,
+    ProjectDiffSource,
 };
-use zcv_text::{BufferId, ByteOffset, Snapshot, TextRange};
+use zcv_text::{BufferId, ByteOffset};
 use zcv_workspace::DefaultPage;
 
 const DIFF_CONTEXT_LINES: usize = 2;
-const MAX_CONCURRENT_BUFFER_LOADS: usize = 16;
 
-/// 内容装配结果独立于 Git 文件成员关系；文本投影就绪后才允许交互。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum FileContent {
-    Loading,
-    Text,
-    Unsupported,
-    Failed(String),
-}
+pub(super) use zcv_project::ProjectDiffContent as FileContent;
 
 pub(super) struct DiffFileSubscription {
     pub(super) diff: Entity<BufferDiff>,
@@ -60,51 +36,36 @@ struct ConflictFileSubscription {
     _subscription: Subscription,
 }
 
-struct FileAssembly {
-    status: FileStatus,
-    content: FileContent,
+#[derive(Default)]
+struct FileProjection {
+    content: Option<FileContent>,
     diff: Option<DiffFileSubscription>,
     conflict: Option<ConflictFileSubscription>,
-    load_task: Option<Task<()>>,
-    request: Arc<()>,
-    reload: bool,
-    revision_support: Vec<bool>,
 }
-impl FileAssembly {
-    fn new(status: FileStatus) -> Self {
-        Self {
-            status,
-            content: FileContent::Loading,
-            diff: None,
-            conflict: None,
-            load_task: None,
-            request: Arc::new(()),
-            reload: false,
-            revision_support: Vec::new(),
-        }
-    }
-}
-
 pub(super) struct DiffDocument {
     project: Entity<Project>,
+    source: Entity<ProjectDiffSource>,
     editor: Entity<Editor>,
     multi_buffer: Entity<MultiBuffer>,
     file_list: DiffFileList,
-    records: HashMap<PathBuf, FileAssembly>,
+    records: HashMap<PathBuf, FileProjection>,
     retained_documents: HashMap<BufferId, (Entity<LanguageBuffer>, Subscription)>,
 }
 impl DiffDocument {
     pub(super) fn new(
-        kind: ProjectDiffKind,
         project: Entity<Project>,
+        source: Entity<ProjectDiffSource>,
         editor: Entity<Editor>,
         multi_buffer: Entity<MultiBuffer>,
+        cx: &App,
     ) -> Self {
+        let file_list = source.read(cx).snapshot().clone();
         Self {
             project,
+            source,
             editor,
             multi_buffer,
-            file_list: diff_file_list(kind, None, std::iter::empty()),
+            file_list,
             records: HashMap::new(),
             retained_documents: HashMap::new(),
         }
@@ -113,7 +74,9 @@ impl DiffDocument {
         &self.file_list
     }
     pub(super) fn content(&self, path: &Path) -> Option<&FileContent> {
-        self.records.get(path).map(|record| &record.content)
+        self.records
+            .get(path)
+            .and_then(|record| record.content.as_ref())
     }
     pub(super) fn diffs(&self) -> impl Iterator<Item = &DiffFileSubscription> {
         self.records
@@ -172,10 +135,10 @@ impl DiffDocument {
                         Some(FileContent::Failed(error)) => {
                             DefaultPage::message(format!("读取变更文件失败：{error}"))
                         }
-                        Some(FileContent::Text) if calculated_paths.contains(&file.path) => {
+                        Some(FileContent::Text(_)) if calculated_paths.contains(&file.path) => {
                             DefaultPage::message("该文件没有可展示的文本差异")
                         }
-                        Some(FileContent::Loading | FileContent::Text) | None => {
+                        Some(FileContent::Loading | FileContent::Text(_)) | None => {
                             DefaultPage::message("正在加载变更文件…")
                         }
                     };
@@ -404,248 +367,42 @@ impl DiffDocument {
             _subscription: subscription,
         });
     }
-    fn revision_requirements_ready(&self, file: &GitChangeFile, cx: &App) -> bool {
-        let git_store = self.project.read(cx).git_store();
-        let store = git_store.read(cx);
-        (self.file_list.kind == ProjectDiffKind::Conflict
-            || store.revision_document_loaded(self.file_list.kind.base_revision(), &file.path))
-            && (self.file_list.kind != ProjectDiffKind::Staged
-                || store.revision_document_loaded(GitRevision::Index, &file.path))
-    }
-    fn load_pending_files(&mut self, cx: &mut Context<DiffView>) {
-        let active = self
-            .records
-            .values()
-            .filter(|record| record.load_task.is_some())
-            .count();
-        let files = self
-            .file_list
-            .files
-            .iter()
-            .filter(|file| {
-                self.records.get(&file.path).is_some_and(|record| {
-                    (record.content == FileContent::Loading || record.reload)
-                        && record.load_task.is_none()
-                })
-            })
-            .take(MAX_CONCURRENT_BUFFER_LOADS.saturating_sub(active))
-            .cloned()
-            .collect::<Vec<_>>();
-        for file in files {
-            let git_store = self.project.read(cx).git_store();
-            let project = self.project.clone();
-            let kind = self.file_list.kind;
-            let revisions = revisions_for_kind(kind);
-            let background = cx.background_executor().clone();
-            let request = Arc::new(());
-            self.records.get_mut(&file.path).unwrap().request = request.clone();
-            let path = file.path.clone();
-            let task = cx.spawn(async move |this, cx| {
-                let source_load = (kind != ProjectDiffKind::Staged).then(|| {
-                    project.update(cx, |project, cx| {
-                        if kind.is_deleted(file.status) && !file.path.exists() {
-                            Task::ready(project.open_deleted_buffer(&file.path, cx))
-                        } else {
-                            project.open_buffer_async(file.path.clone(), cx)
-                        }
-                    })
-                });
-                let tasks = git_store.update(cx, |store, cx| {
-                    let mut tasks = Vec::new();
-                    for revision in revisions {
-                        tasks.push(store.load_revision_document(revision, &file.path, cx));
-                    }
-                    tasks
-                });
-                let mut error = None;
-                for task in tasks {
-                    if let Err(failure) = task.await {
-                        error = Some(format!("{failure:#}"));
-                    }
-                }
-                let mut unsupported = false;
-                let working = if let Some(source_load) = source_load {
-                    match source_load.await {
-                        Ok(source) => Some(source),
-                        Err(failure) => {
-                            if failure.unsupported_reason().is_some() {
-                                unsupported = true;
-                            } else {
-                                error = Some(format!("{failure:#}"));
-                            }
-                            None
-                        }
-                    }
-                } else {
-                    None
-                };
-                let revision_support = git_store.read_with(cx, |store, _| {
-                    revisions_for_kind(kind)
-                        .iter()
-                        .map(|revision| {
-                            store
-                                .revision_unsupported_reason(*revision, &file.path)
-                                .is_some()
-                        })
-                        .collect::<Vec<_>>()
-                });
-                unsupported |= revision_support.iter().any(|unsupported| *unsupported);
-                let revision_versions = git_store.read_with(cx, |store, cx| {
-                    revisions_for_kind(kind)
-                        .iter()
-                        .map(|revision| {
-                            store
-                                .revision_document(*revision, &file.path)
-                                .map(|source| {
-                                    (
-                                        source.entity_id(),
-                                        source.read(cx).text_snapshot().version(),
-                                    )
-                                })
-                        })
-                        .collect::<Vec<_>>()
-                });
-                let revision_texts =
-                    if error.is_none() && !unsupported && kind != ProjectDiffKind::Conflict {
-                        let (base, index) = git_store.update(cx, |store, cx| {
-                            let base = store
-                                .revision_document(kind.base_revision(), &file.path)
-                                .map(|source| source.read(cx).text_snapshot());
-                            let index = (kind == ProjectDiffKind::Staged)
-                                .then(|| store.revision_document(GitRevision::Index, &file.path))
-                                .flatten()
-                                .map(|source| source.read(cx).text_snapshot());
-                            (base, index)
-                        });
-                        background
-                            .spawn(async move {
-                                let base = base.map(revision_snapshot_text);
-                                let index = if kind == ProjectDiffKind::Staged {
-                                    Some(
-                                        index
-                                            .map(revision_snapshot_text)
-                                            .unwrap_or_else(|| Arc::from("")),
-                                    )
-                                } else {
-                                    base.clone()
-                                };
-                                (base, index)
-                            })
-                            .await
-                    } else {
-                        (None, None)
-                    };
-
-                yield_now().await;
-                let _ = this.update(cx, |view, cx| {
-                    if !view
-                        .document
-                        .records
-                        .get(&file.path)
-                        .is_some_and(|record| Arc::ptr_eq(&record.request, &request))
-                    {
-                        return;
-                    }
-                    let current_versions = git_store.read_with(cx, |store, cx| {
-                        revisions_for_kind(kind)
-                            .iter()
-                            .map(|revision| {
-                                store
-                                    .revision_document(*revision, &file.path)
-                                    .map(|source| {
-                                        (
-                                            source.entity_id(),
-                                            source.read(cx).text_snapshot().version(),
-                                        )
-                                    })
-                            })
-                            .collect::<Vec<_>>()
-                    });
-                    if current_versions != revision_versions
-                        || view.document.revision_support(&file.path, cx) != revision_support
-                    {
-                        let record = view.document.records.get_mut(&file.path).unwrap();
-                        record.load_task = None;
-                        record.reload = true;
-                        view.document.load_pending_files(cx);
-                        return;
-                    }
-                    let support = view.document.revision_support(&file.path, cx);
-                    let record = view.document.records.get_mut(&file.path).unwrap();
-                    record.load_task = None;
-                    record.reload = false;
-                    record.revision_support = support;
-                    let revisions = revision_texts;
-                    if let Some(error) = error {
-                        view.document.remove_file_projection(&file.path, cx);
-                        view.document.records.get_mut(&file.path).unwrap().content =
-                            FileContent::Failed(error.clone());
-                        cx.emit(DiffViewEvent::Editor(EditorEvent::Error(format!(
-                            "读取变更文件失败（{}）：{error}",
-                            file.path.display()
-                        ))));
-                    } else if unsupported {
-                        view.document.remove_file_projection(&file.path, cx);
-                        view.document.records.get_mut(&file.path).unwrap().content =
-                            FileContent::Unsupported;
-                    } else {
-                        view.document.records.get_mut(&file.path).unwrap().content =
-                            FileContent::Text;
-                        if kind == ProjectDiffKind::Conflict {
-                            if let Some(source) = working {
-                                let git_store = view.document.project.read(cx).git_store();
-                                let set = git_store
-                                    .update(cx, |store, cx| store.conflict_set(source.clone(), cx));
-                                if view.document.records[&file.path]
-                                    .conflict
-                                    .as_ref()
-                                    .is_none_or(|current| current.set != set)
-                                {
-                                    let subscription = cx.subscribe(&set, |view, _, _, cx| {
-                                        view.document.sync_conflict_projection(cx);
-                                        view.document.publish_display(cx);
-                                    });
-                                    view.document.records.get_mut(&file.path).unwrap().conflict =
-                                        Some(ConflictFileSubscription {
-                                            source,
-                                            set,
-                                            _subscription: subscription,
-                                        });
-                                }
-                                view.document.sync_conflict_projection(cx);
-                            }
-                        } else {
-                            if view.document.revision_requirements_ready(&file, cx) {
-                                let source = if kind == ProjectDiffKind::Staged {
-                                    let git_store = view.document.project.read(cx).git_store();
-                                    git_store.update(cx, |store, cx| {
-                                        store.revision_diff_document(
-                                            GitRevision::Index,
-                                            &file.path,
-                                            cx,
-                                        )
-                                    })
-                                } else {
-                                    working
-                                };
-                                if let Some(source) = source {
-                                    let diff_file = view
-                                        .document
-                                        .build_file_input(&file, source, revisions, cx);
-                                    view.editor.update(cx, |editor, cx| {
-                                        editor.add_diff(diff_file, cx);
-                                    });
-                                }
-                            }
-                        }
-                    }
-
+    fn apply_loaded(
+        &mut self,
+        file: &GitChangeFile,
+        loaded: &zcv_project::LoadedProjectDiff,
+        cx: &mut Context<DiffView>,
+    ) {
+        let source = loaded.source.clone();
+        if self.file_list.kind == ProjectDiffKind::Conflict {
+            let store = self.project.read(cx).git_store();
+            let set = store.update(cx, |store, cx| store.conflict_set(source.clone(), cx));
+            if self.records[&file.path]
+                .conflict
+                .as_ref()
+                .is_none_or(|current| current.set != set)
+            {
+                let subscription = cx.subscribe(&set, |view, _, _, cx| {
+                    view.document.sync_conflict_projection(cx);
                     view.document.publish_display(cx);
-                    view.document.load_pending_files(cx);
-                    cx.notify();
                 });
-            });
-            self.records.get_mut(&path).unwrap().load_task = Some(task);
+                self.records.get_mut(&file.path).unwrap().conflict =
+                    Some(ConflictFileSubscription {
+                        source,
+                        set,
+                        _subscription: subscription,
+                    });
+            }
+            self.sync_conflict_projection(cx);
+        } else {
+            let diff = self.build_file_input(
+                file,
+                source,
+                (loaded.base_text.clone(), loaded.index_text.clone()),
+                cx,
+            );
+            self.editor
+                .update(cx, |editor, cx| editor.add_diff(diff, cx));
         }
     }
     pub(super) fn file_buffers(&self, cx: &App) -> Vec<(Entity<LanguageBuffer>, PathBuf)> {
@@ -766,46 +523,8 @@ impl DiffDocument {
                 .collect::<HashSet<_>>()
         }
     }
-    fn revision_support(&self, path: &Path, cx: &App) -> Vec<bool> {
-        let store = self.project.read(cx).git_store();
-        revisions_for_kind(self.file_list.kind)
-            .iter()
-            .map(|revision| {
-                store
-                    .read(cx)
-                    .revision_unsupported_reason(*revision, path)
-                    .is_some()
-            })
-            .collect()
-    }
-    pub(super) fn invalidate_worktree_paths(
-        &mut self,
-        paths: &[PathBuf],
-        cx: &mut Context<DiffView>,
-    ) {
-        if self.file_list.kind == ProjectDiffKind::Staged {
-            return;
-        }
-        for (path, record) in &mut self.records {
-            if paths.iter().any(|changed| path.starts_with(changed)) {
-                record.reload = true;
-                record.load_task = None;
-            }
-        }
-        self.load_pending_files(cx);
-    }
     pub(super) fn refresh_files(&mut self, cx: &mut Context<DiffView>) {
-        let git_store = self.project.read(cx).git_store();
-        let changed = {
-            let store = git_store.read(cx);
-            diff_file_list(
-                self.file_list.kind,
-                store.active_repository_workdir(),
-                store
-                    .repositories()
-                    .map(|(path, state)| (path, state.ready())),
-            )
-        };
+        let changed = self.source.read(cx).snapshot().clone();
         if self.file_list != changed {
             cx.notify();
         }
@@ -829,26 +548,33 @@ impl DiffDocument {
             self.remove_file_projection(&path, cx);
             self.records.remove(&path);
         }
-        for file in &self.file_list.files {
-            let support = self.revision_support(&file.path, cx);
-            match self.records.entry(file.path.clone()) {
-                Entry::Vacant(entry) => {
-                    let mut record = FileAssembly::new(file.status);
-                    record.revision_support = support;
-                    entry.insert(record);
+        let files = self.file_list.files.clone();
+        for file in files {
+            let content = self.source.read(cx).content(&file.path).cloned();
+            let record = self.records.entry(file.path.clone()).or_default();
+            let content_changed = record.content != content;
+            let already_applied = match (&record.content, &content) {
+                (Some(FileContent::Text(current)), Some(FileContent::Text(next))) => {
+                    Arc::ptr_eq(current, next)
                 }
-                Entry::Occupied(mut entry) => {
-                    let record = entry.get_mut();
-                    if record.status != file.status
-                        || record.revision_support != support
-                        || (matches!(record.content, FileContent::Failed(_))
-                            && record.load_task.is_none())
-                    {
-                        record.status = file.status;
-                        record.revision_support = support;
-                        record.reload = true;
-                        record.load_task = None;
-                    }
+                _ => false,
+            };
+            record.content = content.clone();
+            if let Some(FileContent::Text(loaded)) = &content {
+                if already_applied {
+                    continue;
+                }
+                self.apply_loaded(&file, loaded, cx);
+            } else if matches!(
+                content,
+                Some(FileContent::Unsupported | FileContent::Failed(_))
+            ) {
+                self.remove_file_projection(&file.path, cx);
+                if content_changed && let Some(FileContent::Failed(error)) = content {
+                    cx.emit(DiffViewEvent::Editor(EditorEvent::Error(format!(
+                        "读取变更文件失败（{}）：{error}",
+                        file.path.display()
+                    ))));
                 }
             }
         }
@@ -856,27 +582,7 @@ impl DiffDocument {
             self.sync_conflict_projection(cx);
         }
         self.publish_display(cx);
-        self.load_pending_files(cx);
     }
-}
-
-fn revisions_for_kind(kind: ProjectDiffKind) -> Vec<GitRevision> {
-    match kind {
-        ProjectDiffKind::Staged => vec![GitRevision::Head, GitRevision::Index],
-        ProjectDiffKind::Unstaged => vec![GitRevision::Index],
-        ProjectDiffKind::Conflict => Vec::new(),
-    }
-}
-
-fn revision_snapshot_text(snapshot: Snapshot) -> Arc<str> {
-    let range =
-        TextRange::new(ByteOffset::ZERO, snapshot.len_bytes()).expect("修订全文范围必须有效");
-    Arc::from(
-        snapshot
-            .slice_text(range)
-            .expect("修订全文必须可读")
-            .as_str(),
-    )
 }
 
 /// 可见 hunk 扩展为上下文行，并合并相交或相邻的窗口。

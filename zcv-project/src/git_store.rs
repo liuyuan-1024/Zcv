@@ -19,6 +19,10 @@ mod diff;
 mod diff_file_list;
 pub use diff_file_list::{DiffFileList, GitChangeFile, ProjectDiffKind, diff_file_list};
 mod jobs;
+mod project_diff_source;
+pub use project_diff_source::{
+    LoadedProjectDiff, ProjectDiffContent, ProjectDiffSource, ProjectDiffSourceChanged,
+};
 mod revisions;
 mod snapshots;
 
@@ -119,6 +123,8 @@ pub enum GitStoreEvent {
     RevisionSupportChanged,
     /// 工作树文件输入失效；状态未变时消费方仍可定向核对内容。
     WorktreeChanged(Vec<PathBuf>),
+    /// 仓库状态刷新队列已排空，消费者可以按已发布状态协调工作区内容。
+    StatusRefreshFinished,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -666,6 +672,17 @@ impl GitStore {
     /// 捕获当前 Git 状态快照，供后台消费者按自己的可见行集合派生状态。
     pub fn status_snapshot(&self) -> Arc<GitStatusSnapshot> {
         Arc::clone(&self.status_index)
+    }
+
+    /// 是否还有尚未发布结果的仓库状态刷新。
+    pub(super) fn status_refresh_pending(&self) -> bool {
+        !self.paths_needing_status_update.is_empty()
+            || self.jobs.values().any(|job| {
+                matches!(
+                    job.key,
+                    GitJobKey::ReloadGitState | GitJobKey::RefreshStatuses
+                )
+            })
     }
 
     pub(super) fn rebuild_status_index(&mut self) {

@@ -1,5 +1,7 @@
 # zcv-project
 
+`git_store::ProjectDiffSource` 拥有项目差异的文件成员、加载任务和发布结果。它在工作区失效时取消相关任务，仓库刷新完成后协调成员；加载并发、修订版本校验及过期结果丢弃统一留在项目层。`ProjectDiffContent` 区分加载中、可用、不支持和失败，可用结果必须携带源文档。工作区 Buffer 的身份与重命名由 Project/BufferStore 维护，修订文档由 GitStore 维护，显示层只消费模型状态。
+
 项目数据层：仓库发现、git 状态编排、文件 Buffer 与图片文档生命周期、项目级搜索。
 
 `Project` 管理项目根、目录快照（Worktree）、按路径复用的文档实体（文本 `BufferStore` 与图片文档存储）与文件系统监听；`GitStore` 管理仓库与修订文本。窗口布局、Pane、Dock 与其他界面状态由 `zcv-workspace` 管理。项目根由稳定 `ProjectRootId` 标识：添加只追加，重命名保留 id，移除后不复用。文件的项目身份是 `ProjectPath`（根 id + 根内相对路径），显示投影是 `DisplayPath`（消歧后的根标签 + 相对路径）；后者只供搜索 header、大纲与面包屑使用，不承担身份或排序。

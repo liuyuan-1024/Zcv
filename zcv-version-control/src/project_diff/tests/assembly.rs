@@ -290,9 +290,8 @@ fn unchanged_members_refresh_keeps_ready_documents_and_projection(cx: &mut TestA
             .multi_buffer
             .update(cx, |buffer, cx| buffer.snapshot(cx).topology_version());
         view.refresh_files(cx);
-        assert_eq!(
-            view.document.content(&path),
-            Some(&FileContent::Text),
+        assert!(
+            matches!(view.document.content(&path), Some(FileContent::Text(_))),
             "未变化的刷新不得退回加载页面"
         );
         (source, topology)

@@ -14,7 +14,7 @@ use zcv_project::GitStore;
 use zcv_settings::GlobalSettingsErrorReporter;
 use zcv_ui::{ToastAction, ToastKind};
 use zcv_workspace::{
-    ActivityIndicator, Breadcrumbs, DockPosition, PanelButtons, PreviewButton, TopBar, Workspace,
+    ActivityIndicator, Breadcrumbs, DockPosition, PanelButtons, PreviewControls, TopBar, Workspace,
 };
 
 use super::{FileWatcherFactory, switch_project_callback};
@@ -117,19 +117,19 @@ pub(super) fn assemble_workspace(
     let project_for_breadcrumbs = workspace.project().clone();
     workspace.on_pane_added(
         move |pane, window, cx| {
-            let toolbar = pane.read(cx).toolbar().clone();
+            let pane_toolbar = pane.read(cx).toolbar().clone();
             let breadcrumbs = cx.new(|cx| Breadcrumbs::new(project_for_breadcrumbs.clone(), cx));
-            let preview_button = cx.new(|_| PreviewButton::default());
-            toolbar.update(cx, |toolbar, cx| {
-                toolbar.add_item(breadcrumbs, window, cx);
-                toolbar.add_item(preview_button, window, cx);
+            let preview_controls = cx.new(|_| PreviewControls::default());
+            pane_toolbar.update(cx, |pane_toolbar, cx| {
+                pane_toolbar.add_item(breadcrumbs, window, cx);
+                pane_toolbar.add_item(preview_controls, window, cx);
             });
         },
         window,
         cx,
     );
     // 预览类工具项排在文件搜索按钮之前。
-    zcv_search::install(workspace, window, cx);
+    zcv_find::install(workspace, window, cx);
     let project = workspace.project().clone();
     let version_control = zcv_version_control::install(workspace, window, cx);
     workspace.register_panel(version_control, DockPosition::Left, window, cx);

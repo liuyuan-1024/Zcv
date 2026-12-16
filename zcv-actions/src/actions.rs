@@ -226,19 +226,19 @@ described_actions!(
     ]
 );
 
-// ── 文件内搜索（搜索条的全部动作；handler 由 SearchBar 统一持有）──
+// ── 文档与项目查找（共享查找栏的全部动作；handler 由 FindBar 统一持有）──
 
 described_actions!(
-    search,
-    SEARCH_COMMANDS,
+    find,
+    FIND_COMMANDS,
     [
-        DeployFind => ("在当前文档中查找", "在当前文档中搜索文本"),
-        DeployReplace => ("在当前文档中替换", "在当前文档中搜索文本并替换"),
+        DeployDocumentFind => ("在文档中查找", "在当前文档中查找文本"),
+        DeployDocumentReplace => ("在文档中替换", "在当前文档中查找文本并替换"),
         FindNext,
         FindPrevious,
         ReplaceNext,
         ReplaceAll,
-        ClearSearch,
+        ClearFind,
         ToggleCaseSensitive,
         ToggleWholeWord,
         ToggleRegex,
@@ -269,9 +269,9 @@ described_actions!(
 );
 
 described_actions!(
-    project_search,
-    PROJECT_SEARCH_COMMANDS,
-    [DeployProjectSearch => ("搜索项目内容", "在项目文件中搜索文本")]
+    project_find,
+    PROJECT_FIND_COMMANDS,
+    [DeployProjectFind => ("在项目中查找", "在当前项目的文件内容中查找文本")]
 );
 
 described_actions!(
@@ -333,10 +333,10 @@ pub fn commands() -> impl Iterator<Item = &'static CommandMetadata> {
         TERMINAL_COMMANDS,
         DOCK_COMMANDS,
         PANE_COMMANDS,
-        SEARCH_COMMANDS,
+        FIND_COMMANDS,
         WINDOW_COMMANDS,
         BRANCH_PICKER_COMMANDS,
-        PROJECT_SEARCH_COMMANDS,
+        PROJECT_FIND_COMMANDS,
         RECENT_PROJECTS_COMMANDS,
     ]
     .into_iter()

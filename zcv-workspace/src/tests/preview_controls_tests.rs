@@ -74,7 +74,7 @@ fn preview_controls_follow_preview_items(cx: &mut TestAppContext) {
         )
     });
     let breadcrumbs = cx.new(|cx| Breadcrumbs::new(project, cx));
-    let button = cx.new(|_| PreviewButton::default());
+    let controls = cx.new(|_| PreviewControls::default());
     cx.add_window_view(|window, cx| {
         let preview = cx.new(|cx| ProbeItem {
             focus: cx.focus_handle(),
@@ -87,15 +87,15 @@ fn preview_controls_follow_preview_items(cx: &mut TestAppContext) {
                 window,
                 cx
             )),
-            ToolbarItemLocation::PrimaryLeft
+            PaneToolbarItemLocation::PrimaryLeft
         );
         assert_eq!(
-            button.update(cx, |button, cx| button.set_active_pane_item(
+            controls.update(cx, |controls, cx| controls.set_active_pane_item(
                 Some(&preview),
                 window,
                 cx
             )),
-            ToolbarItemLocation::Hidden
+            PaneToolbarItemLocation::Hidden
         );
 
         let source = cx.new(|cx| ProbeItem {
@@ -114,17 +114,20 @@ fn preview_controls_follow_preview_items(cx: &mut TestAppContext) {
                 window,
                 cx
             )),
-            ToolbarItemLocation::PrimaryLeft
+            PaneToolbarItemLocation::PrimaryLeft
         );
         assert_eq!(
-            button.update(cx, |button, cx| button.set_active_pane_item(
+            controls.update(cx, |controls, cx| controls.set_active_pane_item(
                 Some(&derived_preview),
                 window,
                 cx
             )),
-            ToolbarItemLocation::PrimaryRight
+            PaneToolbarItemLocation::PrimaryRight
         );
-        assert_eq!(button.read(cx).action, Some(PreviewAction::ReturnToSource));
+        assert_eq!(
+            controls.read(cx).action,
+            Some(PreviewAction::ReturnToSource)
+        );
 
         let plain = cx.new(|cx| ProbeItem {
             focus: cx.focus_handle(),
@@ -137,15 +140,15 @@ fn preview_controls_follow_preview_items(cx: &mut TestAppContext) {
                 window,
                 cx
             )),
-            ToolbarItemLocation::Hidden
+            PaneToolbarItemLocation::Hidden
         );
         assert_eq!(
-            button.update(cx, |button, cx| button.set_active_pane_item(
+            controls.update(cx, |controls, cx| controls.set_active_pane_item(
                 Some(&plain),
                 window,
                 cx
             )),
-            ToolbarItemLocation::Hidden
+            PaneToolbarItemLocation::Hidden
         );
         TestView
     });

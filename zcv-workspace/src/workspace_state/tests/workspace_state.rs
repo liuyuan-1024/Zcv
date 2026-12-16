@@ -14,7 +14,7 @@ use gpui::{
 use super::super::{DockPosition, LAYOUT_SAVE_THROTTLE, Workspace};
 use crate::{
     Item, Panel, WindowZoom, ZoomChange, ZoomTarget,
-    dock::{DockData, DockEvent},
+    dock::{DockEvent, SerializedDockState},
     layout_state,
     panel::PanelEvent,
     test_support::{empty_project, empty_workspace},
@@ -390,7 +390,7 @@ fn workspace_restores_visible_dock(cx: &mut TestAppContext) {
     let layout = layout_state::WorkspaceLayout {
         version: layout_state::LAYOUT_VERSION,
         docks: crate::dock::DockStructure {
-            bottom: DockData {
+            bottom: SerializedDockState {
                 visible: true,
                 active_panel: Some("restored-panel".into()),
                 size: Some(200.0),

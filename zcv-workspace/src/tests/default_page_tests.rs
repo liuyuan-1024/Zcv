@@ -4,7 +4,7 @@ use std::sync::{
 };
 
 use gpui::{Context, FocusHandle, Modifiers, Render, TestAppContext, Window, div, prelude::*};
-use zcv_actions::FocusQuickAccess;
+use zcv_actions::{AddDirectoryToProject, FocusQuickAccess, OpenLocalDirectory, OpenLocalFile};
 use zcv_settings::{SettingsStore, UserSettings};
 
 use super::DefaultPage;
@@ -50,8 +50,8 @@ fn empty_default_page_renders_shortcuts_and_dispatches_actions(cx: &mut TestAppC
             "default-page-shortcut-quick-access",
         ),
         (
-            "default-page-entry-project-search",
-            "default-page-shortcut-project-search",
+            "default-page-entry-project-find",
+            "default-page-shortcut-project-find",
         ),
         (
             "default-page-entry-settings",
@@ -78,6 +78,56 @@ fn empty_default_page_renders_shortcuts_and_dispatches_actions(cx: &mut TestAppC
     visual.simulate_click(quick_access_bounds.center(), Modifiers::default());
     visual.run_until_parked();
     assert!(quick_access_triggered.load(Ordering::SeqCst));
+}
+
+#[gpui::test]
+fn empty_default_page_orders_open_entries_and_dispatches_actions(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let file_triggered = Arc::new(AtomicBool::new(false));
+    let directory_triggered = Arc::new(AtomicBool::new(false));
+    let add_triggered = Arc::new(AtomicBool::new(false));
+    cx.update(|cx| {
+        let file_triggered = file_triggered.clone();
+        let directory_triggered = directory_triggered.clone();
+        let add_triggered = add_triggered.clone();
+        cx.on_action(move |_: &OpenLocalFile, _| file_triggered.store(true, Ordering::SeqCst));
+        cx.on_action(move |_: &OpenLocalDirectory, _| {
+            directory_triggered.store(true, Ordering::SeqCst)
+        });
+        cx.on_action(move |_: &AddDirectoryToProject, _| {
+            add_triggered.store(true, Ordering::SeqCst)
+        });
+    });
+    let (_host, visual) = cx.add_window_view(|_, cx| DefaultPageHost {
+        focus: cx.focus_handle(),
+        quick_access_triggered: Arc::new(AtomicBool::new(false)),
+    });
+    visual.run_until_parked();
+
+    let file = visual
+        .debug_bounds("default-page-entry-open-file")
+        .expect("默认页应显示打开本地文件");
+    let directory = visual
+        .debug_bounds("default-page-entry-open-directory")
+        .expect("默认页应显示打开本地目录");
+    let add = visual
+        .debug_bounds("default-page-entry-add-directory-to-project")
+        .expect("默认页应显示添加目录到项目");
+    assert!(directory.top() >= file.bottom(), "文件入口应排在目录入口前");
+    assert!(
+        add.top() >= directory.bottom(),
+        "目录入口应排在添加目录入口前"
+    );
+
+    for (bounds, triggered) in [
+        (file, file_triggered),
+        (directory, directory_triggered),
+        (add, add_triggered),
+    ] {
+        visual.simulate_click(bounds.center(), Modifiers::default());
+        visual.run_until_parked();
+        assert!(triggered.load(Ordering::SeqCst), "点击入口应派发对应命令");
+    }
 }
 
 #[gpui::test]

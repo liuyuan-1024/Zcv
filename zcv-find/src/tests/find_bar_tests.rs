@@ -4,29 +4,29 @@ use gpui::{
     AppContext, Context, FocusHandle, Render, TestAppContext, VisualTestContext, Window, div,
 };
 
-use zcv_actions::DeployFind;
+use zcv_actions::DeployDocumentFind;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_workspace::{Item, SearchableItem};
 
 use super::*;
 
-struct SearchBarHost {
-    bar: Entity<SearchBar>,
+struct FindBarHost {
+    bar: Entity<FindBar>,
 }
 
-impl Render for SearchBarHost {
+impl Render for FindBarHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.bar.update(cx, |bar, cx| bar.render(window, cx))
     }
 }
 
-struct FocusSearchBarHost {
-    bar: Entity<SearchBar>,
+struct FocusFindBarHost {
+    bar: Entity<FindBar>,
     editor: Entity<Editor>,
     other: FocusHandle,
 }
 
-impl Render for FocusSearchBarHost {
+impl Render for FocusFindBarHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .child(self.bar.update(cx, |bar, cx| bar.render(window, cx)))
@@ -36,19 +36,19 @@ impl Render for FocusSearchBarHost {
 }
 
 #[gpui::test]
-fn closing_document_search_only_returns_focus_when_search_owns_it(cx: &mut TestAppContext) {
+fn closing_document_find_only_returns_focus_when_search_owns_it(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let registry = Arc::new(LanguageRegistry::new());
     let (host, cx) = cx.add_window_view(|window, cx| {
         let editor = cx.new(|cx| Editor::single_line(registry.clone(), cx));
         let bar = cx.new(|cx| {
-            SearchBar::new(
-                SearchBarConfig {
+            FindBar::new(
+                FindBarConfig {
                     id_prefix: "test-search-focus",
-                    key_context: "BufferSearchBar",
-                    query_placeholder: "搜索...",
+                    key_context: "DocumentFindBar",
+                    query_placeholder: "查找文本…",
                     replace_placeholder: "替换为...",
-                    presentation: SearchBarPresentation::OnDemand,
+                    presentation: FindBarPresentation::OnDemand,
                 },
                 registry,
                 cx,
@@ -57,7 +57,7 @@ fn closing_document_search_only_returns_focus_when_search_owns_it(cx: &mut TestA
         bar.update(cx, |bar, cx| {
             bar.set_target(Some(Box::new(editor.downgrade())), window, cx);
         });
-        FocusSearchBarHost {
+        FocusFindBarHost {
             bar,
             editor,
             other: cx.focus_handle(),
@@ -88,13 +88,13 @@ fn find_from_query_input_uses_target_selection(cx: &mut TestAppContext) {
     });
     editor.update(cx, |editor, cx| editor.set_text("alpha beta", cx));
     let bar = cx.new(|cx| {
-        SearchBar::new(
-            SearchBarConfig {
+        FindBar::new(
+            FindBarConfig {
                 id_prefix: "test-find-input",
-                key_context: "BufferSearchBar",
-                query_placeholder: "搜索...",
+                key_context: "DocumentFindBar",
+                query_placeholder: "查找文本…",
                 replace_placeholder: "替换为...",
-                presentation: SearchBarPresentation::OnDemand,
+                presentation: FindBarPresentation::OnDemand,
             },
             registry,
             cx,
@@ -102,7 +102,7 @@ fn find_from_query_input_uses_target_selection(cx: &mut TestAppContext) {
     });
     let (_, cx) = cx.add_window_view({
         let bar = bar.clone();
-        move |_, _| SearchBarHost { bar }
+        move |_, _| FindBarHost { bar }
     });
     cx.update(|window, cx| {
         bar.update(cx, |bar, cx| {
@@ -115,15 +115,15 @@ fn find_from_query_input_uses_target_selection(cx: &mut TestAppContext) {
         assert!(<Editor as Item>::navigate_to_byte_range(editor, 6..10, cx));
     });
     cx.refresh().unwrap();
-    cx.dispatch_action(DeployFind);
+    cx.dispatch_action(DeployDocumentFind);
     assert_eq!(bar.read_with(cx, |bar, cx| bar.query_text(cx)), "beta");
     editor.update(cx, |editor, cx| {
         assert!(<Editor as Item>::navigate_to_byte_range(editor, 0..5, cx));
     });
-    cx.dispatch_action(zcv_actions::DeployReplace);
+    cx.dispatch_action(zcv_actions::DeployDocumentReplace);
     assert_eq!(bar.read_with(cx, |bar, cx| bar.query_text(cx)), "alpha");
     cx.refresh().unwrap();
-    cx.dispatch_action(zcv_actions::DeployReplace);
+    cx.dispatch_action(zcv_actions::DeployDocumentReplace);
     assert!(
         bar.read_with(cx, |bar, _| bar.show_replace),
         "输入框内重复部署应保持替换行展开"
@@ -131,7 +131,7 @@ fn find_from_query_input_uses_target_selection(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn deploy_replace_from_hidden_opens_search_bar_with_replace(cx: &mut TestAppContext) {
+fn deploy_replace_from_hidden_opens_find_bar_with_replace(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let registry = Arc::new(LanguageRegistry::new());
     let editor = cx.new({
@@ -140,13 +140,13 @@ fn deploy_replace_from_hidden_opens_search_bar_with_replace(cx: &mut TestAppCont
     });
     editor.update(cx, |editor, cx| editor.set_text("alpha beta", cx));
     let bar = cx.new(|cx| {
-        SearchBar::new(
-            SearchBarConfig {
+        FindBar::new(
+            FindBarConfig {
                 id_prefix: "test-toggle-replace",
-                key_context: "BufferSearchBar",
-                query_placeholder: "搜索...",
+                key_context: "DocumentFindBar",
+                query_placeholder: "查找文本…",
                 replace_placeholder: "替换为...",
-                presentation: SearchBarPresentation::OnDemand,
+                presentation: FindBarPresentation::OnDemand,
             },
             registry,
             cx,
@@ -154,7 +154,7 @@ fn deploy_replace_from_hidden_opens_search_bar_with_replace(cx: &mut TestAppCont
     });
     let (_, cx) = cx.add_window_view({
         let bar = bar.clone();
-        move |_, _| SearchBarHost { bar }
+        move |_, _| FindBarHost { bar }
     });
     // 选中 "beta"：从编辑器直接进入替换时用它作为查询种子。
     editor.update(cx, |editor, cx| {
@@ -163,13 +163,13 @@ fn deploy_replace_from_hidden_opens_search_bar_with_replace(cx: &mut TestAppCont
     cx.update(|window, cx| {
         bar.update(cx, |bar, cx| {
             bar.set_target(Some(Box::new(editor.downgrade())), window, cx);
-            assert!(!bar.visible(), "前置条件：搜索栏应处于关闭态");
+            assert!(!bar.visible(), "前置条件：查找栏应处于关闭态");
             bar.deploy_replace(window, cx);
         });
     });
     cx.update(|window, cx| {
         let bar = bar.read(cx);
-        assert!(bar.visible(), "关闭态触发替换应打开搜索栏");
+        assert!(bar.visible(), "关闭态触发替换应打开查找栏");
         assert!(bar.show_replace, "关闭态触发替换应展开替换行");
         assert!(
             bar.replace_input.read(cx).focus_handle().is_focused(window),
@@ -179,13 +179,13 @@ fn deploy_replace_from_hidden_opens_search_bar_with_replace(cx: &mut TestAppCont
     assert_eq!(bar.read_with(cx, |bar, cx| bar.query_text(cx)), "beta");
 }
 
-fn search_bar_with_text<'a>(
+fn find_bar_with_text<'a>(
     cx: &'a mut TestAppContext,
     text: &str,
     query: &str,
     replacement: &str,
     options: MatchOptions,
-) -> (Entity<Editor>, Entity<SearchBar>, &'a mut VisualTestContext) {
+) -> (Entity<Editor>, Entity<FindBar>, &'a mut VisualTestContext) {
     let registry = Arc::new(LanguageRegistry::new());
     let (editor, cx) = cx.add_window_view({
         let registry = Arc::clone(&registry);
@@ -193,13 +193,13 @@ fn search_bar_with_text<'a>(
     });
     editor.update(cx, |editor, cx| editor.set_text(text, cx));
     let bar = cx.new(|cx| {
-        SearchBar::new(
-            SearchBarConfig {
+        FindBar::new(
+            FindBarConfig {
                 id_prefix: "test-search",
-                key_context: "BufferSearchBar",
-                query_placeholder: "搜索...",
+                key_context: "DocumentFindBar",
+                query_placeholder: "查找文本…",
                 replace_placeholder: "替换为...",
-                presentation: SearchBarPresentation::OnDemand,
+                presentation: FindBarPresentation::OnDemand,
             },
             registry,
             cx,
@@ -221,7 +221,7 @@ fn search_bar_with_text<'a>(
 fn replace_next_visits_each_remaining_match_in_order(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (editor, bar, cx) =
-        search_bar_with_text(cx, "abc abc abc", "abc", "X", MatchOptions::default());
+        find_bar_with_text(cx, "abc abc abc", "abc", "X", MatchOptions::default());
     for (text, count) in [("X abc abc", 2), ("X X abc", 1), ("X X X", 0)] {
         cx.update(|window, cx| {
             bar.update(cx, |bar, cx| bar.replace_next(window, cx));
@@ -240,7 +240,7 @@ fn replace_next_visits_each_remaining_match_in_order(cx: &mut TestAppContext) {
 fn replace_next_wraps_after_the_last_match(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (editor, bar, cx) =
-        search_bar_with_text(cx, "abc abc abc", "abc", "X", MatchOptions::default());
+        find_bar_with_text(cx, "abc abc abc", "abc", "X", MatchOptions::default());
     cx.update(|window, cx| {
         bar.update(cx, |bar, cx| {
             bar.move_active(Direction::Next, window, cx);
@@ -265,7 +265,7 @@ fn replace_next_wraps_after_the_last_match(cx: &mut TestAppContext) {
 fn replace_next_skips_matches_created_inside_the_replacement(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (editor, bar, cx) =
-        search_bar_with_text(cx, "abc abc abc", "abc", "abcabc", MatchOptions::default());
+        find_bar_with_text(cx, "abc abc abc", "abc", "abcabc", MatchOptions::default());
     cx.update(|window, cx| {
         bar.update(cx, |bar, cx| bar.replace_next(window, cx));
     });
@@ -285,8 +285,7 @@ fn replace_next_skips_matches_created_inside_the_replacement(cx: &mut TestAppCon
 #[gpui::test]
 fn replace_next_deletes_adjacent_matches_in_order(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, bar, cx) =
-        search_bar_with_text(cx, "abcabcabc", "abc", "", MatchOptions::default());
+    let (editor, bar, cx) = find_bar_with_text(cx, "abcabcabc", "abc", "", MatchOptions::default());
     for (text, count) in [("abcabc", 2), ("abc", 1), ("", 0)] {
         cx.update(|window, cx| {
             bar.update(cx, |bar, cx| bar.replace_next(window, cx));
@@ -301,7 +300,7 @@ fn replace_next_deletes_adjacent_matches_in_order(cx: &mut TestAppContext) {
 #[gpui::test]
 fn replace_next_uses_regex_capture_replacement_lengths(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, bar, cx) = search_bar_with_text(
+    let (editor, bar, cx) = find_bar_with_text(
         cx,
         "a1 a22 a333",
         r"a(\d+)",
@@ -329,7 +328,7 @@ fn replace_next_uses_regex_capture_replacement_lengths(cx: &mut TestAppContext) 
 #[gpui::test]
 fn replace_command_refreshes_existing_query_from_target_selection(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, bar, cx) = search_bar_with_text(
+    let (editor, bar, cx) = find_bar_with_text(
         cx,
         "alpha beta",
         "alpha",
@@ -347,7 +346,7 @@ fn replace_command_refreshes_existing_query_from_target_selection(cx: &mut TestA
         bar.update_in(cx, |bar, window, cx| bar.focus_query(window, cx));
         cx.refresh().unwrap();
         bar.update_in(cx, |bar, window, cx| {
-            bar.handle_deploy_replace(&zcv_actions::DeployReplace, window, cx);
+            bar.handle_deploy_replace(&zcv_actions::DeployDocumentReplace, window, cx);
         });
         cx.read_entity(&bar, |bar, cx| {
             assert_eq!(bar.query_text(cx), &"alpha beta"[range.clone()]);
@@ -376,7 +375,7 @@ fn replace_deployment_preserves_query_without_selection_and_escapes_selected_tex
         regex: true,
         ..MatchOptions::default()
     };
-    let (editor, bar, cx) = search_bar_with_text(cx, "a.b beta", "beta", "X", options);
+    let (editor, bar, cx) = find_bar_with_text(cx, "a.b beta", "beta", "X", options);
     editor.update(cx, |editor, cx| {
         assert!(<Editor as Item>::navigate_to_byte_range(editor, 0..0, cx));
     });

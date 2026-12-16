@@ -132,7 +132,7 @@ cargo check -p Zcv
 根据改动选择受影响的 crate 与相关测试过滤条件。例如，验证搜索栏的替换导航：
 
 ```bash
-cargo test -p zcv-search search_bar::tests --lib
+cargo test -p zcv-find find_bar::tests --lib
 ```
 
 仅运行与修改范围匹配的定向测试；未经开发者明确要求，不运行全量测试。

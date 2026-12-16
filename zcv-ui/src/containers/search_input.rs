@@ -125,7 +125,7 @@ pub struct SearchInput {
 }
 
 impl SearchInput {
-    /// `id_prefix` 保证同屏多个搜索输入框的元素 id 不冲突(如 `"buffer-search"` / `"project-search"`)。
+    /// `id_prefix` 保证同屏多个搜索输入框的元素 id 不冲突(如 `"document-find"` / `"project-find"`)。
     pub fn new(id_prefix: impl Into<SharedString>, input: impl Into<AnyElement>) -> Self {
         Self {
             id_prefix: id_prefix.into(),

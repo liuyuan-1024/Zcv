@@ -1,7 +1,7 @@
 //! Pane 顶部工具区的组合与生命周期。
 //!
-//! [`Toolbar`] 是 Pane 持有的持久实体；每个工具项实现 [`ToolbarItemView`]，
-//! 在活动 Item 变化时返回自己的 [`ToolbarItemLocation`]。
+//! [`PaneToolbar`] 是 Pane 持有的持久实体；
+//! 每个工具项实现 [`PaneToolbarItemView`]，在活动 Item 变化时返回自己的 [`PaneToolbarItemLocation`]。
 //! 工具项由装配层注册，不经过 Item 协议，也不由具体视图返回一次性视图。
 
 use gpui::{
@@ -14,7 +14,7 @@ use crate::ItemHandle;
 
 /// 工具项依据当前活动 Item 选择的位置。
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum ToolbarItemLocation {
+pub enum PaneToolbarItemLocation {
     /// 不显示。
     Hidden,
     /// 主行左侧。
@@ -27,23 +27,23 @@ pub enum ToolbarItemLocation {
 
 /// 工具项在活动 Item 不变的情况下改变自身位置时发出的事件。
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum ToolbarItemEvent {
-    ChangeLocation(ToolbarItemLocation),
+pub enum PaneToolbarItemEvent {
+    ChangeLocation(PaneToolbarItemLocation),
 }
 
 /// Pane 工具区的单个工具项。
 ///
 /// 工具项是持久实体：它依据当前活动 Item 决定自身位置与显隐，而不是为某次渲染返回视图。
-pub trait ToolbarItemView: Render + EventEmitter<ToolbarItemEvent> {
+pub trait PaneToolbarItemView: Render + EventEmitter<PaneToolbarItemEvent> {
     fn set_active_pane_item(
         &mut self,
         active_pane_item: Option<&dyn ItemHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> ToolbarItemLocation;
+    ) -> PaneToolbarItemLocation;
 }
 
-trait ToolbarItemViewHandle: Send {
+trait PaneToolbarItemViewHandle: Send {
     fn id(&self) -> EntityId;
     fn to_any(&self) -> AnyView;
     fn set_active_pane_item(
@@ -51,17 +51,17 @@ trait ToolbarItemViewHandle: Send {
         active_pane_item: Option<&dyn ItemHandle>,
         window: &mut Window,
         cx: &mut App,
-    ) -> ToolbarItemLocation;
+    ) -> PaneToolbarItemLocation;
 }
 
 /// Pane 顶部工具区：持有全部工具项及其当前位置。
-pub struct Toolbar {
+pub struct PaneToolbar {
     active_item: Option<Box<dyn ItemHandle>>,
     hidden: bool,
-    items: Vec<(Box<dyn ToolbarItemViewHandle>, ToolbarItemLocation)>,
+    items: Vec<(Box<dyn PaneToolbarItemViewHandle>, PaneToolbarItemLocation)>,
 }
 
-impl Toolbar {
+impl PaneToolbar {
     pub fn new() -> Self {
         Self {
             active_item: None,
@@ -73,7 +73,7 @@ impl Toolbar {
     /// 注册一个工具项，并立即按当前活动 Item 求出初始位置。
     pub fn add_item<T>(&mut self, item: Entity<T>, window: &mut Window, cx: &mut Context<Self>)
     where
-        T: ToolbarItemView,
+        T: PaneToolbarItemView,
     {
         let location = item.set_active_pane_item(self.active_item.as_deref(), window, cx);
         cx.subscribe(&item, |this, item, event, cx| {
@@ -83,7 +83,7 @@ impl Toolbar {
                 .find(|(candidate, _)| candidate.id() == item.entity_id())
             {
                 match event {
-                    ToolbarItemEvent::ChangeLocation(new_location) => {
+                    PaneToolbarItemEvent::ChangeLocation(new_location) => {
                         if *new_location != *current_location {
                             *current_location = *new_location;
                             cx.notify();
@@ -108,7 +108,7 @@ impl Toolbar {
         self.hidden = self
             .active_item
             .as_ref()
-            .is_some_and(|item| !item.show_toolbar(cx));
+            .is_some_and(|item| !item.show_pane_toolbar(cx));
         for (toolbar_item, current_location) in self.items.iter_mut() {
             let new_location = toolbar_item.set_active_pane_item(item, window, cx);
             if new_location != *current_location {
@@ -121,12 +121,12 @@ impl Toolbar {
     fn has_any_visible_items(&self) -> bool {
         self.items
             .iter()
-            .any(|(_, location)| *location != ToolbarItemLocation::Hidden)
+            .any(|(_, location)| *location != PaneToolbarItemLocation::Hidden)
     }
 
     fn items_with_location(
         &self,
-        location: ToolbarItemLocation,
+        location: PaneToolbarItemLocation,
     ) -> impl Iterator<Item = AnyView> + '_ {
         self.items
             .iter()
@@ -135,26 +135,26 @@ impl Toolbar {
     }
 }
 
-impl Default for Toolbar {
+impl Default for PaneToolbar {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Render for Toolbar {
+impl Render for PaneToolbar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.hidden || !self.has_any_visible_items() {
             return div();
         }
 
         let mut left = self
-            .items_with_location(ToolbarItemLocation::PrimaryLeft)
+            .items_with_location(PaneToolbarItemLocation::PrimaryLeft)
             .peekable();
         let mut right = self
-            .items_with_location(ToolbarItemLocation::PrimaryRight)
+            .items_with_location(PaneToolbarItemLocation::PrimaryRight)
             .peekable();
         let secondary: Vec<_> = self
-            .items_with_location(ToolbarItemLocation::Secondary)
+            .items_with_location(PaneToolbarItemLocation::Secondary)
             .collect();
 
         let mut container = div()
@@ -211,7 +211,7 @@ impl Render for Toolbar {
     }
 }
 
-impl<T: ToolbarItemView> ToolbarItemViewHandle for Entity<T> {
+impl<T: PaneToolbarItemView> PaneToolbarItemViewHandle for Entity<T> {
     fn id(&self) -> EntityId {
         self.entity_id()
     }
@@ -225,7 +225,7 @@ impl<T: ToolbarItemView> ToolbarItemViewHandle for Entity<T> {
         active_pane_item: Option<&dyn ItemHandle>,
         window: &mut Window,
         cx: &mut App,
-    ) -> ToolbarItemLocation {
+    ) -> PaneToolbarItemLocation {
         self.update(cx, |this, cx| {
             this.set_active_pane_item(active_pane_item, window, cx)
         })
@@ -233,5 +233,5 @@ impl<T: ToolbarItemView> ToolbarItemViewHandle for Entity<T> {
 }
 
 #[cfg(test)]
-#[path = "tests/toolbar_tests.rs"]
+#[path = "tests/pane_toolbar_tests.rs"]
 mod tests;

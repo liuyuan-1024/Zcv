@@ -38,7 +38,7 @@ use crate::{
     dock::{Dock, DockEvent, DockPosition, DockStructure, DraggedDock},
     layout_state::{self, PanelState, SerializedPaneGroup, WorkspaceLayout},
     pane::{Pane, PaneEvent},
-    pane_group::{Member, PaneAxis, PaneGroup, SplitDirection},
+    pane_group::{PaneAxis, PaneGroup, PaneGroupNode, SplitDirection},
     panel::{Panel, PanelControls, PanelEvent, PanelHandle},
     recent_projects::{self, OnProjectSelected, ProjectEntry},
     status_bar::StatusBar,
@@ -1554,10 +1554,10 @@ impl Workspace {
     }
 }
 
-fn serialize_member(member: &Member, cx: &App) -> SerializedPaneGroup {
+fn serialize_member(member: &PaneGroupNode, cx: &App) -> SerializedPaneGroup {
     match member {
-        Member::Pane(pane) => SerializedPaneGroup::Pane(pane.read(cx).serialized(cx)),
-        Member::Axis(PaneAxis {
+        PaneGroupNode::Pane(pane) => SerializedPaneGroup::Pane(pane.read(cx).serialized(cx)),
+        PaneGroupNode::Axis(PaneAxis {
             axis,
             members,
             flexes,

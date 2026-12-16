@@ -1,6 +1,6 @@
-//! 项目级跨文件内容搜索视图。
+//! 项目级跨文件内容查找视图。
 //!
-//! 与文件内搜索复用 SearchBar 会话和快捷键；本 Item 负责跨项目搜索，
+//! 与文档内查找复用 FindBar 会话和快捷键；本 Item 负责跨项目内查找，
 //! 并把按路径排序的 excerpts 写入 MultiBuffer。
 
 use std::{any::TypeId, mem, path::PathBuf, time::Duration};
@@ -10,7 +10,7 @@ use gpui::{
     ParentElement, Render, SharedString, Styled, Subscription, Task, WeakEntity, Window, div,
     prelude::*,
 };
-use zcv_actions::{DeployFind, DeployProjectSearch};
+use zcv_actions::{DeployDocumentFind, DeployProjectFind};
 use zcv_editor::{Editor, EditorEvent};
 use zcv_multi_buffer::{ExcerptLocation, ExcerptRange, MultiBuffer};
 use zcv_project::{FileSaveConflictPolicy, Project};
@@ -18,27 +18,27 @@ use zcv_text::SearchQuery;
 use zcv_theme::color;
 use zcv_ui::{Button, MatchOptions};
 use zcv_workspace::{
-    Direction, Item, ItemEvent, ItemHandle, SearchEvent, SearchableItem, SearchableItemHandle,
-    SerializedItemProvider, SerializedPaneItem, StatusItemView, ToolbarItemEvent,
-    ToolbarItemLocation, ToolbarItemView, Workspace,
+    Direction, Item, ItemEvent, ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation,
+    PaneToolbarItemView, SearchEvent, SearchableItem, SearchableItemHandle, SerializedItemProvider,
+    SerializedPaneItem, StatusItemView, Workspace,
 };
 
-use crate::{SearchBar, SearchBarBinding, SearchBarConfig, SearchBarPresentation};
+use crate::{FindBar, FindBarBinding, FindBarConfig, FindBarPresentation};
 
-const PROJECT_SEARCH_SERIALIZED_KIND: &str = "project-search";
+const PROJECT_FIND_SERIALIZED_KIND: &str = "project-find";
 
-/// 项目搜索标签自身持久化的查询状态。
+/// 项目内查找标签自身持久化的查询状态。
 ///
-/// 选项以 [`MatchOptions`] 表达并扁平序列化,旧布局中的 `case_sensitive` 等 JSON 键保持不变。
+/// 匹配选项以 [`MatchOptions`] 表达，序列化时与查询字段并列。
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-struct ProjectSearchState {
+struct ProjectFindState {
     query: String,
     #[serde(flatten)]
     options: MatchOptions,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum ProjectSearchEvent {
+pub(crate) enum ProjectFindEvent {
     Updated,
     Edited,
     DirtyChanged,
@@ -52,70 +52,70 @@ const SEARCH_BATCH_SIZE: usize = 16;
 /// 批次间的让出间隔：每批装配后给主循环一次重绘机会。
 const SEARCH_BATCH_YIELD: Duration = Duration::from_millis(1);
 
-pub(crate) struct ProjectSearchView {
+pub(crate) struct ProjectFindView {
     project: Entity<Project>,
     results_editor: Entity<Editor>,
     excerpts: Entity<MultiBuffer>,
     search_generation: u64,
     debounce_task: Option<Task<()>>,
     pending_search: Option<Task<()>>,
-    /// 本 Item 的搜索会话：查询、匹配选项、可见性与按键接线由它唯一持有。
-    search_bar: Entity<SearchBar>,
+    /// 本 Item 的查找会话：查询、匹配选项、可见性与按键接线由它唯一持有。
+    find_bar: Entity<FindBar>,
     _subscriptions: Vec<Subscription>,
 }
 
-/// 项目搜索的工具栏视图。
+/// 项目内查找的工具栏视图。
 ///
-/// 作为 Pane 工具项存在：活动 Item 是项目搜索视图时显示搜索栏，否则隐藏；
-/// 搜索目标是项目搜索视图本身（它实现 SearchableItem，驱动项目级搜索）。
-pub(crate) struct ProjectSearchToolbar {
-    active_view: Option<Entity<ProjectSearchView>>,
-    binding: SearchBarBinding,
+/// 作为 Pane 工具项存在：活动 Item 是项目内查找视图时显示查找栏，否则隐藏；
+/// 搜索目标是项目内查找视图本身（它实现 SearchableItem，驱动项目级搜索）。
+pub(crate) struct ProjectFindControls {
+    active_view: Option<Entity<ProjectFindView>>,
+    binding: FindBarBinding,
 }
 
-impl ProjectSearchToolbar {
+impl ProjectFindControls {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
-        cx.on_release(|toolbar, cx| toolbar.binding.clear(cx))
+        cx.on_release(|controls, cx| controls.binding.clear(cx))
             .detach();
         Self {
             active_view: None,
-            binding: SearchBarBinding::default(),
+            binding: FindBarBinding::default(),
         }
     }
 }
 
-impl EventEmitter<ToolbarItemEvent> for ProjectSearchToolbar {}
+impl EventEmitter<PaneToolbarItemEvent> for ProjectFindControls {}
 
-impl ToolbarItemView for ProjectSearchToolbar {
+impl PaneToolbarItemView for ProjectFindControls {
     fn set_active_pane_item(
         &mut self,
         item: Option<&dyn ItemHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> ToolbarItemLocation {
-        self.active_view = item.and_then(|item| item.act_as::<ProjectSearchView>(cx));
+    ) -> PaneToolbarItemLocation {
+        self.active_view = item.and_then(|item| item.act_as::<ProjectFindView>(cx));
         let active = self.active_view.as_ref().and_then(|view| {
             let target = view.as_searchable(cx)?.downgrade();
-            Some((view.read(cx).search_bar.clone(), target))
+            Some((view.read(cx).find_bar.clone(), target))
         });
         self.binding.set_active(active, window, cx);
         if self.binding.active_bar().is_none() {
-            return ToolbarItemLocation::Hidden;
+            return PaneToolbarItemLocation::Hidden;
         }
-        ToolbarItemLocation::PrimaryLeft
+        PaneToolbarItemLocation::PrimaryLeft
     }
 }
 
-impl Render for ProjectSearchToolbar {
+impl Render for ProjectFindControls {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(view) = self.active_view.clone() else {
             return div().into_any_element();
         };
-        let Some(search_bar) = self.binding.active_bar().cloned() else {
+        let Some(find_bar) = self.binding.active_bar().cloned() else {
             return div().into_any_element();
         };
         let folding = zcv_editor::file_folding_button(
-            "project-search-expansion",
+            "project-find-expansion",
             &view.read(cx).results_editor,
             cx,
         );
@@ -130,18 +130,18 @@ impl Render for ProjectSearchToolbar {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .debug_selector(|| "collection-search-region".into())
-                    .child(search_bar.update(cx, |bar, cx| bar.render(window, cx))),
+                    .debug_selector(|| "collection-find-region".into())
+                    .child(find_bar.update(cx, |bar, cx| bar.render(window, cx))),
             )
             .into_any_element()
     }
 }
 
-pub(crate) struct ProjectSearchSerializedItemProvider;
+pub(crate) struct ProjectFindSerializedItemProvider;
 
-impl SerializedItemProvider for ProjectSearchSerializedItemProvider {
+impl SerializedItemProvider for ProjectFindSerializedItemProvider {
     fn kind(&self) -> &'static str {
-        PROJECT_SEARCH_SERIALIZED_KIND
+        PROJECT_FIND_SERIALIZED_KIND
     }
 
     fn restore(
@@ -151,24 +151,24 @@ impl SerializedItemProvider for ProjectSearchSerializedItemProvider {
         window: &mut Window,
         cx: &mut Context<Workspace>,
     ) -> Task<anyhow::Result<Box<dyn ItemHandle>>> {
-        let state: ProjectSearchState = match serde_json::from_value(state) {
+        let state: ProjectFindState = match serde_json::from_value(state) {
             Ok(state) => state,
             Err(error) => {
-                return Task::ready(Err(anyhow::anyhow!("项目搜索标签状态无效：{error}")));
+                return Task::ready(Err(anyhow::anyhow!("项目内查找标签状态无效：{error}")));
             }
         };
-        let view = cx.new(|cx| ProjectSearchView::new(project, cx));
-        let search_bar = view.read(cx).search_bar.clone();
-        search_bar.update(cx, |bar, cx| bar.restore(&state.query, state.options, cx));
-        search_bar.update(cx, |bar, cx| bar.deploy(None, window, cx));
+        let view = cx.new(|cx| ProjectFindView::new(project, cx));
+        let find_bar = view.read(cx).find_bar.clone();
+        find_bar.update(cx, |bar, cx| bar.restore(&state.query, state.options, cx));
+        find_bar.update(cx, |bar, cx| bar.deploy(None, window, cx));
         subscribe_to_open_excerpts(&view, window, cx);
         Task::ready(Ok(Box::new(view) as Box<dyn ItemHandle>))
     }
 }
 
-impl ProjectSearchView {
+impl ProjectFindView {
     pub(crate) fn new(project: Entity<Project>, cx: &mut Context<Self>) -> Self {
-        // 搜索输入框共享 Project 持有的唯一语言注册表，不自建。
+        // 查找输入框共享 Project 持有的唯一语言注册表，不自建。
         let language_registry = project.read(cx).language_registry();
         let excerpts = cx.new(MultiBuffer::empty);
         let results_editor = cx.new(|cx| Editor::for_multi_buffer(excerpts.clone(), cx));
@@ -177,10 +177,10 @@ impl ProjectSearchView {
             cx.subscribe(
                 &results_editor,
                 |_, _, event: &EditorEvent, cx| match event {
-                    EditorEvent::Edited { .. } => cx.emit(ProjectSearchEvent::Edited),
-                    EditorEvent::DirtyChanged => cx.emit(ProjectSearchEvent::DirtyChanged),
+                    EditorEvent::Edited { .. } => cx.emit(ProjectFindEvent::Edited),
+                    EditorEvent::DirtyChanged => cx.emit(ProjectFindEvent::DirtyChanged),
                     EditorEvent::OpenExcerptsRequested { locations, .. } => {
-                        cx.emit(ProjectSearchEvent::OpenExcerptsRequested(locations.clone()));
+                        cx.emit(ProjectFindEvent::OpenExcerptsRequested(locations.clone()));
                     }
                     EditorEvent::PathChanged
                     | EditorEvent::DocumentChanged
@@ -198,14 +198,14 @@ impl ProjectSearchView {
             search_generation: 0,
             debounce_task: None,
             pending_search: None,
-            search_bar: cx.new(move |cx| {
-                SearchBar::new(
-                    SearchBarConfig {
-                        id_prefix: "project-search",
-                        key_context: "ProjectSearchBar",
-                        query_placeholder: "搜索...",
+            find_bar: cx.new(move |cx| {
+                FindBar::new(
+                    FindBarConfig {
+                        id_prefix: "project-find",
+                        key_context: "ProjectFindBar",
+                        query_placeholder: "在项目中查找",
                         replace_placeholder: "替换为...",
-                        presentation: SearchBarPresentation::Persistent,
+                        presentation: FindBarPresentation::Persistent,
                     },
                     language_registry,
                     cx,
@@ -309,7 +309,7 @@ impl ProjectSearchView {
                 }
                 this.pending_search = None;
                 cx.emit(SearchEvent::MatchesInvalidated);
-                cx.emit(ProjectSearchEvent::Updated);
+                cx.emit(ProjectFindEvent::Updated);
                 cx.notify();
             })
             .ok();
@@ -341,35 +341,35 @@ impl ProjectSearchView {
             SearchableItem::clear_search(editor, window, cx)
         });
         cx.emit(SearchEvent::MatchesInvalidated);
-        cx.emit(ProjectSearchEvent::Updated);
+        cx.emit(ProjectFindEvent::Updated);
         cx.notify();
     }
 }
 
-impl EventEmitter<ProjectSearchEvent> for ProjectSearchView {}
-impl EventEmitter<SearchEvent> for ProjectSearchView {}
+impl EventEmitter<ProjectFindEvent> for ProjectFindView {}
+impl EventEmitter<SearchEvent> for ProjectFindView {}
 
-impl Focusable for ProjectSearchView {
+impl Focusable for ProjectFindView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.results_editor.read(cx).focus_handle()
     }
 }
 
-impl Render for ProjectSearchView {
+impl Render for ProjectFindView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = color::current(cx);
         let (match_count, _) = SearchableItem::search_count(self, cx);
         let has_results = match_count > 0;
         // 已有查询但无匹配时显示空态；尚未输入查询时保持空白。
-        let show_empty = match_count == 0 && !self.search_bar.read(cx).query_text(cx).is_empty();
+        let show_empty = match_count == 0 && !self.find_bar.read(cx).query_text(cx).is_empty();
 
         div()
-            .key_context("ProjectSearchView")
+            .key_context("ProjectFindView")
             .on_action({
-                let search_bar = self.search_bar.downgrade();
-                move |_: &DeployFind, window, cx| {
-                    if let Some(search_bar) = search_bar.upgrade() {
-                        search_bar.update(cx, |bar, cx| bar.deploy(None, window, cx));
+                let find_bar = self.find_bar.downgrade();
+                move |_: &DeployDocumentFind, window, cx| {
+                    if let Some(find_bar) = find_bar.upgrade() {
+                        find_bar.update(cx, |bar, cx| bar.deploy(None, window, cx));
                     }
                 }
             })
@@ -390,17 +390,17 @@ impl Render for ProjectSearchView {
                             .items_center()
                             .justify_center()
                             .text_color(colors.text_muted)
-                            .child("没有搜索结果")
+                            .child("没有查找结果")
                     }),
             )
     }
 }
 
-impl Item for ProjectSearchView {
-    type Event = ProjectSearchEvent;
+impl Item for ProjectFindView {
+    type Event = ProjectFindEvent;
 
     fn tab_content_text(&self, _cx: &App) -> SharedString {
-        "项目搜索".into()
+        "在项目中查找".into()
     }
 
     fn tab_icon(&self, _cx: &App) -> Option<SharedString> {
@@ -408,23 +408,23 @@ impl Item for ProjectSearchView {
     }
 
     fn serialized_pane_item(&self, cx: &App) -> Option<SerializedPaneItem> {
-        // 查询与选项的唯一权威在共享搜索栏；序列化时读取，不另存副本。
-        let state = ProjectSearchState {
-            query: self.search_bar.read(cx).query_text(cx),
-            options: self.search_bar.read(cx).options(),
+        // 查询与选项的唯一权威在共享查找栏；序列化时读取，不另存副本。
+        let state = ProjectFindState {
+            query: self.find_bar.read(cx).query_text(cx),
+            options: self.find_bar.read(cx).options(),
         };
         Some(SerializedPaneItem::Custom {
-            kind: PROJECT_SEARCH_SERIALIZED_KIND.into(),
+            kind: PROJECT_FIND_SERIALIZED_KIND.into(),
             state: serde_json::to_value(state).ok()?,
         })
     }
 
     fn to_item_events(event: &Self::Event, emit: &mut dyn FnMut(ItemEvent)) {
         match event {
-            ProjectSearchEvent::Updated => emit(ItemEvent::UpdateTab),
-            ProjectSearchEvent::Edited => emit(ItemEvent::Edit),
-            ProjectSearchEvent::DirtyChanged => emit(ItemEvent::UpdateTab),
-            ProjectSearchEvent::OpenExcerptsRequested(_) => {}
+            ProjectFindEvent::Updated => emit(ItemEvent::UpdateTab),
+            ProjectFindEvent::Edited => emit(ItemEvent::Edit),
+            ProjectFindEvent::DirtyChanged => emit(ItemEvent::UpdateTab),
+            ProjectFindEvent::OpenExcerptsRequested(_) => {}
         }
     }
 
@@ -491,7 +491,7 @@ impl Item for ProjectSearchView {
         })
     }
 
-    /// 当前 Item 的搜索目标是项目搜索视图本身；结果编辑器只展示项目查询结果。
+    /// 当前 Item 的搜索目标是项目内查找视图本身；结果编辑器只展示项目查询结果。
     fn as_searchable(
         &self,
         self_handle: &Entity<Self>,
@@ -501,8 +501,8 @@ impl Item for ProjectSearchView {
     }
 }
 
-impl SearchableItem for ProjectSearchView {
-    /// 项目搜索结果只读，不支持替换。
+impl SearchableItem for ProjectFindView {
+    /// 项目内查找结果只读，不支持替换。
     fn supports_replace(&self, _cx: &App) -> bool {
         false
     }
@@ -547,17 +547,17 @@ impl SearchableItem for ProjectSearchView {
     }
 }
 
-/// 把项目搜索的「打开片段」请求接到工作区打开文件。
+/// 把项目内查找的「打开片段」请求接到工作区打开文件。
 ///
 /// 新建（deploy）与布局恢复（restore）两条创建路径都必须接线：
 /// 订阅属于 Workspace，视图自身只发事件，恢复出的标签漏接就再没有人处理打开请求。
 fn subscribe_to_open_excerpts(
-    view: &Entity<ProjectSearchView>,
+    view: &Entity<ProjectFindView>,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
     cx.subscribe_in(view, window, |workspace, _, event, window, cx| {
-        let ProjectSearchEvent::OpenExcerptsRequested(locations) = event else {
+        let ProjectFindEvent::OpenExcerptsRequested(locations) = event else {
             return;
         };
         for location in locations {
@@ -582,51 +582,51 @@ pub(crate) fn deploy(
     let existing = pane
         .read(cx)
         .tabs()
-        .find_map(|item| item.act_as::<ProjectSearchView>(cx));
+        .find_map(|item| item.act_as::<ProjectFindView>(cx));
     if let Some(existing) = existing {
         let item_id = existing.entity_id();
         pane.update(cx, |pane, cx| pane.activate_tab(item_id, window, cx));
-        // 搜索栏以项目搜索视图为目标，deploy 会读取视图，不能在视图更新期间调用。
-        let search_bar = existing.read(cx).search_bar.clone();
-        search_bar.update(cx, |bar, cx| bar.deploy(None, window, cx));
+        // 查找栏以项目内查找视图为目标，deploy 会读取视图，不能在视图更新期间调用。
+        let find_bar = existing.read(cx).find_bar.clone();
+        find_bar.update(cx, |bar, cx| bar.deploy(None, window, cx));
         return;
     }
 
     let project = workspace.project().clone();
-    let view = cx.new(|cx| ProjectSearchView::new(project, cx));
-    let search_bar = view.read(cx).search_bar.clone();
-    search_bar.update(cx, |bar, cx| bar.deploy(seed, window, cx));
+    let view = cx.new(|cx| ProjectFindView::new(project, cx));
+    let find_bar = view.read(cx).find_bar.clone();
+    find_bar.update(cx, |bar, cx| bar.deploy(seed, window, cx));
     subscribe_to_open_excerpts(&view, window, cx);
     workspace.open_item(Box::new(view), window, cx);
-    // open_item 会把焦点交给 Item 主内容（结果编辑器）；项目搜索打开后应直接可输入。
-    search_bar.update(cx, |bar, cx| bar.focus_query(window, cx));
+    // open_item 会把焦点交给 Item 主内容（结果编辑器）；项目内查找打开后应直接可输入。
+    find_bar.update(cx, |bar, cx| bar.focus_query(window, cx));
 }
 
-/// 状态栏中的项目搜索入口。
-pub(crate) struct ProjectSearchButton {
+/// 状态栏中的项目内查找入口。
+pub(crate) struct ProjectFindButton {
     workspace: WeakEntity<Workspace>,
 }
 
-impl ProjectSearchButton {
+impl ProjectFindButton {
     pub(crate) fn new(workspace: WeakEntity<Workspace>) -> Self {
         Self { workspace }
     }
 }
 
-impl StatusItemView for ProjectSearchButton {
+impl StatusItemView for ProjectFindButton {
     fn set_active_pane_item(&mut self, _item: Option<&dyn ItemHandle>, _cx: &mut Context<Self>) {}
 }
 
-impl Render for ProjectSearchButton {
+impl Render for ProjectFindButton {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let workspace = self.workspace.clone();
-        Button::icon("search-button", "icons/magnifying_glass.svg")
-            .label("项目搜索")
-            .shortcut(zcv_keymap::display_shortcut(&DeployProjectSearch, cx))
+        Button::icon("project-find-button", "icons/magnifying_glass.svg")
+            .label("在项目中查找")
+            .shortcut(zcv_keymap::display_shortcut(&DeployProjectFind, cx))
             .on_click(move |_, window, cx| {
                 workspace
                     .update(cx, |workspace, cx| {
-                        crate::deploy_project_search(workspace, window, cx);
+                        crate::deploy_project_find(workspace, window, cx);
                     })
                     .ok();
             })
@@ -635,5 +635,5 @@ impl Render for ProjectSearchButton {
 }
 
 #[cfg(test)]
-#[path = "tests/project_search_tests.rs"]
+#[path = "tests/project_find_tests.rs"]
 mod tests;

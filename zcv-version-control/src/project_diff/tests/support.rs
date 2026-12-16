@@ -43,14 +43,14 @@ pub(super) fn run_in(dir: &Path, args: &[&str]) {
     );
 }
 
-pub(super) struct DiffSearchHost {
+pub(super) struct DiffFindHost {
     pub(super) view: Entity<DiffView>,
-    pub(super) toolbar: Entity<ProjectDiffToolbar>,
+    pub(super) controls: Entity<ProjectDiffControls>,
 }
 
-impl Render for DiffSearchHost {
+impl Render for DiffFindHost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().child(self.toolbar.clone()).child(self.view.clone())
+        div().child(self.controls.clone()).child(self.view.clone())
     }
 }
 

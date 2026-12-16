@@ -128,7 +128,7 @@ fn restores_active_panel_after_late_registration(cx: &mut TestAppContext) {
     });
     let first_handle: Arc<dyn PanelHandle> = Arc::new(first);
     let second_handle: Arc<dyn PanelHandle> = Arc::new(second);
-    let state = DockData {
+    let state = SerializedDockState {
         visible: true,
         active_panel: Some("second".into()),
         size: Some(333.0),
@@ -164,7 +164,7 @@ fn serialized_visible_dock_opens_on_panel_registration(cx: &mut TestAppContext) 
         focus: cx.focus_handle(),
     });
     let handle: Arc<dyn PanelHandle> = Arc::new(panel);
-    let serialized = DockData {
+    let serialized = SerializedDockState {
         visible: true,
         active_panel: Some("first".into()),
         size: Some(200.0),

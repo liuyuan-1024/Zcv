@@ -1,11 +1,11 @@
 [package]
-name = "zcv-search"
+name = "zcv-find"
 version.workspace = true
 edition.workspace = true
-description = "统一搜索体验：共享搜索栏、文件内搜索协调与项目搜索视图"
+description = "统一搜索体验：共享查找栏、文档内查找协调与项目内查找视图"
 
 [lib]
-path = "src/search.rs"
+path = "src/find.rs"
 
 [dependencies]
 anyhow.workspace = true

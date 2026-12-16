@@ -7,7 +7,8 @@ use gpui::{
     ViewElement, Window, div, prelude::*,
 };
 use zcv_actions::{
-    DeployProjectSearch, FocusQuickAccess, OpenLocalDirectory, OpenLocalFile, OpenSettings,
+    AddDirectoryToProject, DeployProjectFind, FocusQuickAccess, OpenLocalDirectory, OpenLocalFile,
+    OpenSettings,
 };
 use zcv_keymap::display_shortcut;
 use zcv_theme::{color, radius, scale, typography};
@@ -120,13 +121,19 @@ fn empty_home_list(window: &Window, cx: &App) -> impl IntoElement {
         .when(has_recent, |list| {
             list.child(div().py(scale::S4).child(Divider::horizontal(cx)))
         })
+        .child(action_entry("open-file", "打开本地文件", OpenLocalFile, cx))
         .child(action_entry(
             "open-directory",
             "打开本地目录",
             OpenLocalDirectory,
             cx,
         ))
-        .child(action_entry("open-file", "打开本地文件", OpenLocalFile, cx))
+        .child(action_entry(
+            "add-directory-to-project",
+            "添加目录到项目",
+            AddDirectoryToProject,
+            cx,
+        ))
         .child(div().py(scale::S4).child(Divider::horizontal(cx)))
         .child(action_entry(
             "quick-access",
@@ -135,9 +142,9 @@ fn empty_home_list(window: &Window, cx: &App) -> impl IntoElement {
             cx,
         ))
         .child(action_entry(
-            "project-search",
-            "搜索项目",
-            DeployProjectSearch,
+            "project-find",
+            "在项目中查找",
+            DeployProjectFind,
             cx,
         ))
         .child(action_entry("settings", "打开设置", OpenSettings, cx))

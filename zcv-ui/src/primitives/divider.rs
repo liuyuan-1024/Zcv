@@ -57,7 +57,7 @@ impl Divider {
             .border_color(DividerTone::Structural.color(cx))
     }
 
-    /// 不占布局高度的底部覆盖弱发丝线（用于 `Toolbar` 等面板内次级栏）。
+    /// 不占布局高度的底部覆盖弱发丝线。
     pub fn bottom_overlay_subtle(cx: &App) -> Div {
         div()
             .absolute()

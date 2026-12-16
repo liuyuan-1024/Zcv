@@ -6,13 +6,13 @@ use zcv_theme::scale;
 use zcv_ui::Button;
 
 use crate::{
-    ItemEvent, ItemHandle, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView,
+    ItemEvent, ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView,
     preview::SourcePreview,
 };
 
-/// 在源码和对应预览之间切换，跟随活动 Item 选择按钮语义。
+/// 跟随活动 Item 呈现源码与预览切换，以及预览的滚动同步操作。
 #[derive(Default)]
-pub struct PreviewButton {
+pub struct PreviewControls {
     active_item: Option<Box<dyn ItemHandle>>,
     action: Option<PreviewAction>,
     _subscription: Option<Subscription>,
@@ -24,7 +24,7 @@ enum PreviewAction {
     ReturnToSource,
 }
 
-impl PreviewButton {
+impl PreviewControls {
     fn action_for(item: &dyn ItemHandle, cx: &App) -> Option<PreviewAction> {
         if item.as_preview_item(cx).is_some() {
             return Some(PreviewAction::ReturnToSource);
@@ -32,11 +32,11 @@ impl PreviewButton {
         SourcePreview::for_item(item, cx).map(|preview| PreviewAction::Open(preview.label()))
     }
 
-    fn location(&self) -> ToolbarItemLocation {
+    fn location(&self) -> PaneToolbarItemLocation {
         if self.action.is_some() {
-            ToolbarItemLocation::PrimaryRight
+            PaneToolbarItemLocation::PrimaryRight
         } else {
-            ToolbarItemLocation::Hidden
+            PaneToolbarItemLocation::Hidden
         }
     }
 
@@ -47,31 +47,31 @@ impl PreviewButton {
             .and_then(|item| Self::action_for(item, cx));
         if self.action != action {
             self.action = action;
-            cx.emit(ToolbarItemEvent::ChangeLocation(self.location()));
+            cx.emit(PaneToolbarItemEvent::ChangeLocation(self.location()));
             cx.notify();
         }
     }
 }
 
-impl EventEmitter<ToolbarItemEvent> for PreviewButton {}
+impl EventEmitter<PaneToolbarItemEvent> for PreviewControls {}
 
-impl ToolbarItemView for PreviewButton {
+impl PaneToolbarItemView for PreviewControls {
     fn set_active_pane_item(
         &mut self,
         item: Option<&dyn ItemHandle>,
         _: &mut Window,
         cx: &mut Context<Self>,
-    ) -> ToolbarItemLocation {
+    ) -> PaneToolbarItemLocation {
         self.active_item = item.map(ItemHandle::boxed_clone);
         self._subscription = item.map(|item| {
-            let button = cx.weak_entity();
+            let controls = cx.weak_entity();
             item.subscribe_to_item_events(
                 cx,
                 Box::new(move |event, cx| {
                     if event == ItemEvent::PathChanged {
-                        let button = button.clone();
+                        let controls = controls.clone();
                         cx.defer(move |cx| {
-                            let _ = button.update(cx, |button, cx| button.refresh_action(cx));
+                            let _ = controls.update(cx, |controls, cx| controls.refresh_action(cx));
                         });
                     }
                 }),
@@ -86,7 +86,7 @@ impl ToolbarItemView for PreviewButton {
     }
 }
 
-impl Render for PreviewButton {
+impl Render for PreviewControls {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sync_button = self
             .active_item
@@ -139,5 +139,5 @@ impl Render for PreviewButton {
 }
 
 #[cfg(test)]
-#[path = "tests/preview_button_tests.rs"]
+#[path = "tests/preview_controls_tests.rs"]
 mod tests;

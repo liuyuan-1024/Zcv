@@ -1,6 +1,6 @@
 use std::{fs, path::PathBuf, process::Command};
 
-use zcv_actions::DeployFind;
+use zcv_actions::DeployDocumentFind;
 
 use super::*;
 use crate::test_support::{test_project, test_project_roots};
@@ -9,9 +9,9 @@ use tempfile::TempDir;
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
 
-struct GitGraphSearchHost {
+struct GitGraphFindHost {
     view: Entity<GitGraphView>,
-    toolbar: Entity<GitGraphToolbar>,
+    controls: Entity<GitGraphFindControls>,
 }
 
 fn git_repo(subject: &str) -> (PathBuf, TempDir) {
@@ -40,9 +40,9 @@ fn run_git(dir: &std::path::Path, args: &[&str]) {
     );
 }
 
-impl Render for GitGraphSearchHost {
+impl Render for GitGraphFindHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().child(self.toolbar.clone()).child(self.view.clone())
+        div().child(self.controls.clone()).child(self.view.clone())
     }
 }
 
@@ -80,26 +80,26 @@ fn git_graph_follows_active_repository_after_switch(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn git_graph_find_from_content_focuses_its_search_bar(cx: &mut TestAppContext) {
+fn git_graph_find_from_content_focuses_its_find_bar(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
     let project = test_project(directory.path().to_path_buf(), cx);
-    let (host, cx) = cx.add_window_view(move |_, cx| GitGraphSearchHost {
+    let (host, cx) = cx.add_window_view(move |_, cx| GitGraphFindHost {
         view: cx.new(|cx| GitGraphView::new(project, cx)),
-        toolbar: cx.new(GitGraphToolbar::new),
+        controls: cx.new(GitGraphFindControls::new),
     });
-    let (view, toolbar) = host.read_with(cx, |host, _| (host.view.clone(), host.toolbar.clone()));
+    let (view, controls) = host.read_with(cx, |host, _| (host.view.clone(), host.controls.clone()));
     cx.update(|window, cx| {
-        toolbar.update(cx, |toolbar, cx| {
-            toolbar.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
+        controls.update(cx, |controls, cx| {
+            controls.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
         });
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);
     });
     cx.refresh().unwrap();
-    cx.dispatch_action(DeployFind);
+    cx.dispatch_action(DeployDocumentFind);
     let query_focus = view.read_with(cx, |view, cx| {
-        let bar = view.search_bar.read(cx);
+        let bar = view.find_bar.read(cx);
         assert!(bar.visible());
         bar.query_focus_handle(cx)
     });
@@ -206,30 +206,30 @@ fn double_click_reset_restores_left_column_and_preserves_total_width() {
 
 /// 回归：提交图视图与其搜索栏之间不得互相强引用。
 ///
-/// C4 后视图持有 SearchBar，SearchBar 又强持有视图作为搜索目标，构成环；
+/// C4 后视图持有 FindBar，FindBar 又强持有视图作为搜索目标，构成环；
 /// 关闭标签/面板（不触发活动 Item 变化、因而不会清 target）时两者都无法释放。
 /// 目标改为弱句柄后，释放外部强引用即可让视图与搜索栏一起释放。
 #[gpui::test]
-fn git_graph_view_and_search_bar_release_together(cx: &mut TestAppContext) {
+fn git_graph_view_and_find_bar_release_together(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
     let project = test_project(directory.path().to_path_buf(), cx);
     let view = cx.new(|cx| GitGraphView::new(project, cx));
-    let search_bar = cx.read_entity(&view, |view, _| view.search_bar.clone());
+    let find_bar = cx.read_entity(&view, |view, _| view.find_bar.clone());
     let weak_view = view.downgrade();
-    let weak_search_bar = search_bar.downgrade();
+    let weak_find_bar = find_bar.downgrade();
 
     // 模拟工具项激活：搜索栏把视图登记为自搜索目标。
     let (_, visual) = cx.add_window_view(|window, cx| {
-        let toolbar = cx.new(GitGraphToolbar::new);
-        toolbar.update(cx, |toolbar, cx| {
-            toolbar.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx);
+        let controls = cx.new(GitGraphFindControls::new);
+        controls.update(cx, |controls, cx| {
+            controls.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx);
         });
         gpui::Empty
     });
     visual.run_until_parked();
 
-    drop(search_bar);
+    drop(find_bar);
     drop(view);
     // 实体释放分多轮 effect 完成：逐轮刷新直到视图与搜索栏都被回收。
     for _ in 0..4 {
@@ -241,10 +241,7 @@ fn git_graph_view_and_search_bar_release_together(cx: &mut TestAppContext) {
         weak_view.upgrade().is_none(),
         "提交图视图在外部强引用释放后应被回收（不再被搜索栏强持有）"
     );
-    assert!(
-        weak_search_bar.upgrade().is_none(),
-        "搜索栏应随视图一起释放"
-    );
+    assert!(weak_find_bar.upgrade().is_none(), "搜索栏应随视图一起释放");
 }
 
 #[gpui::test]

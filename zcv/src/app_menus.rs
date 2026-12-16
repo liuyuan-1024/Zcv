@@ -2,10 +2,10 @@
 
 use gpui::{App, Menu, MenuItem, OsAction};
 use zcv_actions::{
-    About, CheckForUpdates, CloseTab, Copy, Cut, DeployFind, DeployProjectSearch, DeployReplace,
-    FocusCommands, FocusLineColumn, FocusQuickAccess, MinimizeWindow, OpenLocalDirectory,
-    OpenLocalFile, OpenLogsDirectory, OpenSettings, OpenSettingsFile, Paste, Quit, Redo, Save,
-    SelectAll, ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow, Undo,
+    About, CheckForUpdates, CloseTab, Copy, Cut, DeployDocumentFind, DeployDocumentReplace,
+    DeployProjectFind, FocusCommands, FocusLineColumn, FocusQuickAccess, MinimizeWindow,
+    OpenLocalDirectory, OpenLocalFile, OpenLogsDirectory, OpenSettings, OpenSettingsFile, Paste,
+    Quit, Redo, Save, SelectAll, ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow, Undo,
 };
 
 pub(crate) fn install(cx: &App) {
@@ -46,9 +46,9 @@ pub(crate) fn install(cx: &App) {
             MenuItem::action("命令面板…", FocusCommands),
             MenuItem::action("跳转到行列…", FocusLineColumn),
             MenuItem::separator(),
-            MenuItem::action("在文件中查找", DeployFind),
-            MenuItem::action("在文件中替换", DeployReplace),
-            MenuItem::action("搜索项目内容…", DeployProjectSearch),
+            MenuItem::action("在文档中查找", DeployDocumentFind),
+            MenuItem::action("在文档中替换", DeployDocumentReplace),
+            MenuItem::action("在项目中查找…", DeployProjectFind),
         ]),
         Menu::new("Window").items([
             MenuItem::action("最小化", MinimizeWindow),

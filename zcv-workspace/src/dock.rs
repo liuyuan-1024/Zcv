@@ -39,7 +39,7 @@ pub enum DockPosition {
 
 /// 可持久化的单个 Dock 状态。panel 使用稳定名称，不依赖注册顺序。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct DockData {
+pub struct SerializedDockState {
     pub visible: bool,
     pub active_panel: Option<String>,
     pub size: Option<f32>,
@@ -48,9 +48,9 @@ pub struct DockData {
 /// 工作区三个 Dock 的持久化快照。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DockStructure {
-    pub left: DockData,
-    pub right: DockData,
-    pub bottom: DockData,
+    pub left: SerializedDockState,
+    pub right: SerializedDockState,
+    pub bottom: SerializedDockState,
 }
 
 /// 未恢复持久化状态时采用的 Dock 默认尺寸：侧向按宽度、底部按高度。
@@ -92,7 +92,7 @@ pub struct Dock {
     active_panel_index: Option<usize>,
     panels: Vec<Arc<dyn PanelHandle>>,
     /// 允许布局先于具体 panel 注册载入；每次 add_panel 后重试恢复。
-    serialized_dock: Option<DockData>,
+    serialized_dock: Option<SerializedDockState>,
     focus: FocusHandle,
     _focus_subscription: Subscription,
 }
@@ -103,7 +103,7 @@ impl Dock {
         position: DockPosition,
         panels: Vec<Arc<dyn PanelHandle>>,
         initial_size: Pixels,
-        serialized_dock: Option<DockData>,
+        serialized_dock: Option<SerializedDockState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -288,8 +288,8 @@ impl Dock {
     }
 
     /// 捕获当前 Dock 的可持久化快照。
-    pub(crate) fn capture_state(&self) -> DockData {
-        DockData {
+    pub(crate) fn capture_state(&self) -> SerializedDockState {
+        SerializedDockState {
             visible: self.is_open(),
             active_panel: self
                 .active_panel()

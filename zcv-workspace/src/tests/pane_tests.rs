@@ -16,9 +16,9 @@ use zcv_text::{Buffer, BufferConfig};
 use super::*;
 use crate::{
     Item, PreviewDocument, PreviewItem, PreviewItemHandle, PreviewProvider, SerializedPaneItem,
+    pane_toolbar::{PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView},
     register,
     test_support::empty_project,
-    toolbar::{ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView},
 };
 use zcv_settings::{SettingsStore, UserSettings};
 
@@ -59,45 +59,45 @@ impl Render for TestView {
 }
 
 /// 记录最近一次活动 Item 的工具项，用于断言 Pane 会把活动项同步给工具区。
-struct RecordingToolbar {
+struct RecordingPaneToolbarItem {
     active_item: Option<gpui::EntityId>,
 }
 
-impl EventEmitter<ToolbarItemEvent> for RecordingToolbar {}
+impl EventEmitter<PaneToolbarItemEvent> for RecordingPaneToolbarItem {}
 
-impl Render for RecordingToolbar {
+impl Render for RecordingPaneToolbarItem {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
     }
 }
 
-impl ToolbarItemView for RecordingToolbar {
+impl PaneToolbarItemView for RecordingPaneToolbarItem {
     fn set_active_pane_item(
         &mut self,
         item: Option<&dyn ItemHandle>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
-    ) -> ToolbarItemLocation {
+    ) -> PaneToolbarItemLocation {
         self.active_item = item.map(ItemHandle::item_id);
         if item.is_some() {
-            ToolbarItemLocation::PrimaryLeft
+            PaneToolbarItemLocation::PrimaryLeft
         } else {
-            ToolbarItemLocation::Hidden
+            PaneToolbarItemLocation::Hidden
         }
     }
 }
 
 /// Pane 在活动项变化后把新活动项同步给工具区。
 #[gpui::test]
-fn pane_syncs_toolbar_with_active_item(cx: &mut TestAppContext) {
+fn pane_syncs_pane_toolbar_with_active_item(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = test_buffer(cx, "工具区同步");
     let pane = cx.new(test_pane);
     cx.add_window_view(|window, cx| {
-        let recorder = cx.new(|_| RecordingToolbar { active_item: None });
+        let recorder = cx.new(|_| RecordingPaneToolbarItem { active_item: None });
         pane.update(cx, |pane, cx| {
-            pane.toolbar().update(cx, |toolbar, cx| {
-                toolbar.add_item(recorder.clone(), window, cx)
+            pane.toolbar().update(cx, |pane_toolbar, cx| {
+                pane_toolbar.add_item(recorder.clone(), window, cx)
             });
         });
         let item =

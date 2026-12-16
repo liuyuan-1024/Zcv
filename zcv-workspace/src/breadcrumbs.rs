@@ -13,8 +13,9 @@ use zcv_theme::{color, scale};
 use zcv_ui::{Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, ToastKind};
 
 use crate::{
-    ItemEvent, ItemHandle, OpenOptions, ResolvedFilePath, ToolbarItemEvent, ToolbarItemLocation,
-    ToolbarItemView, Workspace, append_path_menu_entries, typography_for_window,
+    ItemEvent, ItemHandle, OpenOptions, PaneToolbarItemEvent, PaneToolbarItemLocation,
+    PaneToolbarItemView, ResolvedFilePath, Workspace, append_path_menu_entries,
+    typography_for_window,
 };
 
 const MAX_SEGMENTS: usize = 12;
@@ -206,15 +207,15 @@ impl Breadcrumbs {
     }
 }
 
-impl EventEmitter<ToolbarItemEvent> for Breadcrumbs {}
+impl EventEmitter<PaneToolbarItemEvent> for Breadcrumbs {}
 
-impl ToolbarItemView for Breadcrumbs {
+impl PaneToolbarItemView for Breadcrumbs {
     fn set_active_pane_item(
         &mut self,
         item: Option<&dyn ItemHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> ToolbarItemLocation {
+    ) -> PaneToolbarItemLocation {
         self.context_menu.dismiss(window, cx);
         let source = item
             .and_then(|item| item.as_preview_item(cx))
@@ -224,9 +225,9 @@ impl ToolbarItemView for Breadcrumbs {
             .or_else(|| item.filter(|item| item.item_path(cx).is_some()));
         self.set_item(item, cx);
         if item.is_some() {
-            ToolbarItemLocation::PrimaryLeft
+            PaneToolbarItemLocation::PrimaryLeft
         } else {
-            ToolbarItemLocation::Hidden
+            PaneToolbarItemLocation::Hidden
         }
     }
 }

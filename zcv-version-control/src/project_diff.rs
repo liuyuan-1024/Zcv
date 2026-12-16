@@ -14,22 +14,23 @@ use gpui::{
     ParentElement, Render, SharedString, Styled, Subscription, Task, WeakEntity, Window, div,
     prelude::*,
 };
-use zcv_actions::{DeployFind, DeployReplace};
+use zcv_actions::{DeployDocumentFind, DeployDocumentReplace};
 use zcv_editor::{
     DiffHunkDelegate, Editor, EditorEvent, EditorHunk, FileDisplay, HunkControlTarget,
 };
+use zcv_find::{FindBar, FindBarBinding, FindBarConfig, FindBarPresentation};
 use zcv_git::{ConflictChoice, GitHunkOperation};
 use zcv_language::LanguageBuffer;
 use zcv_multi_buffer::{DiffHunkSource, ExcerptLocation, MultiBuffer};
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{FileSaveConflictPolicy, GitStoreEvent, Project, ProjectDiffKind};
-use zcv_search::{SearchBar, SearchBarBinding, SearchBarConfig, SearchBarPresentation};
 use zcv_text::Snapshot;
 use zcv_theme::{color, scale};
 use zcv_ui::{Button, ButtonSize, Checkbox, Surface, SvgIcon};
 use zcv_workspace::{
-    DefaultPage, Item, ItemEvent, ItemHandle, SearchableItemHandle, SerializedItemProvider,
-    SerializedPaneItem, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView, Workspace,
+    DefaultPage, Item, ItemEvent, ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation,
+    PaneToolbarItemView, SearchableItemHandle, SerializedItemProvider, SerializedPaneItem,
+    Workspace,
 };
 mod document;
 use document::{DiffDocument, FileContent};
@@ -318,7 +319,7 @@ struct DiffView {
     document: DiffDocument,
     pending_navigation: Option<PendingNavigation>,
     /// 本差异视图的搜索会话：查询、匹配选项、可见性与替换开关由它唯一持有。
-    search_bar: Entity<SearchBar>,
+    find_bar: Entity<FindBar>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -326,53 +327,57 @@ struct DiffView {
 ///
 /// 作为 Pane 工具项存在：活动 Item 是本差异视图时显示文件折叠和集合搜索，否则隐藏；
 /// 搜索目标解析为差异视图暴露的内层编辑器。
-pub(crate) struct ProjectDiffToolbar {
+pub(crate) struct ProjectDiffControls {
     active_view: Option<Entity<DiffView>>,
-    binding: SearchBarBinding,
+    binding: FindBarBinding,
     subscription: Option<Subscription>,
 }
 
-impl ProjectDiffToolbar {
+impl ProjectDiffControls {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
-        cx.on_release(|toolbar, cx| toolbar.binding.clear(cx))
+        cx.on_release(|controls, cx| controls.binding.clear(cx))
             .detach();
         Self {
             active_view: None,
-            binding: SearchBarBinding::default(),
+            binding: FindBarBinding::default(),
             subscription: None,
         }
     }
 }
 
-impl ProjectDiffToolbar {
-    fn sync_binding(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ToolbarItemLocation {
+impl ProjectDiffControls {
+    fn sync_binding(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PaneToolbarItemLocation {
         let active = self.active_view.as_ref().and_then(|view| {
             let target = view.read(cx).as_searchable(view, cx)?.downgrade();
-            Some((view.read(cx).search_bar.clone(), target))
+            Some((view.read(cx).find_bar.clone(), target))
         });
         self.binding.set_active(active, window, cx);
         if self.active_view.is_some() {
-            ToolbarItemLocation::PrimaryRight
+            PaneToolbarItemLocation::PrimaryRight
         } else {
-            ToolbarItemLocation::Hidden
+            PaneToolbarItemLocation::Hidden
         }
     }
 }
 
-impl EventEmitter<ToolbarItemEvent> for ProjectDiffToolbar {}
+impl EventEmitter<PaneToolbarItemEvent> for ProjectDiffControls {}
 
-impl ToolbarItemView for ProjectDiffToolbar {
+impl PaneToolbarItemView for ProjectDiffControls {
     fn set_active_pane_item(
         &mut self,
         item: Option<&dyn ItemHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> ToolbarItemLocation {
+    ) -> PaneToolbarItemLocation {
         self.active_view = item.and_then(|item| item.act_as::<DiffView>(cx));
         self.subscription = self.active_view.as_ref().map(|view| {
-            cx.observe_in(view, window, |toolbar, _, window, cx| {
-                let location = toolbar.sync_binding(window, cx);
-                cx.emit(ToolbarItemEvent::ChangeLocation(location));
+            cx.observe_in(view, window, |controls, _, window, cx| {
+                let location = controls.sync_binding(window, cx);
+                cx.emit(PaneToolbarItemEvent::ChangeLocation(location));
                 cx.notify();
             })
         });
@@ -380,14 +385,14 @@ impl ToolbarItemView for ProjectDiffToolbar {
     }
 }
 
-impl Render for ProjectDiffToolbar {
+impl Render for ProjectDiffControls {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(view) = self.active_view.clone() else {
             return div().into_any_element();
         };
         let folding =
             zcv_editor::file_folding_button("project-diff-expansion", &view.read(cx).editor, cx);
-        let search_bar = view.read(cx).search_bar.clone();
+        let find_bar = view.read(cx).find_bar.clone();
         div()
             .debug_selector(|| "project-diff-file-tools".into())
             .flex()
@@ -400,8 +405,8 @@ impl Render for ProjectDiffToolbar {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .debug_selector(|| "collection-search-region".into())
-                    .child(search_bar.update(cx, |bar, cx| bar.render(window, cx))),
+                    .debug_selector(|| "collection-find-region".into())
+                    .child(find_bar.update(cx, |bar, cx| bar.render(window, cx))),
             )
             .into_any_element()
     }
@@ -529,14 +534,14 @@ impl DiffView {
                 multi_buffer.clone(),
             ),
             pending_navigation: None,
-            search_bar: cx.new(move |cx| {
-                SearchBar::new(
-                    SearchBarConfig {
+            find_bar: cx.new(move |cx| {
+                FindBar::new(
+                    FindBarConfig {
                         id_prefix: "project-diff",
-                        key_context: "ProjectDiffSearchBar",
-                        query_placeholder: "搜索...",
+                        key_context: "ProjectDiffFindBar",
+                        query_placeholder: "在差异视图中查找",
                         replace_placeholder: "替换为...",
-                        presentation: SearchBarPresentation::Persistent,
+                        presentation: FindBarPresentation::Persistent,
                     },
                     language_registry,
                     cx,
@@ -755,18 +760,18 @@ impl Render for DiffView {
             .track_focus(&self.empty_focus)
             .key_context("DiffView")
             .on_action({
-                let search_bar = self.search_bar.downgrade();
-                move |_: &DeployFind, window, cx| {
-                    if let Some(search_bar) = search_bar.upgrade() {
-                        search_bar.update(cx, |bar, cx| bar.deploy(None, window, cx));
+                let find_bar = self.find_bar.downgrade();
+                move |_: &DeployDocumentFind, window, cx| {
+                    if let Some(find_bar) = find_bar.upgrade() {
+                        find_bar.update(cx, |bar, cx| bar.deploy(None, window, cx));
                     }
                 }
             })
             .on_action({
-                let search_bar = self.search_bar.downgrade();
-                move |_: &DeployReplace, window, cx| {
-                    if let Some(search_bar) = search_bar.upgrade() {
-                        search_bar.update(cx, |bar, cx| bar.deploy_replace(window, cx));
+                let find_bar = self.find_bar.downgrade();
+                move |_: &DeployDocumentReplace, window, cx| {
+                    if let Some(find_bar) = find_bar.upgrade() {
+                        find_bar.update(cx, |bar, cx| bar.deploy_replace(window, cx));
                     }
                 }
             })

@@ -9,7 +9,7 @@ use crate::{
     ItemHandle, Pane,
     item_provider::{load_file, serialized_item_provider_for_kind},
     layout_state::{self, PanelState, SerializedPane, SerializedPaneGroup, SerializedPaneItem},
-    pane_group::{Member, PaneAxis, PaneGroup},
+    pane_group::{PaneAxis, PaneGroup, PaneGroupNode},
     panel::PanelHandle,
     preview,
 };
@@ -116,21 +116,21 @@ impl Workspace {
         pane_states: &mut Vec<(Entity<Pane>, SerializedPane)>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Member {
+    ) -> PaneGroupNode {
         match state {
             SerializedPaneGroup::Pane(serialized) => {
                 let pane = initial_pane
                     .take()
                     .unwrap_or_else(|| self.create_pane(window, cx));
                 pane_states.push((pane.clone(), serialized.clone()));
-                Member::Pane(pane)
+                PaneGroupNode::Pane(pane)
             }
             SerializedPaneGroup::Axis {
                 axis,
                 members,
                 flexes,
             } => {
-                let built: Vec<Member> = members
+                let built: Vec<PaneGroupNode> = members
                     .iter()
                     .map(|child| {
                         self.build_restored_member(child, initial_pane, pane_states, window, cx)
@@ -139,7 +139,7 @@ impl Workspace {
                 if built.len() == 1 {
                     return built.into_iter().next().unwrap();
                 }
-                Member::Axis(PaneAxis::load(
+                PaneGroupNode::Axis(PaneAxis::load(
                     (*axis).into(),
                     built,
                     (!flexes.is_empty()).then(|| flexes.clone()),

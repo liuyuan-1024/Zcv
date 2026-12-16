@@ -17,17 +17,17 @@ mod item_provider;
 mod layout_state;
 mod pane;
 mod pane_group;
+mod pane_toolbar;
 mod panel;
 mod panel_buttons;
 mod persistence;
 mod preview;
-mod preview_button;
+mod preview_controls;
 mod provider_registry;
 mod quick_access;
 mod recent_projects;
 mod searchable;
 mod status_bar;
-mod toolbar;
 mod top_bar;
 mod window_bounds;
 mod window_zoom;
@@ -51,7 +51,10 @@ pub use item_provider::{
 };
 pub use layout_state::SerializedPaneItem;
 pub use pane::{Pane, PaneEvent};
-pub use pane_group::{Member, PaneAxis, PaneGroup, SplitDirection};
+pub use pane_group::{PaneAxis, PaneGroup, PaneGroupNode, SplitDirection};
+pub use pane_toolbar::{
+    PaneToolbar, PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView,
+};
 pub use panel::{Panel, PanelEvent, PanelHandle, PanelMaximization};
 pub use panel_buttons::PanelButtons;
 pub use persistence::WorkspaceStorage;
@@ -59,7 +62,7 @@ pub use preview::{
     ExternalPreviewProvider, OpenPathCallback, PreviewDocument, PreviewItem, PreviewItemHandle,
     PreviewProvider, register, register_external_preview, subscribe_to_preview_source,
 };
-pub use preview_button::PreviewButton;
+pub use preview_controls::PreviewControls;
 pub use recent_projects::{
     OnProjectSelected, RecentProjects, add_to_recent, most_recent_valid_project, remove_from_recent,
 };
@@ -67,7 +70,6 @@ pub use searchable::{
     Direction, SearchEvent, SearchableItem, SearchableItemHandle, WeakSearchableItemHandle,
 };
 pub use status_bar::StatusItemView;
-pub use toolbar::{Toolbar, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
 pub use top_bar::TopBar;
 pub use window_bounds::load_window_bounds;
 pub use window_zoom::{WindowZoom, ZoomChange, ZoomTarget};

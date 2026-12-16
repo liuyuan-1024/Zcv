@@ -1,3 +1,3 @@
 mod binding;
-mod document_search;
+mod document_find;
 mod support;

@@ -184,7 +184,7 @@ fn main() {
         zcv_preview_html::init(cx);
         zcv_editor::init(cx, Arc::clone(&languages));
         zcv_preview_image::init(cx);
-        zcv_search::init(cx);
+        zcv_find::init(cx);
         zcv_version_control::init(cx);
         zcv_keymap::init(cx).expect("内置快捷键应能注册");
         workspace::install_open_actions(Arc::clone(&languages), Arc::clone(&watcher_factory), cx);

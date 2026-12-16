@@ -10,9 +10,9 @@ use zcv_workspace::{OpenOptions, Workspace};
 
 use crate::{
     branch_picker::GitBranchAction,
-    git_graph::{self, GitGraphToolbar},
+    git_graph::{self, GitGraphFindControls},
     panel::{VersionControlEvent, VersionControlPanel},
-    project_diff::{self, ProjectDiffToolbar},
+    project_diff::{self, ProjectDiffControls},
 };
 
 /// 安装完整的版本控制工作区能力；应用只决定面板的布局位置。
@@ -173,12 +173,12 @@ pub fn install(
     });
     workspace.on_pane_added(
         |pane, window, cx| {
-            let diff = cx.new(ProjectDiffToolbar::new);
-            let graph = cx.new(GitGraphToolbar::new);
+            let diff_controls = cx.new(ProjectDiffControls::new);
+            let graph_find_controls = cx.new(GitGraphFindControls::new);
             pane.update(cx, |pane, cx| {
-                pane.toolbar().update(cx, |toolbar, cx| {
-                    toolbar.add_item(diff, window, cx);
-                    toolbar.add_item(graph, window, cx);
+                pane.toolbar().update(cx, |pane_toolbar, cx| {
+                    pane_toolbar.add_item(diff_controls, window, cx);
+                    pane_toolbar.add_item(graph_find_controls, window, cx);
                 });
             });
         },

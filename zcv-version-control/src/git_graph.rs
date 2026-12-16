@@ -14,14 +14,14 @@ use gpui::{
     uniform_list,
 };
 use zcv_actions::{
-    Backtab, DeployFind, FindNext, FindPrevious, Tab, ToggleCaseSensitive, ToggleRegex,
+    Backtab, DeployDocumentFind, FindNext, FindPrevious, Tab, ToggleCaseSensitive, ToggleRegex,
     ToggleWholeWord,
 };
 use zcv_git::GraphCommit;
 
 use crate::graph::{GraphLayoutState, GraphLine, GraphRowLayout};
+use zcv_find::{FindBar, FindBarBinding, FindBarConfig, FindBarPresentation};
 use zcv_project::{GitStoreEvent, Project};
-use zcv_search::{SearchBar, SearchBarBinding, SearchBarConfig, SearchBarPresentation};
 use zcv_text::{SearchQuery, WordBoundaryPolicy};
 use zcv_theme::{
     color::{self, ThemeColors},
@@ -31,9 +31,9 @@ use zcv_ui::{
     Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, Scrollbar, TooltipSpec,
 };
 use zcv_workspace::{
-    Direction, Item, ItemHandle, SearchEvent, SearchableItem, SearchableItemHandle,
-    SerializedItemProvider, SerializedPaneItem, ToolbarItemEvent, ToolbarItemLocation,
-    ToolbarItemView, Workspace, typography_for_window,
+    Direction, Item, ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation,
+    PaneToolbarItemView, SearchEvent, SearchableItem, SearchableItemHandle, SerializedItemProvider,
+    SerializedPaneItem, Workspace, typography_for_window,
 };
 
 // ── 布局常量 ────────────────────────────────
@@ -120,7 +120,7 @@ pub(crate) struct GitGraphView {
     column_resize: Option<ColumnResizeState>,
     _git_subscription: Subscription,
     /// 共享搜索栏会话：查询、匹配选项、可见性与按键接线由它唯一持有。
-    search_bar: Entity<SearchBar>,
+    find_bar: Entity<FindBar>,
     /// 提交行右键菜单宿主。
     context_menu: ContextMenuHost,
 }
@@ -129,50 +129,50 @@ pub(crate) struct GitGraphView {
 ///
 /// 作为 Pane 工具项存在：活动 Item 是提交图视图时显示搜索栏，否则隐藏；
 /// 搜索目标是提交图视图自身（它实现 SearchableItem，命中计算保留在视图领域逻辑中）。
-pub(crate) struct GitGraphToolbar {
+pub(crate) struct GitGraphFindControls {
     active_view: Option<Entity<GitGraphView>>,
-    binding: SearchBarBinding,
+    binding: FindBarBinding,
 }
 
-impl GitGraphToolbar {
+impl GitGraphFindControls {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
-        cx.on_release(|toolbar, cx| toolbar.binding.clear(cx))
+        cx.on_release(|controls, cx| controls.binding.clear(cx))
             .detach();
         Self {
             active_view: None,
-            binding: SearchBarBinding::default(),
+            binding: FindBarBinding::default(),
         }
     }
 }
 
-impl EventEmitter<ToolbarItemEvent> for GitGraphToolbar {}
+impl EventEmitter<PaneToolbarItemEvent> for GitGraphFindControls {}
 
-impl ToolbarItemView for GitGraphToolbar {
+impl PaneToolbarItemView for GitGraphFindControls {
     fn set_active_pane_item(
         &mut self,
         item: Option<&dyn ItemHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> ToolbarItemLocation {
+    ) -> PaneToolbarItemLocation {
         self.active_view = item.and_then(|item| item.act_as::<GitGraphView>(cx));
         let active = self.active_view.as_ref().and_then(|view| {
             let target = view.as_searchable(cx)?.downgrade();
-            Some((view.read(cx).search_bar.clone(), target))
+            Some((view.read(cx).find_bar.clone(), target))
         });
         self.binding.set_active(active, window, cx);
         if self.binding.active_bar().is_none() {
-            return ToolbarItemLocation::Hidden;
+            return PaneToolbarItemLocation::Hidden;
         }
-        ToolbarItemLocation::PrimaryLeft
+        PaneToolbarItemLocation::PrimaryLeft
     }
 }
 
-impl Render for GitGraphToolbar {
+impl Render for GitGraphFindControls {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(search_bar) = self.binding.active_bar().cloned() else {
+        let Some(find_bar) = self.binding.active_bar().cloned() else {
             return div().into_any_element();
         };
-        search_bar
+        find_bar
             .update(cx, |bar, cx| bar.render(window, cx))
             .into_any_element()
     }
@@ -185,14 +185,14 @@ impl GitGraphView {
         let scrollbar = Scrollbar::vertical(scroll_handle.clone());
         let git_store = project.read(cx).git_store();
         let language_registry = project.read(cx).language_registry();
-        let search_bar = cx.new(move |cx| {
-            SearchBar::new(
-                SearchBarConfig {
+        let find_bar = cx.new(move |cx| {
+            FindBar::new(
+                FindBarConfig {
                     id_prefix: "git-graph",
-                    key_context: "GitGraphSearchBar",
-                    query_placeholder: "搜索…",
+                    key_context: "GitGraphFindBar",
+                    query_placeholder: "在提交图中查找",
                     replace_placeholder: "替换为…",
-                    presentation: SearchBarPresentation::Persistent,
+                    presentation: FindBarPresentation::Persistent,
                 },
                 language_registry,
                 cx,
@@ -234,7 +234,7 @@ impl GitGraphView {
             pending_column_reset: None,
             column_resize: None,
             _git_subscription: git_subscription,
-            search_bar,
+            find_bar,
             context_menu,
         };
         view.load_more(cx);
@@ -390,11 +390,11 @@ impl GitGraphView {
         if batch_len < BATCH_SIZE {
             self.reached_end = true;
         }
-        let query = self.search_bar.read(cx).query_text(cx);
+        let query = self.find_bar.read(cx).query_text(cx);
         if query.is_empty() {
             cx.notify();
         } else {
-            let options = self.search_bar.read(cx).options();
+            let options = self.find_bar.read(cx).options();
             self.run_search(
                 &SearchQuery {
                     query,
@@ -412,7 +412,7 @@ impl EventEmitter<SearchEvent> for GitGraphView {}
 
 impl Focusable for GitGraphView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.search_bar.read(cx).query_focus_handle(cx)
+        self.find_bar.read(cx).query_focus_handle(cx)
     }
 }
 
@@ -422,24 +422,24 @@ impl Render for GitGraphView {
         let palette = lane_palette(&colors);
         let type_scale = typography_for_window(window, cx);
         let row_height = row_height(type_scale.content_line(), window.rem_size());
-        // 视图体聚焦时仍走 GitGraphSearchBar 键位上下文：
-        // 提交图自身没有按键处理，搜索 action 一律转发给它持有的 SearchBar。
-        // 转发用弱句柄而非 cx.listener，后者会在回调期间租借视图，而 SearchBar 的导航/选项操作又要回写本视图，造成同一实体二次租借。
+        // 视图体聚焦时仍走 GitGraphFindBar 键位上下文：
+        // 提交图自身没有按键处理，搜索 action 一律转发给它持有的 FindBar。
+        // 转发用弱句柄而非 cx.listener，后者会在回调期间租借视图，而 FindBar 的导航/选项操作又要回写本视图，造成同一实体二次租借。
         let root = div()
             .debug_selector(|| "git-graph-view".into())
             .size_full()
             .track_focus(&self.focus)
-            .key_context("GitGraphSearchBar")
+            .key_context("GitGraphFindBar")
             .on_action({
-                let bar = self.search_bar.downgrade();
-                move |_: &DeployFind, window, cx| {
+                let bar = self.find_bar.downgrade();
+                move |_: &DeployDocumentFind, window, cx| {
                     if let Some(bar) = bar.upgrade() {
                         bar.update(cx, |bar, cx| bar.deploy(None, window, cx));
                     }
                 }
             })
             .on_action({
-                let bar = self.search_bar.downgrade();
+                let bar = self.find_bar.downgrade();
                 move |_: &FindNext, window, cx| {
                     if let Some(bar) = bar.upgrade() {
                         bar.update(cx, |bar, cx| bar.find_next(window, cx));
@@ -447,7 +447,7 @@ impl Render for GitGraphView {
                 }
             })
             .on_action({
-                let bar = self.search_bar.downgrade();
+                let bar = self.find_bar.downgrade();
                 move |_: &FindPrevious, window, cx| {
                     if let Some(bar) = bar.upgrade() {
                         bar.update(cx, |bar, cx| bar.find_previous(window, cx));
@@ -455,7 +455,7 @@ impl Render for GitGraphView {
                 }
             })
             .on_action({
-                let bar = self.search_bar.downgrade();
+                let bar = self.find_bar.downgrade();
                 move |_: &ToggleCaseSensitive, window, cx| {
                     if let Some(bar) = bar.upgrade() {
                         bar.update(cx, |bar, cx| bar.toggle_case_sensitive(window, cx));
@@ -463,7 +463,7 @@ impl Render for GitGraphView {
                 }
             })
             .on_action({
-                let bar = self.search_bar.downgrade();
+                let bar = self.find_bar.downgrade();
                 move |_: &ToggleWholeWord, window, cx| {
                     if let Some(bar) = bar.upgrade() {
                         bar.update(cx, |bar, cx| bar.toggle_whole_word(window, cx));
@@ -471,7 +471,7 @@ impl Render for GitGraphView {
                 }
             })
             .on_action({
-                let bar = self.search_bar.downgrade();
+                let bar = self.find_bar.downgrade();
                 move |_: &ToggleRegex, window, cx| {
                     if let Some(bar) = bar.upgrade() {
                         bar.update(cx, |bar, cx| bar.toggle_regex(window, cx));
@@ -479,7 +479,7 @@ impl Render for GitGraphView {
                 }
             })
             .on_action({
-                let bar = self.search_bar.downgrade();
+                let bar = self.find_bar.downgrade();
                 move |_: &Tab, window, cx| {
                     if let Some(bar) = bar.upgrade() {
                         bar.update(cx, |bar, cx| bar.focus_query(window, cx));
@@ -487,7 +487,7 @@ impl Render for GitGraphView {
                 }
             })
             .on_action({
-                let bar = self.search_bar.downgrade();
+                let bar = self.find_bar.downgrade();
                 move |_: &Backtab, window, cx| {
                     if let Some(bar) = bar.upgrade() {
                         bar.update(cx, |bar, cx| bar.focus_query(window, cx));
@@ -517,7 +517,7 @@ impl Render for GitGraphView {
             );
         }
 
-        let has_query = !self.search_bar.read(cx).query_text(cx).is_empty();
+        let has_query = !self.find_bar.read(cx).query_text(cx).is_empty();
         let len = if !has_query {
             self.rows.len()
         } else {
@@ -698,8 +698,8 @@ impl Item for GitGraphView {
         Some(SerializedPaneItem::Custom {
             kind: GIT_GRAPH_SERIALIZED_KIND.into(),
             state: serde_json::json!({
-                "query": self.search_bar.read(cx).query_text(cx),
-                "options": self.search_bar.read(cx).options(),
+                "query": self.find_bar.read(cx).query_text(cx),
+                "options": self.find_bar.read(cx).options(),
             }),
         })
     }
@@ -742,8 +742,8 @@ impl SerializedItemProvider for GitGraphSerializedItemProvider {
             })
             .unwrap_or_default();
         view.update(cx, |view, cx| {
-            let search_bar = view.search_bar.clone();
-            search_bar.update(cx, |bar, cx| bar.restore(query, options, cx));
+            let find_bar = view.find_bar.clone();
+            find_bar.update(cx, |bar, cx| bar.restore(query, options, cx));
         });
         Task::ready(Ok(Box::new(view) as Box<dyn ItemHandle>))
     }

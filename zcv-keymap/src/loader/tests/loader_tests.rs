@@ -99,10 +99,8 @@ fn quick_access_shortcut_is_bound_without_commands_shortcut() {
 #[test]
 fn composite_context_parses() {
     KeyBindingContextPredicate::parse("Picker > Editor").expect("Picker 嵌套 context 必须可解析");
-    KeyBindingContextPredicate::parse(
-        "(BufferSearchBar || ProjectSearchBar) && in_replace > Editor",
-    )
-    .expect("搜索条复合 context 必须可解析");
+    KeyBindingContextPredicate::parse("(DocumentFindBar || ProjectFindBar) && in_replace > Editor")
+        .expect("搜索条复合 context 必须可解析");
 }
 
 /// 读取内置 keymap 并按 JSONC 语义解析。
@@ -206,14 +204,16 @@ fn macos_search_shortcuts_keep_cmd_with_alt_letters() {
         .iter()
         .find(|group| {
             group.context.as_deref()
-                == Some("BufferSearchBar || ProjectSearchBar || ProjectDiffSearchBar || GitGraphSearchBar")
+                == Some(
+                    "DocumentFindBar || ProjectFindBar || ProjectDiffFindBar || GitGraphFindBar",
+                )
         })
         .expect("macOS 搜索上下文应存在");
 
     for (keys, action) in [
-        ("cmd-alt-c", "search::ToggleCaseSensitive"),
-        ("cmd-alt-w", "search::ToggleWholeWord"),
-        ("cmd-alt-x", "search::ToggleRegex"),
+        ("cmd-alt-c", "find::ToggleCaseSensitive"),
+        ("cmd-alt-w", "find::ToggleWholeWord"),
+        ("cmd-alt-x", "find::ToggleRegex"),
     ] {
         assert_eq!(
             search.bindings.get(keys).map(RawAction::name),
@@ -262,13 +262,13 @@ fn search_replace_input_enter_is_declared_by_in_replace_on_every_platform() {
             .find(|group| {
                 group.context.as_deref()
                     == Some(
-                        "(BufferSearchBar || ProjectSearchBar || ProjectDiffSearchBar || GitGraphSearchBar) && in_replace > Editor",
+                        "(DocumentFindBar || ProjectFindBar || ProjectDiffFindBar || GitGraphFindBar) && in_replace > Editor",
                     )
             })
             .unwrap_or_else(|| panic!("{source} 缺少替换框 in_replace 上下文"));
         assert_eq!(
             in_replace.bindings.get("enter").map(RawAction::name),
-            Some("search::ReplaceNext"),
+            Some("find::ReplaceNext"),
             "{source} 的替换框 Enter 应替换当前匹配"
         );
     }
@@ -592,11 +592,11 @@ fn project_tree_and_open_directory_shortcuts_are_consistent_across_platforms() {
             .unwrap_or_else(|| panic!("{source} 缺少替换框绑定"));
         assert_eq!(
             replace.bindings.get("enter").map(RawAction::name),
-            Some("search::ReplaceNext")
+            Some("find::ReplaceNext")
         );
         assert_eq!(
             replace.bindings.get(replace_all_keys).map(RawAction::name),
-            Some("search::ReplaceAll")
+            Some("find::ReplaceAll")
         );
     }
 }
@@ -643,8 +643,8 @@ fn escape_bindings_layer_by_context_without_capturing_terminal(cx: &mut TestAppC
                 Some("picker::PickerCancel")
             );
             assert_eq!(
-                resolve(&["Workspace", "BufferSearchBar", "Editor"]),
-                Some("search::ClearSearch")
+                resolve(&["Workspace", "DocumentFindBar", "Editor"]),
+                Some("find::ClearFind")
             );
             assert_eq!(resolve(&["Workspace", "Terminal"]), None);
         }

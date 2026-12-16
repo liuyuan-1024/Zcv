@@ -41,7 +41,7 @@ impl Render for TestView {
 /// 活动 Item 为 None 时落在 PrimaryLeft，出现活动 Item 后移到 PrimaryRight。
 struct LocationProbe;
 
-impl EventEmitter<ToolbarItemEvent> for LocationProbe {}
+impl EventEmitter<PaneToolbarItemEvent> for LocationProbe {}
 
 impl Render for LocationProbe {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -49,57 +49,59 @@ impl Render for LocationProbe {
     }
 }
 
-impl ToolbarItemView for LocationProbe {
+impl PaneToolbarItemView for LocationProbe {
     fn set_active_pane_item(
         &mut self,
         item: Option<&dyn ItemHandle>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
-    ) -> ToolbarItemLocation {
+    ) -> PaneToolbarItemLocation {
         if item.is_some() {
-            ToolbarItemLocation::PrimaryRight
+            PaneToolbarItemLocation::PrimaryRight
         } else {
-            ToolbarItemLocation::PrimaryLeft
+            PaneToolbarItemLocation::PrimaryLeft
         }
     }
 }
 
 #[gpui::test]
-fn active_item_change_repositions_toolbar_items(cx: &mut TestAppContext) {
+fn active_item_change_repositions_pane_toolbar_items(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let toolbar = cx.new(|_| Toolbar::new());
+    let pane_toolbar = cx.new(|_| PaneToolbar::new());
     let active = cx.new(|cx| TestItem {
         focus: cx.focus_handle(),
     });
     cx.add_window_view(|window, cx| {
         let probe = cx.new(|_| LocationProbe);
-        toolbar.update(cx, |toolbar, cx| toolbar.add_item(probe, window, cx));
+        pane_toolbar.update(cx, |pane_toolbar, cx| {
+            pane_toolbar.add_item(probe, window, cx)
+        });
         assert_eq!(
-            toolbar.read(cx).items[0].1,
-            ToolbarItemLocation::PrimaryLeft,
+            pane_toolbar.read(cx).items[0].1,
+            PaneToolbarItemLocation::PrimaryLeft,
             "无活动 Item 时应落在初始位置"
         );
 
-        toolbar.update(cx, |toolbar, cx| {
-            toolbar.set_active_item(Some(&active as &dyn ItemHandle), window, cx)
+        pane_toolbar.update(cx, |pane_toolbar, cx| {
+            pane_toolbar.set_active_item(Some(&active as &dyn ItemHandle), window, cx)
         });
         assert_eq!(
-            toolbar.read(cx).items[0].1,
-            ToolbarItemLocation::PrimaryRight,
+            pane_toolbar.read(cx).items[0].1,
+            PaneToolbarItemLocation::PrimaryRight,
             "活动 Item 变化后工具项应按新位置重排"
         );
         TestView
     });
 }
 
-struct SizedToolbarItem {
+struct SizedPaneToolbarItem {
     selector: &'static str,
     height: gpui::Pixels,
 }
 
-impl EventEmitter<ToolbarItemEvent> for SizedToolbarItem {}
+impl EventEmitter<PaneToolbarItemEvent> for SizedPaneToolbarItem {}
 
-impl Render for SizedToolbarItem {
+impl Render for SizedPaneToolbarItem {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let selector = self.selector;
         div()
@@ -109,39 +111,43 @@ impl Render for SizedToolbarItem {
     }
 }
 
-impl ToolbarItemView for SizedToolbarItem {
+impl PaneToolbarItemView for SizedPaneToolbarItem {
     fn set_active_pane_item(
         &mut self,
         _item: Option<&dyn ItemHandle>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
-    ) -> ToolbarItemLocation {
-        ToolbarItemLocation::PrimaryLeft
+    ) -> PaneToolbarItemLocation {
+        PaneToolbarItemLocation::PrimaryLeft
     }
 }
 
-struct ToolbarHost {
-    toolbar: Entity<Toolbar>,
+struct PaneToolbarHost {
+    pane_toolbar: Entity<PaneToolbar>,
 }
 
-impl Render for ToolbarHost {
+impl Render for PaneToolbarHost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().w(gpui::px(320.0)).child(self.toolbar.clone())
+        div().w(gpui::px(320.0)).child(self.pane_toolbar.clone())
     }
 }
 
 #[gpui::test]
-fn single_row_toolbar_aligns_with_bar_height_and_keeps_input_breathing(cx: &mut TestAppContext) {
+fn single_row_pane_toolbar_aligns_with_bar_height_and_keeps_input_breathing(
+    cx: &mut TestAppContext,
+) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
 
     let (_, visual) = cx.add_window_view(|window, cx| {
-        let toolbar = cx.new(|_| Toolbar::new());
-        let item = cx.new(|_| SizedToolbarItem {
+        let pane_toolbar = cx.new(|_| PaneToolbar::new());
+        let item = cx.new(|_| SizedPaneToolbarItem {
             selector: "input-sized-item",
             height: gpui::px(26.0),
         });
-        toolbar.update(cx, |toolbar, cx| toolbar.add_item(item, window, cx));
-        ToolbarHost { toolbar }
+        pane_toolbar.update(cx, |pane_toolbar, cx| {
+            pane_toolbar.add_item(item, window, cx)
+        });
+        PaneToolbarHost { pane_toolbar }
     });
 
     let expected_bar_h = visual.update(|window, cx| bar_height(window, cx));

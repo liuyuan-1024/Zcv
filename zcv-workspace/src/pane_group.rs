@@ -1,7 +1,7 @@
 //! PaneGroup —— 工作区中心的多分屏递归布局树。
 //!
-//! 单个 Pane 时退化为 `Member::Pane`，无额外布局开销；
-//! 分屏后组织为 `Member::Axis(PaneAxis)` 递归树，支持拖拽分割线调整比例、双击重置等分，以及按空间方向定位相邻 Pane。
+//! 单个 Pane 时退化为 `PaneGroupNode::Pane`，无额外布局开销；
+//! 分屏后组织为 `PaneGroupNode::Axis(PaneAxis)` 递归树，支持拖拽分割线调整比例、双击重置等分，以及按空间方向定位相邻 Pane。
 
 use std::{
     cell::RefCell,
@@ -58,20 +58,20 @@ impl SplitDirection {
     }
 }
 
-/// 中心编辑区的分屏布局树；单分屏时退化为单个 `Member::Pane`。
+/// 中心编辑区的分屏布局树；单分屏时退化为单个 `PaneGroupNode::Pane`。
 #[derive(Clone)]
 pub struct PaneGroup {
-    pub(crate) root: Member,
+    pub(crate) root: PaneGroupNode,
 }
 
 impl PaneGroup {
     pub fn new(pane: Entity<Pane>) -> Self {
         Self {
-            root: Member::Pane(pane),
+            root: PaneGroupNode::Pane(pane),
         }
     }
 
-    pub fn with_root(root: Member) -> Self {
+    pub fn with_root(root: PaneGroupNode) -> Self {
         Self { root }
     }
 
@@ -84,23 +84,24 @@ impl PaneGroup {
         direction: SplitDirection,
     ) {
         let found = match &mut self.root {
-            Member::Pane(pane) => {
+            PaneGroupNode::Pane(pane) => {
                 if pane == old_pane {
-                    self.root = Member::new_axis(old_pane.clone(), new_pane.clone(), direction);
+                    self.root =
+                        PaneGroupNode::new_axis(old_pane.clone(), new_pane.clone(), direction);
                     true
                 } else {
                     false
                 }
             }
-            Member::Axis(axis) => axis.split(old_pane, new_pane, direction),
+            PaneGroupNode::Axis(axis) => axis.split(old_pane, new_pane, direction),
         };
         if !found {
             let first = self.root.first_pane();
             match &mut self.root {
-                Member::Pane(_) => {
-                    self.root = Member::new_axis(first, new_pane.clone(), direction);
+                PaneGroupNode::Pane(_) => {
+                    self.root = PaneGroupNode::new_axis(first, new_pane.clone(), direction);
                 }
-                Member::Axis(axis) => {
+                PaneGroupNode::Axis(axis) => {
                     axis.split(&first, new_pane, direction);
                 }
             }
@@ -111,8 +112,8 @@ impl PaneGroup {
     /// 父节点只剩 1 个成员时自动折叠上提。
     pub fn remove(&mut self, pane: &Entity<Pane>) -> bool {
         match &mut self.root {
-            Member::Pane(_) => false,
-            Member::Axis(axis) => match axis.remove(pane) {
+            PaneGroupNode::Pane(_) => false,
+            PaneGroupNode::Axis(axis) => match axis.remove(pane) {
                 RemoveResult::NotFound => false,
                 RemoveResult::Removed => true,
                 RemoveResult::Collapsed(last) => {
@@ -124,7 +125,7 @@ impl PaneGroup {
     }
 
     pub fn reset_pane_sizes(&mut self) {
-        if let Member::Axis(axis) = &mut self.root {
+        if let PaneGroupNode::Axis(axis) = &mut self.root {
             axis.reset_pane_sizes();
         }
     }
@@ -149,15 +150,15 @@ impl PaneGroup {
 
     pub fn bounding_box_for_pane(&self, pane: &Entity<Pane>) -> Option<Bounds<Pixels>> {
         match &self.root {
-            Member::Pane(_) => None,
-            Member::Axis(axis) => axis.bounding_box_for_pane(pane),
+            PaneGroupNode::Pane(_) => None,
+            PaneGroupNode::Axis(axis) => axis.bounding_box_for_pane(pane),
         }
     }
 
     pub fn pane_at_pixel_position(&self, coordinate: Point<Pixels>) -> Option<Entity<Pane>> {
         match &self.root {
-            Member::Pane(pane) => Some(pane.clone()),
-            Member::Axis(axis) => axis.pane_at_pixel_position(coordinate),
+            PaneGroupNode::Pane(pane) => Some(pane.clone()),
+            PaneGroupNode::Axis(axis) => axis.pane_at_pixel_position(coordinate),
         }
     }
 
@@ -192,12 +193,12 @@ impl PaneGroup {
 
 /// 布局树节点：叶节点为单个 `Pane`，内部节点为沿某轴排列的 `PaneAxis`。
 #[derive(Clone)]
-pub enum Member {
+pub enum PaneGroupNode {
     Pane(Entity<Pane>),
     Axis(PaneAxis),
 }
 
-impl Member {
+impl PaneGroupNode {
     fn new_axis(old_pane: Entity<Pane>, new_pane: Entity<Pane>, direction: SplitDirection) -> Self {
         let members = if direction.increasing() {
             vec![Self::Pane(old_pane), Self::Pane(new_pane)]
@@ -260,20 +261,20 @@ impl Member {
 enum RemoveResult {
     NotFound,
     Removed,
-    Collapsed(Member),
+    Collapsed(PaneGroupNode),
 }
 
 /// 沿水平或垂直轴排列的多个分屏成员，共享归一化的 `flexes`（总和等于成员数）。
 #[derive(Clone)]
 pub struct PaneAxis {
     pub(crate) axis: Axis,
-    pub(crate) members: Vec<Member>,
+    pub(crate) members: Vec<PaneGroupNode>,
     pub(crate) flexes: Arc<Mutex<Vec<f32>>>,
     pub(crate) bounding_boxes: Arc<Mutex<Vec<Option<Bounds<Pixels>>>>>,
 }
 
 impl PaneAxis {
-    pub fn new(axis: Axis, members: Vec<Member>) -> Self {
+    pub fn new(axis: Axis, members: Vec<PaneGroupNode>) -> Self {
         let len = members.len();
         Self {
             axis,
@@ -283,7 +284,7 @@ impl PaneAxis {
         }
     }
 
-    pub fn load(axis: Axis, members: Vec<Member>, flexes: Option<Vec<f32>>) -> Self {
+    pub fn load(axis: Axis, members: Vec<PaneGroupNode>, flexes: Option<Vec<f32>>) -> Self {
         let len = members.len();
         let flexes = flexes
             .filter(|values| is_valid_flexes(values, len))
@@ -308,22 +309,25 @@ impl PaneAxis {
     ) -> bool {
         for (ix, member) in self.members.iter_mut().enumerate() {
             match member {
-                Member::Axis(axis) => {
+                PaneGroupNode::Axis(axis) => {
                     if axis.split(old_pane, new_pane, direction) {
                         return true;
                     }
                 }
-                Member::Pane(pane) => {
+                PaneGroupNode::Pane(pane) => {
                     if pane == old_pane {
                         if direction.axis() == self.axis {
                             let insert_ix = if direction.increasing() { ix + 1 } else { ix };
                             self.members
-                                .insert(insert_ix, Member::Pane(new_pane.clone()));
+                                .insert(insert_ix, PaneGroupNode::Pane(new_pane.clone()));
                             let mut flexes = self.flexes.lock().expect("PaneAxis flexes 锁中毒");
                             *flexes = vec![1.0; self.members.len()];
                         } else {
-                            *member =
-                                Member::new_axis(old_pane.clone(), new_pane.clone(), direction);
+                            *member = PaneGroupNode::new_axis(
+                                old_pane.clone(),
+                                new_pane.clone(),
+                                direction,
+                            );
                         }
                         return true;
                     }
@@ -337,13 +341,13 @@ impl PaneAxis {
         let mut remove_index = None;
         for (ix, member) in self.members.iter_mut().enumerate() {
             match member {
-                Member::Pane(pane) => {
+                PaneGroupNode::Pane(pane) => {
                     if pane == target {
                         remove_index = Some(ix);
                         break;
                     }
                 }
-                Member::Axis(axis) => match axis.remove(target) {
+                PaneGroupNode::Axis(axis) => match axis.remove(target) {
                     RemoveResult::NotFound => {}
                     RemoveResult::Removed => return RemoveResult::Removed,
                     RemoveResult::Collapsed(last) => {
@@ -374,7 +378,7 @@ impl PaneAxis {
             *flexes = vec![1.0; self.members.len()];
         }
         for member in &mut self.members {
-            if let Member::Axis(axis) = member {
+            if let PaneGroupNode::Axis(axis) = member {
                 axis.reset_pane_sizes();
             }
         }
@@ -388,10 +392,10 @@ impl PaneAxis {
             .clone();
         for (ix, member) in self.members.iter().enumerate() {
             match member {
-                Member::Pane(pane) if pane == target => {
+                PaneGroupNode::Pane(pane) if pane == target => {
                     return boxes.get(ix).copied().flatten();
                 }
-                Member::Axis(axis) => {
+                PaneGroupNode::Axis(axis) => {
                     if let Some(bounds) = axis.bounding_box_for_pane(target) {
                         return Some(bounds);
                     }
@@ -413,8 +417,8 @@ impl PaneAxis {
                 && bounds.contains(&coordinate)
             {
                 return match member {
-                    Member::Pane(pane) => Some(pane.clone()),
-                    Member::Axis(axis) => axis.pane_at_pixel_position(coordinate),
+                    PaneGroupNode::Pane(pane) => Some(pane.clone()),
+                    PaneGroupNode::Axis(axis) => axis.pane_at_pixel_position(coordinate),
                 };
             }
         }

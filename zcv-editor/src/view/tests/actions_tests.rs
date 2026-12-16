@@ -461,7 +461,7 @@ fn breadcrumb_symbols_follow_cursor_and_navigate_after_unicode_edit(cx: &mut Tes
     let (breadcrumbs, visual) =
         cx.add_window_view(|_, cx| zcv_workspace::Breadcrumbs::new(project, cx));
     breadcrumbs.update_in(visual, |view, window, cx| {
-        zcv_workspace::ToolbarItemView::set_active_pane_item(view, Some(&editor), window, cx);
+        zcv_workspace::PaneToolbarItemView::set_active_pane_item(view, Some(&editor), window, cx);
     });
     visual.run_until_parked();
     let bounds = visual.debug_bounds("breadcrumb-symbol-0").unwrap();

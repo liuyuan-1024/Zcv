@@ -74,9 +74,9 @@ fn application_menus_expose_existing_editor_commands(cx: &mut TestAppContext) {
                 "workspace::FocusQuickAccess",
                 "workspace::FocusCommands",
                 "workspace::FocusLineColumn",
-                "search::DeployFind",
-                "search::DeployReplace",
-                "project_search::DeployProjectSearch"
+                "find::DeployDocumentFind",
+                "find::DeployDocumentReplace",
+                "project_find::DeployProjectFind"
             ]
         );
     });

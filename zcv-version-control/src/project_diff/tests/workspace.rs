@@ -2,7 +2,7 @@ use std::fs;
 
 use gpui::TestAppContext;
 
-use zcv_actions::DeployFind;
+use zcv_actions::DeployDocumentFind;
 use zcv_settings::{SettingsStore, UserSettings};
 
 use super::{super::*, support::*};
@@ -20,11 +20,11 @@ fn assert_project_diff_find_seeds_query_from_editor_selection(
         run_in(&root, &["git", "add", "."]);
     }
     let project = test_project(root, cx);
-    let (host, cx) = cx.add_window_view(move |_, cx| DiffSearchHost {
+    let (host, cx) = cx.add_window_view(move |_, cx| DiffFindHost {
         view: cx.new(|cx| DiffView::new(kind, project, cx)),
-        toolbar: cx.new(ProjectDiffToolbar::new),
+        controls: cx.new(ProjectDiffControls::new),
     });
-    let (view, toolbar) = host.read_with(cx, |host, _| (host.view.clone(), host.toolbar.clone()));
+    let (view, controls) = host.read_with(cx, |host, _| (host.view.clone(), host.controls.clone()));
     let _directory = directory;
     cx.refresh().unwrap();
     cx.run_until_parked();
@@ -34,14 +34,14 @@ fn assert_project_diff_find_seeds_query_from_editor_selection(
         });
     });
     cx.update(|window, cx| {
-        toolbar.update(cx, |toolbar, cx| {
-            toolbar.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
+        controls.update(cx, |controls, cx| {
+            controls.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
         });
         window.focus(&view.read(cx).editor.read(cx).focus_handle(), cx);
     });
     cx.refresh().unwrap();
-    cx.dispatch_action(DeployFind);
-    let query = view.read_with(cx, |view, cx| view.search_bar.read(cx).query_text(cx));
+    cx.dispatch_action(DeployDocumentFind);
+    let query = view.read_with(cx, |view, cx| view.find_bar.read(cx).query_text(cx));
     assert_eq!(query, "beta");
 
     view.update(cx, |view, cx| {
@@ -49,8 +49,8 @@ fn assert_project_diff_find_seeds_query_from_editor_selection(
             assert!(<Editor as Item>::navigate_to_byte_range(editor, 0..5, cx));
         });
     });
-    cx.dispatch_action(DeployFind);
-    let query = view.read_with(cx, |view, cx| view.search_bar.read(cx).query_text(cx));
+    cx.dispatch_action(DeployDocumentFind);
+    let query = view.read_with(cx, |view, cx| view.find_bar.read(cx).query_text(cx));
     assert_eq!(query, "alpha");
 
     view.update(cx, |view, cx| {
@@ -58,25 +58,25 @@ fn assert_project_diff_find_seeds_query_from_editor_selection(
             assert!(<Editor as Item>::navigate_to_byte_range(editor, 0..0, cx));
         });
     });
-    cx.dispatch_action(DeployFind);
-    let query = view.read_with(cx, |view, cx| view.search_bar.read(cx).query_text(cx));
+    cx.dispatch_action(DeployDocumentFind);
+    let query = view.read_with(cx, |view, cx| view.find_bar.read(cx).query_text(cx));
     assert_eq!(query, "alpha");
 }
 
 /// 活动 Item 是本差异视图时工具栏显示在右侧；其他 Item 时隐藏。
 #[gpui::test]
-fn project_diff_toolbar_follows_active_item(cx: &mut TestAppContext) {
+fn project_diff_controls_follow_active_item(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
     let project = test_project(directory.path().to_path_buf(), cx);
-    let toolbar = cx.new(ProjectDiffToolbar::new);
+    let controls = cx.new(ProjectDiffControls::new);
     let (view, cx) =
         cx.add_window_view(move |_, cx| DiffView::new(ProjectDiffKind::Staged, project, cx));
     cx.update(|window, cx| {
-        let location = toolbar.update(cx, |toolbar, cx| {
-            toolbar.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
+        let location = controls.update(cx, |controls, cx| {
+            controls.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
         });
-        assert_eq!(location, ToolbarItemLocation::PrimaryRight);
+        assert_eq!(location, PaneToolbarItemLocation::PrimaryRight);
         let target = view
             .read(cx)
             .as_searchable(&view, cx)
@@ -89,10 +89,10 @@ fn project_diff_toolbar_follows_active_item(cx: &mut TestAppContext) {
             "空视图不暴露隐藏编辑器"
         );
 
-        let hidden = toolbar.update(cx, |toolbar, cx| {
-            toolbar.set_active_pane_item(None, window, cx)
+        let hidden = controls.update(cx, |controls, cx| {
+            controls.set_active_pane_item(None, window, cx)
         });
-        assert_eq!(hidden, ToolbarItemLocation::Hidden);
+        assert_eq!(hidden, PaneToolbarItemLocation::Hidden);
     });
 }
 
@@ -152,26 +152,26 @@ fn diff_view_scroll_keeps_host_quiet_and_folding_notifies(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn notice_toolbar_keeps_collection_search_session_and_focus(cx: &mut TestAppContext) {
+fn notice_controls_keep_collection_find_session_and_focus(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_directory, root) = notice_repository();
     let path = root.join("text.txt");
     fs::write(&path, "changed\n").unwrap();
     fs::write(root.join("binary.dat"), b"binary\0").unwrap();
     let project = test_project(root.clone(), cx);
-    let (host, visual) = cx.add_window_view(move |_, cx| DiffSearchHost {
+    let (host, visual) = cx.add_window_view(move |_, cx| DiffFindHost {
         view: cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx)),
-        toolbar: cx.new(ProjectDiffToolbar::new),
+        controls: cx.new(ProjectDiffControls::new),
     });
     visual.run_until_parked();
-    let (view, toolbar) =
-        host.read_with(visual, |host, _| (host.view.clone(), host.toolbar.clone()));
+    let (view, controls) =
+        host.read_with(visual, |host, _| (host.view.clone(), host.controls.clone()));
     view.update(&mut *visual, |view, cx| view.move_to_path(path.clone(), cx));
     visual.update(|window, cx| {
-        toolbar.update(cx, |toolbar, cx| {
-            toolbar.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx);
+        controls.update(cx, |controls, cx| {
+            controls.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx);
         });
-        let bar = view.read(cx).search_bar.clone();
+        let bar = view.read(cx).find_bar.clone();
         bar.update(cx, |bar, cx| bar.deploy(Some("changed".into()), window, cx));
         window.focus(&view.read(cx).editor.read(cx).focus_handle(), cx);
     });
@@ -180,12 +180,14 @@ fn notice_toolbar_keeps_collection_search_session_and_focus(cx: &mut TestAppCont
     });
     visual.run_until_parked();
     visual.refresh().unwrap();
-    assert!(toolbar.read_with(visual, |toolbar, _| toolbar.binding.active_bar().is_some()));
+    assert!(controls.read_with(visual, |controls, _| {
+        controls.binding.active_bar().is_some()
+    }));
     let tools = visual
         .debug_bounds("project-diff-file-tools")
         .expect("应显示集合工具栏");
     let search = visual
-        .debug_bounds("collection-search-region")
+        .debug_bounds("collection-find-region")
         .expect("应显示搜索区域");
     assert!(
         search.size.width > tools.size.width / 2.,
@@ -237,7 +239,7 @@ fn notice_toolbar_keeps_collection_search_session_and_focus(cx: &mut TestAppCont
             1,
             "选中非文本文件不清空其他文本匹配"
         );
-        let bar = view.read(cx).search_bar.clone();
+        let bar = view.read(cx).find_bar.clone();
         bar.update(cx, |bar, cx| bar.find_next(window, cx));
     });
     view.read_with(visual, |view, cx| {
@@ -246,7 +248,9 @@ fn notice_toolbar_keeps_collection_search_session_and_focus(cx: &mut TestAppCont
     view.update(&mut *visual, |view, cx| view.move_to_path(path, cx));
     visual.run_until_parked();
     visual.refresh().unwrap();
-    assert!(toolbar.read_with(visual, |toolbar, _| toolbar.binding.active_bar().is_some()));
+    assert!(controls.read_with(visual, |controls, _| {
+        controls.binding.active_bar().is_some()
+    }));
     let text_header = visual
         .debug_bounds("file-header")
         .expect("文本差异必须使用共享文件头");
@@ -255,7 +259,7 @@ fn notice_toolbar_keeps_collection_search_session_and_focus(cx: &mut TestAppCont
         "两种内容使用相同文件头布局契约"
     );
     view.read_with(visual, |view, cx| {
-        assert_eq!(view.search_bar.read(cx).query_text(cx), "changed")
+        assert_eq!(view.find_bar.read(cx).query_text(cx), "changed")
     });
     visual.update(|window, cx| {
         assert!(

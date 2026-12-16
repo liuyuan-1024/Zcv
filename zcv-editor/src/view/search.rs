@@ -294,7 +294,7 @@ impl SearchableItem for Editor {
                 Ok(EditOutcome::unchanged())
             }
         });
-        // 只有真正发生替换（事务非空）才视为成功，避免 search_bar 无意义地前移活动匹配。
+        // 只有真正发生替换（事务非空）才视为成功，避免 find_bar 无意义地前移活动匹配。
         outcome.is_ok_and(|outcome| outcome.position_map().is_some())
     }
 

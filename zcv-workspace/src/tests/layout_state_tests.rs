@@ -1,7 +1,7 @@
 use gpui::px;
 
 use super::*;
-use crate::dock::DockData;
+use crate::dock::SerializedDockState;
 
 #[test]
 fn current_layout_round_trip_and_newer_version_guard() {
@@ -10,7 +10,7 @@ fn current_layout_round_trip_and_newer_version_guard() {
     let layout = WorkspaceLayout {
         version: LAYOUT_VERSION,
         docks: DockStructure {
-            left: DockData {
+            left: SerializedDockState {
                 visible: true,
                 active_panel: Some("project-tree".into()),
                 size: Some(f32::from(px(320.0))),

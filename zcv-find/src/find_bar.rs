@@ -1,10 +1,10 @@
-//! 共享搜索栏会话。
+//! 共享查找栏会话。
 //!
-//! 文件内搜索、项目搜索、差异搜索与提交图搜索共用同一套会话状态：
-//! 查询/替换输入、匹配选项、搜索条可见性、替换开关、按键上下文与 action 接线、命中计数与导航，以及由 SearchableItemHandle 驱动的 search/clear。
-//! 各宿主只保留工具项位置、目标解析、文件操作与领域逻辑（如项目搜索的防抖、提交图的命中计算）。
+//! 文档内查找、项目内查找、差异搜索与提交图搜索共用同一套会话状态：
+//! 查询/替换输入、匹配选项、查找栏可见性、替换开关、按键上下文与 action 接线、命中计数与导航，以及由 SearchableItemHandle 驱动的 search/clear。
+//! 各宿主只保留工具项位置、目标解析、文件操作与领域逻辑（如项目内查找的防抖、提交图的命中计算）。
 //!
-//! 目标在宿主解析后经 SearchBar::set_target 注入；搜索栏不反向依赖任何具体 Item。
+//! 目标在宿主解析后经 FindBar::set_target 注入；查找栏不反向依赖任何具体 Item。
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, KeyContext, ParentElement, Styled, Subscription,
@@ -12,8 +12,8 @@ use gpui::{
 };
 use std::sync::Arc;
 use zcv_actions::{
-    Backtab, ClearSearch, DeployFind, DeployReplace, FindNext, FindPrevious, ReplaceAll,
-    ReplaceNext, SelectAll, Tab, ToggleCaseSensitive, ToggleRegex, ToggleWholeWord,
+    Backtab, ClearFind, DeployDocumentFind, DeployDocumentReplace, FindNext, FindPrevious,
+    ReplaceAll, ReplaceNext, SelectAll, Tab, ToggleCaseSensitive, ToggleRegex, ToggleWholeWord,
 };
 use zcv_editor::{Editor, EditorEvent};
 use zcv_keymap::display_shortcut;
@@ -23,34 +23,34 @@ use zcv_theme::{color, scale};
 use zcv_ui::{Button, MatchOption, MatchOptions, ReplaceInput, SearchInput};
 use zcv_workspace::{Direction, SearchableItemHandle, WeakSearchableItemHandle};
 
-/// 搜索栏在宿主工具区中的呈现方式。
+/// 查找栏在宿主工具区中的呈现方式。
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum SearchBarPresentation {
+pub enum FindBarPresentation {
     OnDemand,
     Persistent,
 }
 
-/// 搜索栏配置：由宿主构造一次，定义该搜索入口的身份与能力。
-pub struct SearchBarConfig {
-    /// 元素 id 前缀；同屏多个搜索栏据此区分。
+/// 查找栏配置：由宿主构造一次，定义该搜索入口的身份与能力。
+pub struct FindBarConfig {
+    /// 元素 id 前缀；同屏多个查找栏据此区分。
     pub id_prefix: &'static str,
-    /// 键位上下文名（BufferSearchBar / ProjectSearchBar / ProjectDiffSearchBar / GitGraphSearchBar）。
+    /// 键位上下文名（DocumentFindBar / ProjectFindBar / ProjectDiffFindBar / GitGraphFindBar）。
     pub key_context: &'static str,
     pub query_placeholder: &'static str,
     pub replace_placeholder: &'static str,
-    /// 按需显示的搜索栏初始隐藏；常驻搜索栏随宿主显示。
-    pub presentation: SearchBarPresentation,
+    /// 按需显示的查找栏初始隐藏；常驻查找栏随宿主显示。
+    pub presentation: FindBarPresentation,
 }
 
-/// 共享搜索栏会话。
-pub struct SearchBar {
-    config: SearchBarConfig,
+/// 共享查找栏会话。
+pub struct FindBar {
+    config: FindBarConfig,
     visible: bool,
     show_replace: bool,
     options: MatchOptions,
     /// 当前搜索目标；由宿主在活动 Item 变化时注入。
     ///
-    /// 保存弱句柄：自搜索视图（项目搜索、提交图）本身持有本搜索栏，强句柄会构成环，关闭标签/面板后两者都无法释放。
+    /// 保存弱句柄：自查找视图（项目内查找、提交图）本身持有本查找栏，强句柄会构成环，关闭标签/面板后两者都无法释放。
     target: Option<Box<dyn WeakSearchableItemHandle>>,
     target_subscription: Option<Subscription>,
     query_input: Entity<Editor>,
@@ -58,10 +58,10 @@ pub struct SearchBar {
     input_subscriptions: Vec<Subscription>,
 }
 
-impl SearchBar {
-    /// `language_registry` 由装配层注入：搜索输入框不自建注册表。
+impl FindBar {
+    /// `language_registry` 由装配层注入：查找输入框不自建注册表。
     pub fn new(
-        config: SearchBarConfig,
+        config: FindBarConfig,
         language_registry: Arc<LanguageRegistry>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -76,7 +76,7 @@ impl SearchBar {
             editor.set_placeholder_text(config.replace_placeholder, cx)
         });
         Self {
-            visible: config.presentation == SearchBarPresentation::Persistent,
+            visible: config.presentation == FindBarPresentation::Persistent,
             config,
             show_replace: false,
             options: MatchOptions::default(),
@@ -127,7 +127,7 @@ impl SearchBar {
 
     /// 由宿主注入/更换搜索目标；订阅目标的搜索事件以刷新计数与高亮。
     ///
-    /// 目标以弱句柄保存，不延长目标生命周期：自搜索视图（项目搜索、提交图）本身就持有本搜索栏，目标释放后升级失败，搜索/导航自然成为空操作。
+    /// 目标以弱句柄保存，不延长目标生命周期：自查找视图（项目内查找、提交图）本身就持有本查找栏，目标释放后升级失败，搜索/导航自然成为空操作。
     pub fn set_target(
         &mut self,
         target: Option<Box<dyn WeakSearchableItemHandle>>,
@@ -190,9 +190,9 @@ impl SearchBar {
             .update(cx, |editor, cx| editor.set_text(query, cx));
     }
 
-    /// 部署搜索条：无论当前状态，一律打开并把焦点移到搜索框。
+    /// 部署查找栏：无论当前状态，一律打开并把焦点移到查找框。
     ///
-    /// query_seed 为调用方预先提取的建议（项目搜索必须在切换活动 Item 前提取）；
+    /// query_seed 为调用方预先提取的建议（项目内查找必须在切换活动 Item 前提取）；
     /// 无种子时向目标请求查询建议（选区文本）。cmd-f 只开不关；关闭由 esc 或关闭入口触发。
     pub fn deploy(
         &mut self,
@@ -210,9 +210,9 @@ impl SearchBar {
         }
     }
 
-    /// 部署搜索条的唯一实现；`replace_enabled` 决定是否同时展开替换行。
+    /// 部署查找栏的唯一实现；`replace_enabled` 决定是否同时展开替换行。
     ///
-    /// 查找与替换共用同一条部署路径：命令层只表达“是否替换”，见性、替换开关与焦点仍由搜索会话自行决定。
+    /// 查找与替换共用同一条部署路径：命令层只表达“是否替换”，见性、替换开关与焦点仍由查找会话自行决定。
     fn deploy_inner(
         &mut self,
         query_seed: Option<String>,
@@ -256,7 +256,7 @@ impl SearchBar {
         cx.notify();
     }
 
-    /// 关闭搜索条：清空搜索状态并把焦点还给目标。
+    /// 关闭查找条：清空搜索状态并把焦点还给目标。
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let search_input_focused = self.query_input.read(cx).focus_handle().is_focused(window)
             || self
@@ -274,9 +274,9 @@ impl SearchBar {
         cx.notify();
     }
 
-    /// 清空搜索：可关闭搜索栏同时关闭，常驻搜索栏保留可见性。
+    /// 清空搜索：可关闭查找栏同时关闭，常驻查找栏保留可见性。
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.config.presentation == SearchBarPresentation::OnDemand {
+        if self.config.presentation == FindBarPresentation::OnDemand {
             self.close(window, cx);
         } else if let Some(target) = self.search_target() {
             target.clear_search(window, cx);
@@ -284,7 +284,7 @@ impl SearchBar {
         }
     }
 
-    pub(crate) fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.visible {
             self.close(window, cx);
         } else {
@@ -324,7 +324,7 @@ impl SearchBar {
         self.run_search(window, cx);
     }
 
-    /// 搜索栏按钮只切换替换行，不重新读取目标选区或改变查询。
+    /// 查找栏按钮只切换替换行，不重新读取目标选区或改变查询。
     fn toggle_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.supports_replace(cx) {
             return;
@@ -335,7 +335,7 @@ impl SearchBar {
         if self.show_replace {
             window.focus(&self.replace_input.read(cx).focus_handle(), cx);
         }
-        // 收起替换行时把焦点还给搜索输入框。
+        // 收起替换行时把焦点还给查找输入框。
         if closing {
             window.focus(&self.query_input.read(cx).focus_handle(), cx);
         }
@@ -410,9 +410,9 @@ impl SearchBar {
             .is_some_and(|target| target.supports_search(cx))
         {
             return div()
-                .debug_selector(|| "search-unavailable".into())
+                .debug_selector(|| "find-unavailable".into())
                 .text_color(colors.text_muted)
-                .child("当前没有可搜索文本")
+                .child("当前没有可查找的文本")
                 .into_any_element();
         }
         let weak = cx.weak_entity();
@@ -473,7 +473,7 @@ impl SearchBar {
                     "icons/replace.svg",
                 )
                 .label("替换")
-                .shortcut(display_shortcut(&DeployReplace, cx))
+                .shortcut(display_shortcut(&DeployDocumentReplace, cx))
                 .selected(self.show_replace)
                 .on_click(on_toggle_replace),
             );
@@ -521,8 +521,8 @@ impl SearchBar {
             .on_action(cx.listener(Self::handle_replace_next))
             .on_action(cx.listener(Self::handle_replace_all))
             .when(
-                self.config.presentation == SearchBarPresentation::OnDemand,
-                |this| this.on_action(cx.listener(Self::handle_clear_search)),
+                self.config.presentation == FindBarPresentation::OnDemand,
+                |this| this.on_action(cx.listener(Self::handle_clear_find)),
             )
             .on_action(cx.listener(Self::handle_toggle_case_sensitive))
             .on_action(cx.listener(Self::handle_toggle_whole_word))
@@ -535,10 +535,15 @@ impl SearchBar {
     }
 }
 
-// ═══ SearchBar actions（keymap 搜索上下文绑定）═══
+// ═══ FindBar actions（keymap 搜索上下文绑定）═══
 
-impl SearchBar {
-    fn handle_deploy(&mut self, _: &DeployFind, window: &mut Window, cx: &mut Context<Self>) {
+impl FindBar {
+    fn handle_deploy(
+        &mut self,
+        _: &DeployDocumentFind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.deploy(None, window, cx);
     }
 
@@ -582,7 +587,7 @@ impl SearchBar {
 
     fn handle_deploy_replace(
         &mut self,
-        _: &DeployReplace,
+        _: &DeployDocumentReplace,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -602,12 +607,7 @@ impl SearchBar {
         self.replace_all(window, cx);
     }
 
-    fn handle_clear_search(
-        &mut self,
-        _: &ClearSearch,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn handle_clear_find(&mut self, _: &ClearFind, window: &mut Window, cx: &mut Context<Self>) {
         self.clear(window, cx);
     }
 
@@ -648,5 +648,5 @@ impl SearchBar {
 }
 
 #[cfg(test)]
-#[path = "tests/search_bar_tests.rs"]
+#[path = "tests/find_bar_tests.rs"]
 mod tests;

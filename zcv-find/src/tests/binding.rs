@@ -8,7 +8,7 @@ use zcv_ui::MatchOptions;
 use zcv_workspace::SearchEvent;
 
 use super::support::*;
-use crate::{SearchBar, SearchBarBinding, SearchBarConfig, SearchBarPresentation};
+use crate::{FindBar, FindBarBinding, FindBarConfig, FindBarPresentation};
 
 fn search_target(cx: &mut App) -> Entity<TestItem> {
     cx.new(|cx| TestItem {
@@ -19,15 +19,15 @@ fn search_target(cx: &mut App) -> Entity<TestItem> {
     })
 }
 
-fn search_bar(query: &str, cx: &mut App) -> Entity<SearchBar> {
+fn find_bar(query: &str, cx: &mut App) -> Entity<FindBar> {
     let bar = cx.new(|cx| {
-        SearchBar::new(
-            SearchBarConfig {
+        FindBar::new(
+            FindBarConfig {
                 id_prefix: "binding-test",
-                key_context: "SearchBarBindingTest",
-                query_placeholder: "搜索",
+                key_context: "FindBarBindingTest",
+                query_placeholder: "查找文本…",
                 replace_placeholder: "替换",
-                presentation: SearchBarPresentation::Persistent,
+                presentation: FindBarPresentation::Persistent,
             },
             Arc::new(LanguageRegistry::new()),
             cx,
@@ -43,11 +43,11 @@ fn search_bar(query: &str, cx: &mut App) -> Entity<SearchBar> {
 fn switching_search_sessions_unbinds_previous_and_preserves_queries(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     cx.add_window_view(|window, cx| {
-        let first = search_bar("first", cx);
-        let second = search_bar("second", cx);
+        let first = find_bar("first", cx);
+        let second = find_bar("second", cx);
         let first_target = search_target(cx);
         let second_target = search_target(cx);
-        let mut binding = SearchBarBinding::default();
+        let mut binding = FindBarBinding::default();
         binding.set_active(
             Some((first.clone(), Box::new(first_target.downgrade()))),
             window,
@@ -96,9 +96,9 @@ fn rebinding_search_target_stops_previous_events_and_keeps_current_events(cx: &m
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let first = cx.update(search_target);
     let second = cx.update(search_target);
-    let bar = cx.update(|cx| search_bar("needle", cx));
+    let bar = cx.update(|cx| find_bar("needle", cx));
     let (host, visual) = cx.add_window_view(|window, cx| {
-        let mut binding = SearchBarBinding::default();
+        let mut binding = FindBarBinding::default();
         binding.set_active(Some((bar.clone(), Box::new(first.downgrade()))), window, cx);
         BindingHost { binding }
     });
@@ -126,7 +126,7 @@ fn rebinding_search_target_stops_previous_events_and_keeps_current_events(cx: &m
         cx.emit(SearchEvent::MatchesInvalidated)
     });
     visual.run_until_parked();
-    assert_eq!(notifications.get(), 0, "旧目标事件不得刷新当前搜索栏");
+    assert_eq!(notifications.get(), 0, "旧目标事件不得刷新当前查找栏");
     second.update(&mut *visual, |_, cx| {
         cx.emit(SearchEvent::MatchesInvalidated)
     });
@@ -150,9 +150,9 @@ fn search_binding_does_not_keep_target_alive(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let target = cx.update(search_target);
     let weak = target.downgrade();
-    let bar = cx.update(|cx| search_bar("needle", cx));
+    let bar = cx.update(|cx| find_bar("needle", cx));
     let (_, visual) = cx.add_window_view(|window, cx| {
-        let mut binding = SearchBarBinding::default();
+        let mut binding = FindBarBinding::default();
         binding.set_active(
             Some((bar.clone(), Box::new(target.downgrade()))),
             window,

@@ -1,7 +1,7 @@
 //! 面板 2D 光学边缘对齐、派生栏高与声明式 [`Bar`] 容器原语。
 //!
 //! 垂直高度全仓统一收敛为两档，均由真实子控件高度与语义呼吸留白派生（随 UI 字号等比缩放）：
-//! - [`bar_height`]（`InputShell::single_line_height + S4 * 2`，默认约 `34px`）：主结构栏与底栏（`TabBar`、`Tab`、单行 `Toolbar` 主行、大纲搜索栏、版本控制仓库头/统计行/上次提交栏与 `StatusBar`）；
+//! - [`bar_height`]（`InputShell::single_line_height + S4 * 2`，默认约 `34px`）：主结构栏与底栏（`TabBar`、`Tab`、单行 `PaneToolbar` 主行、大纲搜索栏、版本控制仓库头/统计行/上次提交栏与 `StatusBar`）；
 //! - [`row_height`]（`ui_line + S6`，默认约 `26px`）：密集滚动列表与树行（`TreeRowFrame`、单行 `ListItem`）。
 //!
 //! 面板四边留白共享唯一视觉基准线 [`content_inset`]（默认 `10px`），按贴边元素形态自动派生：
@@ -20,7 +20,7 @@ const PANEL_CONTENT_INSET: DefiniteLength = scale::S10;
 /// 地平线主栏容纳单行 `InputShell` 时的单侧纵向呼吸留白（默认 14px 字号下为 4px）。
 const HEADER_BAR_BREATHING: DefiniteLength = scale::S4;
 
-/// 需要跨区域地平线对齐的固定结构栏高度（`TabBar`、`Tab`、单行 `Toolbar` 主行、面板首行与底栏共用）。
+/// 需要跨区域地平线对齐的固定结构栏高度（`TabBar`、`Tab`、单行 `PaneToolbar` 主行、面板首行与底栏共用）。
 ///
 /// 直接由 [`InputShell::single_line_height`] 与对称呼吸留白 [`HEADER_BAR_BREATHING`] 派生并取整像素，
 /// 从架构上保证任何容纳单行输入框的地平线栏在所有字号下都具备清晰整像素与充足上下呼吸。

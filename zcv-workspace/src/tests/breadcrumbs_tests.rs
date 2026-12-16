@@ -11,7 +11,7 @@ use zcv_project::Project;
 use zcv_settings::{SettingsStore, UserSettings};
 
 use super::{Breadcrumbs, breadcrumb_segments};
-use crate::{Item, ItemEvent, ResolvedFilePath, ToolbarItemView};
+use crate::{Item, ItemEvent, PaneToolbarItemView, ResolvedFilePath};
 
 struct PathTestItem {
     path: PathBuf,

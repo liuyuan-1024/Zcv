@@ -30,7 +30,7 @@ members = [
     "zcv-preview-html",
     "zcv-path",
     "zcv-project",
-    "zcv-search",
+    "zcv-find",
     "zcv-settings",
     "zcv-settings-window",
     "zcv-terminal",
@@ -44,7 +44,7 @@ members = [
 ]
 resolver = "3"
 [workspace.package]
-version = "0.12.59"
+version = "0.12.60"
 edition = "2024"
 
 [workspace.lints.rust]
@@ -76,7 +76,7 @@ zcv-preview-html = { path = "zcv-preview-html" }
 zcv-path = { path = "zcv-path" }
 zcv-project = { path = "zcv-project" }
 zcv-project-tree = { path = "zcv-project-tree" }
-zcv-search = { path = "zcv-search" }
+zcv-find = { path = "zcv-find" }
 zcv-settings = { path = "zcv-settings" }
 zcv-settings-window = { path = "zcv-settings-window" }
 zcv-terminal = { path = "zcv-terminal" }

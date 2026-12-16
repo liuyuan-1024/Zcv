@@ -10,50 +10,52 @@ use zcv_language::LanguageRegistry;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_workspace::{Item, ItemHandle, SearchableItem, ToolbarItemLocation, ToolbarItemView};
+use zcv_workspace::{
+    Item, ItemHandle, PaneToolbarItemLocation, PaneToolbarItemView, SearchableItem,
+};
 
 use super::support::*;
-use crate::document_search::DocumentSearchButton;
+use crate::document_find::DocumentFindButton;
 
-fn document_search_button(cx: &mut TestAppContext) -> Entity<DocumentSearchButton> {
-    cx.new(|cx| DocumentSearchButton::new(Arc::new(LanguageRegistry::new()), cx))
+fn document_find_button(cx: &mut TestAppContext) -> Entity<DocumentFindButton> {
+    cx.new(|cx| DocumentFindButton::new(Arc::new(LanguageRegistry::new()), cx))
 }
 
 #[gpui::test]
-fn buffer_search_does_not_require_an_active_path(cx: &mut TestAppContext) {
+fn document_find_does_not_require_an_active_path(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let bar = document_search_button(cx);
+    let bar = document_find_button(cx);
     cx.add_window_view(|window, cx| {
         let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
         editor.update(cx, |editor, cx| editor.set_text("needle", cx));
-        let search_row = bar.update(cx, |bar, cx| bar.search_row(cx));
+        let find_row = bar.update(cx, |bar, cx| bar.find_row(cx));
         let active = Some(&editor as &dyn ItemHandle);
         let location = bar.update(cx, |bar, cx| bar.set_active_pane_item(active, window, cx));
-        assert_eq!(location, ToolbarItemLocation::PrimaryRight);
+        assert_eq!(location, PaneToolbarItemLocation::PrimaryRight);
         assert_eq!(
-            search_row.update(cx, |row, cx| row.set_active_pane_item(active, window, cx)),
-            ToolbarItemLocation::Hidden
+            find_row.update(cx, |row, cx| row.set_active_pane_item(active, window, cx)),
+            PaneToolbarItemLocation::Hidden
         );
         bar.update(cx, |bar, cx| bar.deploy(Some("needle".into()), window, cx));
         assert_eq!(
-            search_row.update(cx, |row, cx| row.set_active_pane_item(active, window, cx)),
-            ToolbarItemLocation::Secondary
+            find_row.update(cx, |row, cx| row.set_active_pane_item(active, window, cx)),
+            PaneToolbarItemLocation::Secondary
         );
         assert_eq!(editor.read(cx).active_path(cx), None);
         assert_eq!(editor.read(cx).search_count(cx), (1, Some(0)));
         bar.update(cx, |bar, cx| bar.set_active_pane_item(None, window, cx));
         assert_eq!(
-            search_row.update(cx, |row, cx| row.set_active_pane_item(None, window, cx)),
-            ToolbarItemLocation::Hidden
+            find_row.update(cx, |row, cx| row.set_active_pane_item(None, window, cx)),
+            PaneToolbarItemLocation::Hidden
         );
         TestView
     });
 }
 
 #[gpui::test]
-fn buffer_search_does_not_use_a_path_as_search_capability(cx: &mut TestAppContext) {
+fn document_find_does_not_use_a_path_as_search_capability(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let bar = document_search_button(cx);
+    let bar = document_find_button(cx);
     cx.add_window_view(|window, cx| {
         let item = cx.new(|cx| TestItem {
             focus: cx.focus_handle(),
@@ -64,7 +66,7 @@ fn buffer_search_does_not_use_a_path_as_search_capability(cx: &mut TestAppContex
         let location = bar.update(cx, |bar, cx| {
             bar.set_active_pane_item(Some(&item as &dyn ItemHandle), window, cx)
         });
-        assert_eq!(location, ToolbarItemLocation::Hidden);
+        assert_eq!(location, PaneToolbarItemLocation::Hidden);
         let item_focus = item.read(cx).focus_handle(cx);
         window.focus(&item_focus, cx);
         bar.update(cx, |bar, cx| bar.deploy(Some("needle".into()), window, cx));
@@ -78,13 +80,13 @@ fn buffer_search_does_not_use_a_path_as_search_capability(cx: &mut TestAppContex
 #[gpui::test]
 fn search_button_is_visible_for_editor_and_hidden_for_other_items(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let bar = document_search_button(cx);
+    let bar = document_find_button(cx);
     cx.add_window_view(|window, cx| {
         let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
         let editor_location = bar.update(cx, |bar, cx| {
             bar.set_active_pane_item(Some(&editor as &dyn ItemHandle), window, cx)
         });
-        assert_eq!(editor_location, ToolbarItemLocation::PrimaryRight);
+        assert_eq!(editor_location, PaneToolbarItemLocation::PrimaryRight);
 
         let other = cx.new(|cx| TestItem {
             focus: cx.focus_handle(),
@@ -95,7 +97,7 @@ fn search_button_is_visible_for_editor_and_hidden_for_other_items(cx: &mut TestA
         let other_location = bar.update(cx, |bar, cx| {
             bar.set_active_pane_item(Some(&other as &dyn ItemHandle), window, cx)
         });
-        assert_eq!(other_location, ToolbarItemLocation::Hidden);
+        assert_eq!(other_location, PaneToolbarItemLocation::Hidden);
         TestView
     });
 }
@@ -104,7 +106,7 @@ fn search_button_is_visible_for_editor_and_hidden_for_other_items(cx: &mut TestA
 #[gpui::test]
 fn search_button_is_hidden_for_composite_items_that_expose_an_editor(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let bar = document_search_button(cx);
+    let bar = document_find_button(cx);
     cx.add_window_view(|window, cx| {
         let inner_editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
         let composite = cx.new(|cx| CompositeItem {
@@ -116,7 +118,7 @@ fn search_button_is_hidden_for_composite_items_that_expose_an_editor(cx: &mut Te
         });
         assert_eq!(
             location,
-            ToolbarItemLocation::Hidden,
+            PaneToolbarItemLocation::Hidden,
             "组合 Item 暴露内层编辑器时不应再显示编辑器搜索工具区"
         );
         TestView
@@ -124,9 +126,9 @@ fn search_button_is_hidden_for_composite_items_that_expose_an_editor(cx: &mut Te
 }
 
 #[gpui::test]
-fn hidden_document_search_does_not_search_a_composite_editor(cx: &mut TestAppContext) {
+fn hidden_document_find_does_not_search_a_composite_editor(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let bar = document_search_button(cx);
+    let bar = document_find_button(cx);
     cx.add_window_view(|window, cx| {
         let registry = Arc::new(LanguageRegistry::new());
         let document = cx.new({
@@ -148,7 +150,7 @@ fn hidden_document_search_does_not_search_a_composite_editor(cx: &mut TestAppCon
         let location = bar.update(cx, |bar, cx| {
             bar.set_active_pane_item(Some(&composite as &dyn ItemHandle), window, cx)
         });
-        assert_eq!(location, ToolbarItemLocation::Hidden);
+        assert_eq!(location, PaneToolbarItemLocation::Hidden);
         assert_eq!(inner_editor.read(cx).search_count(cx), (0, None));
         let focus = inner_editor.read(cx).focus_handle();
         window.focus(&focus, cx);
@@ -158,14 +160,14 @@ fn hidden_document_search_does_not_search_a_composite_editor(cx: &mut TestAppCon
     });
 }
 
-/// 项目搜索结果仍走 Editor 管线，但当前 Item 的搜索目标是项目搜索本身。
+/// 项目内查找结果仍走 Editor 管线，但当前 Item 的搜索目标是项目内查找本身。
 #[gpui::test]
-fn project_search_view_acts_as_editor_and_owns_its_toolbar(cx: &mut TestAppContext) {
+fn project_find_view_acts_as_editor_and_owns_its_controls(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let root = AbsolutePathBuf::canonicalize(Path::new(".")).expect("测试项目目录应可规范化");
     let project = cx.new(|cx| Project::new(vec![root], Arc::new(LanguageRegistry::new()), cx));
-    let view = cx.new(|cx| crate::project_search::ProjectSearchView::new(project, cx));
-    let bar = document_search_button(cx);
+    let view = cx.new(|cx| crate::project_find::ProjectFindView::new(project, cx));
+    let bar = document_find_button(cx);
     cx.add_window_view(|window, cx| {
         let handle: &dyn ItemHandle = &view;
         assert!(
@@ -175,7 +177,7 @@ fn project_search_view_acts_as_editor_and_owns_its_toolbar(cx: &mut TestAppConte
         assert_eq!(
             handle
                 .as_searchable(cx)
-                .expect("项目搜索应可搜索")
+                .expect("项目内查找应可搜索")
                 .item_id(),
             view.entity_id(),
         );
@@ -184,26 +186,26 @@ fn project_search_view_acts_as_editor_and_owns_its_toolbar(cx: &mut TestAppConte
         });
         assert_eq!(
             location,
-            ToolbarItemLocation::Hidden,
-            "项目搜索视图自身不是编辑器实体，通用文档工具栏应隐藏"
+            PaneToolbarItemLocation::Hidden,
+            "项目内查找视图自身不是编辑器实体，通用文档工具栏应隐藏"
         );
         let focus = handle
             .act_as::<Editor>(cx)
-            .expect("项目搜索应暴露结果编辑器")
+            .expect("项目内查找应暴露结果编辑器")
             .read(cx)
             .focus_handle();
         window.focus(&focus, cx);
         bar.update(cx, |bar, cx| bar.deploy(Some("needle".into()), window, cx));
-        assert!(focus.is_focused(window), "隐藏的文档搜索栏不得抢走焦点");
+        assert!(focus.is_focused(window), "隐藏的文档内查找栏不得抢走焦点");
         TestView
     });
 }
 
-/// 搜索条在新活动 Item 上部署搜索；查询被派发给当前 Item。
+/// 查找栏在新活动 Item 上部署搜索；查询被派发给当前 Item。
 #[gpui::test]
-fn document_toolbar_deploys_search_on_the_active_item(cx: &mut TestAppContext) {
+fn document_find_controls_deploy_on_the_active_item(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let bar = document_search_button(cx);
+    let bar = document_find_button(cx);
     cx.add_window_view(|window, cx| {
         let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
         editor.update(cx, |editor, cx| editor.set_text("needle", cx));
@@ -217,14 +219,14 @@ fn document_toolbar_deploys_search_on_the_active_item(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn editor_cancel_collapses_selection_first_then_dismisses_document_search(cx: &mut TestAppContext) {
+fn editor_cancel_collapses_selection_first_then_dismisses_document_find(cx: &mut TestAppContext) {
     use gpui::{Context, Entity, Render, Window, div, prelude::*};
     use zcv_actions::{Cancel, SelectAll};
     use zcv_workspace::SearchableItem;
 
     struct Host {
         editor: Entity<Editor>,
-        bar: Entity<DocumentSearchButton>,
+        bar: Entity<DocumentFindButton>,
     }
 
     impl Render for Host {
@@ -242,7 +244,7 @@ fn editor_cancel_collapses_selection_first_then_dismisses_document_search(cx: &m
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let languages = Arc::new(LanguageRegistry::new());
     cx.update(|cx| zcv_editor::init(cx, languages.clone()));
-    let bar = document_search_button(cx);
+    let bar = document_find_button(cx);
     let (host, visual) = cx.add_window_view(|window, cx| {
         let editor = cx.new(|cx| Editor::single_line(languages, cx));
         editor.update(cx, |editor, cx| editor.set_text("needle text", cx));
@@ -272,7 +274,7 @@ fn editor_cancel_collapses_selection_first_then_dismisses_document_search(cx: &m
         (1, Some(0))
     );
 
-    // 第 1 次 Cancel：先收敛选区，搜索栏和高亮保持不变。
+    // 第 1 次 Cancel：先收敛选区，查找栏和高亮保持不变。
     visual.dispatch_action(Cancel);
     visual.run_until_parked();
     assert_eq!(
@@ -284,7 +286,7 @@ fn editor_cancel_collapses_selection_first_then_dismisses_document_search(cx: &m
         (1, Some(0))
     );
 
-    // 第 2 次 Cancel：无选区后冒泡到宿主，关闭文档搜索栏并清除高亮。
+    // 第 2 次 Cancel：无选区后冒泡到宿主，关闭文档内查找栏并清除高亮。
     visual.dispatch_action(Cancel);
     visual.run_until_parked();
     assert_eq!(

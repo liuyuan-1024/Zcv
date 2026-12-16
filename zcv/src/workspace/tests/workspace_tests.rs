@@ -307,7 +307,7 @@ fn latex_preview_precedes_search_on_the_document_toolbar(cx: &mut TestAppContext
         .debug_bounds("document-preview")
         .expect("应显示编译按钮");
     let search = visual
-        .debug_bounds("toolbar-file-search")
+        .debug_bounds("toolbar-document-find")
         .expect("应显示搜索按钮");
     assert_eq!(preview.center().y, search.center().y);
     assert!(preview.contains(&gpui::point(preview.center().x, breadcrumbs.center().y)));
@@ -326,7 +326,7 @@ fn latex_preview_precedes_search_on_the_document_toolbar(cx: &mut TestAppContext
     });
     visual.run_until_parked();
     assert!(visual.debug_bounds("document-preview").is_none());
-    assert!(visual.debug_bounds("toolbar-file-search").is_some());
+    assert!(visual.debug_bounds("toolbar-document-find").is_some());
 }
 
 #[gpui::test]

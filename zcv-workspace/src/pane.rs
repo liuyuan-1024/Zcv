@@ -26,7 +26,7 @@ use zcv_theme::{FileIcons, color, scale};
 use zcv_ui::{Button, ContextMenu, ContextMenuEntry, ContextMenuHost, SvgIcon, Tab, TabBar};
 
 use crate::{
-    DefaultPage, ItemEvent, ItemHandle, ResolvedFilePath, SplitDirection, Toolbar, Workspace,
+    DefaultPage, ItemEvent, ItemHandle, PaneToolbar, ResolvedFilePath, SplitDirection, Workspace,
     append_path_menu_entries,
     layout_state::{SerializedPane, SerializedPaneItem},
     shortcut_label_entry,
@@ -172,7 +172,7 @@ pub struct Pane {
     /// 宿主提供的标签栏控件，与功能模块自有操作组合显示。
     tab_bar_controls: Option<AnyView>,
     /// 顶部工具区；工具项由装配层注册，Pane 只负责随活动项同步。
-    toolbar: Entity<Toolbar>,
+    pane_toolbar: Entity<PaneToolbar>,
     /// 标签页右键菜单宿主。
     context_menu: ContextMenuHost,
     /// 拖拽标签经过内容区边缘热区时的分屏落点预览方向。
@@ -194,7 +194,7 @@ impl Pane {
             scroll_handle: ScrollHandle::new(),
             tab_bar_trailing: None,
             tab_bar_controls: None,
-            toolbar: cx.new(|_| Toolbar::new()),
+            pane_toolbar: cx.new(|_| PaneToolbar::new()),
             drag_split_direction: None,
         }
     }
@@ -420,7 +420,7 @@ impl Pane {
         self.activation_history.retain(|&id| id != item_id);
         self.activation_history.push(item_id);
         self.scroll_to_tab(index);
-        self.update_toolbar(window, cx);
+        self.update_pane_toolbar(window, cx);
         if previous_item_id != Some(item_id) {
             cx.emit(PaneEvent::ActivateItem {
                 item_id,
@@ -450,8 +450,8 @@ impl Pane {
     }
 
     /// 顶部工具区；装配层通过它注册工具项。
-    pub fn toolbar(&self) -> &Entity<Toolbar> {
-        &self.toolbar
+    pub fn toolbar(&self) -> &Entity<PaneToolbar> {
+        &self.pane_toolbar
     }
 
     /// 关闭已删除条目对应的标签页；目录删除时连同其中打开的文件一起关闭。
@@ -815,7 +815,7 @@ impl Pane {
                 self.activate_item_at(pos.min(self.tabs.len() - 1), window, cx);
             } else {
                 self.active = None;
-                self.update_toolbar(window, cx);
+                self.update_pane_toolbar(window, cx);
             }
         }
         // 焦点归还：聚焦新激活 item；全部关闭后回落到 Pane 自身句柄（tab 栏容器 track_focus 挂载，焦点链与 Pane 快捷键保持有效）。
@@ -865,7 +865,7 @@ impl Pane {
                 self.activate_item_at(pos.min(self.tabs.len() - 1), window, cx);
             } else {
                 self.active = None;
-                self.update_toolbar(window, cx);
+                self.update_pane_toolbar(window, cx);
             }
         }
         cx.emit(PaneEvent::RemovedItem { item_id });
@@ -940,10 +940,10 @@ impl Pane {
     }
 
     /// 把当前活动 Item 同步给工具区，让每个工具项重新选择位置与显隐。
-    fn update_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn update_pane_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active_item = self.active_item().map(|item| item.boxed_clone());
-        self.toolbar.update(cx, |toolbar, cx| {
-            toolbar.set_active_item(active_item.as_deref(), window, cx);
+        self.pane_toolbar.update(cx, |pane_toolbar, cx| {
+            pane_toolbar.set_active_item(active_item.as_deref(), window, cx);
         });
     }
 }
@@ -1145,7 +1145,7 @@ impl Render for Pane {
                         )),
                 )
             })
-            .child(self.toolbar.clone())
+            .child(self.pane_toolbar.clone())
             .child(
                 div()
                     .id(("pane-content", pane_entity.entity_id()))

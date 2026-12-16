@@ -9,7 +9,7 @@ use zcv_editor::Editor;
 use zcv_text::SearchQuery;
 use zcv_workspace::{Direction, Item, SearchEvent, SearchableItem, SearchableItemHandle};
 
-use crate::SearchBarBinding;
+use crate::FindBarBinding;
 
 pub(super) struct TestView;
 
@@ -134,7 +134,7 @@ impl Item for CompositeItem {
 }
 
 pub(super) struct BindingHost {
-    pub(super) binding: SearchBarBinding,
+    pub(super) binding: FindBarBinding,
 }
 
 impl Render for BindingHost {

@@ -1,7 +1,7 @@
 //! Item 协议：工作区标签页中文档视图的集成能力。
 //!
 //! 定义标签页与 Pane/Workspace 的稳定交互，不依赖具体 Editor、具体预览格式或 Pane 内部实现。
-//! Item 只通过 `show_toolbar` 与面包屑数据参与工具区；
+//! Item 只通过 `show_pane_toolbar` 与面包屑数据参与工具区；
 //! 工具项显隐与 git 投影由装配层按活动 Item 的类型与能力决定，不作为 Item 的能力标志。
 //! 预览视图等可选能力通过 [`Item::as_preview_item`] 桥接获取，不占用 Item 主接口。
 
@@ -56,7 +56,7 @@ pub trait Item: Focusable + EventEmitter<Self::Event> + Render + Sized + 'static
     }
 
     /// 当前 Item 是否允许 Pane 显示工具区；工具项内容由装配层注册，不经过 Item。
-    fn show_toolbar(&self) -> bool {
+    fn show_pane_toolbar(&self) -> bool {
         true
     }
 
@@ -236,7 +236,7 @@ pub trait ItemHandle: Send + 'static {
     fn boxed_clone(&self) -> Box<dyn ItemHandle>;
     fn tab_content_text(&self, cx: &App) -> SharedString;
     fn tab_icon(&self, cx: &App) -> Option<SharedString>;
-    fn show_toolbar(&self, cx: &App) -> bool;
+    fn show_pane_toolbar(&self, cx: &App) -> bool;
     fn is_dirty(&self, cx: &App) -> bool;
     fn item_path(&self, cx: &App) -> Option<PathBuf>;
     fn serialized_pane_item(&self, cx: &App) -> Option<SerializedPaneItem>;
@@ -315,8 +315,8 @@ impl<T: Item> ItemHandle for Entity<T> {
         self.read(cx).tab_icon(cx)
     }
 
-    fn show_toolbar(&self, cx: &App) -> bool {
-        self.read(cx).show_toolbar()
+    fn show_pane_toolbar(&self, cx: &App) -> bool {
+        self.read(cx).show_pane_toolbar()
     }
 
     fn is_dirty(&self, cx: &App) -> bool {

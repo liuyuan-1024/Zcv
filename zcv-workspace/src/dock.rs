@@ -389,7 +389,13 @@ impl Render for Dock {
             DockPosition::Bottom => deferred(handle.top(half)),
         };
 
-        frame.when(is_open, |frame| frame.child(handle))
+        frame.when(is_open, |frame| {
+            frame
+                .when(area == DockPosition::Bottom, |this| {
+                    this.child(Divider::top_fade(cx))
+                })
+                .child(handle)
+        })
     }
 }
 

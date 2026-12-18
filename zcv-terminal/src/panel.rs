@@ -67,6 +67,7 @@ impl TerminalPanel {
         let pane = cx.new(|cx| Pane::new(project.clone(), cx));
         let focus = cx.focus_handle();
         pane.update(cx, |pane, _| {
+            pane.use_panel_surface();
             pane.set_tab_bar_trailing(|cx: &App| {
                 div()
                     .debug_selector(|| "terminal-new".into())

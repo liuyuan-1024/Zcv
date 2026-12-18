@@ -379,7 +379,7 @@ impl Element for TerminalElement {
                     rects: Vec::new(),
                     cursor: None,
                     ime_marked_text,
-                    background: color::current(cx).editor_background,
+                    background: color::current(cx).panel_background,
                     hitbox,
                 };
                 let mut layout = layout;
@@ -853,7 +853,7 @@ fn row_to_styled_line(cells: &[IndexedCell], cx: &mut App) -> StyledRow {
     let mut span_style: Option<HighlightStyle> = None;
     let mut last_column: Option<usize> = None;
     let mut content_end = 0usize;
-    let default_background = color::current(cx).editor_background;
+    let default_background = color::current(cx).panel_background;
     let mut bg_ranges: Vec<(usize, usize, u32)> = Vec::new();
     let mut bg_start: Option<(usize, u32)> = None;
 

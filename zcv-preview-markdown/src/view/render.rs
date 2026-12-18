@@ -167,7 +167,7 @@ pub(super) fn render_block(
                         })
                         .collect::<Vec<_>>()
                         .into_iter();
-                    let marker_gap = scale::to_pixels(scale::S2, render_context.window);
+                    let marker_gap = scale::to_pixels(scale::S4, render_context.window);
                     let mut content = div().flex().flex_col().gap(scale::S4);
                     if let Some(first_child) = item_children.next() {
                         // 项头绝对定位到项首行顶端，避免被 flex 拉伸后垂直居中到多行内容中间。
@@ -391,17 +391,20 @@ fn render_table_row(
     render_context: &MarkdownRenderContext<'_>,
 ) -> AnyElement {
     let cx = render_context.cx;
+    let colors = color::current(cx);
     div()
         .flex()
         .w_full()
+        .when(is_header, |row| row.bg(colors.panel_background))
         .when(!is_header, |row| {
-            row.border_t_1().border_color(color::current(cx).border)
+            row.border_t_1().border_color(colors.border_variant)
         })
         .children(cells.iter().enumerate().map(|(cell_index, cell_content)| {
             let cell = div()
                 .flex_1()
                 .min_w(scale::S32)
-                .p(scale::S2)
+                .px(scale::S10)
+                .py(scale::S6)
                 .line_height(
                     render_context.type_scale.content_line().max(
                         inline_math_height(cell_content, render_context.math_images)
@@ -409,7 +412,7 @@ fn render_table_row(
                     ),
                 )
                 .when(cell_index > 0, |cell| {
-                    cell.border_l_1().border_color(color::current(cx).border)
+                    cell.border_l_1().border_color(colors.border_variant)
                 })
                 .when(is_header, |cell| cell.font_weight(FontWeight::SEMIBOLD));
             let cell = match alignments

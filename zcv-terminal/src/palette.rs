@@ -21,7 +21,7 @@ const fn rgb_u8(r: u8, g: u8, b: u8) -> Rgba {
 pub(crate) fn color_to_rgba(color: &Color, cx: &App) -> Rgba {
     match color {
         Color::Named(NamedColor::Foreground) => color::current(cx).text,
-        Color::Named(NamedColor::Background) => color::current(cx).editor_background,
+        Color::Named(NamedColor::Background) => color::current(cx).panel_background,
         Color::Named(named) => {
             let index = named_index(*named);
             if index >= 16 {
@@ -42,12 +42,12 @@ pub(crate) fn get_color_at_index(index: usize, cx: &App) -> Rgba {
         16..=255 => indexed_color(index as u8),
         // 256 前景 / 257 背景 / 258 光标：回退主题语义色。
         256 => color::current(cx).text,
-        257 => color::current(cx).editor_background,
+        257 => color::current(cx).panel_background,
         258 => color::current(cx).editor_cursor,
         // 259..267 为 dim 变体。
         259..=266 => theme_ansi_dim_colors(cx)[index - 259],
         267 => color::current(cx).text,
-        268 => color::current(cx).editor_background,
+        268 => color::current(cx).panel_background,
         _ => rgb_u8(128, 128, 128),
     }
 }

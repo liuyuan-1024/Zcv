@@ -427,7 +427,7 @@ impl Render for TerminalView {
             .tab_index(0)
             .size_full()
             .overflow_hidden()
-            .bg(color::current(cx).editor_background)
+            .bg(color::current(cx).panel_background)
             .px(content_inset(window))
             .py(scale::S8)
             .on_key_down(cx.listener(Self::handle_key_down))

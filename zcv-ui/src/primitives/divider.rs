@@ -1,7 +1,10 @@
 //! 声明式 `1px` 发丝分隔线原语：统一区分「结构骨架线」与「面板内弱分割线」。
 
-use gpui::{App, Axis, Div, ElementId, Pixels, Rgba, SharedString, Stateful, div, prelude::*, px};
-use zcv_theme::{color, fixed};
+use gpui::{
+    App, Axis, Deferred, Div, ElementId, Pixels, Rgba, SharedString, Stateful, deferred, div,
+    linear_color_stop, linear_gradient, prelude::*, px, transparent_black,
+};
+use zcv_theme::{color, fixed, shadow};
 
 /// 分隔线语义强度。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +33,9 @@ impl Divider {
     /// 全应用统一的可拖拽分隔线热区尺寸（居中覆盖在 `1px` 分隔线两侧）。
     pub const RESIZE_HITBOX: Pixels = px(6.0);
 
+    /// 结构栏与滚动内容区边界的极轻渐变过渡高度。
+    const EDGE_FADE_HEIGHT: Pixels = px(6.0);
+
     /// 水平结构分隔线（全宽 × `1px`，`colors.border`）。
     pub fn horizontal(cx: &App) -> Div {
         div()
@@ -39,13 +45,13 @@ impl Divider {
             .bg(DividerTone::Structural.color(cx))
     }
 
-    /// 垂直弱分隔线（`1px` × 交叉轴自适应高度，`colors.border_variant`）。
-    pub fn vertical_subtle(cx: &App) -> Div {
+    /// 垂直结构分隔线（`1px` × 交叉轴自适应高度，`colors.border`）。
+    pub fn vertical(cx: &App) -> Div {
         div()
             .w(fixed::HAIRLINE)
             .self_stretch()
             .flex_shrink_0()
-            .bg(DividerTone::Subtle.color(cx))
+            .bg(DividerTone::Structural.color(cx))
     }
 
     /// 不占布局高度的底部覆盖发丝线（用于 `TitleBar` / `TabBar` 等结构栏）。
@@ -64,6 +70,34 @@ impl Divider {
             .inset_0()
             .border_b_1()
             .border_color(DividerTone::Subtle.color(cx))
+    }
+
+    /// 贴在容器底边外侧、向下淡出的极轻渐变过渡（用于面包屑工具栏下方柔和滚动裁切边缘）。
+    pub fn bottom_fade(cx: &App) -> Deferred {
+        Self::edge_fade(180.0, false, cx)
+    }
+
+    /// 贴在容器顶边外侧、向上淡出的极轻渐变过渡（用于底部停靠面板与底栏上方建立层次）。
+    pub fn top_fade(cx: &App) -> Deferred {
+        Self::edge_fade(0.0, true, cx)
+    }
+
+    fn edge_fade(angle_deg: f32, above_top: bool, cx: &App) -> Deferred {
+        let fade = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .h(Self::EDGE_FADE_HEIGHT)
+            .bg(linear_gradient(
+                angle_deg,
+                linear_color_stop(shadow::edge_fade_color(cx), 0.0),
+                linear_color_stop(transparent_black(), 1.0),
+            ));
+        deferred(if above_top {
+            fade.bottom_full()
+        } else {
+            fade.top_full()
+        })
     }
 
     /// 按语义强度返回对应边线色，供容器直接绘制单边 `border_*_1()` 使用。

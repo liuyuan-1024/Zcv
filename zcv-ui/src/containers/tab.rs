@@ -5,7 +5,7 @@
 
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    Stateful, StatefulInteractiveElement, ViewElement, Window, div, prelude::*,
+    Rgba, Stateful, StatefulInteractiveElement, ViewElement, Window, div, prelude::*,
 };
 use zcv_theme::{color, scale};
 
@@ -16,6 +16,7 @@ pub struct Tab {
     div: Stateful<Div>,
     selected: bool,
     italic: bool,
+    active_background: Option<Rgba>,
     start_slot: Option<AnyElement>,
     end_slot: Option<AnyElement>,
     children: Vec<AnyElement>,
@@ -27,6 +28,7 @@ impl Tab {
             div: div().id(id),
             selected: false,
             italic: false,
+            active_background: None,
             start_slot: None,
             end_slot: None,
             children: Vec::new(),
@@ -36,6 +38,12 @@ impl Tab {
     /// 设置选中状态。
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// 覆盖选中态背景色，使活动标签与所属容器表面（如停靠面板）无缝衔接。
+    pub fn active_background(mut self, background: Rgba) -> Self {
+        self.active_background = Some(background);
         self
     }
 
@@ -88,7 +96,8 @@ impl RenderOnce for Tab {
             colors.text_muted
         };
         let bg = if self.selected {
-            colors.tab_active_background
+            self.active_background
+                .unwrap_or(colors.tab_active_background)
         } else {
             gpui::rgba(0)
         };

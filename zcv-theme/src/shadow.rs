@@ -2,7 +2,7 @@
 //!
 //! 阴影参数随主题外观（深色 / 浅色）调整透明度，避免各组件零散调用 GPUI 原生 `.shadow_*()`。
 
-use gpui::{App, BoxShadow, Global, WindowAppearance, hsla, point, px};
+use gpui::{App, BoxShadow, Global, Hsla, WindowAppearance, hsla, point, px};
 
 use crate::theme_data::ThemeData;
 
@@ -35,6 +35,12 @@ fn shadow_layer(alpha: f32, offset_y: f32, blur: f32) -> BoxShadow {
         spread_radius: px(0.0),
         inset: false,
     }
+}
+
+/// 面板与内容区边界的极轻渐变过渡起始色：贴近边线处最深，向外柔和淡出。
+pub fn edge_fade_color(cx: &App) -> Hsla {
+    let alpha = if is_dark(cx) { 0.16 } else { 0.05 };
+    hsla(0.0, 0.0, 0.0, alpha)
 }
 
 /// 轻阴影：用于 Tooltip 等轻提示浮层。

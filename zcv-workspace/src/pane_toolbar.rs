@@ -192,10 +192,7 @@ impl Render for PaneToolbar {
             }
             if has_right {
                 row = row.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(scale::S6)
+                    zcv_ui::Bar::actions()
                         .justify_end()
                         .when(has_left, |this| this.flex_none())
                         .when(!has_left, |this| this.flex_1())
@@ -208,6 +205,7 @@ impl Render for PaneToolbar {
         container
             .children(secondary)
             .child(Divider::bottom_overlay_subtle(cx))
+            .child(Divider::bottom_fade(cx))
     }
 }
 

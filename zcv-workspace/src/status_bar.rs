@@ -131,6 +131,8 @@ impl Render for StatusBar {
             .collect();
         bar_frame(window, cx)
             .id("status-bar")
+            .relative()
+            .child(Divider::top_fade(cx))
             .child(region(left, true))
             .child(region(right, false))
     }

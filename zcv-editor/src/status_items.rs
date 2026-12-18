@@ -46,9 +46,14 @@ impl CursorPosition {
 impl StatusItemView for CursorPosition {
     fn set_active_pane_item(&mut self, item: Option<&dyn ItemHandle>, cx: &mut Context<Self>) {
         self._subscription = None;
-        self.can_navigate = item.is_some_and(|item| item.can_navigate_to_line_column(cx));
 
-        if let Some(editor) = item.and_then(|item| item.act_as::<Editor>(cx)) {
+        let editor = item
+            .filter(|item| item.as_preview_item(cx).is_none())
+            .and_then(|item| item.act_as::<Editor>(cx));
+        self.can_navigate =
+            editor.is_some() && item.is_some_and(|item| item.can_navigate_to_line_column(cx));
+
+        if let Some(editor) = editor {
             self._subscription = Some(cx.observe(&editor, |this, editor, cx| {
                 this.cursor_text = editor.read(cx).cursor_text(cx);
                 cx.notify();

@@ -2,8 +2,7 @@
 
 use gpui::{App, Context, EventEmitter, Render, Subscription, Window, div, prelude::*};
 use zcv_actions::TogglePreview;
-use zcv_theme::scale;
-use zcv_ui::Button;
+use zcv_ui::{Bar, Button};
 
 use crate::{
     ItemEvent, ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView,
@@ -126,11 +125,8 @@ impl Render for PreviewControls {
             }
             None => return div(),
         };
-        div()
+        Bar::actions()
             .debug_selector(|| "document-preview".into())
-            .flex()
-            .items_center()
-            .gap(scale::S2)
             .children(sync_button)
             .child(button.on_click(move |_, window, cx| {
                 window.dispatch_action(Box::new(TogglePreview), cx);

@@ -128,7 +128,7 @@ impl TreeRowFrame {
                         .top(Pixels::ZERO)
                         .w(fixed::HAIRLINE)
                         .h_full()
-                        .bg(colors.border_variant)
+                        .bg(colors.border)
                 }))
                 .child(
                     div()

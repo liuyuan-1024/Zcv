@@ -69,6 +69,16 @@ pub fn tree_vertical_inset(window: &Window, cx: &App) -> Pixels {
 pub struct Bar;
 
 impl Bar {
+    /// 栏内相邻动作按钮或工具项的统一水平间距（默认 14px 字号下为 6px）。
+    pub const ACTION_GAP: DefiniteLength = scale::S6;
+
+    /// 栏内操作按钮组容器：统一横向居中排列与相邻按钮间距（[`Self::ACTION_GAP`]）。
+    ///
+    /// 用于 `TabBar` 尾部操作、`PaneToolbar` 右侧工具组以及单工具项内的多按钮组合，保证全应用所有结构栏的按钮间距一致。
+    pub fn actions() -> Div {
+        div().flex().items_center().gap(Self::ACTION_GAP)
+    }
+
     /// 固定高度的地平线主栏（[`bar_height`]）：用于不换行的单行面板栏与底栏。
     pub fn header(window: &Window, cx: &App) -> Div {
         Self::base(window, cx).h(bar_height(window, cx))

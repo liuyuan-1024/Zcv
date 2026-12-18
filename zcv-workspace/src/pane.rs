@@ -22,7 +22,7 @@ use gpui::{
 };
 use zcv_actions::{CloseTab, NextTab, PrevTab, ReopenClosedTab};
 use zcv_project::Project;
-use zcv_theme::{FileIcons, color, scale};
+use zcv_theme::{FileIcons, color};
 use zcv_ui::{Button, ContextMenu, ContextMenuEntry, ContextMenuHost, SvgIcon, Tab, TabBar};
 
 use crate::{
@@ -177,6 +177,8 @@ pub struct Pane {
     context_menu: ContextMenuHost,
     /// 拖拽标签经过内容区边缘热区时的分屏落点预览方向。
     drag_split_direction: Option<SplitDirection>,
+    /// 停靠面板内嵌的 Pane 使用 `panel_background`，使活动标签与面板内容区无缝衔接。
+    panel_surface: bool,
 }
 
 impl Pane {
@@ -196,7 +198,13 @@ impl Pane {
             tab_bar_controls: None,
             pane_toolbar: cx.new(|_| PaneToolbar::new()),
             drag_split_direction: None,
+            panel_surface: false,
         }
+    }
+
+    /// 标记此 Pane 承载停靠面板内容，背景与活动标签统一使用 `panel_background`。
+    pub fn use_panel_surface(&mut self) {
+        self.panel_surface = true;
     }
 
     pub(crate) fn enable_closed_tabs(&mut self) {
@@ -1106,6 +1114,13 @@ impl Render for Pane {
             });
         let pane_focus = self.focus.clone();
 
+        let surface_bg = if self.panel_surface {
+            color::current(cx).panel_background
+        } else {
+            color::current(cx).editor_background
+        };
+        let active_tab_bg = self.panel_surface.then_some(surface_bg);
+
         div()
             .track_focus(&self.focus)
             .key_context("Pane")
@@ -1115,7 +1130,7 @@ impl Render for Pane {
             .flex_col()
             .overflow_hidden()
             .size_full()
-            .bg(color::current(cx).editor_background)
+            .bg(surface_bg)
             .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
                 if !pane_focus.contains_focused(window, cx) {
                     window.focus(&pane_focus, cx);
@@ -1139,6 +1154,7 @@ impl Render for Pane {
                                 trailing,
                                 reopen_button,
                                 tab_bar_controls: self.tab_bar_controls.clone(),
+                                active_tab_bg,
                             },
                             window,
                             cx,
@@ -1182,6 +1198,7 @@ struct TabBarRenderParams<'a> {
     trailing: Option<TabBarTrailing>,
     reopen_button: Option<gpui::Div>,
     tab_bar_controls: Option<AnyView>,
+    active_tab_bg: Option<gpui::Rgba>,
 }
 
 fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> impl IntoElement {
@@ -1190,16 +1207,7 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
         .iter()
         .enumerate()
         .map(|(ix, item)| {
-            render_tab(
-                item.as_ref(),
-                ix,
-                Some(item.item_id()) == params.active_item_id,
-                params.transient_items.contains(&item.item_id()),
-                &params.pane_entity,
-                window.rem_size(),
-                cx,
-            )
-            .into_any_element()
+            render_tab(item.as_ref(), ix, &params, window.rem_size(), cx).into_any_element()
         })
         .chain(std::iter::once(
             render_tab_bar_drop_target(&params.pane_entity, params.tabs.len(), cx)
@@ -1214,10 +1222,7 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
         || params.tab_bar_controls.is_some()
     {
         tab_bar = tab_bar.with_trailing(
-            div()
-                .flex()
-                .items_center()
-                .gap(scale::S6)
+            zcv_ui::Bar::actions()
                 .children(params.reopen_button)
                 .children(params.trailing.map(|trailing| trailing(cx)))
                 .children(params.tab_bar_controls),
@@ -1256,21 +1261,26 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
 fn render_tab(
     item: &dyn ItemHandle,
     ix: usize,
-    is_active: bool,
-    is_transient: bool,
-    pane_entity: &Entity<Pane>,
+    params: &TabBarRenderParams<'_>,
     ui_size: Pixels,
     cx: &App,
 ) -> impl IntoElement {
     let item_id = item.item_id();
+    let is_active = Some(item_id) == params.active_item_id;
+    let is_transient = params.transient_items.contains(&item_id);
+    let pane_entity = &params.pane_entity;
     let activate_entity = pane_entity.clone();
     let context_menu_entity = pane_entity.clone();
     let close_entity = pane_entity.clone();
 
-    Tab::new(("tab", item_id))
+    let mut tab = Tab::new(("tab", item_id))
         .selected(is_active)
-        .italic(is_transient)
-        .start_slot(item_icon(Some(item), cx))
+        .italic(is_transient);
+    if let Some(bg) = params.active_tab_bg {
+        tab = tab.active_background(bg);
+    }
+
+    tab.start_slot(item_icon(Some(item), cx))
         .end_slot(tab_end_button(
             &close_entity,
             item_id,

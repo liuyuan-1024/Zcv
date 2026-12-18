@@ -77,7 +77,7 @@ fn status_items_start_without_projection(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn preview_exposes_source_cursor_without_language(cx: &mut TestAppContext) {
+fn preview_hides_source_cursor_and_language(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     cx.update(|cx| crate::init(cx, Arc::new(LanguageRegistry::new())));
     let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
@@ -95,9 +95,9 @@ fn preview_exposes_source_cursor_without_language(cx: &mut TestAppContext) {
         language.set_active_pane_item(Some(preview.as_ref()), cx)
     });
     cx.read_entity(&cursor, |cursor, _| {
-        assert!(!cursor.cursor_text.is_empty());
-        assert!(cursor.can_navigate);
-        assert!(cursor._subscription.is_some());
+        assert!(cursor.cursor_text.is_empty());
+        assert!(!cursor.can_navigate);
+        assert!(cursor._subscription.is_none());
     });
     cx.read_entity(&language, |language, _| {
         assert!(language.language.is_empty());
@@ -107,7 +107,11 @@ fn preview_exposes_source_cursor_without_language(cx: &mut TestAppContext) {
     cursor.update(cx, |cursor, cx| {
         cursor.set_active_pane_item(Some(editor.as_ref()), cx)
     });
-    cx.read_entity(&cursor, |cursor, _| assert!(cursor.can_navigate));
+    cx.read_entity(&cursor, |cursor, _| {
+        assert!(!cursor.cursor_text.is_empty());
+        assert!(cursor.can_navigate);
+        assert!(cursor._subscription.is_some());
+    });
 }
 
 struct SettingsTestHost {

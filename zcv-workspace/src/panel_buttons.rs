@@ -92,7 +92,7 @@ impl Render for PanelButtons {
         // 左侧面板按钮组的分隔线画在按钮组之后；
         // 右侧面板按钮组的分隔线画在按钮组之前，承担与底栏按钮组之间的分隔；
         // 底栏按钮组不画线——它在右侧区域中部，画前导线时一旦左侧状态项隐藏（如未打开文件）就会悬空。
-        let divider = Divider::vertical(cx);
+        let divider = Divider::vertical_subtle(cx);
         let content = div().flex().items_center().gap(scale::S6).children(buttons);
         match area {
             DockPosition::Left => div()

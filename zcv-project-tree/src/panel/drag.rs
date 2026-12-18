@@ -7,8 +7,8 @@ use std::{collections::HashSet, path::Path, rc::Rc, time::Duration};
 
 use gpui::{App, Context, Div, FontWeight, Task, Window, div, prelude::*, px};
 use zcv_path::AbsolutePathBuf;
-use zcv_theme::{FileIcons, color, radius, scale, shadow, typography};
-use zcv_ui::SvgIcon;
+use zcv_theme::{FileIcons, color, radius, scale, typography};
+use zcv_ui::{Surface, SvgIcon, TextSize};
 
 use super::{
     ProjectTreePanel,
@@ -156,7 +156,7 @@ impl Render for DraggedEntryView {
         let count = items.len();
         if count == 1 {
             // 单项拖影：单行图标 + 名称，无徽标，保持简洁。
-            return entry_card(window, cx)
+            return entry_card(true, window, cx)
                 .child(SvgIcon::new(entry_icon(&self.drag.active_selection)))
                 .child(self.drag.preview_name.clone());
         }
@@ -175,9 +175,7 @@ impl Render for DraggedEntryView {
         for (i, path) in back_layers.into_iter().rev().enumerate() {
             let depth = (layer_total - i) as f32;
             stack = stack.child(
-                entry_card(window, cx)
-                    .border_1()
-                    .border_color(theme.border)
+                entry_card(false, window, cx)
                     .absolute()
                     .top(px(LAYER_OFFSET_Y * depth))
                     .left(px(LAYER_OFFSET_X * depth))
@@ -186,11 +184,9 @@ impl Render for DraggedEntryView {
                     .child(entry_name(path)),
             );
         }
+        let (badge_size, badge_line) = TextSize::Xs.resolve(window.rem_size(), cx);
         stack.child(
-            entry_card(window, cx)
-                .border_1()
-                .border_color(theme.border)
-                .shadow(shadow::light(cx))
+            entry_card(true, window, cx)
                 .child(SvgIcon::new(entry_icon(active)))
                 .child(self.drag.preview_name.clone())
                 // 数量徽标：反色实心圆角胶囊（正文色底 + 底色字），任何主题下都高对比醒目。
@@ -201,10 +197,12 @@ impl Render for DraggedEntryView {
                         .justify_center()
                         .h(scale::S16)
                         .min_w(scale::S16)
-                        .px(scale::S2)
+                        .px(scale::S4)
                         .rounded(radius::FULL)
                         .bg(theme.text)
                         .text_color(theme.background)
+                        .text_size(badge_size)
+                        .line_height(badge_line)
                         .font_weight(FontWeight::BOLD)
                         .child(format!("{count} 项")),
                 ),
@@ -212,11 +210,17 @@ impl Render for DraggedEntryView {
     }
 }
 
-/// 幽灵卡片基调：与面板行同源（一行高、选中色底、图标 + 名称）。
-fn entry_card(window: &Window, cx: &App) -> Div {
+/// 幽灵卡片基调：经 `Surface` 绘制统一浮层外壳（单行高、图标 + 名称）。
+fn entry_card(elevated: bool, window: &Window, cx: &App) -> Div {
     let ui_size = window.rem_size();
     let line_height = typography::ui_line_at(ui_size, cx);
-    div()
+    let surface = if elevated {
+        Surface::tooltip(cx)
+    } else {
+        Surface::inline(cx).bg(color::current(cx).elevated_surface_background)
+    };
+    surface
+        .shell(radius::R6)
         .flex()
         .flex_row()
         .items_center()
@@ -225,8 +229,6 @@ fn entry_card(window: &Window, cx: &App) -> Div {
         .text_size(ui_size)
         .line_height(line_height)
         .h(line_height)
-        .rounded(radius::R2)
-        .bg(color::current(cx).elevated_surface_background)
 }
 
 /// 选中条目的图标：目录/文件按本地 metadata 实时判断（后景层每帧至多 2 次，开销可忽略）。

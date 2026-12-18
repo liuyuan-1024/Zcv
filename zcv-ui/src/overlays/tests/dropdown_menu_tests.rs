@@ -236,5 +236,11 @@ fn menu_fits_without_covering_the_trigger_in_a_short_window(cx: &mut TestAppCont
     let scrollbar = visual
         .debug_bounds("context-menu-scrollbar")
         .expect("菜单应挂载滚动条");
-    assert_eq!(scrollbar, rows, "滚动条应覆盖实际收缩后的滚动区域");
+    let menu = visual.debug_bounds("context-menu").expect("菜单面板应可见");
+    assert!(
+        (menu.right() - scrollbar.right() - px(1.0)).abs() < px(0.1)
+            && (scrollbar.top() - menu.top() - px(1.0)).abs() < px(0.1)
+            && (menu.bottom() - scrollbar.bottom() - px(1.0)).abs() < px(0.1),
+        "滚动条轨道应贴收缩后的菜单边框内侧，不叠加内容内边距：滚动条 {scrollbar:?}，菜单 {menu:?}"
+    );
 }

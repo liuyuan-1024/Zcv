@@ -34,7 +34,7 @@ const MAX_SYMBOL_INDENT_DEPTH: usize = 6;
 const QUICK_ACCESS_PLACEHOLDER: &str = "搜索文件、命令（>）、符号（@）或行列（:）";
 
 fn search_height(window: &Window, cx: &App) -> Pixels {
-    typography::ui_line_at(window.rem_size(), cx) + scale::to_pixels(scale::S4, window) * 2.0
+    typography::ui_line_at(window.rem_size(), cx) + scale::to_pixels(scale::S2, window) * 2.0
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -1253,22 +1253,20 @@ impl Render for QuickAccess {
         let colors = *color::current(cx);
         let is_open = self.host.is_open();
         let shortcut = zcv_keymap::display_shortcut(&FocusQuickAccess, cx);
-        let mut trigger = div()
+        let mut trigger = Surface::inline(cx)
+            .bg(colors.element_hover)
+            .border_color(colors.border_variant)
+            .shell(radius::R6)
             .id("top-bar.quick-access")
             .debug_selector(|| "quick-access-input".into())
             .relative()
             .flex()
             .items_center()
             .min_w_0()
-            .overflow_hidden()
             .w_full()
             .h(search_height(window, cx))
             .px(scale::S10)
             .gap(scale::S6)
-            .rounded(radius::outer(radius::R2, scale::S4))
-            .border_1()
-            .border_color(colors.border_variant)
-            .bg(colors.element_hover)
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,

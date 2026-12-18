@@ -32,8 +32,8 @@ const REDUCED_MOTION_REFRESH_INTERVAL: Duration = Duration::from_millis(500);
 const MINIMUM_RESUME_DURATION: Duration = Duration::from_millis(800);
 /// 新提示从下方进入的时长。
 const TOAST_ENTER_DURATION: Duration = Duration::from_millis(280);
-/// 内容主体的最大宽度，超长文本在此宽度内自动换行。
-const TOAST_MAX_WIDTH: f32 = 384.0;
+/// 内容主体的最大宽度，超长文本在此宽度内自动换行，随 UI 字号等比缩放。
+const TOAST_MAX_WIDTH: gpui::DefiniteLength = scale::structural(385.0);
 /// 常驻提示边框中语义色的混合权重。
 const PERSISTENT_BORDER_TINT: f32 = 0.65;
 
@@ -451,7 +451,7 @@ impl Render for ToastLayer {
             .flex_col()
             .items_end()
             .w_full()
-            .max_w(px(TOAST_MAX_WIDTH))
+            .max_w(TOAST_MAX_WIDTH)
             .max_h(relative(1.0))
             .overflow_y_scroll()
             .track_scroll(&self.scroll_handle);

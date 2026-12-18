@@ -738,7 +738,7 @@ fn render_dependent_row(row: Div, cx: &App) -> Div {
             .top(scale::S4)
             .bottom(scale::S4)
             .w(fixed::HAIRLINE)
-            .bg(Divider::color(DividerTone::Structural, cx)),
+            .bg(Divider::color(DividerTone::Subtle, cx)),
     )
 }
 

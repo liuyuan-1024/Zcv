@@ -181,7 +181,7 @@ pub(super) fn build_block_elements(
                 .flex()
                 .items_center()
                 .px(scale::S6)
-                .child(Divider::horizontal(cx))
+                .child(Divider::horizontal_subtle(cx))
                 .into_any_element(),
             DisplayBlockKind::BufferHeader => {
                 buffer_header_element(&block.block, block.row, false, editor, window, cx)

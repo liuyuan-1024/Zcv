@@ -10,6 +10,7 @@ path = "src/title_bar.rs"
 [dependencies]
 gpui.workspace = true
 zcv-theme.workspace = true
+zcv-ui.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

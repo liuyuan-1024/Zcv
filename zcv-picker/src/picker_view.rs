@@ -393,7 +393,7 @@ impl<D: PickerDelegate> Picker<D> {
             div()
                 .flex_none()
                 .debug_selector(|| "picker-footer".into())
-                .child(Divider::horizontal(cx))
+                .child(Divider::horizontal_subtle(cx))
                 .child(
                     div()
                         .p(PICKER_LIST_PADDING)

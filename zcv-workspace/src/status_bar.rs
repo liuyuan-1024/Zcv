@@ -152,7 +152,13 @@ fn bar_frame(window: &Window, cx: &App) -> Div {
 
 /// 渲染一侧的 item 序列；无内容时 item 自己渲染空元素，分隔线由 item 自己绘制。
 fn region(items: Vec<&dyn StatusItemViewHandle>, justify_start: bool) -> Div {
-    let wrapper = div().flex_1().flex().items_center().gap(scale::S6);
+    let wrapper = div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .gap(scale::S6);
     let wrapper = if justify_start {
         wrapper.justify_start()
     } else {

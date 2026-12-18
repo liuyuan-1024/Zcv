@@ -13,7 +13,7 @@ use gpui::{
 use zcv_actions::menu::{Cancel, Confirm, SelectFirst, SelectLast, SelectNext, SelectPrevious};
 use zcv_theme::{color, scale};
 
-use crate::{ListItem, Scrollbar, Shortcut, Surface, SvgIcon, row_height};
+use crate::{Divider, ListItem, Scrollbar, Shortcut, Surface, SvgIcon, row_height};
 
 /// 菜单项确认回调；参数为菜单打开时的焦点上下文。
 type EntryHandler = Rc<dyn Fn(Option<&FocusHandle>, &mut Window, &mut App)>;
@@ -331,7 +331,6 @@ impl ContextMenu {
 
 impl Render for ContextMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = *color::current(cx);
         // 勾选列只在菜单确实含勾选项时占用，普通菜单项不预留缩进。
         let has_toggles = self
             .items
@@ -358,10 +357,9 @@ impl Render for ContextMenu {
                 ContextMenuItem::Separator => {
                     rows = rows.child(
                         div()
-                            .h(px(1.0))
                             .my(scale::S4)
                             .mx(scale::S8)
-                            .bg(colors.border),
+                            .child(Divider::horizontal_subtle(cx)),
                     );
                 }
                 ContextMenuItem::Entry(entry) => {

@@ -4,7 +4,7 @@
 //! 快捷键文本由调用方解析后注入（`TooltipSpec::shortcut`），本模块不查询快捷键注册表。
 //! 悬停延迟与触发由 gpui 的 `div.tooltip()` 机制承担，这里只负责气泡视觉。
 
-use gpui::{Action, AnyView, App, Context, Render, Window, div, prelude::*, px};
+use gpui::{Action, AnyView, App, Context, Render, Window, div, prelude::*};
 use zcv_theme::{color, radius, scale, typography};
 
 use crate::{Shortcut, Surface, TextSize};
@@ -87,7 +87,7 @@ impl Render for TooltipView {
                 div()
                     // 限制气泡宽度，让长文本自然换行；
                     // 每行也可以自行包含换行符。
-                    .max_w(px(480.0))
+                    .max_w(scale::structural(480.0))
                     .text_color(color::current(cx).text)
                     .child(line.clone()),
             );

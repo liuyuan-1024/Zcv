@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FocusHandle, FontWeight, IntoElement, Pixels, RenderOnce, SharedString,
-    ViewElement, Window, div, prelude::*, px,
+    App, DefiniteLength, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce, SharedString,
+    ViewElement, Window, div, prelude::*,
 };
 use zcv_theme::{color, scale};
 
@@ -25,8 +25,8 @@ pub enum ConfirmAnswer {
 
 type AnswerHandler = Rc<dyn Fn(ConfirmAnswer, &mut Window, &mut App)>;
 
-/// 卡片宽度上限：防止长确认文案把浮层拉得过宽。
-const CARD_MAX_WIDTH: Pixels = px(360.);
+/// 卡片宽度上限：防止长确认文案把浮层拉得过宽，随 UI 字号等比缩放。
+const CARD_MAX_WIDTH: DefiniteLength = scale::structural(360.0);
 
 /// 确认浮层（Builder 模式）。
 ///

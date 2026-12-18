@@ -16,8 +16,8 @@ use zcv_project::{GitOperationKind, GitScanState, RemoteOperationState};
 use zcv_theme::{color, radius, scale};
 use zcv_ui::{
     Bar, Button, ButtonSize, ButtonStyle, Checkbox, Clickable, Divider, DividerTone, IconFrame,
-    Scrollbar, SvgIcon, Text, TooltipSpec, TreeDisclosure, TreeNodeRow, TreeRowFrame, TreeState,
-    content_inset, control_inset, selection_border, tree_row_label, tree_vertical_inset,
+    Scrollbar, Surface, SvgIcon, Text, TooltipSpec, TreeDisclosure, TreeNodeRow, TreeRowFrame,
+    TreeState, content_inset, control_inset, selection_border, tree_row_label, tree_vertical_inset,
 };
 use zcv_workspace::OpenOptions;
 
@@ -174,12 +174,12 @@ fn render_repository_header(
     });
     Bar::header_flexible(window, cx)
         .id(ElementId::Name("version-control-repository-header".into()))
-        .border_b_1()
-        .border_color(Divider::color(DividerTone::Structural, cx))
+        .relative()
         .flex_wrap()
         .gap_x(scale::S6)
         .gap_y(scale::S2)
         .text_color(colors.text)
+        .child(Divider::bottom_overlay_subtle(cx))
         .child(
             div()
                 .debug_selector(|| "version-control-repository-button".into())
@@ -340,11 +340,11 @@ fn render_stats_row(
         });
 
     Bar::header_flexible(window, cx)
-        .border_b_1()
-        .border_color(Divider::color(DividerTone::Structural, cx))
+        .relative()
         .flex_wrap()
         .gap_x(scale::S6)
         .gap_y(scale::S2)
+        .child(Divider::bottom_overlay_subtle(cx))
         .child(counts.debug_selector(|| "version-control-diff-counts".into()))
         .child(
             div()
@@ -441,15 +441,11 @@ fn render_row(
                 .content(section.label());
             if show_checkbox {
                 // 已暂存组显示勾选（点击 = 全部取消暂存）、未暂存组显示未勾选（点击 = 全部暂存）。
-                let colors = color::current(cx);
-                let count_label = Text::xs_muted(window, cx)
+                let count_label = Surface::inline(cx)
+                    .shell(radius::R4)
                     .flex_none()
                     .px(scale::S4)
-                    .rounded(radius::R4)
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.surface_background)
-                    .child(file_count.to_string());
+                    .child(Text::xs_muted(window, cx).child(file_count.to_string()));
                 frame = frame.trailing(count_label).trailing(
                     Checkbox::new(
                         ElementId::Name(
@@ -635,7 +631,7 @@ fn render_commit_footer(
     let editor_focus = editor.read(cx).focus_handle();
     div()
         .border_t_1()
-        .border_color(Divider::color(DividerTone::Structural, cx))
+        .border_color(Divider::color(DividerTone::Subtle, cx))
         .flex()
         .flex_col()
         // 提交信息编辑区（observe 已让按键即时触发重绘；点击卡片内空白保持焦点在提交编辑器）。

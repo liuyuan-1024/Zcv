@@ -119,7 +119,7 @@ fn empty_home_list(window: &Window, cx: &App) -> impl IntoElement {
         .gap(scale::S2)
         .children(recent)
         .when(has_recent, |list| {
-            list.child(div().py(scale::S4).child(Divider::horizontal(cx)))
+            list.child(div().py(scale::S4).child(Divider::horizontal_subtle(cx)))
         })
         .child(action_entry("open-file", "打开本地文件", OpenLocalFile, cx))
         .child(action_entry(
@@ -134,7 +134,7 @@ fn empty_home_list(window: &Window, cx: &App) -> impl IntoElement {
             AddDirectoryToProject,
             cx,
         ))
-        .child(div().py(scale::S4).child(Divider::horizontal(cx)))
+        .child(div().py(scale::S4).child(Divider::horizontal_subtle(cx)))
         .child(action_entry(
             "quick-access",
             "快速访问",

@@ -552,7 +552,7 @@ impl Render for IndentationSettings {
             .gap(scale::S8)
             .child(row("缩进方式", mode_switch.into_any_element()))
             .child(row("缩进宽度", stepper.into_any_element()))
-            .child(Divider::horizontal(cx))
+            .child(Divider::horizontal_subtle(cx))
             .child(row(
                 "跟随语言设置",
                 div()

@@ -6,7 +6,8 @@ use gpui::{
     AbsoluteLength, App, DefiniteLength, Div, ElementId, Pixels, Stateful, Window,
     WindowControlArea, div, prelude::*,
 };
-use zcv_theme::{color, radius, scale, typography};
+use zcv_theme::{color, radius, scale};
+use zcv_ui::{Divider, bar_height};
 
 use platform::WindowControls;
 
@@ -21,11 +22,9 @@ impl TitleBar {
     /// 顶栏贴边控件的同心圆角：`WINDOW_CORNER - PADDING`。
     pub const ITEM_RADIUS: AbsoluteLength = radius::inner(radius::WINDOW_CORNER, Self::PADDING);
 
-    /// 顶栏总高度（含底部分隔线），作为依赖标题栏底线对齐的浮层（如快速访问）的单一高度数据源。
+    /// 顶栏总高度（含底部分隔线），与 `TabBar` / `StatusBar` 共用全仓结构栏高度 `bar_height`。
     pub fn height(window: &Window, cx: &App) -> Pixels {
-        typography::ui_line_at(window.rem_size(), cx)
-            + scale::to_pixels(scale::S12, window)
-            + scale::to_pixels(scale::S8, window)
+        bar_height(window, cx)
     }
 
     fn frame(
@@ -52,13 +51,7 @@ impl TitleBar {
                 .text_color(colors.text),
         )
         .child(body.flex().items_center().flex_1().min_w_0().h_full())
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .border_b_1()
-                .border_color(colors.border),
-        )
+        .child(Divider::bottom_overlay(cx))
     }
 
     pub fn render(
@@ -76,7 +69,6 @@ impl TitleBar {
                     .items_center()
                     .flex_1()
                     .min_w_0()
-                    .py(Self::PADDING)
                     .pr(Self::PADDING)
                     .pl(platform::leading_inset(window, height))
                     .gap(scale::S6),
@@ -107,7 +99,6 @@ impl TitleBar {
                         .flex()
                         .items_center()
                         .pl(platform::leading_inset(window, height))
-                        .py(Self::PADDING)
                         .child(leading),
                 ),
             )
@@ -123,7 +114,6 @@ impl TitleBar {
                         div()
                             .flex()
                             .items_center()
-                            .py(Self::PADDING)
                             .pr(Self::PADDING)
                             .child(trailing),
                     )

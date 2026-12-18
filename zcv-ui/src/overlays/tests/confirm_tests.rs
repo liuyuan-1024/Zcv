@@ -1,6 +1,8 @@
 use std::cell::RefCell;
 
-use gpui::{Context, KeyBinding, KeyUpEvent, Keystroke, Render, TestAppContext, VisualTestContext};
+use gpui::{
+    Context, KeyBinding, KeyUpEvent, Keystroke, Render, TestAppContext, VisualTestContext, px,
+};
 
 use super::*;
 

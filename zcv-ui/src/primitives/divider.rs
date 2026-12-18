@@ -38,20 +38,38 @@ impl Divider {
 
     /// 水平结构分隔线（全宽 × `1px`，`colors.border`）。
     pub fn horizontal(cx: &App) -> Div {
+        Self::horizontal_with_tone(DividerTone::Structural, cx)
+    }
+
+    /// 水平弱分隔线（全宽 × `1px`，`colors.border_variant`）：用于面板内部区块、列表分组与弹窗内部分隔。
+    pub fn horizontal_subtle(cx: &App) -> Div {
+        Self::horizontal_with_tone(DividerTone::Subtle, cx)
+    }
+
+    fn horizontal_with_tone(tone: DividerTone, cx: &App) -> Div {
         div()
             .w_full()
             .h(fixed::HAIRLINE)
             .flex_shrink_0()
-            .bg(DividerTone::Structural.color(cx))
+            .bg(tone.color(cx))
     }
 
     /// 垂直结构分隔线（`1px` × 交叉轴自适应高度，`colors.border`）。
     pub fn vertical(cx: &App) -> Div {
+        Self::vertical_with_tone(DividerTone::Structural, cx)
+    }
+
+    /// 垂直弱分隔线（`1px` × 交叉轴自适应高度，`colors.border_variant`）：用于按钮组间与行内弱分隔。
+    pub fn vertical_subtle(cx: &App) -> Div {
+        Self::vertical_with_tone(DividerTone::Subtle, cx)
+    }
+
+    fn vertical_with_tone(tone: DividerTone, cx: &App) -> Div {
         div()
             .w(fixed::HAIRLINE)
             .self_stretch()
             .flex_shrink_0()
-            .bg(DividerTone::Structural.color(cx))
+            .bg(tone.color(cx))
     }
 
     /// 不占布局高度的底部覆盖发丝线（用于 `TitleBar` / `TabBar` 等结构栏）。

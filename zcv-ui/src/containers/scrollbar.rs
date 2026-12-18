@@ -12,7 +12,7 @@ use gpui::{
 };
 use zcv_theme::{color, scale};
 
-const WIDTH: Pixels = px(6.);
+const WIDTH: DefiniteLength = scale::S6;
 /// 滑块距滚动视口边缘与轨道两端的统一留白（交互命中区同宽扩展到边缘）。
 const INSET: DefiniteLength = scale::S2;
 /// thumb 最小高度。
@@ -286,6 +286,7 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
     ) -> Self::PrepaintState {
         let viewport_bounds = Bounds::new(bounds.origin + self.origin, bounds.size);
         let max_scroll = self.axis.max_offset(self.handle.max_offset());
+        let width = scale::to_pixels(WIDTH, window);
         let inset = scale::to_pixels(INSET, window);
         let track_length = match self.axis {
             ScrollbarAxis::Vertical => (viewport_bounds.size.height - inset * 2.).max(Pixels::ZERO),
@@ -302,17 +303,17 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
         let thumb_bounds = match self.axis {
             ScrollbarAxis::Vertical => Bounds::new(
                 point(
-                    viewport_bounds.right() - WIDTH - inset,
+                    viewport_bounds.right() - width - inset,
                     viewport_bounds.top() + thumb_position,
                 ),
-                size(WIDTH, thumb_length),
+                size(width, thumb_length),
             ),
             ScrollbarAxis::Horizontal => Bounds::new(
                 point(
                     viewport_bounds.left() + thumb_position,
-                    viewport_bounds.bottom() - WIDTH - inset,
+                    viewport_bounds.bottom() - width - inset,
                 ),
-                size(thumb_length, WIDTH),
+                size(thumb_length, width),
             ),
         };
         // 可见滑块保持紧凑；交互区域扩展到右侧边缘，避免细滑块难以命中。
@@ -355,7 +356,8 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
             return;
         };
         let dragging = self.interaction.dragging.get();
-        let hovered = layout.thumb_bounds.contains(&window.mouse_position());
+        // 悬停高亮与实际可拖拽热区保持同步，避免鼠标在热区内可拖动但滑块未变色。
+        let hovered = layout.hitbox.bounds.contains(&window.mouse_position());
         let colors = color::current(cx);
         let thumb_color = if dragging {
             colors.scrollbar_thumb_active_background

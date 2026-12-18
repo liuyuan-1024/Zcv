@@ -129,7 +129,9 @@ echo "==> 已发现更新包"
 # ---------- 2. 生成清单 ----------
 echo "==> 生成清单 $OUT_DIR/latest.json (v$VERSION, $PUBLISHED_AT)"
 mkdir -p "$OUT_DIR"
-MANIFEST_ARGS=("$VERSION" "$PUBLISHED_AT" "$OUT_DIR/latest.json")
+STAGING_DIR="$(mktemp -d "$OUT_DIR/.update-manifest.XXXXXX")"
+trap 'rm -rf -- "$STAGING_DIR"' EXIT
+MANIFEST_ARGS=("$VERSION" "$PUBLISHED_AT" "$STAGING_DIR/latest.json")
 if [[ -n "$MAC_ZIP" ]]; then
     MANIFEST_ARGS+=(macos-aarch64 "$MAC_ZIP_URL" "$MAC_ZIP")
 fi
@@ -141,7 +143,7 @@ cargo run -q -p zcv-update --bin zcv-update-manifest -- "${MANIFEST_ARGS[@]}"
 # ---------- 3. 签名 ----------
 echo "==> 签署清单"
 SIGNED_KEY="$(cargo run -q -p zcv-update --bin zcv-update-sign -- \
-    "$KEY_PATH" "$OUT_DIR/latest.json" "$OUT_DIR/latest.json.sig")"
+    "$KEY_PATH" "$STAGING_DIR/latest.json" "$STAGING_DIR/latest.json.sig")"
 
 # ---------- 4. 核对公钥与源码内置公钥一致 ----------
 SOURCE_KEY="$(sed -n 's/^const UPDATE_PUBLIC_KEY: &str = "\([^"]*\)";/\1/p' zcv/src/auto_update.rs)"
@@ -155,6 +157,8 @@ if [[ "$SIGNED_KEY" != "$SOURCE_KEY" ]]; then
     echo "  源码内置公钥:     $SOURCE_KEY" >&2
     exit 1
 fi
+
+mv -f "$STAGING_DIR/latest.json" "$STAGING_DIR/latest.json.sig" "$OUT_DIR/"
 
 # ---------- 5. 线上版本提示（网络不可用时跳过） ----------
 if REMOTE="$(curl -fsS --max-time 10 "https://github.com/$REPO/releases/latest/download/latest.json" 2>/dev/null)"; then

@@ -19,12 +19,18 @@ macOS 打包显式设置 `split-debuginfo=packed`，由 rustc 在清理链接临
 
 `release-update` 的私钥相对路径以启动脚本时的工作目录为准，私钥不存在或不可读时立即退出。`--no-build` 只使用已有更新包：优先读取上述平台输出目录，再搜索 `target/release-assets/macos/` 与 `target/release-assets/windows/`；搜索目录中出现多个同名产物时拒绝继续。清单与签名写入当前平台的 release 目录；其他宿主使用 macOS 的 release 目录。脚本只生成已发现平台的资产条目，正式发布应按更新协议准备全部平台产物。私钥不得提交到仓库。
 
+清单与签名在临时目录中生成，签名公钥与源码内置公钥一致后才替换正式产物。
+
 ## 脚本验证
 
 Bash 语法检查：
 
 ```bash
-bash -n scripts/bundle-mac scripts/release-update scripts/generate-app-icons scripts/check-platform-boundaries
+(
+    for script in scripts/{bundle-mac,release-update,generate-app-icons,check-platform-boundaries}; do
+        bash -n "$script" || exit 1
+    done
+)
 ```
 
 修改打包或发布流程后，在对应原生平台实际打包，核对包内主程序与更新助手、符号归档和清单身份；macOS 还需核对签名。修改图标脚本后核对 ICNS 与 ICO 均成功生成。修改边界检查后运行脚本，并用实际变更确认允许的后端／测试目录与禁止的业务分支。语法检查不能替代这些行为验证。

@@ -12,7 +12,7 @@ use gpui::{
 use zcv_multi_buffer::MultiBuffer;
 use zcv_project::Project;
 use zcv_theme::{color, scale};
-use zcv_ui::{CanvasViewport, CanvasViewportOptions};
+use zcv_ui::{CanvasViewport, CanvasViewportOptions, TextSize};
 use zcv_workspace::{
     Item, ItemEvent, ItemHandle, PreviewDocument, PreviewItem, PreviewItemHandle,
     SerializedPaneItem,
@@ -163,6 +163,8 @@ impl Render for SvgPreviewView {
             SvgPreviewState::Error(error) => (None, None, Some(error.clone())),
         };
         let muted_text_color = color::current(cx).text_muted;
+        let title_color = color::current(cx).text;
+        let (detail_size, detail_line) = TextSize::Sm.resolve(window.rem_size(), cx);
         self.viewport.render(
             content_size,
             content_scale,
@@ -179,10 +181,18 @@ impl Render for SvgPreviewView {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(scale::S8)
-                    .text_color(muted_text_color)
-                    .child("无法渲染 SVG")
-                    .child(error)
+                    .gap(scale::S4)
+                    .p(scale::S16)
+                    .text_center()
+                    .child(div().text_color(title_color).child("无法渲染 SVG"))
+                    .child(
+                        div()
+                            .max_w(scale::structural(360.0))
+                            .text_size(detail_size)
+                            .line_height(detail_line)
+                            .text_color(muted_text_color)
+                            .child(error),
+                    )
                     .into_any_element(),
                 _ => div().size_full().into_any_element(),
             },
@@ -218,7 +228,7 @@ impl Item for SvgPreviewView {
                 path.file_name()
                     .map(|name| name.to_string_lossy().into_owned())
             })
-            .unwrap_or_else(|| "SVG Preview".to_owned())
+            .unwrap_or_else(|| "SVG 预览".to_owned())
             .into()
     }
 

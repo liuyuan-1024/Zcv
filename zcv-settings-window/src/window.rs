@@ -22,7 +22,7 @@ use zcv_theme::{color, fixed, radius, scale, typography};
 use zcv_title_bar::TitleBar;
 use zcv_ui::{
     Button, ContextMenuEntry, Divider, DividerTone, DropdownMenu, PopoverLayer, Stepper, SvgIcon,
-    Switch, Text, TextSize, TextTone, ToastKind, ToastLayer,
+    Switch, Text, TextSize, TextTone, ToastKind, ToastLayer, content_inset,
 };
 
 const DEFAULT_SIZE: Size<Pixels> = size(px(900.0), px(680.0));
@@ -168,7 +168,7 @@ impl SettingsWindow {
             .min_w_0()
             .min_h_0()
             .child(self.render_sidebar(window, cx))
-            .child(self.render_settings_page(cx))
+            .child(self.render_settings_page(window, cx))
     }
 
     fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -188,25 +188,27 @@ impl SettingsWindow {
                 .py(scale::S4)
                 .rounded(radius::R4)
                 .cursor_pointer()
+                .text_color(if selected {
+                    colors.text
+                } else {
+                    colors.text_muted
+                })
                 .when_else(
                     selected,
                     |row| row.bg(colors.element_selected),
-                    |row| row.hover(move |row| row.bg(colors.element_hover)),
+                    |row| {
+                        row.hover(move |row| row.bg(colors.element_hover).text_color(colors.text))
+                            .active(move |row| {
+                                row.bg(colors.element_active).text_color(colors.text)
+                            })
+                    },
                 )
                 .child(
                     SvgIcon::new(page.icon())
                         .size(window.rem_size())
                         .when(selected, |icon| icon.color(colors.icon_accent)),
                 )
-                .child(
-                    div()
-                        .text_color(if selected {
-                            colors.text
-                        } else {
-                            colors.text_muted
-                        })
-                        .child(page.label()),
-                )
+                .child(page.label())
                 .on_click(cx.listener(move |settings, _, _, cx| settings.set_active_page(page, cx)))
         });
 
@@ -228,10 +230,14 @@ impl SettingsWindow {
             )
     }
 
-    fn render_settings_page(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_settings_page(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let settings = SettingsStore::get(cx);
         let overrides = SettingsStore::user_settings_content(cx);
-        let ui_size = typography::current(cx).ui_size();
+        let ui_size = window.rem_size();
         let theme = settings.theme;
         let ui_font_size_setting = settings.ui_font_size;
         let content_font_size = settings.content_font_size;
@@ -542,12 +548,10 @@ impl SettingsWindow {
             ],
         };
 
-        let override_note = Text::at(TextSize::Sm, TextTone::Muted, ui_size, cx)
-            .px(scale::S6)
-            .child(format!(
-                "settings.jsonc 已显式覆盖 {} 项；未覆盖的字段使用内置默认值。",
-                explicit_override_count(&overrides)
-            ));
+        let override_note = Text::at(TextSize::Sm, TextTone::Muted, ui_size, cx).child(format!(
+            "settings.jsonc 已显式覆盖 {} 项；未覆盖的字段使用内置默认值。",
+            explicit_override_count(&overrides)
+        ));
 
         let body = div()
             .id("settings-scroll")
@@ -556,7 +560,7 @@ impl SettingsWindow {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll_handle)
-            .p(scale::S8)
+            .p(content_inset(window))
             .flex()
             .flex_col()
             .gap(scale::S16)
@@ -683,14 +687,14 @@ impl Focusable for SettingsWindow {
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = *color::current(cx);
-        let typography = typography::current(cx);
+        let ui_size = window.rem_size();
         div()
             .size_full()
             .flex()
             .flex_col()
             .font(typography::ui_font())
-            .line_height(typography.ui_line())
-            .text_size(typography.ui_size())
+            .line_height(typography::ui_line_at(ui_size, cx))
+            .text_size(ui_size)
             .key_context("SettingsWindow")
             .track_focus(&self.focus)
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
@@ -757,7 +761,6 @@ fn render_setting_row(
         .items_center()
         .gap_x(scale::S8)
         .gap_y(scale::S4)
-        .mx(scale::S6)
         .py(scale::S6)
         .child(
             div()

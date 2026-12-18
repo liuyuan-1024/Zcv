@@ -293,6 +293,7 @@ impl Render for Breadcrumbs {
                         .child(
                             div()
                                 .debug_selector(move || format!("breadcrumb-path-{index}"))
+                                .whitespace_nowrap()
                                 .text_color(if is_last {
                                     colors.text
                                 } else {
@@ -325,6 +326,7 @@ impl Render for Breadcrumbs {
                         .child(
                             div()
                                 .debug_selector(move || format!("breadcrumb-symbol-{index}"))
+                                .whitespace_nowrap()
                                 .text_color(colors.text)
                                 .child(symbol.name.replace('\n', " ")),
                         )
@@ -334,6 +336,7 @@ impl Render for Breadcrumbs {
         }
 
         let content = Clickable::new("breadcrumbs-content")
+            .without_hover_fill()
             .when_some(resolved_path, |element, target| {
                 element.on_right_click(cx.listener(
                     move |this, event: &MouseUpEvent, window, cx| {

@@ -11,7 +11,7 @@ use gpui::{
 };
 use zcv_project::{ImageDocument, ImageDocumentEvent};
 use zcv_theme::{color, scale};
-use zcv_ui::{CanvasViewport, CanvasViewportOptions};
+use zcv_ui::{CanvasViewport, CanvasViewportOptions, TextSize};
 use zcv_workspace::{Item, ItemEvent};
 
 pub(crate) struct ImagePreviewView {
@@ -72,6 +72,8 @@ impl Render for ImagePreviewView {
         };
 
         let content_scale = zcv_workspace::typography_for_window(window, cx).content_scale(cx);
+        let title_color = color::current(cx).text;
+        let (detail_size, detail_line) = TextSize::Sm.resolve(window.rem_size(), cx);
         self.viewport.render(
             content_size,
             content_scale,
@@ -88,10 +90,18 @@ impl Render for ImagePreviewView {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(scale::S8)
-                    .text_color(muted_text_color)
-                    .child("无法预览图片")
-                    .child(error)
+                    .gap(scale::S4)
+                    .p(scale::S16)
+                    .text_center()
+                    .child(div().text_color(title_color).child("无法预览图片"))
+                    .child(
+                        div()
+                            .max_w(scale::structural(360.0))
+                            .text_size(detail_size)
+                            .line_height(detail_line)
+                            .text_color(muted_text_color)
+                            .child(error),
+                    )
                     .into_any_element(),
                 _ => div().size_full().into_any_element(),
             },

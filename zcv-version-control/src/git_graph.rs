@@ -28,7 +28,8 @@ use zcv_theme::{
     fixed, radius, scale, typography,
 };
 use zcv_ui::{
-    Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, Scrollbar, TooltipSpec,
+    Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, Scrollbar, TextSize,
+    TooltipSpec,
 };
 use zcv_workspace::{
     Direction, Item, ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation,
@@ -84,6 +85,7 @@ struct GitGraphRowRenderContext {
     colors: ThemeColors,
     palette: [Rgba; 6],
     row_height: Pixels,
+    ref_chip_typography: (Pixels, Pixels),
     column_widths: [Pixels; COLUMN_COUNT],
     graph_content_width: Pixels,
     weak: WeakEntity<GitGraphView>,
@@ -565,6 +567,7 @@ impl Render for GitGraphView {
             colors,
             palette,
             row_height,
+            ref_chip_typography: TextSize::Xs.resolve(window.rem_size(), cx),
             column_widths,
             graph_content_width,
             weak: list_weak.clone(),
@@ -1013,6 +1016,7 @@ fn render_graph_row(
         colors,
         palette,
         row_height,
+        ref_chip_typography,
         column_widths,
         graph_content_width,
         weak,
@@ -1030,6 +1034,10 @@ fn render_graph_row(
         .items_center()
         .cursor_pointer()
         .when(selected, |row| row.bg(colors.element_selected))
+        .when(!selected, |row| {
+            row.hover(move |style| style.bg(colors.element_hover))
+                .active(move |style| style.bg(colors.element_active))
+        })
         .on_click(move |_event, _window, cx| {
             if let Some(view) = click_weak.upgrade() {
                 view.update(cx, |view, cx| {
@@ -1066,6 +1074,7 @@ fn render_graph_row(
             &row.commit,
             &colors,
             accent,
+            ref_chip_typography,
             column_widths[1],
         ))
         .child(render_muted_column(
@@ -1282,22 +1291,35 @@ fn render_commit_column(
     commit: &GraphCommit,
     colors: &ThemeColors,
     accent: Rgba,
+    ref_chip_typography: (Pixels, Pixels),
     width: Pixels,
 ) -> Div {
     let mut column = graph_column(width, colors, true)
         .flex_1()
         .min_w_0()
-        .gap(scale::S8)
+        .gap(scale::S6)
         .pl(scale::S6)
         .overflow_hidden();
 
-    for reference in parse_refs(&commit.refs) {
-        column = column.child(render_ref_chip(&reference, accent));
+    let refs = parse_refs(&commit.refs);
+    if !refs.is_empty() {
+        let mut chips = div()
+            .flex()
+            .items_center()
+            .gap(scale::S4)
+            .min_w_0()
+            .max_w(gpui::relative(0.5))
+            .overflow_hidden();
+        for reference in refs {
+            chips = chips.child(render_ref_chip(&reference, accent, ref_chip_typography));
+        }
+        column = column.child(chips);
     }
 
     column.child(
         Clickable::new(format!("git-graph-subject-{}", commit.oid))
             .flex_grow()
+            .without_hover_fill()
             .padding(scale::S2)
             .tooltip(TooltipSpec::from_lines([&commit.subject]))
             .child(
@@ -1318,6 +1340,7 @@ fn render_muted_column(id: String, text: String, colors: &ThemeColors, width: Pi
         .overflow_hidden()
         .child(
             Clickable::new(id)
+                .without_hover_fill()
                 .padding(scale::S2)
                 .tooltip(TooltipSpec::from_lines([&text]))
                 .child(
@@ -1338,6 +1361,7 @@ fn render_sha_column(oid: &str, colors: &ThemeColors, width: Pixels) -> Div {
         .overflow_hidden()
         .child(
             Clickable::new(format!("git-graph-sha-{oid}"))
+                .without_hover_fill()
                 .padding(scale::S2)
                 .tooltip(TooltipSpec::from_lines([oid]))
                 .child(
@@ -1398,7 +1422,11 @@ fn parse_refs(refs: &[String]) -> Vec<CommitRef> {
 
 /// 渲染单个分支/tag 标签：配色取自该 commit 的 lane 颜色 `accent`，用同色的半透明背景 + 边框 + 文字呈现，使标签与图中圆点/连线颜色呼应；
 /// HEAD（当前分支）用更高的背景与边框不透明度突出。
-fn render_ref_chip(reference: &CommitRef, accent: Rgba) -> Div {
+fn render_ref_chip(
+    reference: &CommitRef,
+    accent: Rgba,
+    (font_size, line_height): (Pixels, Pixels),
+) -> Div {
     let (bg_alpha, border_alpha) = match reference.kind {
         RefKind::Head => (0.20, 0.70),
         RefKind::Tag => (0.10, 0.34),
@@ -1406,11 +1434,15 @@ fn render_ref_chip(reference: &CommitRef, accent: Rgba) -> Div {
     };
     div()
         .flex_none()
-        .p(scale::S2)
+        .whitespace_nowrap()
+        .px(scale::S4)
+        .py(scale::S2)
         .rounded(radius::R4)
         .border_1()
         .bg(accent.opacity(bg_alpha))
         .border_color(accent.opacity(border_alpha))
+        .text_size(font_size)
+        .line_height(line_height)
         .text_color(accent)
         .child(reference.label.clone())
 }

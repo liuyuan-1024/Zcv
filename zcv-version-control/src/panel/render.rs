@@ -622,7 +622,6 @@ fn render_commit_footer(
     cx: &App,
 ) -> Div {
     let colors = color::current(cx);
-    let message = editor.read(cx).text(cx);
     // is_some 提前提取：when 闭包是 'static，不能捕获 &str 借用。
     let has_last_commit = last_commit_message.is_some();
     // child 接受 'static 内容，&str 借用先转为 owned。
@@ -665,9 +664,6 @@ fn render_commit_footer(
                                         .disabled(!has_staged_changes)
                                         .label("提交当前暂存")
                                         .shortcut(display_shortcut(&Commit, cx))
-                                        .when(message.trim().is_empty(), |button| {
-                                            button.color(colors.text_muted)
-                                        })
                                         .on_click({
                                             let weak = weak.clone();
                                             move |_, window, cx| {

@@ -14,7 +14,7 @@ use zcv_actions::{
     MoveDown, MoveUp, PickerCancel, PickerConfirm, PickerCycleSection, PickerSecondaryConfirm,
     PickerSelectNext, PickerSelectPrev,
 };
-use zcv_theme::color;
+use zcv_theme::{color, scale};
 use zcv_ui::{Divider, EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, Scrollbar, search_box};
 
 use super::{PICKER_LIST_PADDING, PICKER_MAX_HEIGHT};
@@ -59,6 +59,8 @@ pub trait PickerDelegate: 'static + Sized {
     fn render_empty(&self, _query: &str, cx: &App) -> Option<AnyElement> {
         Some(
             div()
+                .px(scale::S8)
+                .py(scale::S12)
                 .text_center()
                 .text_color(color::current(cx).text_placeholder)
                 .child("无匹配")

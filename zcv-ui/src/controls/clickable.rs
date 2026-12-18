@@ -150,7 +150,8 @@ impl Clickable {
     }
 
     /// 仅作为透明交互热区使用，不绘制外层悬停/按下背景块（用于 Checkbox、Switch 等自带实体图形的控件）。
-    pub(crate) fn without_hover_fill(mut self) -> Self {
+    /// 关闭默认悬停背景填充：用于仅承接右键菜单或 tooltip、由外层行统一提供悬停态的容器。
+    pub fn without_hover_fill(mut self) -> Self {
         self.hover_fill = false;
         self
     }

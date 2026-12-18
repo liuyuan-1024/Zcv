@@ -12,7 +12,9 @@ use zcv_actions::{
 };
 use zcv_keymap::display_shortcut;
 use zcv_theme::{color, radius, scale, typography};
-use zcv_ui::{Button, ButtonSize, ButtonStyle, Divider, Shortcut, SvgIcon};
+use zcv_ui::{
+    Button, ButtonSize, ButtonStyle, Divider, Shortcut, SvgIcon, Text, TextSize, TextTone,
+};
 
 use crate::{Workspace, recent_projects::valid_project_paths, typography_for_window};
 
@@ -87,20 +89,60 @@ impl RenderOnce for DefaultPage {
                     .child(empty_home_list(window, cx)),
                 DefaultPageKind::UnsupportedFile(path) => content
                     .debug_selector(|| "unsupported-file-content".into())
+                    .gap(scale::S8)
                     .map(|content| {
+                        let name = path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| path.display().to_string());
                         if path.is_file() {
-                            content.child(
-                                Button::icon_text(
-                                    "open-with-system",
-                                    "icons/arrow_up_right.svg",
-                                    "使用本机默认应用打开",
+                            content
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .items_center()
+                                        .gap(scale::S2)
+                                        .child(
+                                            Text::styled(
+                                                TextSize::Base,
+                                                TextTone::Primary,
+                                                window,
+                                                cx,
+                                            )
+                                            .child(name),
+                                        )
+                                        .child(
+                                            Text::sm_muted(window, cx)
+                                                .child("暂不支持在编辑器中预览此文件"),
+                                        ),
                                 )
-                                .size(ButtonSize::Loose)
-                                .style(ButtonStyle::Solid)
-                                .on_click(move |_, _, cx| cx.open_with_system(&path)),
-                            )
+                                .child(
+                                    Button::icon_text(
+                                        "open-with-system",
+                                        "icons/arrow_up_right.svg",
+                                        "使用本机默认应用打开",
+                                    )
+                                    .size(ButtonSize::Loose)
+                                    .style(ButtonStyle::Solid)
+                                    .on_click(move |_, _, cx| cx.open_with_system(&path)),
+                                )
                         } else {
-                            content.child("文件已删除，无法用本机默认应用打开")
+                            content.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap(scale::S2)
+                                    .child(
+                                        Text::styled(TextSize::Base, TextTone::Primary, window, cx)
+                                            .child(name),
+                                    )
+                                    .child(
+                                        Text::sm_muted(window, cx)
+                                            .child("文件已删除，无法用本机默认应用打开"),
+                                    ),
+                            )
                         }
                     }),
                 DefaultPageKind::Message(message) => content.child(message),
@@ -114,6 +156,7 @@ fn empty_home_list(window: &Window, cx: &App) -> impl IntoElement {
 
     div()
         .w(EMPTY_LIST_WIDTH)
+        .max_w_full()
         .flex()
         .flex_col()
         .gap(scale::S2)
@@ -121,15 +164,23 @@ fn empty_home_list(window: &Window, cx: &App) -> impl IntoElement {
         .when(has_recent, |list| {
             list.child(div().py(scale::S4).child(Divider::horizontal_subtle(cx)))
         })
-        .child(action_entry("open-file", "打开本地文件", OpenLocalFile, cx))
+        .child(action_entry(
+            "open-file",
+            "icons/file.svg",
+            "打开本地文件",
+            OpenLocalFile,
+            cx,
+        ))
         .child(action_entry(
             "open-directory",
+            "icons/folder_open.svg",
             "打开本地目录",
             OpenLocalDirectory,
             cx,
         ))
         .child(action_entry(
             "add-directory-to-project",
+            "icons/plus.svg",
             "添加目录到项目",
             AddDirectoryToProject,
             cx,
@@ -137,17 +188,25 @@ fn empty_home_list(window: &Window, cx: &App) -> impl IntoElement {
         .child(div().py(scale::S4).child(Divider::horizontal_subtle(cx)))
         .child(action_entry(
             "quick-access",
+            "icons/command.svg",
             "快速访问",
             FocusQuickAccess,
             cx,
         ))
         .child(action_entry(
             "project-find",
+            "icons/magnifying_glass.svg",
             "在项目中查找",
             DeployProjectFind,
             cx,
         ))
-        .child(action_entry("settings", "打开设置", OpenSettings, cx))
+        .child(action_entry(
+            "settings",
+            "icons/settings.svg",
+            "打开设置",
+            OpenSettings,
+            cx,
+        ))
 }
 
 fn recent_project_entries(window: &Window, cx: &App) -> Option<impl IntoElement> {
@@ -181,7 +240,6 @@ fn recent_project_entries(window: &Window, cx: &App) -> Option<impl IntoElement>
         return None;
     }
 
-    let colors = *color::current(cx);
     Some(
         div()
             .debug_selector(|| "default-page-recent-projects".into())
@@ -193,15 +251,22 @@ fn recent_project_entries(window: &Window, cx: &App) -> Option<impl IntoElement>
                 div()
                     .px(scale::S8)
                     .pb(scale::S2)
-                    .text_color(colors.text_placeholder)
-                    .child("最近项目"),
+                    .child(Text::sm_muted(window, cx).child("最近项目")),
             )
             .children(
                 entries
                     .into_iter()
                     .enumerate()
                     .map(|(ix, (label, path_text, paths))| {
-                        recent_project_row(ix, label, path_text, paths, workspace.clone(), cx)
+                        recent_project_row(
+                            ix,
+                            label,
+                            path_text,
+                            paths,
+                            workspace.clone(),
+                            window,
+                            cx,
+                        )
                     }),
             ),
     )
@@ -222,6 +287,7 @@ fn home_list_row(id: impl Into<ElementId>, selector: String, cx: &App) -> Statef
         .rounded(radius::R4)
         .cursor_pointer()
         .hover(move |style| style.bg(colors.element_hover).text_color(colors.text))
+        .active(move |style| style.bg(colors.element_active).text_color(colors.text))
 }
 
 fn recent_project_row(
@@ -230,9 +296,9 @@ fn recent_project_row(
     path_text: String,
     paths: Vec<PathBuf>,
     workspace: Entity<Workspace>,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement {
-    let colors = *color::current(cx);
     home_list_row(
         ("default-page-recent-project", ix),
         format!("default-page-recent-project-{ix}"),
@@ -256,15 +322,14 @@ fn recent_project_row(
             .flex()
             .items_center()
             .gap(scale::S6)
-            .flex_shrink_0()
-            .child(SvgIcon::new("icons/folder.svg").color(colors.icon_muted))
-            .child(label),
+            .min_w_0()
+            .child(SvgIcon::new("icons/folder.svg"))
+            .child(div().min_w_0().truncate().child(label)),
     )
     .child(
-        div()
+        Text::sm_muted(window, cx)
             .min_w_0()
             .truncate()
-            .text_color(colors.text_placeholder)
             .child(path_text),
     )
 }
@@ -281,6 +346,7 @@ fn compact_path(path: &Path) -> String {
 
 fn action_entry(
     id: &'static str,
+    icon: &'static str,
     label: &'static str,
     action: impl Action + Clone + 'static,
     cx: &App,
@@ -292,7 +358,15 @@ fn action_entry(
         cx,
     )
     .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
-    .child(label)
+    .child(
+        div()
+            .flex()
+            .items_center()
+            .gap(scale::S6)
+            .min_w_0()
+            .child(SvgIcon::new(icon))
+            .child(div().min_w_0().truncate().child(label)),
+    )
     .when_some(shortcut, |row, shortcut| {
         row.child(Shortcut::new(shortcut).debug_selector(format!("default-page-shortcut-{id}")))
     })

@@ -23,7 +23,7 @@ use zcv_multi_buffer::MultiBufferAnchor;
 use zcv_project::ImageDocument;
 use zcv_theme::{color, fixed, radius, scale, syntax, typography};
 use zcv_ui::{
-    SelectionContourLine, paint_selection_segment, selection_corner_radius,
+    SelectionContourLine, Text, paint_selection_segment, selection_corner_radius,
     selection_line_end_overshoot, selection_segment_shapes,
 };
 use zcv_workspace::OpenPathCallback;
@@ -103,10 +103,8 @@ pub(super) fn render_block(
                 .flex_col();
             if let Some(language) = language {
                 code = code.child(
-                    div()
+                    Text::sm_muted(render_context.window, cx)
                         .mb(scale::S8)
-                        .text_size(type_scale.content_size() * 0.85)
-                        .text_color(color::current(cx).text_muted)
                         .child(language.clone()),
                 );
             }

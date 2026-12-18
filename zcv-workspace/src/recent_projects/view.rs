@@ -111,6 +111,14 @@ impl LocalAction {
         }
     }
 
+    fn icon(self) -> &'static str {
+        match self {
+            Self::OpenFile => "icons/file.svg",
+            Self::OpenDirectory => "icons/folder_open.svg",
+            Self::AddDirectory => "icons/plus.svg",
+        }
+    }
+
     fn shortcut(self, cx: &App) -> Option<String> {
         match self {
             Self::OpenDirectory => display_shortcut(&OpenLocalDirectory, cx),
@@ -393,6 +401,7 @@ impl PickerDelegate for RecentProjectsDelegate {
                 ListItem::new(action.id())
                     .rounded()
                     .toggle_state(selected)
+                    .start_slot(SvgIcon::new(action.icon()))
                     .child(action.label())
                     .when_some(action.shortcut(cx), |item, text| {
                         item.end_slot(Shortcut::new(text))

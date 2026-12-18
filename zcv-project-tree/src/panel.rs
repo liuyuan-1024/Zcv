@@ -24,7 +24,9 @@ use zcv_git::FileStatus;
 use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
 use zcv_project::{GitStoreEvent, Project, ProjectEvent, WorktreeEntry, translate_path};
 use zcv_theme::{color, fixed, scale};
-use zcv_ui::{ConfirmOverlay, ContextMenuHost, Scrollbar, Text, ToastKind, TreeState};
+use zcv_ui::{
+    ConfirmOverlay, ContextMenuHost, Scrollbar, Text, ToastKind, TreeState, content_inset,
+};
 use zcv_workspace::{DockPosition, OpenOptions, Panel, PanelEvent, Workspace};
 
 mod actions;
@@ -734,26 +736,27 @@ impl gpui::Render for ProjectTreePanel {
             }
         };
 
-        // 复制进度：面板底部 2px 细条（宽度为完成百分比）+ 「复制中 n/N」状态文本。
+        // 复制进度：常规流底条，不遮挡树列表末行；包含「复制中 n/N」文本与 2px 强调色进度条。
         let progress = self.active_transfer.map(|(done, total)| {
             let fraction = if total == 0 {
                 1.
             } else {
                 done as f32 / total as f32
             };
+            let colors = color::current(cx);
             div()
-                .absolute()
-                .bottom_0()
-                .left_0()
+                .relative()
+                .flex_none()
                 .w_full()
-                // 进度文本：小字号、次要色，悬浮于进度条上方右侧（与面板状态提示风格一致）。
-                .child(
-                    Text::sm_muted(window, cx)
-                        .absolute()
-                        .bottom(scale::S4)
-                        .right(scale::S6)
-                        .child(format!("复制中 {done}/{total}")),
-                )
+                .bg(colors.panel_background)
+                .border_t_1()
+                .border_color(colors.border_variant)
+                .px(content_inset(window))
+                .py(scale::S4)
+                .flex()
+                .items_center()
+                .justify_end()
+                .child(Text::sm_muted(window, cx).child(format!("复制中 {done}/{total}")))
                 .child(
                     div()
                         .absolute()
@@ -761,7 +764,7 @@ impl gpui::Render for ProjectTreePanel {
                         .left_0()
                         .h(fixed::INDICATOR)
                         .w(relative(fraction))
-                        .bg(color::current(cx).border_focused),
+                        .bg(colors.accent),
                 )
         });
 

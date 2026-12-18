@@ -215,17 +215,34 @@ fn project_paths_keep_root_identity_and_display_paths_are_derived() {
 
     let directory = tempfile::tempdir().expect("应创建临时项目根目录");
     let full_path = AbsolutePathBuf::canonicalize(directory.path()).expect("项目根应可规范化");
-    let display = DisplayPath::new(
-        ProjectRootDisplay {
-            id: first_root,
-            label: std::sync::Arc::from("apps/frontend"),
-            full_path,
-        },
-        relative,
-    );
+    let root_display = ProjectRootDisplay {
+        id: first_root,
+        label: std::sync::Arc::from("apps/frontend"),
+        full_path,
+    };
+    let display = DisplayPath::new(root_display.clone(), relative);
     assert_eq!(
         display.to_path_buf(),
         PathBuf::from("apps/frontend/src/main.rs")
     );
+    assert_eq!(
+        display.project_relative_path(false),
+        Some(PathBuf::from("src/main.rs"))
+    );
+    assert_eq!(
+        display.project_relative_path(true),
+        Some(PathBuf::from("apps/frontend/src/main.rs"))
+    );
     assert_eq!(display.root().id, first_root);
+
+    let root_only = DisplayPath::new(
+        root_display,
+        RelativePathBuf::from_path(Path::new("")).expect("空相对路径应表示项目根"),
+    );
+    assert_eq!(root_only.to_path_buf(), PathBuf::from("apps/frontend"));
+    assert_eq!(root_only.project_relative_path(false), None);
+    assert_eq!(
+        root_only.project_relative_path(true),
+        Some(PathBuf::from("apps/frontend"))
+    );
 }

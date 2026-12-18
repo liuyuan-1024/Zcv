@@ -55,15 +55,27 @@ fn multi_root_project_preserves_order_and_answers_root_queries(cx: &mut TestAppC
             project.roots().collect::<Vec<_>>(),
             vec![first_root.as_path(), second_root.as_path()]
         );
-        // 归属与展示相对化取最内层根；所有根之外返回 None。
+        // 归属取最内层根；多根项目的相对路径前置根标签，所有根之外返回 None。
+        let first_label = first_root
+            .as_path()
+            .file_name()
+            .expect("临时项目根应有目录名");
         let nested = first_root.join("nested").join("a.rs");
         assert_eq!(
             project.root_for_path(nested.as_path()),
             Some(first_root.as_path())
         );
         assert_eq!(
-            project.relative_display_path(nested.as_path()),
-            Some(Path::new("nested/a.rs"))
+            project.project_relative_path(nested.as_path()),
+            Some(PathBuf::from(first_label).join("nested/a.rs"))
+        );
+        assert_eq!(
+            project.project_relative_path(first_root.as_path()),
+            Some(PathBuf::from(first_label))
+        );
+        assert_eq!(
+            project.project_relative_path(Path::new("/definitely/outside")),
+            None
         );
         assert_eq!(
             project.root_for_path(Path::new("/definitely/outside")),
@@ -116,6 +128,22 @@ fn project_paths_are_root_scoped_and_display_labels_disambiguate(cx: &mut TestAp
         assert_eq!(
             first_display.to_path_buf(),
             PathBuf::from("apps/frontend/src/main.rs")
+        );
+        assert_eq!(
+            project.project_relative_path(&first_file),
+            Some(PathBuf::from("apps/frontend/src/main.rs"))
+        );
+        assert_eq!(
+            project.project_relative_path(&second_file),
+            Some(PathBuf::from("packages/frontend/src/main.rs"))
+        );
+        assert_eq!(
+            project.project_relative_path(first_root.as_path()),
+            Some(PathBuf::from("apps/frontend"))
+        );
+        assert_eq!(
+            project.project_relative_path(second_root.as_path()),
+            Some(PathBuf::from("packages/frontend"))
         );
     });
 

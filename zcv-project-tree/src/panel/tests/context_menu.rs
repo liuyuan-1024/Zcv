@@ -396,3 +396,84 @@ fn copy_paths_mixed_root_and_child_selection(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// 多根项目树（含重名根）：根行右键菜单允许复制相对路径并复制消歧后的根标签，跨根多选按根标签区分。
+#[gpui::test]
+fn multi_root_copy_relative_path_includes_disambiguated_root_labels(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let temp = tempfile::tempdir().expect("应创建临时目录");
+    let first_dir = temp.path().join("apps/frontend");
+    let second_dir = temp.path().join("packages/frontend");
+    std::fs::create_dir_all(&first_dir).expect("应创建第一个根");
+    std::fs::create_dir_all(&second_dir).expect("应创建第二个根");
+    let first_file = first_dir.join("main.rs");
+    let second_file = second_dir.join("main.rs");
+    std::fs::write(&first_file, "first\n").expect("应创建第一个文件");
+    std::fs::write(&second_file, "second\n").expect("应创建第二个文件");
+
+    let first_root = abs(first_dir);
+    let second_root = abs(second_dir);
+    let first_file = abs(first_file);
+    let second_file = abs(second_file);
+    let project = cx.new(|cx| {
+        zcv_project::Project::new_with_watcher(
+            vec![
+                first_root.as_path().to_path_buf(),
+                second_root.as_path().to_path_buf(),
+            ],
+            std::sync::Arc::new(TestWatcher::new()),
+            test_languages(),
+            cx,
+        )
+        .expect("多根项目应创建成功")
+    });
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project.clone(), cx));
+    cx.run_until_parked();
+    focus_tree(&tree, cx);
+
+    // 对第一个根行右键部署菜单：多根下「复制相对路径」启用，确认后复制消歧根标签。
+    let row_y = tree_row_y(cx);
+    cx.simulate_mouse_down(
+        point(px(10.), row_y(0)),
+        MouseButton::Right,
+        Modifiers::default(),
+    );
+    cx.run_until_parked();
+    // 根行菜单：0=新建，1..=4(重命名/剪切/复制/粘贴禁用)，5=复制绝对路径，6=复制相对路径（多根启用）。
+    cx.dispatch_action(menu::SelectFirst);
+    cx.dispatch_action(menu::SelectNext);
+    cx.dispatch_action(menu::SelectNext);
+    assert_selected_menu_row(cx, "context-menu-item-8");
+    cx.dispatch_action(menu::Confirm);
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("多根下根行复制相对路径应写入剪贴板");
+        assert_eq!(text, "apps/frontend");
+    });
+
+    // 跨根多选（含根本身与两个同名文件）：每行都带各自消歧后的根标签。
+    tree.update(cx, |tree, _| {
+        let mut state = tree.state.borrow_mut();
+        state.select(first_root.clone());
+        state.toggle_selection(&first_root);
+        state.toggle_selection(&first_file);
+        state.toggle_selection(&second_root);
+        state.toggle_selection(&second_file);
+    });
+    tree.update_in(cx, |tree, window, cx| {
+        tree.handle_tree_copy_relative_path(&CopyRelativePath, window, cx);
+    });
+    cx.update(|_, cx| {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("跨根多选复制相对路径应写入剪贴板");
+        assert_eq!(
+            text,
+            "apps/frontend\napps/frontend/main.rs\npackages/frontend\npackages/frontend/main.rs"
+        );
+    });
+}

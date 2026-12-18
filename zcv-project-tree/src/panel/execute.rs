@@ -8,6 +8,7 @@ use zcv_actions::{
     Cancel, CopyPath, CopyRelativePath, TreeCancelConflict, TreeCopy, TreeCut, TreePaste,
 };
 use zcv_path::AbsolutePathBuf;
+use zcv_project::Project;
 use zcv_ui::ConfirmAnswer;
 
 use super::{
@@ -46,12 +47,10 @@ impl ProjectTreePanel {
         cx: &mut Context<Self>,
     ) {
         self.copy_paths_as_text(
-            |path, root| {
-                let relative = path
-                    .strip_prefix(root)
-                    .expect("工作区内的选中路径必在其所属根下");
-                // 项目根相对自身没有子路径，显式跳过以免向剪贴板写入空行。
-                (!relative.as_os_str().is_empty()).then(|| relative.to_string_lossy().into_owned())
+            |path, project| {
+                project
+                    .project_relative_path(path)
+                    .map(|relative| relative.to_string_lossy().into_owned())
             },
             cx,
         );
@@ -62,23 +61,20 @@ impl ProjectTreePanel {
     /// 只写文本，不进入文件复制/剪切会话（面板剪贴板状态不变）。
     fn copy_paths_as_text(
         &mut self,
-        render: impl Fn(&Path, &Path) -> Option<String>,
+        render: impl Fn(&Path, &Project) -> Option<String>,
         cx: &mut Context<Self>,
     ) {
         if self.edit_state.is_some() || self.conflict.is_some() || self.roots.is_empty() {
             return;
         }
         let paths = copyable_path_selection(self.state.borrow().effective_selection(), &self.roots);
-        let lines: Vec<String> = paths
-            .iter()
-            .filter_map(|path| {
-                // 相对化基准 = 路径所属的根（嵌套根取最内层）。
-                let root = self
-                    .owning_root(path)
-                    .expect("工作区内的选中路径必在某个工作区根下");
-                render(path.as_path(), root.as_path())
-            })
-            .collect();
+        let lines: Vec<String> = {
+            let project = self.project.read(cx);
+            paths
+                .iter()
+                .filter_map(|path| render(path.as_path(), project))
+                .collect()
+        };
         if lines.is_empty() {
             return;
         }

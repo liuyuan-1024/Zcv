@@ -11,7 +11,7 @@ use zcv_path::AbsolutePathBuf;
 use zcv_ui::ContextMenu;
 use zcv_workspace::shortcut_menu_entry;
 
-use super::ProjectTreePanel;
+use super::{ProjectTreePanel, transfer::copyable_path_selection};
 
 impl ProjectTreePanel {
     /// 在行上部署右键菜单。
@@ -74,6 +74,14 @@ impl ProjectTreePanel {
                     _ => false,
                 })
             });
+        let can_copy_relative = {
+            let project = self.project.read(cx);
+            let paths =
+                copyable_path_selection(self.state.borrow().effective_selection(), &self.roots);
+            paths
+                .iter()
+                .any(|path| project.project_relative_path(path.as_path()).is_some())
+        };
         let focus = self.focus.clone();
         ContextMenu::build(window, cx, move |menu, _, cx| {
             let menu = menu
@@ -86,7 +94,10 @@ impl ProjectTreePanel {
                 .entry(shortcut_menu_entry("粘贴", TreePaste, cx).disabled(!can_paste))
                 .separator()
                 .entry(shortcut_menu_entry("复制绝对路径", CopyPath, cx))
-                .entry(shortcut_menu_entry("复制相对路径", CopyRelativePath, cx).disabled(is_root))
+                .entry(
+                    shortcut_menu_entry("复制相对路径", CopyRelativePath, cx)
+                        .disabled(!can_copy_relative),
+                )
                 .separator()
                 .entry(shortcut_menu_entry(
                     "在系统文件管理器中打开",

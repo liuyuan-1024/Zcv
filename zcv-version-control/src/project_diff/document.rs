@@ -122,9 +122,8 @@ impl DiffDocument {
                 let display_path = self
                     .project
                     .read(cx)
-                    .relative_display_path(&file.path)
-                    .unwrap_or(&file.path)
-                    .to_path_buf();
+                    .project_relative_path(&file.path)
+                    .unwrap_or_else(|| file.path.clone());
                 let content = if projected.contains(&file.path) {
                     FileDisplayContent::Text
                 } else {
@@ -201,9 +200,8 @@ impl DiffDocument {
             let display_path = self
                 .project
                 .read(cx)
-                .relative_display_path(&file.path)
-                .unwrap_or(&file.path)
-                .to_path_buf();
+                .project_relative_path(&file.path)
+                .unwrap_or_else(|| file.path.clone());
             let source_id = subscription.source.read(cx).buffer_id();
             let current = attached.get(&source_id);
             if windows.is_empty() {
@@ -300,9 +298,8 @@ impl DiffDocument {
         let display_path = self
             .project
             .read(cx)
-            .relative_display_path(&file.path)
-            .unwrap_or(&file.path)
-            .to_path_buf();
+            .project_relative_path(&file.path)
+            .unwrap_or_else(|| file.path.clone());
         let input = BufferDiffInput {
             working,
             base_text,

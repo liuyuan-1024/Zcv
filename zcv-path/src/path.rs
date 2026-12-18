@@ -318,9 +318,27 @@ impl DisplayPath {
         &self.relative
     }
 
-    /// 根标签 + 相对路径。用于搜索 header、大纲等需要单行路径的显示面。
+    /// 根标签 + 相对路径；项目根自身仅返回根标签。用于搜索 header、大纲等需要单行路径的显示面。
     pub fn to_path_buf(&self) -> PathBuf {
-        PathBuf::from(self.root.label()).join(self.relative.as_path())
+        let relative = self.relative.as_path();
+        if relative.as_os_str().is_empty() {
+            PathBuf::from(self.root.label())
+        } else {
+            PathBuf::from(self.root.label()).join(relative)
+        }
+    }
+
+    /// 按单根／多根规则格式化项目相对路径。
+    ///
+    /// - `include_root == true`（多根项目）：前置消歧后的根标签；项目根自身返回根标签。
+    /// - `include_root == false`（单根项目）：仅返回根内相对路径；项目根自身无有效相对路径，返回 `None`。
+    pub fn project_relative_path(&self, include_root: bool) -> Option<PathBuf> {
+        if include_root {
+            Some(self.to_path_buf())
+        } else {
+            let relative = self.relative.as_path();
+            (!relative.as_os_str().is_empty()).then(|| relative.to_path_buf())
+        }
     }
 }
 

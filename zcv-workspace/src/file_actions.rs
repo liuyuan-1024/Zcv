@@ -20,15 +20,16 @@ pub struct ResolvedFilePath {
 }
 
 impl ResolvedFilePath {
-    /// 基于项目 worktree 解析绝对路径与可选的根内相对路径。
+    /// 基于项目 worktree 解析绝对路径与可选的项目相对路径。
     ///
-    /// 项目根本身没有有效的根内相对路径（`relative` 为 `None`）；项目外的绝对路径同样返回 `relative: None`。
+    /// 单根项目的根本身没有有效相对路径（`relative` 为 `None`）；
+    /// 多根项目前置消歧后的根标签（根本身返回根标签）；
+    /// 项目外的绝对路径返回 `relative: None`。
     pub fn from_project(path: &Path, project: &Project) -> Option<Self> {
         if let Some(display_path) = project.display_path_for_path(path) {
             let relative_path = display_path.relative().as_path();
             let absolute = display_path.root().full_path.as_path().join(relative_path);
-            let relative =
-                (!relative_path.as_os_str().is_empty()).then(|| relative_path.to_path_buf());
+            let relative = display_path.project_relative_path(project.has_multiple_roots());
             return Some(Self { absolute, relative });
         }
         path.is_absolute().then(|| Self {

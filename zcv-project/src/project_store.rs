@@ -295,9 +295,12 @@ impl Project {
         self.worktrees.display_path_for_path(path)
     }
 
-    /// 路径相对其所属工作区根的展示形式；路径在所有根之外时返回 None。
-    pub fn relative_display_path<'p>(&self, path: &'p Path) -> Option<&'p Path> {
-        self.worktrees.relative_display_path(path)
+    /// 路径在项目内的统一相对路径：
+    /// - 单根项目：返回根内相对路径，项目根自身返回 `None`。
+    /// - 多根项目：前置消歧后的根标签，项目根自身返回根标签。
+    /// - 路径位于所有项目根之外时返回 `None`。
+    pub fn project_relative_path(&self, path: &Path) -> Option<PathBuf> {
+        self.worktrees.project_relative_path(path)
     }
 
     /// 路径是否位于任一工作区根下（含根自身）。

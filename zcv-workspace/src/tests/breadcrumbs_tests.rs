@@ -331,6 +331,47 @@ fn resolved_file_path_distinguishes_in_project_and_external_paths(cx: &mut TestA
         ResolvedFilePath::from_parts(&external, &external).expect("外部显示路径应可解析");
     assert_eq!(external_parts.absolute, external);
     assert_eq!(external_parts.relative, None);
+
+    // 多根（含重名根）：相对路径前置消歧后的根标签，根自身返回根标签。
+    let multi_dir = tempfile::tempdir().expect("应创建多根临时目录");
+    let first_root_dir = multi_dir.path().join("apps/frontend");
+    let second_root_dir = multi_dir.path().join("packages/frontend");
+    std::fs::create_dir_all(first_root_dir.join("src")).expect("应创建第一个根");
+    std::fs::create_dir_all(second_root_dir.join("src")).expect("应创建第二个根");
+    let first_root = AbsolutePathBuf::canonicalize(&first_root_dir).expect("第一个根应可规范化");
+    let second_root = AbsolutePathBuf::canonicalize(&second_root_dir).expect("第二个根应可规范化");
+    let first_file = first_root.as_path().join("src/main.rs");
+    let multi_project = cx.new(|cx| {
+        Project::new_with_watcher(
+            vec![
+                first_root.as_path().to_path_buf(),
+                second_root.as_path().to_path_buf(),
+            ],
+            Arc::new(crate::test_support::QuietWatcher),
+            Arc::new(LanguageRegistry::new()),
+            cx,
+        )
+        .expect("多根测试项目应创建成功")
+    });
+    cx.run_until_parked();
+
+    cx.read_entity(&multi_project, |project, _| {
+        let resolved_file =
+            ResolvedFilePath::from_project(&first_file, project).expect("多根文件应可解析");
+        assert_eq!(resolved_file.absolute, first_file);
+        assert_eq!(
+            resolved_file.relative,
+            Some(PathBuf::from("apps/frontend/src/main.rs"))
+        );
+
+        let resolved_root =
+            ResolvedFilePath::from_project(second_root.as_path(), project).expect("多根根应可解析");
+        assert_eq!(resolved_root.absolute, second_root.as_path());
+        assert_eq!(
+            resolved_root.relative,
+            Some(PathBuf::from("packages/frontend"))
+        );
+    });
 }
 
 #[gpui::test]

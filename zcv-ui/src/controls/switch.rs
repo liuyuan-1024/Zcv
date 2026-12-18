@@ -50,9 +50,9 @@ impl RenderOnce for Switch {
             )
         } else {
             (
-                colors.panel_background,
+                colors.element_background,
                 colors.border,
-                colors.panel_background,
+                colors.element_background,
                 colors.icon_muted,
                 colors.icon_muted,
             )

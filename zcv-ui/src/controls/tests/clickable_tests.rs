@@ -25,7 +25,7 @@ fn enabled_state_preserves_existing_interaction() {
 }
 
 #[gpui::test]
-fn solid_button_blends_hover_and_active_over_panel_background(cx: &mut TestAppContext) {
+fn solid_button_blends_hover_and_active_over_element_background(cx: &mut TestAppContext) {
     cx.update(|cx| {
         apply_theme("light", cx);
         let light = *color::current(cx);
@@ -35,9 +35,9 @@ fn solid_button_blends_hover_and_active_over_panel_background(cx: &mut TestAppCo
 
         let (solid_hover, solid_active) = interactive_backgrounds(ButtonStyle::Solid, &light);
         assert!(
-            solid_hover.r < light.panel_background.r,
+            solid_hover.r < light.element_background.r,
             "浅色主题下 Solid 悬停应比常态更暗：{solid_hover:?} vs {:?}",
-            light.panel_background
+            light.element_background
         );
         assert!(
             solid_active.r < solid_hover.r,
@@ -48,9 +48,9 @@ fn solid_button_blends_hover_and_active_over_panel_background(cx: &mut TestAppCo
         let dark = *color::current(cx);
         let (solid_hover, solid_active) = interactive_backgrounds(ButtonStyle::Solid, &dark);
         assert!(
-            solid_hover.r > dark.panel_background.r,
+            solid_hover.r > dark.element_background.r,
             "深色主题下 Solid 悬停应比常态更亮：{solid_hover:?} vs {:?}",
-            dark.panel_background
+            dark.element_background
         );
         assert!(
             solid_active.r > solid_hover.r,

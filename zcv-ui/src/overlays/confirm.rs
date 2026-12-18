@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FocusHandle, FontWeight, Hsla, IntoElement, Pixels, RenderOnce, SharedString,
+    App, ElementId, FocusHandle, FontWeight, IntoElement, Pixels, RenderOnce, SharedString,
     ViewElement, Window, div, prelude::*, px,
 };
 use zcv_theme::{color, scale};
@@ -195,14 +195,14 @@ impl RenderOnce for ConfirmOverlay {
             card.into_any_element()
         };
 
-        // 遮罩：绝对定位铺满宿主容器并居中承载卡片，边框色的半透明变体作语义中性的压暗层。
+        // 遮罩：绝对定位铺满宿主容器并居中承载卡片，使用主题定义的语义暗色遮罩。
         div()
             .absolute()
             .inset_0()
             .flex()
             .items_center()
             .justify_center()
-            .bg(Hsla::from(colors.border).opacity(0.5))
+            .bg(colors.backdrop_background)
             .on_action(move |_: &zcv_actions::Cancel, window, cx| {
                 on_answer(ConfirmAnswer::Cancel, window, cx);
             })

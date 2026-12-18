@@ -145,7 +145,7 @@ impl RenderOnce for ListItem {
                 let tone = if disabled {
                     TextTone::Disabled
                 } else {
-                    TextTone::Placeholder
+                    TextTone::Muted
                 };
                 content =
                     content.child(Text::styled(TextSize::Sm, tone, window, cx).child(subtitle));

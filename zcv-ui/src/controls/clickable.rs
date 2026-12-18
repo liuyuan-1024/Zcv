@@ -28,13 +28,13 @@ fn blend_over(base: Rgba, overlay: Rgba) -> Rgba {
 }
 
 /// 按按钮样式计算悬停与按下背景：
-/// `Ghost` 透明底直接叠加半透明色；`Solid` 已有 `panel_background` 实底，需预混合避免替换时抹掉按钮底色。
+/// `Ghost` 透明底直接叠加半透明色；`Solid` 已有 `element_background` 实底，需预混合避免替换时抹掉按钮底色。
 fn interactive_backgrounds(style: ButtonStyle, colors: &color::ThemeColors) -> (Rgba, Rgba) {
     match style {
         ButtonStyle::Ghost => (colors.element_hover, colors.element_active),
         ButtonStyle::Solid => (
-            blend_over(colors.panel_background, colors.element_hover),
-            blend_over(colors.panel_background, colors.element_active),
+            blend_over(colors.element_background, colors.element_hover),
+            blend_over(colors.element_background, colors.element_active),
         ),
     }
 }
@@ -276,7 +276,7 @@ impl Clickable {
             element = element
                 .border_1()
                 .border_color(colors.border)
-                .bg(colors.panel_background);
+                .bg(colors.element_background);
         }
 
         if let Some(cursor) = cursor_for_state(self.disabled, interactive) {

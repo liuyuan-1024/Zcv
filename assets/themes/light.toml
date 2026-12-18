@@ -5,32 +5,32 @@ appearance = "light"
 # 与 dark.toml 保持同一 Helix 兼容格式；消费 fg 与 modifiers 字段。
 # palette 色值在浅色底色上保证 WCAG AA 级对比度（正文 ≥4.5:1）。
 
-"tag" = { fg = "#5c78e2ff" }
-"attribute" = { fg = "#5c78e2ff" }
+"tag" = { fg = "blue" }
+"attribute" = { fg = "blue" }
 "array" = { fg = "#242529ff" }
 "assignvalue" = { fg = "#242529ff" }
-"comment" = { fg = "#848b98ff" }
+"comment" = { fg = "#6e7681ff" }
 "boolean" = { fg = "gold" }
-"constant" = { fg = "#c18401ff" }
+"constant" = { fg = "yellow" }
 "constant.numeric" = { fg = "gold" }
 "constant.builtin" = { fg = "gold" }
 "constant.character.escape" = { fg = "gold" }
 "constructor" = { fg = "blue" }
-"function" = { fg = "#5b79e3ff" }
+"function" = { fg = "blue" }
 "function.builtin" = { fg = "blue" }
 "function.macro" = { fg = "purple" }
 "function.special" = { fg = "purple" }
-"keyword" = { fg = "#a449abff" }
+"keyword" = { fg = "purple" }
 "keyword.control" = { fg = "purple" }
 "keyword.control.import" = { fg = "red" }
 "keyword.import" = { fg = "red" }
 "keyword.directive" = { fg = "purple" }
 "keyword.storage" = { fg = "purple" }
-"label" = { fg = "#5c78e2ff" }
-"lifetime" = { fg = "#5c78e2ff" }
+"label" = { fg = "blue" }
+"lifetime" = { fg = "blue" }
 "namespace" = { fg = "#242529ff" }
 "number" = { fg = "gold" }
-"operator" = { fg = "#3882b7ff" }
+"operator" = { fg = "#26689aff" }
 "keyword.operator" = { fg = "purple" }
 "special" = { fg = "blue" }
 "delimiter" = { fg = "#4d4f52ff" }
@@ -39,12 +39,12 @@ appearance = "light"
 "punctuation.delimiter" = { fg = "#4d4f52ff" }
 "property" = { fg = "red" }
 "selector" = { fg = "red" }
-"string" = { fg = "#649f57ff" }
+"string" = { fg = "green" }
 "text" = { fg = "#242529ff" }
-"type" = { fg = "#3882b7ff" }
+"type" = { fg = "#26689aff" }
 "variable" = { fg = "#242529ff" }
 "variable.builtin" = { fg = "blue" }
-"variable.parameter" = { fg = "#d3604fff" }
+"variable.parameter" = { fg = "#b84334ff" }
 "variable.special" = { fg = "blue" }
 "variable.other.member" = { fg = "red" }
 "embedded" = { fg = "#242529ff" }
@@ -60,7 +60,7 @@ appearance = "light"
 "markup.link.url" = { fg = "cyan", modifiers = ["underlined"]}
 "markup.link.text" = { fg = "purple" }
 "text.title" = { fg = "red" }
-"text.literal" = { fg = "#649f57ff" }
+"text.literal" = { fg = "green" }
 "text.uri" = { fg = "cyan", modifiers = ["underlined"]}
 "text.reference" = { fg = "purple" }
 "text.emphasis" = { fg = "purple", modifiers = ["italic"] }
@@ -68,49 +68,53 @@ appearance = "light"
 "text.strike" = { modifiers = ["crossed_out"] }
 
 "diff.plus" = "green"
-"diff.minus" = "#e45649ff"
+"diff.minus" = "red"
 
 [palette]
-"yellow" = "#c18401ff"
-"blue" = "#5c78e2ff"
-"red" = "#de3e35ff"
-"purple" = "#a449abff"
-"green" = "#50a14fff"
-"gold" = "#ad6e25ff"
-"cyan" = "#0997b3ff"
+"yellow" = "#b57900ff"
+"blue" = "#3756c7ff"
+"red" = "#c7322aff"
+"purple" = "#933c9aff"
+"green" = "#2b7a3bff"
+"gold" = "#9a5d18ff"
+"cyan" = "#07758cff"
 
 [colors]
-"background" = "#e4e7ecff"
-"surface.background" = "#f4f5f7ff"
+"background" = "#dfe3eaff"
+"surface.background" = "#f1f3f6ff"
 "elevated_surface.background" = "#ffffffff"
+"element.background" = "#ffffffff"
+"backdrop.background" = "#00000038"
 "element.hover" = "#1f23280a"
 "element.active" = "#1f232818"
-"element.selected" = "#366cd618"
-"border" = "#d4d8e0ff"
-"border.variant" = "#e2e5ebff"
-"border.focused" = "#366cd6ff"
+"element.selected" = "#3267d118"
+"border" = "#cdd2dcff"
+"border.variant" = "#dfe3eaff"
+"border.focused" = "#3267d1ff"
 "text" = "#1f2328ff"
-"text.muted" = "#59636eff"
+"text.muted" = "#57606aff"
 "text.disabled" = "#8c959fff"
-"text.placeholder" = "#7d8590ff"
+"text.placeholder" = "#6e7781ff"
 "icon" = "#1f2328ff"
-"icon.muted" = "#59636eff"
-"accent" = "#366cd6ff"
-"accent.hover" = "#2d5fc2ff"
+"icon.muted" = "#57606aff"
+"accent" = "#3267d1ff"
+"accent.hover" = "#2858baff"
 "text.on_accent" = "#ffffffff"
-"icon.accent" = "#366cd6ff"
-"status.green" = "#1a8f48ff"
-"status.yellow" = "#b87d00ff"
-"status.red" = "#cf3a46ff"
-"title_bar.background" = "#e8ebf0ff"
-"status_bar.background" = "#e8ebf0ff"
-"tab_bar.background" = "#e8ebf0ff"
+"icon.accent" = "#3267d1ff"
+"status.info" = "#2563c9ff"
+"status.green" = "#157a3dff"
+"status.yellow" = "#c48a00ff"
+"status.red" = "#c4303cff"
+"status.conflict" = "#c42362ff"
+"title_bar.background" = "#e7ebf0ff"
+"status_bar.background" = "#e7ebf0ff"
+"tab_bar.background" = "#e7ebf0ff"
 "tab.active_background" = "#ffffffff"
 "toolbar.background" = "#ffffffff"
-"panel.background" = "#f4f5f7ff"
+"panel.background" = "#f1f3f6ff"
 "editor.background" = "#ffffffff"
-"editor.subheader.background" = "#f4f5f7ff"
-"editor.active_line.background" = "#f3f5f8bf"
+"editor.subheader.background" = "#f1f3f6ff"
+"editor.active_line.background" = "#e6ebf2d9"
 "editor.indent_guide" = "#b4b4bb80"
 "editor.indent_guide.active" = "#58585aaa"
 "editor.line_number" = "#9ba1acff"

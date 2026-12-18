@@ -71,7 +71,7 @@ fn only_persistent_toasts_use_semantic_borders(cx: &mut TestAppContext) {
         let colors = color::current(cx);
         let expected = [
             colors.status_success,
-            colors.icon_accent,
+            colors.status_info,
             colors.status_warning,
             colors.status_error,
         ];

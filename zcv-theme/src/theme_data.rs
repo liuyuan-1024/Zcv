@@ -78,22 +78,24 @@ fn parse_colors(colors: &toml::Table, appearance: WindowAppearance) -> Option<Th
         let hex = colors.get(key)?.as_str()?;
         parse_hex(hex)
     };
+    let status_info = parse("status.info")?;
     let status_green = parse("status.green")?;
     let status_yellow = parse("status.yellow")?;
     let status_red = parse("status.red")?;
+    let status_conflict = parse("status.conflict")?;
     // 差异块的背景和边框复用状态基色，透明度随主题明暗变化。
-    let (filled_opacity, hollow_opacity, border_opacity) = if appearance == WindowAppearance::Light
-    {
-        (0.16, 0.08, 0.48)
-    } else {
-        (0.12, 0.06, 0.36)
-    };
-    // 词级差异比整行背景更醒目。
-    let word_diff_opacity = 0.35;
+    let (filled_opacity, hollow_opacity, border_opacity, word_diff_opacity) =
+        if appearance == WindowAppearance::Light {
+            (0.16, 0.08, 0.48, 0.32)
+        } else {
+            (0.12, 0.06, 0.36, 0.24)
+        };
     Some(ThemeColors {
         background: parse("background")?,
         surface_background: parse("surface.background")?,
         elevated_surface_background: parse("elevated_surface.background")?,
+        element_background: parse("element.background")?,
+        backdrop_background: parse("backdrop.background")?,
         element_hover: parse("element.hover")?,
         element_active: parse("element.active")?,
         element_selected: parse("element.selected")?,
@@ -110,6 +112,7 @@ fn parse_colors(colors: &toml::Table, appearance: WindowAppearance) -> Option<Th
         accent_hover: parse("accent.hover")?,
         text_on_accent: parse("text.on_accent")?,
         icon_accent: parse("icon.accent")?,
+        status_info,
         status_success: status_green,
         status_warning: status_yellow,
         status_error: status_red,
@@ -118,7 +121,7 @@ fn parse_colors(colors: &toml::Table, appearance: WindowAppearance) -> Option<Th
         version_control_deleted: status_red,
         version_control_word_added: status_green.opacity(word_diff_opacity),
         version_control_word_deleted: status_red.opacity(word_diff_opacity),
-        status_conflict: status_yellow,
+        status_conflict,
         title_bar_background: parse("title_bar.background")?,
         status_bar_background: parse("status_bar.background")?,
         tab_bar_background: parse("tab_bar.background")?,

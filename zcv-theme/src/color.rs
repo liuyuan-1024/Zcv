@@ -25,6 +25,10 @@ pub struct ThemeColors {
     pub surface_background: Rgba,
     /// Tooltip、菜单等浮层背景。
     pub elevated_surface_background: Rgba,
+    /// 实心控件与内联容器的常态背景（按钮、输入框外壳、开关轨道等）。
+    pub element_background: Rgba,
+    /// 模态浮层背后的遮罩层背景。
+    pub backdrop_background: Rgba,
     /// 控件悬停时的半透明叠加背景。
     pub element_hover: Rgba,
     /// 控件按下时的半透明叠加背景。
@@ -57,6 +61,8 @@ pub struct ThemeColors {
     pub text_on_accent: Rgba,
     /// 强调图标与链接颜色。
     pub icon_accent: Rgba,
+    /// 信息状态颜色。
+    pub status_info: Rgba,
     /// 成功状态颜色。
     pub status_success: Rgba,
     /// 警告状态颜色。

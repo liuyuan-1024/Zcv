@@ -17,7 +17,7 @@ impl Surface {
     pub fn inline(cx: &App) -> Self {
         let colors = color::current(cx);
         Self {
-            bg: colors.panel_background,
+            bg: colors.element_background,
             border_color: colors.border,
             shadow: None,
         }

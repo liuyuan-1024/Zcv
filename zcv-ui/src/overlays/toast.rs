@@ -131,8 +131,8 @@ impl ActiveToast {
         let persistent = self.countdown.is_none();
         let (icon, icon_color) = match self.kind {
             ToastKind::Success => ("icons/check.svg", colors.status_success),
-            ToastKind::Info if persistent => ("icons/info.svg", colors.icon_accent),
-            ToastKind::Info => ("icons/clock.svg", colors.text_muted),
+            ToastKind::Info if persistent => ("icons/info.svg", colors.status_info),
+            ToastKind::Info => ("icons/clock.svg", colors.status_info),
             ToastKind::Warning => ("icons/warning.svg", colors.status_warning),
             ToastKind::Error if persistent => ("icons/x_circle.svg", colors.status_error),
             ToastKind::Error => ("icons/warning.svg", colors.status_error),

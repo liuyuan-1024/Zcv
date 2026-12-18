@@ -91,7 +91,9 @@ pub(crate) fn apca_contrast(foreground: Hsla, background: Hsla) -> f32 {
 }
 
 fn adjust_lightness(foreground: Hsla, background: Hsla, minimum: f32) -> Hsla {
-    let darker = srgb_to_y(background, &ApcaConstants::default()) > 0.5;
+    // 直接按 APCA 极性上限选择调整方向：黑字对比度上限更高时向深色收拢，否则向浅色提亮。
+    let darker = apca_contrast(Hsla::black(), background).abs()
+        >= apca_contrast(Hsla::white(), background).abs();
     let mut low = if darker { 0.0 } else { foreground.l };
     let mut high = if darker { foreground.l } else { 1.0 };
     let mut best = foreground.l;

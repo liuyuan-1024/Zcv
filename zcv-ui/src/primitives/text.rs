@@ -5,7 +5,7 @@
 use gpui::{App, Div, Pixels, Rgba, Window, div, prelude::*};
 use zcv_theme::{color, typography};
 
-/// UI 文本字号档位（对应 `zcv_theme::typography` 三档整像素 UI 排版阶梯）。
+/// UI 文本字号档位（对应 `zcv_theme::typography` 四档整像素 UI 排版阶梯）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextSize {
     /// 极小 UI 字号（默认 11px）：快捷键键帽与微元信息。
@@ -14,6 +14,8 @@ pub enum TextSize {
     Sm,
     /// 标准 UI 字号（默认 14px）：正文与标准控件。
     Base,
+    /// 标题 UI 字号（默认 16px）：弹窗主标题与大分区标题。
+    Lg,
 }
 
 impl TextSize {
@@ -23,6 +25,7 @@ impl TextSize {
             Self::Xs => typography::ui_xs(base),
             Self::Sm => typography::ui_sm(base),
             Self::Base => base,
+            Self::Lg => typography::ui_lg(base),
         };
         (size, typography::ui_line_at(size, cx))
     }
@@ -72,6 +75,11 @@ impl Text {
     /// 按窗口当前基准字号、字号档位与语义色阶创建文本容器 [`Div`]。
     pub fn styled(size: TextSize, tone: TextTone, window: &Window, cx: &App) -> Div {
         Self::at(size, tone, window.rem_size(), cx)
+    }
+
+    /// 标题字号主文本（`Lg` + `Primary`）：用于弹窗主标题与大分区标题。
+    pub fn lg(window: &Window, cx: &App) -> Div {
+        Self::styled(TextSize::Lg, TextTone::Primary, window, cx)
     }
 
     /// 次级字号静默文本（`Sm` + `Muted`）：用于描述、状态栏、面包屑与列表副标题。

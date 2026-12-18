@@ -12,10 +12,13 @@ mod text;
 
 pub use autoscroll::{AUTOSCROLL_INTERVAL, DragAutoscroll};
 pub use blink::BlinkManager;
-pub use canvas_viewport::{CanvasViewport, CanvasViewportOptions};
+pub use canvas_viewport::{CanvasImageContent, CanvasViewport, CanvasViewportOptions};
 pub use contrast::ensure_minimum_contrast;
 pub use divider::{Divider, DividerTone};
-pub use layout::{Bar, bar_height, content_inset, control_inset, row_height, tree_vertical_inset};
+pub use layout::{
+    Bar, bar_height, centered_empty_state, content_inset, control_inset, row_height,
+    tree_vertical_inset,
+};
 pub use selection_shape::{
     ALL_STRAIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, Corner, CornerStyle, SelectionContourLine,
     SelectionSegmentShape, TOP_LEFT, TOP_RIGHT, paint_selection_segment, selection_corner_radius,

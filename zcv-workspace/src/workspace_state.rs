@@ -1306,8 +1306,38 @@ impl Workspace {
         &self.recent_projects
     }
 
-    pub(crate) fn project_opener(&self) -> Option<ProjectOpener> {
-        self.project_opener.clone()
+    /// 在当前窗口根 Workspace 上弹出 5 秒错误提示；窗口无 Workspace 时返回 `false`。
+    pub fn show_error_toast_in_window(
+        message: impl Into<SharedString>,
+        window: &Window,
+        cx: &mut App,
+    ) -> bool {
+        let Some(workspace) = window.root::<Self>().flatten() else {
+            return false;
+        };
+        let message = message.into();
+        workspace.update(cx, |workspace, cx| {
+            workspace.show_toast(
+                ToastKind::Error,
+                message,
+                vec![],
+                Some(std::time::Duration::from_secs(5)),
+                cx,
+            );
+        });
+        true
+    }
+
+    /// 通过注入的项目切换回调打开指定路径集。
+    pub(crate) fn open_project_paths(
+        workspace: &Entity<Self>,
+        paths: Vec<PathBuf>,
+        window: &Window,
+        cx: &mut App,
+    ) {
+        if let Some(opener) = workspace.read(cx).project_opener.clone() {
+            recent_projects::open_project_with(&opener, paths, window, cx);
+        }
     }
 
     /// 注册 action handler 到 Workspace 根节点（焦点链顶端，快捷键全局可达）。

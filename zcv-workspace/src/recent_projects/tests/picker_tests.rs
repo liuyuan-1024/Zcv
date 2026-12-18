@@ -7,6 +7,7 @@ use std::{
 };
 
 use gpui::{AppContext, Modifiers, Task, TestAppContext, px, size};
+use zcv_actions::{AddDirectoryToProject, OpenLocalDirectory, OpenLocalFile};
 use zcv_fs_watch::FsWatcher;
 use zcv_language::LanguageRegistry;
 use zcv_settings::{SettingsStore, UserSettings};
@@ -353,16 +354,19 @@ fn current_project_is_selected_by_path_and_check_stays_after_its_name(cx: &mut T
     let current_name = cx
         .debug_bounds("project-name-2")
         .expect("当前项目名称应可见");
+    let current_path = cx
+        .debug_bounds("recent-project-path-2-0")
+        .expect("当前项目路径应可见");
     let check = cx
         .debug_bounds("current-project-check")
         .expect("当前项目应显示对勾");
-    assert!(check.left() >= current_name.right(), "对勾应紧跟项目名");
-    assert_eq!(
-        check.center().y,
-        current_name.center().y,
-        "对勾应与名称纵向对齐"
+    assert!(check.left() >= current_name.right(), "对勾应位于右侧槽位");
+    assert!(
+        check.center().y >= current_name.top() && check.center().y <= current_path.bottom(),
+        "对勾应与当前项目行纵向居中对齐"
     );
 
+    let initial_check_y = check.center().y;
     picker.update(cx, |picker, cx| {
         picker.delegate_mut().set_selected_index(0);
         cx.notify();
@@ -374,7 +378,7 @@ fn current_project_is_selected_by_path_and_check_stays_after_its_name(cx: &mut T
     assert!(check.left() >= current_name.right());
     assert_eq!(
         check.center().y,
-        current_name.center().y,
+        initial_check_y,
         "对勾不能跟随高亮移到同名项目"
     );
 

@@ -53,7 +53,7 @@ pub trait PickerDelegate: 'static + Sized {
     ) -> AnyElement;
 
     fn placeholder_text(&self) -> &str {
-        "搜索..."
+        "搜索…"
     }
 
     fn render_empty(&self, _query: &str, cx: &App) -> Option<AnyElement> {
@@ -395,7 +395,7 @@ impl<D: PickerDelegate> Picker<D> {
             div()
                 .flex_none()
                 .debug_selector(|| "picker-footer".into())
-                .child(Divider::horizontal_subtle(cx))
+                .child(Divider::horizontal(cx))
                 .child(
                     div()
                         .p(PICKER_LIST_PADDING)

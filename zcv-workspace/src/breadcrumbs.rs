@@ -1,7 +1,4 @@
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, FontWeight, MouseUpEvent, Pixels, Point, Render,
@@ -10,7 +7,7 @@ use gpui::{
 use zcv_path::DisplayPath;
 use zcv_project::{Project, ProjectEvent};
 use zcv_theme::{color, scale};
-use zcv_ui::{Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, ToastKind};
+use zcv_ui::{Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost};
 
 use crate::{
     ItemEvent, ItemHandle, OpenOptions, PaneToolbarItemEvent, PaneToolbarItemLocation,
@@ -134,17 +131,11 @@ impl Breadcrumbs {
                     Ok(entries) => entries,
                     Err(error) => {
                         this.context_menu.dismiss(window, cx);
-                        if let Some(workspace) = window.root::<Workspace>().flatten() {
-                            workspace.update(cx, |workspace, cx| {
-                                workspace.show_toast(
-                                    ToastKind::Error,
-                                    format!("打开面包屑目录失败：{error:#}"),
-                                    vec![],
-                                    Some(Duration::from_secs(5)),
-                                    cx,
-                                );
-                            });
-                        }
+                        Workspace::show_error_toast_in_window(
+                            format!("打开面包屑目录失败：{error:#}"),
+                            window,
+                            cx,
+                        );
                         return;
                     }
                 };

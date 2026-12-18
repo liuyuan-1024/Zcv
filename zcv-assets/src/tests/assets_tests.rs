@@ -4,6 +4,8 @@ use super::*;
 fn embeds_each_resource_category() {
     for path in [
         "fonts/JetBrainsMono-Regular.ttf",
+        "fonts/JetBrainsMono-SemiBold.ttf",
+        "fonts/JetBrainsMono-Bold.ttf",
         "fonts/JetBrainsMono-Italic.ttf",
         "fonts/SarasaMonoSC-Regular.ttf",
         "fonts/SarasaMonoSC-Bold.ttf",

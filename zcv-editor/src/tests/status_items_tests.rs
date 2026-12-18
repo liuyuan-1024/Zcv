@@ -3,7 +3,7 @@ use gpui::{
     AnyEntity, App, Context, EventEmitter, FocusHandle, Focusable, SharedString, TestAppContext,
     Window,
 };
-use std::{any::TypeId, sync::Arc};
+use std::{any::TypeId, sync::Arc, time::Duration};
 use zcv_language::LanguageRegistry;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_workspace::{Item, PreviewItem, PreviewItemHandle};

@@ -114,7 +114,8 @@ impl ContextMenuHost {
         )
     }
 
-    pub(super) fn render_dropdown(&self, window: &Window) -> Option<Div> {
+    /// 下拉菜单沿用内容自然宽度，外部点击直接拦截关闭。
+    pub fn render_dropdown(&self, window: &Window) -> Option<Div> {
         self.mount_dismissible(window, None, OverlayOutside::Intercept)
     }
 

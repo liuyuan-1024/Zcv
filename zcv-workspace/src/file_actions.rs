@@ -2,16 +2,13 @@
 //!
 //! 本模块不拥有菜单或选择状态；部署时机、浮层生命周期与错误提示策略由各调用方控制。
 
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
 use gpui::{Action, App, ClipboardItem};
 use zcv_actions::{CopyPath, CopyRelativePath};
 use zcv_project::Project;
-use zcv_ui::{ContextMenu, ContextMenuEntry, ToastKind};
+use zcv_ui::{ContextMenu, ContextMenuEntry};
 
 use crate::Workspace;
 
@@ -140,21 +137,14 @@ pub fn append_path_menu_entries(
         });
 
     let reveal = ContextMenuEntry::new("在系统文件管理器中打开").handler(move |_, window, cx| {
-        if let Err(error) = reveal_existing_in_file_manager(&absolute_for_reveal, cx) {
-            let message = format!("在系统文件管理器中打开失败：{error:#}");
-            if let Some(workspace) = window.root::<Workspace>().flatten() {
-                workspace.update(cx, |workspace, cx| {
-                    workspace.show_toast(
-                        ToastKind::Error,
-                        message,
-                        vec![],
-                        Some(Duration::from_secs(5)),
-                        cx,
-                    );
-                });
-            } else {
-                log::warn!("event=系统文件管理器打开失败 error={error:#}");
-            }
+        if let Err(error) = reveal_existing_in_file_manager(&absolute_for_reveal, cx)
+            && !Workspace::show_error_toast_in_window(
+                format!("在系统文件管理器中打开失败：{error:#}"),
+                window,
+                cx,
+            )
+        {
+            log::warn!("event=系统文件管理器打开失败 error={error:#}");
         }
     });
 

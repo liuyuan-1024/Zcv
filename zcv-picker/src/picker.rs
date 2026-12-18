@@ -6,13 +6,14 @@
 mod picker_view;
 
 use gpui::{
-    App, Context, DefiniteLength, DismissEvent, Div, Entity, FocusHandle, MouseDownEvent, Pixels,
-    Subscription, Window, prelude::*, px,
+    App, Context, DefiniteLength, DismissEvent, Div, ElementId, Entity, FocusHandle, IntoElement,
+    MouseDownEvent, Pixels, Subscription, Window, div, prelude::*, px,
 };
 pub use picker_view::{Picker, PickerDelegate};
-use zcv_theme::{radius, scale};
+use zcv_theme::{color, radius, scale};
 use zcv_ui::{
-    ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Surface, overlay,
+    IconFrame, ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Surface,
+    SvgIcon, overlay,
 };
 
 /// 选择器浮层会话：统一拥有 PopoverHost、Picker 实体与关闭订阅。
@@ -104,6 +105,16 @@ impl<D: PickerDelegate> PickerPopover<D> {
         self.host.dismiss(window, cx);
     }
 
+    /// 以相对定位容器包裹触发器并挂载选择器浮层，供宿主一行完成渲染。
+    pub fn render_anchored(&self, trigger: impl IntoElement, window: &Window, cx: &App) -> Div {
+        div()
+            .relative()
+            .min_w_0()
+            .max_w_full()
+            .child(trigger)
+            .children(self.render(window, cx))
+    }
+
     /// 挂载带搜索输入、可滚动列表与可选固定底栏的选择器面板。
     /// 挂在 `.relative()` 触发器容器内，下方空间不足时自动在上方展开。
     pub fn render(&self, window: &Window, cx: &App) -> Option<Div> {
@@ -137,3 +148,17 @@ pub const PICKER_WIDTH: Pixels = px(360.0);
 
 /// 浮层高度上限（内容超出时列表滚动）。
 pub(crate) const PICKER_MAX_HEIGHT: Pixels = px(420.0);
+
+/// 选择器当前活动项的统一右侧勾选图标（供分支、仓库、最近项目等选择器共用）。
+pub fn active_check_icon(
+    id: impl Into<ElementId>,
+    label: impl Into<String>,
+    cx: &App,
+) -> IconFrame {
+    IconFrame::new(
+        SvgIcon::new("icons/check.svg")
+            .id(id)
+            .label(label)
+            .color(color::current(cx).icon_accent),
+    )
+}

@@ -10,7 +10,7 @@
 //! - 树与列表容器顶/底距面板边界 [`tree_vertical_inset`]（默认 `4px`），使首/末行图标边缘距顶/底与距左边界保持 1:1 光学等宽。
 
 use gpui::{App, DefiniteLength, Div, Pixels, Window, div, prelude::*, px};
-use zcv_theme::{scale, typography};
+use zcv_theme::{color, scale, typography};
 
 use crate::{ButtonSize, containers::input_shell::InputShell};
 
@@ -61,6 +61,18 @@ pub fn control_inset(window: &Window, cx: &App) -> Pixels {
 pub fn tree_vertical_inset(window: &Window, cx: &App) -> Pixels {
     let row_icon_inset = (row_height(window, cx) - window.rem_size()) / 2.0;
     (content_inset(window) - row_icon_inset).max(Pixels::ZERO)
+}
+
+/// 面板与容器的统一居中空状态外壳（占位色、水平垂直居中、文本居中）。
+pub fn centered_empty_state(cx: &App) -> Div {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .text_center()
+        .text_color(color::current(cx).text_placeholder)
 }
 
 /// 声明式横向栏容器原语：统一承载栏高语义、水平光学边距（[`control_inset`]）与横向 flex 布局。

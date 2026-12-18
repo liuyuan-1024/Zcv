@@ -406,13 +406,7 @@ impl Focusable for Dock {
 }
 
 fn placeholder_div(cx: &App) -> Div {
-    div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_color(color::current(cx).text_placeholder)
-        .child("")
+    zcv_ui::centered_empty_state(cx)
 }
 
 #[cfg(test)]

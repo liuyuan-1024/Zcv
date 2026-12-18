@@ -73,14 +73,17 @@ fn default_ui_size_matches_settings_file() {
 /// UI 排版阶梯保持整像素单调递增，并随基准字号缩放。
 #[test]
 fn ui_typography_scale_is_monotonic_and_integer() {
-    let base = px(14.0);
+    let base = px(crate::scale::DEFAULT_UI_SIZE);
     let xs = ui_xs(base);
     let sm = ui_sm(base);
+    let lg = ui_lg(base);
     assert_eq!(xs, px(11.0));
     assert_eq!(sm, px(12.0));
-    assert!(xs < sm && sm < base);
+    assert_eq!(lg, px(16.0));
+    assert!(xs < sm && sm < base && base < lg);
 
-    let zoomed = px(28.0);
+    let zoomed = px(crate::scale::DEFAULT_UI_SIZE * 2.0);
     assert!(ui_xs(zoomed) > xs);
     assert!(ui_sm(zoomed) > sm);
+    assert!(ui_lg(zoomed) > lg);
 }

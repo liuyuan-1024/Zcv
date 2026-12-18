@@ -3,24 +3,24 @@
 //! 宿主只调用 [`install_status_items`] 完成注册，不直接依赖具体状态项类型；
 //! 状态项在 `set_active_pane_item` 中订阅 Editor 并在没有活动编辑器时隐藏。
 
-use std::{num::NonZeroUsize, time::Duration};
+use std::num::NonZeroUsize;
 
 use gpui::{
     AnyElement, App, Context, DismissEvent, Div, Entity, EventEmitter, FocusHandle, IntoElement,
-    Render, SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
+    Render, SharedString, Subscription, WeakEntity, Window, div, prelude::*,
 };
 use zcv_actions::{FocusLineColumn, PickerConfirm, PickerSecondaryConfirm};
 use zcv_keymap::display_shortcut;
 use zcv_language::LanguageBuffer;
-use zcv_picker::{Picker, PickerDelegate, PickerPopover};
+use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, active_check_icon};
 use zcv_project::Project;
 use zcv_settings::TabConfig;
 use zcv_text::{LineEnding, TextEncoding};
-use zcv_theme::{color, radius, scale};
+use zcv_theme::{radius, scale};
 use zcv_ui::{
     Button, ButtonSize, ButtonStyle, Checkbox, ContextMenu, ContextMenuEntry, ContextMenuHost,
     Divider, FocusTrap, ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer,
-    Shortcut, Stepper, Surface, SvgIcon, Text, TextSize, TextTone, ToastKind, overlay,
+    Shortcut, Stepper, Surface, Text, TextSize, TextTone, overlay,
 };
 use zcv_workspace::{ItemHandle, StatusItemView, Workspace};
 
@@ -262,7 +262,7 @@ impl BufferSettings {
                 .map(|workspace| workspace.read(cx).project().downgrade())
         });
         let delegate = EncodingPickerDelegate::new(source, project, cx);
-        let picker = cx.new(|cx| Picker::new(delegate, px(300.0), window, cx));
+        let picker = cx.new(|cx| Picker::new(delegate, PICKER_WIDTH, window, cx));
         let popover = PickerPopover::with_on_dismiss(
             picker,
             self.layer.clone(),
@@ -274,10 +274,6 @@ impl BufferSettings {
         popover.toggle(window, cx);
         self.encoding = Some(popover);
         cx.notify();
-    }
-
-    fn render_encoding(&self, window: &Window, cx: &App) -> Option<Div> {
-        self.encoding.as_ref()?.render(window, cx)
     }
 
     fn render_indentation(&self, window: &Window) -> Option<Div> {
@@ -333,8 +329,17 @@ impl Render for BufferSettings {
         let indentation = format!("缩进:{}", tab.tab_size);
         let encoding = source.encoding().label();
         let ending = source.line_ending().label();
+        let encoding_button = Button::text("status-bar.encoding", encoding)
+            .label("设置当前文档的编码")
+            .disabled(disabled)
+            .keyboard_focusable()
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_encoding(window, cx)));
+        let encoding_slot = if let Some(popover) = self.encoding.as_ref() {
+            popover.render_anchored(encoding_button, window, cx)
+        } else {
+            div().relative().child(encoding_button)
+        };
         div()
-            .relative()
             .flex()
             .items_center()
             .gap(scale::S6)
@@ -352,20 +357,7 @@ impl Render for BufferSettings {
                     )
                     .children(self.render_indentation(window)),
             )
-            .child(
-                div()
-                    .relative()
-                    .child(
-                        Button::text("status-bar.encoding", encoding)
-                            .label("设置当前文档的编码")
-                            .disabled(disabled)
-                            .keyboard_focusable()
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.toggle_encoding(window, cx)),
-                            ),
-                    )
-                    .children(self.render_encoding(window, cx)),
-            )
+            .child(encoding_slot)
             .child(
                 div()
                     .relative()
@@ -378,7 +370,7 @@ impl Render for BufferSettings {
                                 this.deploy_line_ending(window, cx)
                             })),
                     )
-                    .children(self.menu.render_right_click(window)),
+                    .children(self.menu.render_dropdown(window)),
             )
             .into_any_element()
     }
@@ -552,7 +544,7 @@ impl Render for IndentationSettings {
             .gap(scale::S8)
             .child(row("缩进方式", mode_switch.into_any_element()))
             .child(row("缩进宽度", stepper.into_any_element()))
-            .child(Divider::horizontal_subtle(cx))
+            .child(Divider::horizontal(cx))
             .child(row(
                 "跟随语言设置",
                 div()
@@ -678,7 +670,7 @@ impl PickerDelegate for EncodingPickerDelegate {
     }
 
     fn placeholder_text(&self) -> &str {
-        "搜索编码..."
+        "搜索编码…"
     }
 
     fn update_matches(&mut self, query: String, cx: &mut Context<Picker<Self>>) {
@@ -734,7 +726,7 @@ impl PickerDelegate for EncodingPickerDelegate {
             .toggle_state(selected)
             .child(encoding.label())
             .when(is_current, |item| {
-                item.end_slot(SvgIcon::new("icons/check.svg").color(color::current(cx).icon_accent))
+                item.end_slot(active_check_icon(("encoding", ix), "当前编码", cx))
             })
             .into_any_element()
     }
@@ -801,17 +793,7 @@ fn normalize_encoding_query(text: &str) -> String {
 }
 
 fn show_status_error(window: &mut Window, message: String, cx: &mut App) {
-    if let Some(workspace) = window.root::<Workspace>().flatten() {
-        workspace.update(cx, |workspace, cx| {
-            workspace.show_toast(
-                ToastKind::Error,
-                message,
-                vec![],
-                Some(Duration::from_secs(5)),
-                cx,
-            );
-        });
-    }
+    Workspace::show_error_toast_in_window(message, window, cx);
 }
 
 /// 把编辑器状态项注册到工作区底栏右侧。

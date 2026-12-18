@@ -6,13 +6,13 @@
 use std::path::PathBuf;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ObjectFit, Render,
-    SharedString, Styled, StyledImage, Subscription, Task, Window, div, img, prelude::*, size,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString,
+    Subscription, Task, Window, prelude::*, size,
 };
 use zcv_multi_buffer::MultiBuffer;
 use zcv_project::Project;
-use zcv_theme::{color, scale};
-use zcv_ui::{CanvasViewport, CanvasViewportOptions, TextSize};
+use zcv_theme::color;
+use zcv_ui::{CanvasImageContent, CanvasViewport, CanvasViewportOptions};
 use zcv_workspace::{
     Item, ItemEvent, ItemHandle, PreviewDocument, PreviewItem, PreviewItemHandle,
     SerializedPaneItem,
@@ -162,46 +162,22 @@ impl Render for SvgPreviewView {
             }
             SvgPreviewState::Error(error) => (None, None, Some(error.clone())),
         };
-        let muted_text_color = color::current(cx).text_muted;
-        let title_color = color::current(cx).text;
-        let (detail_size, detail_line) = TextSize::Sm.resolve(window.rem_size(), cx);
-        self.viewport.render(
-            content_size,
-            content_scale,
-            move |display_size| match (image, error, display_size) {
-                (Some(image), _, Some(size)) => img(image)
-                    .w(size.width)
-                    .h(size.height)
-                    .object_fit(ObjectFit::Contain)
-                    .flex_none()
-                    .into_any_element(),
-                (_, Some(error), _) => div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(scale::S4)
-                    .p(scale::S16)
-                    .text_center()
-                    .child(div().text_color(title_color).child("无法渲染 SVG"))
-                    .child(
-                        div()
-                            .max_w(scale::structural(360.0))
-                            .text_size(detail_size)
-                            .line_height(detail_line)
-                            .text_color(muted_text_color)
-                            .child(error),
-                    )
-                    .into_any_element(),
-                _ => div().size_full().into_any_element(),
+        self.viewport.render_image_or_error(
+            CanvasImageContent {
+                image,
+                error,
+                error_title: "无法渲染 SVG",
+                content_size,
+                content_scale,
             },
             CanvasViewportOptions::new(
                 &self.focus,
-                "ImageViewer",
+                "ImagePreview",
                 "svg-preview-scroll-container",
                 color::current(cx).editor_background,
             ),
+            window,
+            cx,
         )
     }
 }

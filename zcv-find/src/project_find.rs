@@ -204,7 +204,7 @@ impl ProjectFindView {
                         id_prefix: "project-find",
                         key_context: "ProjectFindBar",
                         query_placeholder: "在项目中查找",
-                        replace_placeholder: "替换为...",
+                        replace_placeholder: "替换为…",
                         presentation: FindBarPresentation::Persistent,
                     },
                     language_registry,
@@ -385,12 +385,7 @@ impl Render for ProjectFindView {
                         element.child(self.results_editor.clone())
                     })
                     .when(show_empty, |element| {
-                        element
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(colors.text_muted)
-                            .child("没有查找结果")
+                        element.child(zcv_ui::centered_empty_state(cx).child("没有查找结果"))
                     }),
             )
     }

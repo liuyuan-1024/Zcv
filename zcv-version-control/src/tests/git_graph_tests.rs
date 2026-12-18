@@ -112,12 +112,13 @@ fn git_graph_find_from_content_focuses_its_find_bar(cx: &mut TestAppContext) {
 fn row_height_follows_content_font_size(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     cx.update(|cx| {
+        // 先测量默认字号的字体度量，确保基准和还原后的行高按同一规则计算。
+        typography::set_base_typography(cx, None, None, None);
         let original = f32::from(typography::content_size(cx));
         let baseline = row_height(typography::content_line(cx), typography::ui_size(cx));
 
         typography::set_base_typography(cx, Some(original + 4.), None, None);
         let enlarged = row_height(typography::content_line(cx), typography::ui_size(cx));
-        // 临时调整基础字号，验证行高随字号变化；测试结束后立即还原。
         typography::set_base_typography(cx, Some(original), None, None);
 
         assert!(
@@ -128,7 +129,7 @@ fn row_height_follows_content_font_size(cx: &mut TestAppContext) {
         assert_eq!(
             row_height(typography::content_line(cx), typography::ui_size(cx)),
             baseline,
-            "还原内容字号后行高应回到原值（字号以 f32 存储，往返无损）"
+            "还原内容字号后行高应回到原值"
         );
     });
 }

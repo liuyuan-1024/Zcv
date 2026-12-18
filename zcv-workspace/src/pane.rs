@@ -1510,12 +1510,8 @@ fn render_content(
             .into_any_element();
     }
     let Some(item) = active_item else {
-        return div()
+        return zcv_ui::centered_empty_state(cx)
             .flex_1()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(color::current(cx).text_placeholder)
             .child("视图已关闭")
             .into_any_element();
     };

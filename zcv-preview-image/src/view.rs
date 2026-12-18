@@ -6,12 +6,12 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, ObjectFit, Render, SharedString,
-    Size, Subscription, Window, div, img, prelude::*,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Render, SharedString, Subscription,
+    Window, prelude::*,
 };
 use zcv_project::{ImageDocument, ImageDocumentEvent};
-use zcv_theme::{color, scale};
-use zcv_ui::{CanvasViewport, CanvasViewportOptions, TextSize};
+use zcv_theme::color;
+use zcv_ui::{CanvasImageContent, CanvasViewport, CanvasViewportOptions};
 use zcv_workspace::{Item, ItemEvent};
 
 pub(crate) struct ImagePreviewView {
@@ -57,7 +57,6 @@ impl Focusable for ImagePreviewView {
 
 impl Render for ImagePreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted_text_color = color::current(cx).text_muted;
         let (content_size, image, error) = {
             let document = self.image.read(cx);
             match (document.image(), document.error()) {
@@ -72,38 +71,13 @@ impl Render for ImagePreviewView {
         };
 
         let content_scale = zcv_workspace::typography_for_window(window, cx).content_scale(cx);
-        let title_color = color::current(cx).text;
-        let (detail_size, detail_line) = TextSize::Sm.resolve(window.rem_size(), cx);
-        self.viewport.render(
-            content_size,
-            content_scale,
-            move |display_size| match (image, error, display_size) {
-                (Some(image), _, Some(Size { width, height })) => img(image)
-                    .w(width)
-                    .h(height)
-                    .object_fit(ObjectFit::Contain)
-                    .flex_none()
-                    .into_any_element(),
-                (_, Some(error), _) => div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(scale::S4)
-                    .p(scale::S16)
-                    .text_center()
-                    .child(div().text_color(title_color).child("无法预览图片"))
-                    .child(
-                        div()
-                            .max_w(scale::structural(360.0))
-                            .text_size(detail_size)
-                            .line_height(detail_line)
-                            .text_color(muted_text_color)
-                            .child(error),
-                    )
-                    .into_any_element(),
-                _ => div().size_full().into_any_element(),
+        self.viewport.render_image_or_error(
+            CanvasImageContent {
+                image,
+                error,
+                error_title: "无法预览图片",
+                content_size,
+                content_scale,
             },
             CanvasViewportOptions::new(
                 &self.focus,
@@ -111,6 +85,8 @@ impl Render for ImagePreviewView {
                 "image-preview-scroll-container",
                 color::current(cx).editor_background,
             ),
+            window,
+            cx,
         )
     }
 }

@@ -36,40 +36,31 @@ impl Divider {
     /// 结构栏与滚动内容区边界的极轻渐变过渡高度。
     const EDGE_FADE_HEIGHT: Pixels = px(6.0);
 
-    /// 水平结构分隔线（全宽 × `1px`，`colors.border`）。
+    /// 水平结构分隔线（全宽 × `1px`，`colors.border`）：用于浮层内部（`elevated_surface` 底色上）与结构边界分隔。
     pub fn horizontal(cx: &App) -> Div {
-        Self::horizontal_with_tone(DividerTone::Structural, cx)
-    }
-
-    /// 水平弱分隔线（全宽 × `1px`，`colors.border_variant`）：用于面板内部区块、列表分组与弹窗内部分隔。
-    pub fn horizontal_subtle(cx: &App) -> Div {
-        Self::horizontal_with_tone(DividerTone::Subtle, cx)
-    }
-
-    fn horizontal_with_tone(tone: DividerTone, cx: &App) -> Div {
         div()
             .w_full()
             .h(fixed::HAIRLINE)
             .flex_shrink_0()
-            .bg(tone.color(cx))
+            .bg(DividerTone::Structural.color(cx))
     }
 
-    /// 垂直结构分隔线（`1px` × 交叉轴自适应高度，`colors.border`）。
-    pub fn vertical(cx: &App) -> Div {
-        Self::vertical_with_tone(DividerTone::Structural, cx)
+    /// 水平弱分隔线（全宽 × `1px`，`colors.border_variant`）：用于面板与编辑区内部区块分隔。
+    pub fn horizontal_subtle(cx: &App) -> Div {
+        div()
+            .w_full()
+            .h(fixed::HAIRLINE)
+            .flex_shrink_0()
+            .bg(DividerTone::Subtle.color(cx))
     }
 
     /// 垂直弱分隔线（`1px` × 交叉轴自适应高度，`colors.border_variant`）：用于按钮组间与行内弱分隔。
     pub fn vertical_subtle(cx: &App) -> Div {
-        Self::vertical_with_tone(DividerTone::Subtle, cx)
-    }
-
-    fn vertical_with_tone(tone: DividerTone, cx: &App) -> Div {
         div()
             .w(fixed::HAIRLINE)
             .self_stretch()
             .flex_shrink_0()
-            .bg(tone.color(cx))
+            .bg(DividerTone::Subtle.color(cx))
     }
 
     /// 不占布局高度的底部覆盖发丝线（用于 `TitleBar` / `TabBar` 等结构栏）。

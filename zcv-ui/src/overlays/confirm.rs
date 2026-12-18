@@ -166,9 +166,8 @@ impl RenderOnce for ConfirmOverlay {
             .gap(scale::S8)
             .max_w(CARD_MAX_WIDTH)
             .child(
-                div()
+                Text::lg(window, cx)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(colors.text)
                     .child(self.message.to_string()),
             )
             .when_some(self.detail, |element, detail| {

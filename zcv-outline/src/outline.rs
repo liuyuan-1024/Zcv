@@ -12,7 +12,9 @@ use gpui::{
 use zcv_editor::{Editor, EditorEvent, OutlineEntry, OutlineVersion};
 use zcv_language::LanguageRegistry;
 use zcv_theme::color;
-use zcv_ui::{Scrollbar, bar_height, content_inset, search_box, tree_vertical_inset};
+use zcv_ui::{
+    Scrollbar, bar_height, centered_empty_state, content_inset, search_box, tree_vertical_inset,
+};
 use zcv_workspace::{Pane, Panel, PanelEvent, Workspace, WorkspaceEvent};
 
 mod outline_item;
@@ -326,14 +328,9 @@ impl Render for OutlinePanel {
             } else {
                 "没有打开的文件"
             };
-            div()
+            centered_empty_state(cx)
                 .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
                 .px(content_inset(window))
-                .text_center()
-                .text_color(colors.text_placeholder)
                 .child(message)
                 .into_any_element()
         } else {

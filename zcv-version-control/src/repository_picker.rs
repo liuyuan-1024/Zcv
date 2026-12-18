@@ -8,10 +8,9 @@ use std::rc::Rc;
 use gpui::{App, Context, DismissEvent, Entity, Render, Subscription, Window, div, prelude::*};
 use zcv_fuzzy::Matcher;
 use zcv_path::AbsolutePathBuf;
-use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover};
+use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, active_check_icon};
 use zcv_project::{GitStore, GitStoreEvent};
-use zcv_theme::color;
-use zcv_ui::{Button, IconFrame, ListItem, PopoverLayer, SvgIcon};
+use zcv_ui::{Button, ListItem, PopoverLayer, SvgIcon};
 
 pub(crate) type OnRepositorySelected = Rc<dyn Fn(AbsolutePathBuf, &mut Window, &mut App)>;
 
@@ -151,19 +150,20 @@ impl PickerDelegate for RepositoryPickerDelegate {
             .active
             .as_ref()
             .is_some_and(|workdir| workdir.as_path() == choice.workdir.as_path());
-        let item = ListItem::new(index)
+        ListItem::new(index)
             .rounded()
             .toggle_state(selected)
+            .start_slot(SvgIcon::new("icons/folder.svg"))
             .child(choice.name.clone())
-            .subtitle(choice.path.clone());
-        if is_active {
-            item.end_slot(IconFrame::new(
-                SvgIcon::new("icons/check.svg").color(color::current(cx).icon_accent),
-            ))
+            .subtitle(choice.path.clone())
+            .when(is_active, |item| {
+                item.end_slot(active_check_icon(("repository", index), "当前仓库", cx))
+            })
             .into_any_element()
-        } else {
-            item.into_any_element()
-        }
+    }
+
+    fn placeholder_text(&self) -> &str {
+        "搜索仓库…"
     }
 }
 
@@ -273,13 +273,6 @@ impl Render for RepositoryPicker {
             .max_w_full()
             .track_focus(&self.popover.focus_handle())
             .key_context("GitRepositorySelector")
-            .child(
-                div()
-                    .relative()
-                    .min_w_0()
-                    .max_w_full()
-                    .child(button)
-                    .children(self.popover.render(window, cx)),
-            )
+            .child(self.popover.render_anchored(button, window, cx))
     }
 }

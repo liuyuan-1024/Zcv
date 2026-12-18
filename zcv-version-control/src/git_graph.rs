@@ -28,8 +28,8 @@ use zcv_theme::{
     fixed, radius, scale, typography,
 };
 use zcv_ui::{
-    Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, Scrollbar, TextSize,
-    TooltipSpec,
+    Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, DividerTone, Scrollbar,
+    TextSize, TooltipSpec,
 };
 use zcv_workspace::{
     Direction, Item, ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation,
@@ -1235,7 +1235,7 @@ fn render_graph_header(
         .bg(colors.editor_background)
         .text_color(colors.text_placeholder)
         .border_b_1()
-        .border_color(colors.border);
+        .border_color(Divider::color(DividerTone::Subtle, cx));
 
     for (index, label) in labels.into_iter().enumerate() {
         let mut cell = graph_column(column_widths[index], &colors, index + 1 < COLUMN_COUNT)

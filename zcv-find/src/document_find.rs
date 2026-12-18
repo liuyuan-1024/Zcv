@@ -29,7 +29,7 @@ impl DocumentFindButton {
                     id_prefix: "document-find",
                     key_context: "DocumentFindBar",
                     query_placeholder: "在文档中查找",
-                    replace_placeholder: "替换为...",
+                    replace_placeholder: "替换为…",
                     presentation: FindBarPresentation::OnDemand,
                 },
                 language_registry,

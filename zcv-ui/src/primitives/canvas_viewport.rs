@@ -1,12 +1,15 @@
 //! 画布内容的缩放、居中与二维滚动，状态由具体视图持有。
 
-use std::{cell::Cell, panic::Location, rc::Rc};
+use std::{cell::Cell, panic::Location, rc::Rc, sync::Arc};
 
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, FocusHandle, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Rgba, ScrollHandle, Size, Style, Window, div, point, prelude::*,
-    relative, size,
+    IntoElement, LayoutId, ObjectFit, Pixels, RenderImage, Rgba, ScrollHandle, Size, Style, Window,
+    div, img, point, prelude::*, relative, size,
 };
+use zcv_theme::{color, scale};
+
+use crate::TextSize;
 
 /// 画布视口的宿主配置。
 ///
@@ -52,6 +55,15 @@ impl Default for CanvasViewport {
     }
 }
 
+/// 图像预览视口的渲染输入：图片句柄、错误态与缩放参数。
+pub struct CanvasImageContent {
+    pub image: Option<Arc<RenderImage>>,
+    pub error: Option<String>,
+    pub error_title: &'static str,
+    pub content_size: Option<Size<Pixels>>,
+    pub content_scale: f32,
+}
+
 impl CanvasViewport {
     pub fn new() -> Self {
         Self {
@@ -65,6 +77,60 @@ impl CanvasViewport {
     /// 内容尺寸或资源变化后请求重新居中。
     pub fn invalidate_centering(&mut self) {
         self.center_after_layout.set(true);
+    }
+
+    /// 渲染栅格/矢量图像或居中错误态：供图片预览与 SVG 预览共享同一缩放与错误排版。
+    pub fn render_image_or_error(
+        &mut self,
+        content: CanvasImageContent,
+        options: CanvasViewportOptions,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let colors = color::current(cx);
+        let title_color = colors.text;
+        let muted_color = colors.text_muted;
+        let (detail_size, detail_line) = TextSize::Sm.resolve(window.rem_size(), cx);
+        let CanvasImageContent {
+            image,
+            error,
+            error_title,
+            content_size,
+            content_scale,
+        } = content;
+        self.render(
+            content_size,
+            content_scale,
+            move |display_size| match (image, error, display_size) {
+                (Some(image), _, Some(Size { width, height })) => img(image)
+                    .w(width)
+                    .h(height)
+                    .object_fit(ObjectFit::Contain)
+                    .flex_none()
+                    .into_any_element(),
+                (_, Some(error), _) => div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(scale::S4)
+                    .p(scale::S16)
+                    .text_center()
+                    .child(div().text_color(title_color).child(error_title))
+                    .child(
+                        div()
+                            .max_w(scale::structural(360.0))
+                            .text_size(detail_size)
+                            .line_height(detail_line)
+                            .text_color(muted_color)
+                            .child(error),
+                    )
+                    .into_any_element(),
+                _ => div().size_full().into_any_element(),
+            },
+            options,
+        )
     }
 
     /// 渲染一个统一的双向滚动画布视口。

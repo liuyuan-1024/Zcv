@@ -87,14 +87,7 @@ impl ProjectTreePanel {
 }
 
 pub(super) fn render_empty_state(cx: &App) -> Div {
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .text_color(color::current(cx).text_placeholder)
-        .child("没有打开的项目")
+    zcv_ui::centered_empty_state(cx).child("没有打开的项目")
 }
 pub(super) fn render_list(
     scroll_handle: &UniformListScrollHandle,

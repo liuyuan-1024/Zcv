@@ -29,9 +29,10 @@ pub use overlays::{
 };
 pub use primitives::{
     ALL_STRAIGHT, AUTOSCROLL_INTERVAL, BOTTOM_LEFT, BOTTOM_RIGHT, Bar, BlinkManager,
-    CanvasViewport, CanvasViewportOptions, Corner, CornerStyle, Divider, DividerTone,
-    DragAutoscroll, SelectionContourLine, SelectionSegmentShape, Surface, TOP_LEFT, TOP_RIGHT,
-    Text, TextSize, TextTone, bar_height, content_inset, control_inset, ensure_minimum_contrast,
-    paint_selection_segment, row_height, selection_corner_radius, selection_line_end_overshoot,
-    selection_segment_shapes, tree_vertical_inset,
+    CanvasImageContent, CanvasViewport, CanvasViewportOptions, Corner, CornerStyle, Divider,
+    DividerTone, DragAutoscroll, SelectionContourLine, SelectionSegmentShape, Surface, TOP_LEFT,
+    TOP_RIGHT, Text, TextSize, TextTone, bar_height, centered_empty_state, content_inset,
+    control_inset, ensure_minimum_contrast, paint_selection_segment, row_height,
+    selection_corner_radius, selection_line_end_overshoot, selection_segment_shapes,
+    tree_vertical_inset,
 };

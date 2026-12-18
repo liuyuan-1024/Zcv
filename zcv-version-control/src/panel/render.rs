@@ -179,7 +179,7 @@ fn render_repository_header(
         .gap_x(scale::S6)
         .gap_y(scale::S2)
         .text_color(colors.text)
-        .child(Divider::bottom_overlay_subtle(cx))
+        .child(Divider::bottom_overlay(cx))
         .child(
             div()
                 .debug_selector(|| "version-control-repository-button".into())
@@ -730,14 +730,7 @@ fn render_commit_footer(
 }
 
 fn centered_placeholder(cx: &App) -> Div {
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(scale::S6)
-        .text_color(color::current(cx).text_placeholder)
+    zcv_ui::centered_empty_state(cx).gap(scale::S6)
 }
 
 fn render_centered_message(message: impl Into<SharedString>, cx: &App) -> AnyElement {

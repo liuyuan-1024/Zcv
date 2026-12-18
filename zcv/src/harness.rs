@@ -37,7 +37,7 @@ impl Render for HarnessButton {
             .flex()
             .items_center()
             .gap(scale::S6)
-            .child(Divider::vertical(cx))
+            .child(Divider::vertical_subtle(cx))
             .child(
                 Button::icon(ElementId::Name("harness".into()), "icons/zed_assistant.svg")
                     .label("Harness 模式")

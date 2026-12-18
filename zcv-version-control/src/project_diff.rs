@@ -42,6 +42,18 @@ struct ProjectDiffHunkDelegate {
     view: WeakEntity<DiffView>,
 }
 
+/// 差异块内联操作条的统一容器外壳（编辑区底色 + 同心圆角）。
+fn inline_action_bar(cx: &App) -> gpui::Div {
+    let colors = *color::current(cx);
+    Surface::inline(cx)
+        .bg(colors.editor_background)
+        .nested(ButtonSize::Medium.corner_radius(), scale::S2)
+        .flex()
+        .items_center()
+        .gap(scale::S2)
+        .overflow_hidden()
+}
+
 impl ProjectDiffHunkDelegate {
     fn render_conflict_controls(
         &self,
@@ -52,14 +64,7 @@ impl ProjectDiffHunkDelegate {
         let (path, conflict_index) = block.id.rsplit_once('\n')?;
         let conflict_index = conflict_index.parse::<usize>().ok()?;
         let path = PathBuf::from(path);
-        let colors = *color::current(cx);
-        let controls = Surface::inline(cx)
-            .bg(colors.editor_background)
-            .nested(ButtonSize::Medium.corner_radius(), scale::S2)
-            .flex()
-            .items_center()
-            .gap(scale::S2)
-            .overflow_hidden();
+        let controls = inline_action_bar(cx);
         let make_button = |id: String, label: &'static str, choice: ConflictChoice| {
             let view_for_click = self.view.clone();
             let path = path.clone();
@@ -189,14 +194,7 @@ impl ProjectDiffHunkDelegate {
             };
             (view.kind, subscription.diff.read(cx).is_created())
         };
-        let colors = *color::current(cx);
-        let controls = Surface::inline(cx)
-            .bg(colors.editor_background)
-            .nested(ButtonSize::Medium.corner_radius(), scale::S2)
-            .flex()
-            .items_center()
-            .gap(scale::S2)
-            .overflow_hidden();
+        let controls = inline_action_bar(cx);
 
         match kind {
             ProjectDiffKind::Conflict => div().into_any_element(),
@@ -529,7 +527,7 @@ impl DiffView {
                         id_prefix: "project-diff",
                         key_context: "ProjectDiffFindBar",
                         query_placeholder: "在差异视图中查找",
-                        replace_placeholder: "替换为...",
+                        replace_placeholder: "替换为…",
                         presentation: FindBarPresentation::Persistent,
                     },
                     language_registry,

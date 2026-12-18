@@ -359,7 +359,7 @@ impl Render for ContextMenu {
                         div()
                             .my(scale::S4)
                             .mx(scale::S8)
-                            .child(Divider::horizontal_subtle(cx)),
+                            .child(Divider::horizontal(cx)),
                     );
                 }
                 ContextMenuItem::Entry(entry) => {

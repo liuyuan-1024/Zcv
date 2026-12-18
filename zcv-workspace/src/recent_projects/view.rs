@@ -12,23 +12,19 @@ use std::{
 };
 
 use gpui::{
-    Action, AnyElement, App, ClickEvent, Context, DismissEvent, Entity, Pixels, Render,
-    Subscription, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, DismissEvent, Entity, Pixels, Render, Subscription,
+    WeakEntity, Window, div, prelude::*, px,
 };
-use zcv_actions::{
-    AddDirectoryToProject, DeleteRecentProject, OpenLocalDirectory, OpenLocalFile,
-    ToggleRecentProjects,
-};
+use zcv_actions::{DeleteRecentProject, ToggleRecentProjects};
 use zcv_fuzzy::Matcher;
 use zcv_keymap::display_shortcut;
-use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover};
+use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, active_check_icon};
 use zcv_project::{GitStoreEvent, Project, ProjectEvent};
-use zcv_theme::{color, scale};
 use zcv_ui::{Button, ListItem, PopoverLayer, Shortcut, SvgIcon, ToastKind};
 
 use crate::{
     ProjectOpener, Workspace,
-    recent_projects::{self, ProjectEntry},
+    recent_projects::{self, LocalAction, ProjectEntry, compact_home_path, open_project_with},
 };
 
 // ═══ 回调 ════════════════════════════════════════════════════════
@@ -75,65 +71,6 @@ fn project_button_parts(project: &Project, cx: &App) -> (String, Option<String>)
 }
 
 // ═══ 数据源 ═══════════════════════════════════════════════════════
-
-/// 最近项目列表尾部的固定本地操作项，与项目条目共享同一套选中与键盘导航状态。
-#[derive(Clone, Copy)]
-enum LocalAction {
-    OpenFile,
-    OpenDirectory,
-    AddDirectory,
-}
-
-impl LocalAction {
-    const ALL: [Self; 3] = [Self::OpenFile, Self::OpenDirectory, Self::AddDirectory];
-
-    fn id(self) -> &'static str {
-        match self {
-            Self::OpenFile => "open-local-file",
-            Self::OpenDirectory => "open-local-directory",
-            Self::AddDirectory => "add-directory-to-project",
-        }
-    }
-
-    fn debug_selector(self) -> &'static str {
-        match self {
-            Self::OpenFile => "open-local-file-footer",
-            Self::OpenDirectory => "open-local-directory-footer",
-            Self::AddDirectory => "add-directory-to-project-footer",
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::OpenFile => "打开本地文件",
-            Self::OpenDirectory => "打开本地目录",
-            Self::AddDirectory => "添加目录到项目",
-        }
-    }
-
-    fn icon(self) -> &'static str {
-        match self {
-            Self::OpenFile => "icons/file.svg",
-            Self::OpenDirectory => "icons/folder_open.svg",
-            Self::AddDirectory => "icons/plus.svg",
-        }
-    }
-
-    fn shortcut(self, cx: &App) -> Option<String> {
-        match self {
-            Self::OpenDirectory => display_shortcut(&OpenLocalDirectory, cx),
-            Self::OpenFile | Self::AddDirectory => None,
-        }
-    }
-
-    fn dispatch(self, window: &mut Window, cx: &mut App) {
-        match self {
-            Self::OpenFile => window.dispatch_action(OpenLocalFile.boxed_clone(), cx),
-            Self::OpenDirectory => window.dispatch_action(OpenLocalDirectory.boxed_clone(), cx),
-            Self::AddDirectory => window.dispatch_action(AddDirectoryToProject.boxed_clone(), cx),
-        }
-    }
-}
 
 /// 最近项目数据源。
 struct RecentProjectsDelegate {
@@ -296,18 +233,12 @@ impl PickerDelegate for RecentProjectsDelegate {
 
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Picker<Self>>) {
         if let Some(&project_ix) = self.filtered.get(self.selected_index) {
-            let entry = &self.projects[project_ix];
-            // 应用打开流程负责关闭准备、工作区替换与最近项目持久化。
-            let cb = self.on_selected.clone();
-            cb(
-                entry.paths.iter().map(PathBuf::from).collect(),
-                window
-                    .window_handle()
-                    .downcast::<Workspace>()
-                    .expect("项目选择器必须属于工作区窗口"),
-                cx,
-            )
-            .detach();
+            let paths = self.projects[project_ix]
+                .paths
+                .iter()
+                .map(PathBuf::from)
+                .collect();
+            open_project_with(&self.on_selected, paths, window, cx);
             cx.emit(DismissEvent);
         }
     }
@@ -321,40 +252,14 @@ impl PickerDelegate for RecentProjectsDelegate {
     ) -> AnyElement {
         let entry = &self.projects[self.filtered[index]];
         let is_current = self.is_current_project(entry, cx);
-        let on_error = self.on_error.clone();
-        let remove = cx.listener(move |this, _: &ClickEvent, window, cx| {
-            match this.delegate_mut().remove_project(index, cx) {
-                Ok(true) => this.matches_updated(cx),
-                Ok(false) => {}
-                Err(error) => on_error(format!("删除最近项目失败：{error:#}"), cx),
-            }
-            window.refresh();
-        });
-        ListItem::new(index)
+        let item = ListItem::new(index)
             .rounded()
             .toggle_state(is_selected)
+            .start_slot(SvgIcon::new("icons/folder.svg"))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(scale::S6)
-                    .child(
-                        div()
-                            .debug_selector(move || format!("project-name-{index}"))
-                            .child(entry.label()),
-                    )
-                    .when(is_current, |row| {
-                        row.child(
-                            div()
-                                .debug_selector(|| "current-project-check".into())
-                                .child(
-                                    SvgIcon::new("icons/check.svg")
-                                        .id(("current-project", index))
-                                        .label("当前项目")
-                                        .color(color::current(cx).icon_accent),
-                                ),
-                        )
-                    }),
+                    .debug_selector(move || format!("project-name-{index}"))
+                    .child(entry.label()),
             )
             .subtitle(
                 div()
@@ -365,22 +270,41 @@ impl PickerDelegate for RecentProjectsDelegate {
                             .debug_selector(move || {
                                 format!("recent-project-path-{index}-{path_index}")
                             })
-                            .child(path.clone())
+                            .child(compact_home_path(Path::new(path)))
                     })),
+            );
+        let item = if is_current {
+            item.end_slot(
+                div()
+                    .debug_selector(|| "current-project-check".into())
+                    .child(active_check_icon(
+                        ("current-project", index),
+                        "当前项目",
+                        cx,
+                    )),
             )
-            .when(!is_current, |row| {
-                row.end_slot(
-                    Button::icon(("delete-project", index), "icons/trash.svg")
-                        .label("移除")
-                        .shortcut(display_shortcut(&DeleteRecentProject, cx))
-                        .on_click(remove),
-                )
-            })
-            .into_any_element()
+        } else {
+            let on_error = self.on_error.clone();
+            let remove = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                match this.delegate_mut().remove_project(index, cx) {
+                    Ok(true) => this.matches_updated(cx),
+                    Ok(false) => {}
+                    Err(error) => on_error(format!("删除最近项目失败：{error:#}"), cx),
+                }
+                window.refresh();
+            });
+            item.end_slot(
+                Button::icon(("delete-project", index), "icons/trash.svg")
+                    .label("移除")
+                    .shortcut(display_shortcut(&DeleteRecentProject, cx))
+                    .on_click(remove),
+            )
+        };
+        item.into_any_element()
     }
 
     fn placeholder_text(&self) -> &str {
-        "搜索..."
+        "搜索最近项目…"
     }
 
     fn footer_count(&self) -> usize {
@@ -395,15 +319,16 @@ impl PickerDelegate for RecentProjectsDelegate {
         cx: &mut Context<Picker<Self>>,
     ) -> AnyElement {
         let action = LocalAction::ALL[ix];
+        let spec = action.spec();
         div()
-            .debug_selector(move || action.debug_selector().into())
+            .debug_selector(move || spec.footer_selector.into())
             .child(
-                ListItem::new(action.id())
+                ListItem::new(spec.id)
                     .rounded()
                     .toggle_state(selected)
-                    .start_slot(SvgIcon::new(action.icon()))
-                    .child(action.label())
-                    .when_some(action.shortcut(cx), |item, text| {
+                    .start_slot(SvgIcon::new(spec.icon))
+                    .child(spec.label)
+                    .when_some(action.footer_shortcut(cx), |item, text| {
                         item.end_slot(Shortcut::new(text))
                     }),
             )
@@ -561,11 +486,9 @@ impl Render for RecentProjects {
             .key_context("RecentProjects")
             .on_action(cx.listener(Self::handle_delete_recent))
             .child(
-                div()
-                    .relative()
-                    .debug_selector(|| "recent-projects-button".into())
-                    .child(button)
-                    .children(self.popover.render(window, cx)),
+                self.popover
+                    .render_anchored(button, window, cx)
+                    .debug_selector(|| "recent-projects-button".into()),
             )
     }
 }

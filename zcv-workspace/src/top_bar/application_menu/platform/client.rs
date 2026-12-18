@@ -6,10 +6,7 @@ use gpui::{
 };
 use zcv_theme::{color, scale};
 use zcv_title_bar::TitleBar;
-use zcv_ui::{
-    Button, ContextMenu, ContextMenuEntry, ContextMenuHost, OverlayAnchor, OverlayOutside,
-    PopoverLayer,
-};
+use zcv_ui::{Button, ContextMenu, ContextMenuEntry, ContextMenuHost, OverlayAnchor, PopoverLayer};
 
 use super::super::super::TopBar;
 
@@ -213,15 +210,14 @@ impl Render for ApplicationMenuView {
             if expanded && self.active_menu == menu_index {
                 slot = slot.bg(color::current(cx).element_selected);
                 let view = cx.entity();
-                let on_outside = OverlayOutside::Passthrough(Box::new(move |event, window, cx| {
-                    view.update(cx, |view, cx| {
-                        view.close_on_outside_click(event, window, cx)
-                    });
-                }));
                 slot = slot.children(self.host.mount(
                     window,
                     Some(ContextMenu::SUGGESTED_WIDTH),
-                    on_outside,
+                    move |event, window, cx| {
+                        view.update(cx, |view, cx| {
+                            view.close_on_outside_click(event, window, cx)
+                        });
+                    },
                 ));
             }
             root = root.child(slot);

@@ -3,11 +3,11 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Modifiers, MouseButton, Pixels, Render, Size, TestAppContext, VisualTestContext, Window, div,
-    point, prelude::*, px, size,
+    Modifiers, Pixels, Render, Size, TestAppContext, VisualTestContext, Window, div, point,
+    prelude::*, px, size,
 };
 
-use crate::{OverlayAnchor, OverlayOutside, overlay};
+use crate::{OverlayAnchor, overlay};
 
 /// 把浮层挂进窗口根节点，使浮层面板的实际布局可被测量。
 struct OverlayHost {
@@ -75,39 +75,71 @@ fn width_shrinks_in_narrow_window(cx: &mut TestAppContext) {
     }
 }
 
-struct OutsideClickHost {
-    dismissed: Rc<Cell<usize>>,
-    background_clicks: Rc<Cell<usize>>,
+struct TriggerOutsideHost {
+    open: Rc<Cell<bool>>,
+    external_clicks: Rc<Cell<usize>>,
 }
 
-impl Render for OutsideClickHost {
-    fn render(&mut self, window: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        let dismissed = self.dismissed.clone();
-        let background_clicks = self.background_clicks.clone();
+impl Render for TriggerOutsideHost {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let open_for_trigger = self.open.clone();
+        let open_for_dismiss = self.open.clone();
+        let external_clicks = self.external_clicks.clone();
+        let is_open = self.open.get();
+        let weak = cx.weak_entity();
         div()
             .size_full()
-            .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                background_clicks.set(background_clicks.get() + 1);
-            })
+            .flex()
+            .items_start()
+            .gap(px(40.0))
+            .p(px(40.0))
             .child(
-                div().ml(px(220.0)).mt(px(180.0)).child(
-                    overlay(window)
-                        .outside(OverlayOutside::Intercept(Box::new(move |_, _, _| {
-                            dismissed.set(dismissed.get() + 1);
-                        })))
-                        .child(div().w(px(120.0)).h(px(80.0))),
-                ),
+                div()
+                    .id("trigger-container")
+                    .relative()
+                    .child(
+                        div()
+                            .id("trigger-button")
+                            .debug_selector(|| "overlay-trigger".into())
+                            .w(px(100.0))
+                            .h(px(28.0))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                open_for_trigger.set(!open_for_trigger.get());
+                                cx.notify();
+                            })),
+                    )
+                    .when(is_open, |el| {
+                        el.child(
+                            overlay(window)
+                                .anchor(OverlayAnchor::AtTrigger)
+                                .on_dismiss(move |_, _, cx| {
+                                    open_for_dismiss.set(false);
+                                    let _ = weak.update(cx, |_, cx| cx.notify());
+                                })
+                                .child(div().w(px(120.0)).h(px(80.0))),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .id("external-button")
+                    .debug_selector(|| "external-button".into())
+                    .w(px(100.0))
+                    .h(px(28.0))
+                    .on_click(move |_, _, _| {
+                        external_clicks.set(external_clicks.get() + 1);
+                    }),
             )
     }
 }
 
 #[gpui::test]
-fn intercept_covers_window_outside_local_trigger(cx: &mut TestAppContext) {
-    let dismissed = Rc::new(Cell::new(0));
-    let background_clicks = Rc::new(Cell::new(0));
-    let (_, visual) = cx.add_window_view(|_, _| OutsideClickHost {
-        dismissed: dismissed.clone(),
-        background_clicks: background_clicks.clone(),
+fn outside_click_reaches_external_button_and_trigger_toggles_cleanly(cx: &mut TestAppContext) {
+    let open = Rc::new(Cell::new(true));
+    let external_clicks = Rc::new(Cell::new(0));
+    let (_, visual) = cx.add_window_view(|_, _| TriggerOutsideHost {
+        open: open.clone(),
+        external_clicks: external_clicks.clone(),
     });
     let window = *visual.windows().last().expect("窗口应已创建");
     visual.simulate_window_resize(window, size(px(720.0), px(600.0)));
@@ -115,12 +147,33 @@ fn intercept_covers_window_outside_local_trigger(cx: &mut TestAppContext) {
     let panel = visual
         .debug_bounds("overlay-panel")
         .expect("浮层面板应参与布局");
-    visual.simulate_click(panel.center(), Modifiers::default());
-    assert_eq!(dismissed.get(), 0, "面板内部点击应保持浮层打开");
+    let trigger = visual
+        .debug_bounds("overlay-trigger")
+        .expect("触发器应参与布局");
+    let external = visual
+        .debug_bounds("external-button")
+        .expect("外部按钮应参与布局");
 
-    visual.simulate_click(point(px(20.0), px(20.0)), Modifiers::default());
-    assert_eq!(dismissed.get(), 1, "触发器左上方空白应关闭浮层");
-    visual.simulate_click(point(px(700.0), px(580.0)), Modifiers::default());
-    assert_eq!(dismissed.get(), 2, "窗口两侧空白都应关闭浮层");
-    assert_eq!(background_clicks.get(), 0, "拦截式浮层不应激活下层");
+    visual.simulate_click(panel.center(), Modifiers::default());
+    assert!(open.get(), "面板内部点击应保持浮层打开");
+    assert_eq!(external_clicks.get(), 0, "面板内部点击不应触发外部按钮");
+
+    // 再次点击触发器自身应正常收起，不应在 mouse_down 关闭后又被 on_click 重新打开。
+    visual.simulate_click(trigger.center(), Modifiers::default());
+    assert!(!open.get(), "点击同一触发器应直接关闭浮层");
+    assert!(
+        visual.debug_bounds("overlay-panel").is_none(),
+        "关闭后浮层面板应移除"
+    );
+
+    // 重新打开后点击外部按钮，应一次点击同时关闭浮层并触发外部按钮。
+    visual.simulate_click(trigger.center(), Modifiers::default());
+    assert!(open.get(), "再次点击触发器应重新打开浮层");
+    visual.simulate_click(external.center(), Modifiers::default());
+    assert!(!open.get(), "点击外部按钮应关闭浮层");
+    assert_eq!(
+        external_clicks.get(),
+        1,
+        "点击外部按钮应一次点击直达，无需第二次点击"
+    );
 }

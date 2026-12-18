@@ -1,12 +1,11 @@
 //! 锚定菜单的部署生命周期，供右键菜单、下拉菜单和窗口内应用菜单共用。
 
 use gpui::{
-    Context, DismissEvent, Div, Entity, FocusHandle, Focusable, Pixels, Point, Subscription, Window,
+    App, Context, DismissEvent, Div, Entity, FocusHandle, Focusable, MouseDownEvent, Pixels, Point,
+    Subscription, Window,
 };
 
-use crate::{ContextMenu, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, overlay};
-
-use super::overlay::OutsideHandler;
+use crate::{ContextMenu, OverlayAnchor, PopoverHost, PopoverLayer, overlay};
 
 pub struct ContextMenuHost {
     host: PopoverHost,
@@ -20,8 +19,13 @@ struct DeployedMenu {
 }
 
 impl DeployedMenu {
-    fn mount(&self, window: &Window, min_width: Option<Pixels>, outside: OverlayOutside) -> Div {
-        let mut mounted = overlay(window).anchor(self.anchor).outside(outside);
+    fn mount(
+        &self,
+        window: &Window,
+        min_width: Option<Pixels>,
+        on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Div {
+        let mut mounted = overlay(window).anchor(self.anchor).on_dismiss(on_dismiss);
         if let Some(width) = min_width {
             mounted = mounted.min_width(width);
         }
@@ -105,43 +109,33 @@ impl ContextMenuHost {
         }
     }
 
-    /// 右键菜单沿用建议宽度，外部点击交给下层继续处理。
+    /// 右键菜单沿用建议宽度。
     pub fn render_right_click(&self, window: &Window) -> Option<Div> {
-        self.mount_dismissible(
-            window,
-            Some(ContextMenu::SUGGESTED_WIDTH),
-            OverlayOutside::Passthrough,
-        )
+        self.mount_dismissible(window, Some(ContextMenu::SUGGESTED_WIDTH))
     }
 
-    /// 下拉菜单沿用内容自然宽度，外部点击直接拦截关闭。
+    /// 下拉菜单沿用内容自然宽度。
     pub fn render_dropdown(&self, window: &Window) -> Option<Div> {
-        self.mount_dismissible(window, None, OverlayOutside::Intercept)
+        self.mount_dismissible(window, None)
     }
 
-    fn mount_dismissible(
-        &self,
-        window: &Window,
-        min_width: Option<Pixels>,
-        outside: fn(OutsideHandler) -> OverlayOutside,
-    ) -> Option<Div> {
+    fn mount_dismissible(&self, window: &Window, min_width: Option<Pixels>) -> Option<Div> {
         let deployed = self.active_menu()?;
         let menu = deployed.menu.downgrade();
-        let on_dismiss = outside(Box::new(move |_, _, cx| {
+        Some(deployed.mount(window, min_width, move |_, _, cx| {
             // 穿透点击可能部署另一份菜单。关闭事件只发给收到外部点击的面板。
             if let Some(menu) = menu.upgrade() {
                 menu.update(cx, |_, cx| cx.emit(DismissEvent));
             }
-        }));
-        Some(deployed.mount(window, min_width, on_dismiss))
+        }))
     }
 
     pub fn mount(
         &self,
         window: &Window,
         min_width: Option<Pixels>,
-        outside: OverlayOutside,
+        on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Option<Div> {
-        Some(self.active_menu()?.mount(window, min_width, outside))
+        Some(self.active_menu()?.mount(window, min_width, on_dismiss))
     }
 }

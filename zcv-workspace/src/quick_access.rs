@@ -22,8 +22,8 @@ use zcv_text::BufferVersion;
 use zcv_theme::{FileIcons, color, fixed, radius, scale, syntax, typography};
 use zcv_title_bar::TitleBar;
 use zcv_ui::{
-    Divider, ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Shortcut, Surface,
-    SvgIcon, Text, TextSize, TextTone, overlay,
+    Divider, ListItem, OverlayAnchor, PopoverHost, PopoverLayer, Shortcut, Surface, SvgIcon, Text,
+    TextSize, TextTone, overlay,
 };
 
 use crate::{OpenOptions, Pane, Workspace};
@@ -1200,11 +1200,9 @@ impl QuickAccess {
         overlay(window)
             .anchor(OverlayAnchor::AtPosition(slot.origin))
             .min_width(width)
-            .outside(OverlayOutside::Passthrough(Box::new(
-                move |_, window, cx| {
-                    let _ = weak.update(cx, |search, cx| search.restore_focus(window, cx));
-                },
-            )))
+            .on_dismiss(move |_, window, cx| {
+                let _ = weak.update(cx, |search, cx| search.restore_focus(window, cx));
+            })
             .child(
                 Surface::modal(cx)
                     .shell(radius::outer(ListItem::CORNER_RADIUS, PICKER_LIST_PADDING))

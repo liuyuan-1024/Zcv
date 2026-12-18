@@ -12,7 +12,7 @@ use gpui::{
 use zcv_theme::scale;
 
 /// 点击浮层外部时的关闭回调。
-pub(super) type OutsideHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+type DismissHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 /// 浮层锚定方式。
 #[derive(Clone, Copy)]
@@ -25,20 +25,12 @@ pub enum OverlayAnchor {
     AtTrigger,
 }
 
-/// 点击浮层外部时的关闭方式。
-pub enum OverlayOutside {
-    /// 事件穿透到下层：点击外部既关闭浮层，也让下层响应（如右键菜单点击另一行）。
-    Passthrough(OutsideHandler),
-    /// 全屏拦截层：点击浮层外任何位置关闭，不激活下层。
-    Intercept(OutsideHandler),
-}
-
 /// 锚定浮层挂载器；由 overlay 构造。
 pub struct Overlay<'a> {
     window: &'a Window,
     anchor: OverlayAnchor,
     min_width: Option<Pixels>,
-    outside: Option<OverlayOutside>,
+    on_dismiss: Option<DismissHandler>,
 }
 
 /// 构造锚定浮层挂载器。
@@ -47,7 +39,7 @@ pub fn overlay(window: &Window) -> Overlay<'_> {
         window,
         anchor: OverlayAnchor::AtLocalPosition(point(Pixels::ZERO, Pixels::ZERO)),
         min_width: None,
-        outside: None,
+        on_dismiss: None,
     }
 }
 
@@ -63,8 +55,12 @@ impl Overlay<'_> {
         self
     }
 
-    pub fn outside(mut self, outside: OverlayOutside) -> Self {
-        self.outside = Some(outside);
+    /// 点击浮层外部时触发关闭，且事件穿透到下层让目标一次点击直达。
+    pub fn on_dismiss(
+        mut self,
+        handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_dismiss = Some(Box::new(handler));
         self
     }
 
@@ -84,40 +80,19 @@ impl Overlay<'_> {
             .max_w(available_width)
             .child(content);
 
-        let mut overlay = div().when(
+        let overlay = div().when(
             matches!(
                 self.anchor,
                 OverlayAnchor::AtTrigger | OverlayAnchor::AtPosition(_)
             ),
             |overlay| overlay.absolute().inset_0(),
         );
-        match self.outside {
-            Some(OverlayOutside::Passthrough(handler)) => {
-                panel = panel.on_mouse_down_out(handler);
-            }
-            Some(OverlayOutside::Intercept(handler)) => {
-                overlay = overlay.child(
-                    deferred(
-                        anchored()
-                            .position(point(Pixels::ZERO, Pixels::ZERO))
-                            .child(
-                                div()
-                                    .w(viewport.width)
-                                    .h(viewport.height)
-                                    .occlude()
-                                    .on_mouse_down(MouseButton::Left, handler),
-                            ),
-                    )
-                    .with_priority(0),
-                );
-            }
-            None => {}
-        }
         let anchored_panel = || anchored().snap_to_window_with_margin(margin);
         let anchored_panel = match self.anchor {
             OverlayAnchor::AtTrigger => {
                 return overlay.child(TriggerOverlay {
                     panel: Some(panel),
+                    on_dismiss: self.on_dismiss,
                     margin,
                     available_width,
                     suggested_width: self.min_width,
@@ -129,6 +104,9 @@ impl Overlay<'_> {
                 .position_mode(gpui::AnchoredPositionMode::Local),
             OverlayAnchor::AtPosition(position) => anchored_panel().position(position),
         };
+        if let Some(on_dismiss) = self.on_dismiss {
+            panel = panel.on_mouse_down_out(on_dismiss);
+        }
         let panel = panel.when_some(self.min_width, |panel, width| {
             panel.min_w(width.min(available_width))
         });
@@ -139,6 +117,7 @@ impl Overlay<'_> {
 /// 在预绘制时使用触发器的实际位置，包含滚动容器施加的偏移。
 struct TriggerOverlay {
     panel: Option<Div>,
+    on_dismiss: Option<DismissHandler>,
     margin: Pixels,
     available_width: Pixels,
     suggested_width: Option<Pixels>,
@@ -198,8 +177,16 @@ impl Element for TriggerOverlay {
             .min_w(min_width)
             .max_h(max_height)
             .flex()
-            .flex_col()
-            .into_any_element();
+            .flex_col();
+        if let Some(on_dismiss) = self.on_dismiss.take() {
+            panel = panel.on_mouse_down_out(move |event, window, cx| {
+                // 触发器属于浮层的逻辑归属域；点击触发器交由其自身点击逻辑完成开合切换。
+                if !trigger.contains(&event.position) {
+                    on_dismiss(event, window, cx);
+                }
+            });
+        }
+        let mut panel = panel.into_any_element();
         let panel_size = panel.layout_as_root(
             size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
             window,

@@ -19,8 +19,8 @@ use zcv_text::{LineEnding, TextEncoding};
 use zcv_theme::{radius, scale};
 use zcv_ui::{
     Button, ButtonSize, ButtonStyle, Checkbox, ContextMenu, ContextMenuEntry, ContextMenuHost,
-    Divider, FocusTrap, ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer,
-    Shortcut, Stepper, Surface, Text, TextSize, TextTone, overlay,
+    Divider, FocusTrap, ListItem, OverlayAnchor, PopoverHost, PopoverLayer, Shortcut, Stepper,
+    Surface, Text, TextSize, TextTone, overlay,
 };
 use zcv_workspace::{ItemHandle, StatusItemView, Workspace};
 
@@ -285,9 +285,9 @@ impl BufferSettings {
         Some(
             overlay(window)
                 .anchor(OverlayAnchor::AtTrigger)
-                .outside(OverlayOutside::Intercept(Box::new(move |_, _, cx| {
+                .on_dismiss(move |_, _, cx| {
                     let _ = weak.update(cx, |_, cx| cx.emit(DismissEvent));
-                })))
+                })
                 .child(panel),
         )
     }

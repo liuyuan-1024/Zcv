@@ -12,8 +12,7 @@ use gpui::{
 pub use picker_view::{Picker, PickerDelegate};
 use zcv_theme::{color, radius, scale};
 use zcv_ui::{
-    IconFrame, ListItem, OverlayAnchor, OverlayOutside, PopoverHost, PopoverLayer, Surface,
-    SvgIcon, overlay,
+    IconFrame, ListItem, OverlayAnchor, PopoverHost, PopoverLayer, Surface, SvgIcon, overlay,
 };
 
 /// 选择器浮层会话：统一拥有 PopoverHost、Picker 实体与关闭订阅。
@@ -125,9 +124,7 @@ impl<D: PickerDelegate> PickerPopover<D> {
         Some(
             overlay(window)
                 .anchor(OverlayAnchor::AtTrigger)
-                .outside(OverlayOutside::Intercept(Box::new(
-                    self.host.dismiss_on_mouse_down(),
-                )))
+                .on_dismiss(self.host.dismiss_on_mouse_down())
                 .child(
                     Surface::floating(cx)
                         .shell(radius::outer(ListItem::CORNER_RADIUS, PICKER_LIST_PADDING))

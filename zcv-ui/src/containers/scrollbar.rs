@@ -1,14 +1,14 @@
 //! 可复用于不同滚动容器的滚动条。
 
 use core::panic::Location;
-use std::{any::Any, cell::Cell, ops::Range, rc::Rc};
+use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui::{
     AnyElement, App, Bounds, Corners, CursorStyle, DefiniteLength, DispatchPhase, Div, Element,
     ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
     ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    Point, ScrollHandle, Size, Style, Styled, UniformListDecoration, UniformListScrollHandle,
-    Window, div, fill, point, px, relative, size,
+    Point, ScrollEvent, ScrollHandle, Style, Styled, UniformListDecoration,
+    UniformListScrollHandle, Window, div, fill, point, px, relative, size,
 };
 use zcv_theme::{color, scale};
 
@@ -21,22 +21,12 @@ pub(crate) const MIN_THUMB_SIZE: Pixels = px(25.);
 /// 统一滚动条所需的滚动容器接口。
 ///
 /// 该抽象属于 UI 层，使滚动条不依赖某一种列表实现。
-pub trait ScrollableHandle: 'static + Any + Sized + Clone {
+pub trait ScrollableHandle: 'static + Clone {
     fn max_offset(&self) -> Point<Pixels>;
     fn set_offset(&self, point: Point<Pixels>);
     fn offset(&self) -> Point<Pixels>;
-    fn viewport(&self) -> Bounds<Pixels>;
     fn drag_started(&self) {}
     fn drag_ended(&self) {}
-
-    fn content_size(&self) -> Size<Pixels> {
-        let viewport = self.viewport().size;
-        let max_offset = self.max_offset();
-        size(
-            viewport.width + max_offset.x,
-            viewport.height + max_offset.y,
-        )
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -80,10 +70,6 @@ impl ScrollableHandle for UniformListScrollHandle {
     fn offset(&self) -> Point<Pixels> {
         self.0.borrow().base_handle.offset()
     }
-
-    fn viewport(&self) -> Bounds<Pixels> {
-        self.0.borrow().base_handle.bounds()
-    }
 }
 
 impl ScrollableHandle for ListState {
@@ -97,10 +83,6 @@ impl ScrollableHandle for ListState {
 
     fn offset(&self) -> Point<Pixels> {
         self.scroll_px_offset_for_scrollbar()
-    }
-
-    fn viewport(&self) -> Bounds<Pixels> {
-        self.viewport_bounds()
     }
 
     fn drag_started(&self) {
@@ -123,10 +105,6 @@ impl ScrollableHandle for ScrollHandle {
 
     fn offset(&self) -> Point<Pixels> {
         self.offset()
-    }
-
-    fn viewport(&self) -> Bounds<Pixels> {
-        self.bounds()
     }
 }
 
@@ -195,13 +173,65 @@ impl<T: ScrollableHandle> UniformListDecoration for Scrollbar<T> {
     }
 }
 
+/// 滚动条滑块的唯一交互状态机。
+///
+/// 渲染阶段只读此状态，鼠标与滚轮事件作为唯一写入入口，状态实际变化时统一触发重绘，避免渲染期临时探测悬停导致刷新滞后。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum ThumbState {
+    #[default]
+    Idle,
+    Hovered,
+    Dragging {
+        last_mouse_position: Pixels,
+        /// 拖拽期间的乐观位置。
+        /// 滚动容器异步更新时，不能每次都回读可能滞后的 offset。
+        drag_scroll_position: Pixels,
+    },
+}
+
+impl ThumbState {
+    fn is_dragging(self) -> bool {
+        matches!(self, Self::Dragging { .. })
+    }
+}
+
 #[derive(Default)]
-struct ScrollbarInteraction {
-    dragging: Cell<bool>,
-    last_mouse_position: Cell<Pixels>,
-    /// 拖拽期间的乐观位置。
-    /// 滚动容器异步更新时，不能每次都回读可能滞后的 offset。
-    drag_scroll_position: Cell<Pixels>,
+struct ScrollbarInteraction(Cell<ThumbState>);
+
+impl ScrollbarInteraction {
+    fn state(&self) -> ThumbState {
+        self.0.get()
+    }
+
+    fn set_state(&self, next: ThumbState, window: &mut Window) {
+        if self.0.get() != next {
+            self.0.set(next);
+            window.refresh();
+        }
+    }
+
+    fn sync_hover(&self, hovered: bool, window: &mut Window) {
+        let next = if hovered {
+            ThumbState::Hovered
+        } else {
+            ThumbState::Idle
+        };
+        self.set_state(next, window);
+    }
+
+    fn finish_drag(
+        &self,
+        hovered: bool,
+        handle: &impl ScrollableHandle,
+        window: &mut Window,
+    ) -> bool {
+        if !self.state().is_dragging() {
+            return false;
+        }
+        handle.drag_ended();
+        self.sync_hover(hovered, window);
+        true
+    }
 }
 
 /// 纯几何：在长度为 `track_length` 的轨道上，由内容滚动范围与当前位置推导 thumb。
@@ -242,7 +272,6 @@ pub struct ScrollbarElement<T: ScrollableHandle> {
     origin: Point<Pixels>,
 }
 
-#[derive(Clone)]
 /// 滚动条在布局阶段计算出的交互区域与滑块位置。
 pub struct ScrollbarLayout {
     hitbox: Hitbox,
@@ -352,86 +381,104 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let Some(layout) = layout.clone() else {
+        let Some(ScrollbarLayout {
+            hitbox,
+            thumb_bounds,
+            scroll_per_pixel,
+        }) = layout.take()
+        else {
+            // 内容缩短不再需要滚动条时复位交互状态，避免残留悬停或拖动态。
+            if self.interaction.state().is_dragging() {
+                self.handle.drag_ended();
+            }
+            self.interaction.0.set(ThumbState::Idle);
             return;
         };
-        let dragging = self.interaction.dragging.get();
-        // 悬停高亮与实际可拖拽热区保持同步，避免鼠标在热区内可拖动但滑块未变色。
-        let hovered = layout.hitbox.bounds.contains(&window.mouse_position());
+        let state = self.interaction.state();
         let colors = color::current(cx);
-        let thumb_color = if dragging {
-            colors.scrollbar_thumb_active_background
-        } else if hovered {
-            colors.scrollbar_thumb_hover_background
-        } else {
-            colors.scrollbar_thumb_background
+        let thumb_color = match state {
+            ThumbState::Dragging { .. } => colors.scrollbar_thumb_active_background,
+            ThumbState::Hovered => colors.scrollbar_thumb_hover_background,
+            ThumbState::Idle => colors.scrollbar_thumb_background,
         };
-        window.paint_quad(
-            fill(layout.thumb_bounds, thumb_color).corner_radii(Corners::all(
-                layout
-                    .thumb_bounds
-                    .size
-                    .width
-                    .min(layout.thumb_bounds.size.height)
-                    / 2.,
-            )),
-        );
+        window.paint_quad(fill(thumb_bounds, thumb_color).corner_radii(Corners::all(
+            thumb_bounds.size.width.min(thumb_bounds.size.height) / 2.,
+        )));
 
-        if dragging {
+        if state.is_dragging() {
             window.set_window_cursor_style(CursorStyle::Arrow);
         } else {
-            window.set_cursor_style(CursorStyle::Arrow, &layout.hitbox);
+            window.set_cursor_style(CursorStyle::Arrow, &hitbox);
         }
 
         let interaction = Rc::clone(&self.interaction);
         let handle = self.handle.clone();
-        let move_layout = layout.clone();
+        let move_hitbox = hitbox.clone();
         let axis = self.axis;
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble {
                 return;
             }
-            if interaction.dragging.get() && event.dragging() {
-                let position = axis.coordinate(event.position);
-                let delta = position - interaction.last_mouse_position.get();
-                interaction.last_mouse_position.set(position);
-                let max_scroll = axis.max_offset(handle.max_offset());
-                let scroll_position = (interaction.drag_scroll_position.get()
-                    + delta * move_layout.scroll_per_pixel)
-                    .clamp(Pixels::ZERO, max_scroll);
-                interaction.drag_scroll_position.set(scroll_position);
-                let mut offset = handle.offset();
-                axis.set_offset(&mut offset, -scroll_position);
-                handle.set_offset(offset);
-                window.refresh();
-                cx.stop_propagation();
-            } else if interaction.dragging.replace(false) {
-                handle.drag_ended();
-                window.refresh();
+            match interaction.state() {
+                ThumbState::Dragging {
+                    last_mouse_position,
+                    drag_scroll_position,
+                } if event.dragging() => {
+                    let position = axis.coordinate(event.position);
+                    let delta = position - last_mouse_position;
+                    let max_scroll = axis.max_offset(handle.max_offset());
+                    let scroll_position = (drag_scroll_position + delta * scroll_per_pixel)
+                        .clamp(Pixels::ZERO, max_scroll);
+                    interaction.0.set(ThumbState::Dragging {
+                        last_mouse_position: position,
+                        drag_scroll_position: scroll_position,
+                    });
+                    let mut offset = handle.offset();
+                    axis.set_offset(&mut offset, -scroll_position);
+                    handle.set_offset(offset);
+                    window.refresh();
+                    cx.stop_propagation();
+                }
+                ThumbState::Dragging { .. } => {
+                    // 兜底：鼠标在窗口外松开后移回时结束拖动态。
+                    interaction.finish_drag(move_hitbox.is_hovered(window), &handle, window);
+                }
+                ThumbState::Idle | ThumbState::Hovered if !event.dragging() => {
+                    interaction.sync_hover(move_hitbox.is_hovered(window), window);
+                }
+                ThumbState::Idle | ThumbState::Hovered => {}
+            }
+        });
+
+        let interaction = Rc::clone(&self.interaction);
+        let scroll_hitbox = hitbox.clone();
+        window.on_mouse_event(move |_: &ScrollEvent, phase, window, _| {
+            if phase == DispatchPhase::Bubble && !interaction.state().is_dragging() {
+                interaction.sync_hover(scroll_hitbox.is_hovered(window), window);
             }
         });
 
         let interaction = Rc::clone(&self.interaction);
         let handle = self.handle.clone();
-        let down_layout = layout.clone();
+        let down_hitbox = hitbox.clone();
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             // 不能依赖 is_hovered：终端刚接收键盘输入时，框架会暂时关闭悬停状态。
             if phase != DispatchPhase::Bubble
                 || event.button != MouseButton::Left
-                || !down_layout.hitbox.bounds.contains(&event.position)
+                || !down_hitbox.bounds.contains(&event.position)
             {
                 return;
             }
-            interaction.dragging.set(true);
-            interaction
-                .last_mouse_position
-                .set(axis.coordinate(event.position));
-            interaction.drag_scroll_position.set(
-                (-axis.max_offset(handle.offset()))
-                    .clamp(Pixels::ZERO, axis.max_offset(handle.max_offset())),
+            let drag_scroll_position = (-axis.max_offset(handle.offset()))
+                .clamp(Pixels::ZERO, axis.max_offset(handle.max_offset()));
+            interaction.set_state(
+                ThumbState::Dragging {
+                    last_mouse_position: axis.coordinate(event.position),
+                    drag_scroll_position,
+                },
+                window,
             );
             handle.drag_started();
-            window.refresh();
             cx.stop_propagation();
         });
 
@@ -441,9 +488,7 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
             if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
                 return;
             }
-            if interaction.dragging.replace(false) {
-                handle.drag_ended();
-                window.refresh();
+            if interaction.finish_drag(hitbox.is_hovered(window), &handle, window) {
                 cx.stop_propagation();
             }
         });

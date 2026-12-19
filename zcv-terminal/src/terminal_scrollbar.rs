@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{Bounds, Pixels, Point, point, px, size};
+use gpui::{Pixels, Point, point, px};
 use zcv_ui::ScrollableHandle;
 
 use crate::Content;
@@ -91,17 +91,6 @@ impl ScrollableHandle for TerminalScrollHandle {
         let display_offset = (max_offset as i32 + offset_delta).clamp(0, max_offset as i32);
         self.requested_display_offset
             .set(Some(display_offset as usize));
-    }
-
-    fn viewport(&self) -> Bounds<Pixels> {
-        let state = self.state.borrow();
-        Bounds::new(
-            point(Pixels::ZERO, Pixels::ZERO),
-            size(
-                Pixels::ZERO,
-                state.viewport_lines as f32 * state.line_height,
-            ),
-        )
     }
 }
 

@@ -1,7 +1,6 @@
 use super::*;
-use std::{cell::Cell, rc::Rc};
 
-use gpui::{Context, Modifiers, Render, TestAppContext, Window, div};
+use gpui::{Context, Modifiers, Render, TestAppContext};
 
 #[derive(Clone)]
 struct TestScrollHandle {
@@ -23,10 +22,6 @@ impl ScrollableHandle for TestScrollHandle {
         point(Pixels::ZERO, Pixels::ZERO)
     }
 
-    fn viewport(&self) -> Bounds<Pixels> {
-        Bounds::default()
-    }
-
     fn drag_started(&self) {
         self.drag_started.set(true);
     }
@@ -34,10 +29,12 @@ impl ScrollableHandle for TestScrollHandle {
 
 struct ScrollbarTestView {
     scrollbar: Scrollbar<TestScrollHandle>,
+    render_count: Rc<Cell<usize>>,
 }
 
 impl Render for ScrollbarTestView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_count.set(self.render_count.get() + 1);
         div()
             .size_full()
             .relative()
@@ -52,7 +49,11 @@ fn dragging_the_scrollbar_thumb_updates_its_handle(cx: &mut TestAppContext) {
         drag_started: Rc::new(Cell::new(false)),
     };
     let scrollbar = Scrollbar::vertical(handle.clone());
-    let (_, cx) = cx.add_window_view(move |_window, _cx| ScrollbarTestView { scrollbar });
+    let render_count = Rc::new(Cell::new(0));
+    let (_, cx) = cx.add_window_view(move |_window, _cx| ScrollbarTestView {
+        scrollbar,
+        render_count,
+    });
     cx.refresh().expect("测试窗口应完成首次绘制");
 
     let (right, top) = cx.update(|window, _| (window.bounds().right(), window.bounds().top()));
@@ -76,4 +77,62 @@ fn dragging_the_scrollbar_thumb_updates_its_handle(cx: &mut TestAppContext) {
         handle.requested_offset.get() < first_offset,
         "异步偏移尚未刷新时，连续拖动仍应累积"
     );
+}
+
+#[gpui::test]
+fn hovering_scrollbar_thumb_transitions_state_and_refreshes_immediately(cx: &mut TestAppContext) {
+    let handle = TestScrollHandle {
+        requested_offset: Rc::new(Cell::new(Pixels::ZERO)),
+        drag_started: Rc::new(Cell::new(false)),
+    };
+    let scrollbar = Scrollbar::vertical(handle);
+    let interaction = Rc::clone(&scrollbar.interaction);
+    let render_count = Rc::new(Cell::new(0));
+    let render_count_for_view = Rc::clone(&render_count);
+    let (_, cx) = cx.add_window_view(move |_window, _cx| ScrollbarTestView {
+        scrollbar,
+        render_count: render_count_for_view,
+    });
+    cx.refresh().expect("测试窗口应完成首次绘制");
+    assert_eq!(interaction.state(), ThumbState::Idle);
+
+    let (right, top) = cx.update(|window, _| (window.bounds().right(), window.bounds().top()));
+    let inside_thumb = point(right - px(4.), top + px(10.));
+    let outside_thumb = point(right - px(100.), top + px(10.));
+
+    let before_enter = render_count.get();
+    cx.simulate_mouse_move(inside_thumb, None, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        interaction.state(),
+        ThumbState::Hovered,
+        "移入滑块热区应立即切到 Hovered"
+    );
+    assert!(
+        render_count.get() > before_enter,
+        "进入悬停态应立即触发重绘，不依赖外部事件"
+    );
+
+    let after_enter = render_count.get();
+    cx.simulate_mouse_move(
+        point(inside_thumb.x, inside_thumb.y + px(4.)),
+        None,
+        Modifiers::default(),
+    );
+    cx.run_until_parked();
+    assert_eq!(interaction.state(), ThumbState::Hovered);
+    assert_eq!(
+        render_count.get(),
+        after_enter,
+        "悬停态未变化时不应触发多余重绘"
+    );
+
+    cx.simulate_mouse_move(outside_thumb, None, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        interaction.state(),
+        ThumbState::Idle,
+        "移出滑块热区应立即回到 Idle"
+    );
+    assert!(render_count.get() > after_enter, "退出悬停态应立即触发重绘");
 }

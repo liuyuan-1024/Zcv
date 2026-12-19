@@ -1088,12 +1088,16 @@ async fn every_close_path_emits_removed(cx: &mut TestAppContext) {
 #[gpui::test]
 fn tab_bar_is_only_rendered_when_pane_has_an_active_item(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (pane, cx) = cx.add_window_view(|_, cx| test_pane(cx));
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let mut pane = test_pane(cx);
+        pane.enable_closed_tabs();
+        pane
+    });
     cx.run_until_parked();
     cx.refresh().expect("测试窗口应可刷新");
     assert!(
         cx.debug_bounds("tab-bar-area").is_none(),
-        "空 Pane 不应残留 TabBar 下边框"
+        "启用关闭历史后，空 Pane 仍不应渲染 TabBar"
     );
 
     assert!(

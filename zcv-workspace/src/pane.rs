@@ -1090,21 +1090,25 @@ impl Render for Pane {
         let pane_entity = cx.entity();
         let pane_id = pane_entity.entity_id();
         let trailing = self.tab_bar_trailing.clone();
-        let reopen_button = self.closed_tabs.as_ref().map(|history| {
-            div()
-                .debug_selector(move || format!("reopen-closed-tab-{pane_id}"))
-                .child(
-                    Button::icon("reopen-closed-tab", "icons/history_rerun.svg")
-                        .label("重新打开已关闭的标签页")
-                        .shortcut(zcv_keymap::display_shortcut(&ReopenClosedTab, cx))
-                        .disabled(history.reopening.is_some() || history.entries.is_empty())
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(PaneEvent::ReopenClosedTab))),
-                )
-        });
-        let show_tab_bar = active_item_id.is_some()
-            || trailing.is_some()
-            || self.tab_bar_controls.is_some()
-            || reopen_button.is_some();
+        let show_tab_bar =
+            active_item_id.is_some() || trailing.is_some() || self.tab_bar_controls.is_some();
+        let reopen_button = show_tab_bar
+            .then(|| {
+                self.closed_tabs.as_ref().map(|history| {
+                    div()
+                        .debug_selector(move || format!("reopen-closed-tab-{pane_id}"))
+                        .child(
+                            Button::icon("reopen-closed-tab", "icons/history_rerun.svg")
+                                .label("重新打开已关闭的标签页")
+                                .shortcut(zcv_keymap::display_shortcut(&ReopenClosedTab, cx))
+                                .disabled(history.reopening.is_some() || history.entries.is_empty())
+                                .on_click(
+                                    cx.listener(|_, _, _, cx| cx.emit(PaneEvent::ReopenClosedTab)),
+                                ),
+                        )
+                })
+            })
+            .flatten();
         let is_inactive_split = window
             .root::<Workspace>()
             .flatten()

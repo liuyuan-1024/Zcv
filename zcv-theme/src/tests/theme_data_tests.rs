@@ -29,7 +29,9 @@ fn dark_theme_colors_match_migrated_values() {
     assert_eq!(colors.element_hover, rgba(0xdce0e512));
     assert_eq!(colors.element_active, rgba(0xdce0e524));
     assert_eq!(colors.element_selected, rgba(0x5b9cf626));
-    assert_eq!(colors.status_bar_background, rgba(0x171a20ff));
+    assert_eq!(colors.title_bar_background, rgba(0x111317ff));
+    assert_eq!(colors.status_bar_background, rgba(0x111317ff));
+    assert_eq!(colors.tab_bar_background, rgba(0x171a20ff));
     assert_eq!(colors.panel_background, rgba(0x1d2128ff));
     assert_eq!(colors.editor_background, rgba(0x232831ff));
     assert_eq!(colors.editor_subheader_background, rgba(0x1d2128ff));
@@ -93,7 +95,9 @@ fn light_theme_colors_match_migrated_values() {
     assert_eq!(colors.background, rgba(0xdfe3eaff));
     assert_eq!(colors.element_background, rgba(0xffffffff));
     assert_eq!(colors.backdrop_background, rgba(0x00000038));
-    assert_eq!(colors.status_bar_background, rgba(0xe7ebf0ff));
+    assert_eq!(colors.title_bar_background, rgba(0xdfe3eaff));
+    assert_eq!(colors.status_bar_background, rgba(0xdfe3eaff));
+    assert_eq!(colors.tab_bar_background, rgba(0xe7ebf0ff));
     assert_eq!(colors.editor_background, rgba(0xffffffff));
     assert_eq!(colors.editor_subheader_background, rgba(0xf1f3f6ff));
     assert_eq!(colors.editor_indent_guide, rgba(0xb4b4bb80));

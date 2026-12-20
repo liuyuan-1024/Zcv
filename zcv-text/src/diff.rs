@@ -11,8 +11,13 @@ use imara_diff::{InternedInput, sources::lines};
 use crate::{
     Edit,
     types::{ByteOffset, TextRange},
-    word_diff::{MAX_WORD_DIFF_BYTES, MAX_WORD_DIFF_LINES, for_each_token_change, tokenize},
+    word_diff::{for_each_token_change, tokenize},
 };
+
+/// 触发词级 diff 的最大单侧字节长度。
+const MAX_WORD_DIFF_BYTES: usize = 512;
+/// 触发词级 diff 的最大单侧行数。
+const MAX_WORD_DIFF_LINES: usize = 8;
 
 /// 把 `old` 变为 `new` 的净变化编辑序列；匹配区域不产生编辑。
 ///

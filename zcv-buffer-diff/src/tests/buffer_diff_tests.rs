@@ -235,7 +235,7 @@ fn revision_inputs_and_working_buffer_use_the_same_line_endings(cx: &mut TestApp
         assert_eq!(diff.snapshot().hunk_count(), 0);
         let base = diff.base_source().expect("应有 base 文档");
         assert_eq!(
-            crate::snapshot::full_text(&base.read(cx).text_snapshot()),
+            crate::snapshot::full_text(&base.read(cx).text_snapshot()).as_str(),
             "a\nnew\nc\n"
         );
     });
@@ -265,7 +265,7 @@ fn latest_revision_text_supersedes_an_in_flight_change(cx: &mut TestAppContext) 
         diff.read_with(cx, |diff, cx| {
             let source = diff.base_source().unwrap();
             assert_eq!(
-                crate::snapshot::full_text(&source.read(cx).text_snapshot()),
+                crate::snapshot::full_text(&source.read(cx).text_snapshot()).as_str(),
                 "原始\n",
                 "最新文本与当前相同时也必须淘汰旧安装任务"
             );
@@ -625,7 +625,8 @@ fn revision_inputs_and_hunks_are_published_together(cx: &mut TestAppContext) {
                 assert_eq!(
                     crate::snapshot::full_text(
                         &diff.base_source().unwrap().read(cx).text_snapshot()
-                    ),
+                    )
+                    .as_str(),
                     "新基线\n"
                 );
                 assert!(diff.is_current_version_calculated(cx));
@@ -642,7 +643,8 @@ fn revision_inputs_and_hunks_are_published_together(cx: &mut TestAppContext) {
     });
     diff.read_with(cx, |diff, cx| {
         assert_eq!(
-            crate::snapshot::full_text(&diff.base_source().unwrap().read(cx).text_snapshot()),
+            crate::snapshot::full_text(&diff.base_source().unwrap().read(cx).text_snapshot())
+                .as_str(),
             "旧基线\n",
             "在途计算保留上一批完整输入"
         );
@@ -656,4 +658,210 @@ fn revision_inputs_and_hunks_are_published_together(cx: &mut TestAppContext) {
         published.load(std::sync::atomic::Ordering::SeqCst),
         "必须发布新的差异结果"
     );
+}
+
+fn modified_words(old: &str, new: &str) -> crate::DiffHunk {
+    let snapshot = Buffer::from_text(new.to_owned(), BufferConfig::default())
+        .unwrap()
+        .snapshot();
+    let mut hunks = crate::snapshot::compute_hunks(Some(old), new, &snapshot);
+    assert_eq!(hunks.len(), 1);
+    hunks.pop().unwrap()
+}
+
+fn assert_line_only(old: &str, new: &str) {
+    let hunk = modified_words(old, new);
+    assert_eq!(hunk.kind, crate::DiffHunkKind::Modified);
+    assert!(hunk.base_word_diffs.is_empty());
+    assert!(hunk.buffer_word_diffs.is_empty());
+}
+
+#[test]
+fn word_diff_limits_each_side_to_twelve_lines() {
+    let old = "let name = 1;\n".repeat(12);
+    let new = old.replace('1', "2");
+    let hunk = modified_words(&old, &new);
+    assert_eq!(hunk.base_word_diffs.len(), 12);
+    assert_eq!(hunk.buffer_word_diffs.len(), 12);
+    let longer = format!("{new}log();");
+    assert_line_only(&old, &longer);
+    assert_line_only(&longer, &old);
+    assert_line_only(&old.repeat(100), &new.repeat(100));
+}
+
+#[test]
+fn word_diff_limits_utf8_bytes_on_either_side() {
+    let limit = format!("{} = 1;\n", "名".repeat(680) + "ab");
+    assert_eq!(limit.len(), 2048);
+    let short = "x = 2;\n";
+    for (a, b) in [(limit.as_str(), short), (short, limit.as_str())] {
+        let h = modified_words(a, b);
+        assert!(!h.base_word_diffs.is_empty() && !h.buffer_word_diffs.is_empty());
+    }
+    let over = format!(" {limit}");
+    assert_line_only(&over, short);
+    assert_line_only(short, &over);
+}
+
+#[test]
+fn word_diff_limits_are_local_to_each_hunk() {
+    let old = format!("a = 1;\nfirst\n{}second\nb = 1;", "c = 1;\n".repeat(13));
+    let new = old.replace('1', "2");
+    let snapshot = Buffer::from_text(new.clone(), BufferConfig::default())
+        .unwrap()
+        .snapshot();
+    let hunks = crate::snapshot::compute_hunks(Some(&old), &new, &snapshot);
+    assert_eq!(
+        hunks
+            .iter()
+            .map(|h| h.buffer_word_diffs.len())
+            .collect::<Vec<_>>(),
+        [1, 0, 1]
+    );
+}
+
+#[test]
+fn word_diff_skips_complete_rewrites() {
+    assert_line_only("apple\npear\n", "xyz\nuvw\n");
+}
+
+#[test]
+fn word_diff_long_unicode_lines_and_indentation() {
+    let old = format!("{} = 旧值;\ncall();", "名称".repeat(200));
+    let new = old.replace("旧值", "新值").replace("call", "    call");
+    let hunk = modified_words(&old, &new);
+    assert_eq!(hunk.base_word_diffs.len(), 1);
+    assert_eq!(&old[hunk.base_word_diffs[0].clone()], "旧值");
+    let words = hunk
+        .buffer_word_diffs
+        .iter()
+        .map(|r| &new[r.start.offset().get()..r.end.offset().get()])
+        .collect::<Vec<_>>();
+    assert_eq!(words, ["新值", "    "]);
+}
+
+#[test]
+fn word_diff_keeps_shared_index_and_shortened_argument() {
+    let old = "&working_str[working_byte_range.clone()],\nworking_byte_range.start,\n";
+    let new = "&working_str[start..buffer_range.end.offset().get()],\nstart,\n";
+    let hunk = modified_words(old, new);
+    let removed = hunk
+        .base_word_diffs
+        .iter()
+        .map(|r| &old[r.clone()])
+        .collect::<Vec<_>>();
+    assert_eq!(removed.last(), Some(&"working_byte_range."));
+    assert!(removed.contains(&"working_byte_range"));
+    assert!(
+        hunk.buffer_word_diffs
+            .iter()
+            .any(|r| new[r.start.offset().get()..r.end.offset().get()].contains("buffer_range"))
+    );
+    assert!(
+        hunk.buffer_word_diffs
+            .iter()
+            .all(|r| r.end.offset().get() <= new.find('\n').unwrap())
+    );
+}
+
+#[test]
+fn word_diff_matches_middle_tokens_after_insertions() {
+    let old = "left + 同名变量 + end\n";
+    let new = "log();\nright - 同名变量 - next\n";
+    let hunk = modified_words(old, new);
+    let words = hunk
+        .buffer_word_diffs
+        .iter()
+        .map(|r| &new[r.start.offset().get()..r.end.offset().get()])
+        .collect::<Vec<_>>();
+    assert_eq!(words.concat().replace(' ', ""), "right--next");
+}
+
+#[test]
+fn word_diff_requires_whole_words_for_interior_matches() {
+    let hunk = modified_words("start", "object.restart_now");
+    assert!(hunk.base_word_diffs.is_empty());
+    assert!(hunk.buffer_word_diffs.is_empty());
+    let hunk = modified_words("start", "object.start.value");
+    assert!(hunk.base_word_diffs.is_empty());
+    assert_eq!(hunk.buffer_word_diffs.len(), 2);
+}
+
+#[test]
+fn word_diff_reflow_only_changes_whitespace() {
+    let old = "assert!(hunk.buffer_word_diffs.iter().any(|r| new[r.start.offset().get()..r.end.offset().get()].contains(\"buffer_range\")));\nassert!(hunk.buffer_word_diffs.iter().all(|r| r.end.offset().get() <= new.find('\\n').unwrap()));\n";
+    let new = old
+        .replace("assert!(", "assert!(\n    ")
+        .replace(".iter()", "\n        .iter()")
+        .replace(".any(", "\n        .any(")
+        .replace(".all(", "\n        .all(")
+        .replace("));\n", ")\n);\n");
+    for (a, b) in [(old, new.as_str()), (new.as_str(), old)] {
+        let h = modified_words(a, b);
+        assert!(!h.base_word_diffs.is_empty() || !h.buffer_word_diffs.is_empty());
+        assert!(
+            h.base_word_diffs
+                .iter()
+                .all(|r| a[r.clone()].trim().is_empty())
+        );
+        assert!(h.buffer_word_diffs.iter().all(|r| {
+            b[r.start.offset().get()..r.end.offset().get()]
+                .trim()
+                .is_empty()
+        }));
+    }
+}
+
+fn staging_states(base: &str, index: Option<&str>, working: &str) -> Vec<DiffHunkStaging> {
+    let snapshot = Buffer::from_text(working.to_owned(), BufferConfig::default())
+        .unwrap()
+        .snapshot();
+    let mut hunks = crate::snapshot::compute_hunks(Some(base), working, &snapshot);
+    crate::snapshot::classify_staging(&mut hunks, Some(base), index, working, &snapshot);
+    hunks.into_iter().map(|h| h.staging).collect()
+}
+
+#[test]
+fn staging_reference_distinguishes_uniform_and_mixed_changes() {
+    use DiffHunkStaging::{NoStaging, PartiallyStaged, Staged, Unstaged};
+    let base = "a\nx\nb\nc\ny\nd\n";
+    let working = "A\nx\nB\nC\ny\nD\n";
+    assert_eq!(staging_states(base, None, working), [NoStaging; 3]);
+    assert_eq!(staging_states(base, Some(base), working), [Unstaged; 3]);
+    assert_eq!(staging_states(base, Some(working), working), [Staged; 3]);
+    let index = "a\nx\nB\nc\ny\nD\n";
+    assert_eq!(
+        staging_states(base, Some(index), working),
+        [Unstaged, PartiallyStaged, Staged]
+    );
+}
+
+#[test]
+fn staging_reference_keeps_spanning_changes_across_deletions() {
+    use DiffHunkStaging::{PartiallyStaged, Staged, Unstaged};
+    let base = "a\nremoved\nb\nc\n";
+    let working = "a\nb\nC\n";
+    assert_eq!(
+        staging_states(base, Some("a\nremoved\nb\nC\n"), working),
+        [Unstaged, Staged]
+    );
+    assert_eq!(
+        staging_states(base, Some("A\nB\nc\n"), working),
+        [Staged, PartiallyStaged]
+    );
+}
+
+#[test]
+fn word_diff_base_offsets_follow_insertions_and_deletions() {
+    let base = "首行\n保留\n删除\n中间\n末行 = 1";
+    let new = "新增\n首行\n保留\n中间\n末行 = 2";
+    let snapshot = Buffer::from_text(new.to_owned(), BufferConfig::default())
+        .unwrap()
+        .snapshot();
+    let hunks = crate::snapshot::compute_hunks(Some(base), new, &snapshot);
+    let old_parts = hunks
+        .iter()
+        .map(|h| &base[h.diff_base_byte_range.clone()])
+        .collect::<Vec<_>>();
+    assert_eq!(old_parts, ["", "删除\n", "末行 = 1"]);
 }

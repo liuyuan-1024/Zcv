@@ -19,8 +19,7 @@ use zcv_text::{
 
 use crate::snapshot::{
     BufferDiffSnapshot, DiffHunk, PendingHunk, anchor_ranges_union, changed_hunk_range,
-    classify_staging, compute_hunks, full_text, hunks_equivalent, index_reference_hunks,
-    union_anchor_ranges,
+    classify_staging, compute_hunks, full_text, hunks_equivalent, union_anchor_ranges,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -300,17 +299,17 @@ impl BufferDiff {
             };
             let hunks = background
                 .spawn(async move {
-                    let working_text = full_text(&working);
+                    let text = full_text(&working);
+                    let working_text = text.as_str();
                     let mut hunks =
-                        compute_hunks(revisions.base.as_deref(), &working_text, &working);
-                    let index_hunks = index_reference_hunks(
+                        compute_hunks(revisions.base.as_deref(), working_text, &working);
+                    classify_staging(
+                        &mut hunks,
                         revisions.base.as_deref(),
                         revisions.index.as_deref(),
-                        &working_text,
+                        working_text,
                         &working,
-                        &hunks,
                     );
-                    classify_staging(&mut hunks, index_hunks.as_deref());
                     hunks
                 })
                 .await;

@@ -1,46 +1,22 @@
 //! token 级差异：按空白 / 单词 / 标点切分 token，再用 imara-diff 做差异。
 //!
 //! 只服务两个真实消费方：`Buffer::replace_text` 的净变化编辑，以及 buffer diff 的行内词级范围。
-//! 两者共用同一 token 化与差异原语，避免各自维护一套切分规则。
+//! 两者共享字符分类和字节范围换算。显示差异独立切分换行与标点，编辑事务保留连续标点。
 
 use std::ops::Range;
 
 use imara_diff::{Algorithm, Diff, InternedInput, Token};
 
-/// 触发词级 diff 的最大单侧字节长度。
-pub const MAX_WORD_DIFF_BYTES: usize = 512;
-/// 触发词级 diff 的最大单侧行数。
-pub const MAX_WORD_DIFF_LINES: usize = 8;
-
-/// 计算两段文本的词级变化范围，返回 (旧侧, 新侧)。
-pub fn word_diff_ranges(old_text: &str, new_text: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
-    let mut input: InternedInput<&str> = InternedInput::default();
-    input.update_before(tokenize(old_text));
-    input.update_after(tokenize(new_text));
-
-    let mut old_ranges: Vec<Range<usize>> = Vec::new();
-    let mut new_ranges: Vec<Range<usize>> = Vec::new();
-    for_each_token_change(&input, &mut |old_byte_range, new_byte_range, _, _| {
-        if !old_byte_range.is_empty() {
-            if let Some(last) = old_ranges.last_mut()
-                && last.end >= old_byte_range.start
-            {
-                last.end = old_byte_range.end;
-            } else {
-                old_ranges.push(old_byte_range);
-            }
-        }
-        if !new_byte_range.is_empty() {
-            if let Some(last) = new_ranges.last_mut()
-                && last.end >= new_byte_range.start
-            {
-                last.end = new_byte_range.end;
-            } else {
-                new_ranges.push(new_byte_range);
-            }
-        }
-    });
-    (old_ranges, new_ranges)
+/// 按源顺序返回词级变化的旧、新字节范围。纯插入或删除时一侧为空。
+pub fn for_each_word_change(
+    old_text: &str,
+    new_text: &str,
+    mut visit: impl FnMut(Range<usize>, Range<usize>),
+) {
+    let mut input = InternedInput::default();
+    input.update_before(display_tokens(old_text));
+    input.update_after(display_tokens(new_text));
+    for_each_token_change(&input, &mut |old, new, _, _| visit(old, new));
 }
 
 /// 对已 token 化的输入做 imara-diff，并按变化段回调。
@@ -89,32 +65,34 @@ fn token_len(input: &InternedInput<&str>, tokens: &[Token]) -> usize {
         .sum()
 }
 
-/// 按空白 / 单词 / 标点切分 token；标点逐字符成组，其余同类合并。
+/// 换行与每个标点独立切分，拆行不会改变相邻括号的身份。
+fn display_tokens(text: &str) -> impl Iterator<Item = &str> {
+    split_tokens(text, |a, b| {
+        let kind = char_kind(a);
+        kind == char_kind(b) && kind != CharKind::Punctuation && a != '\n' && b != '\n'
+    })
+}
+
 pub(crate) fn tokenize(text: &str) -> impl Iterator<Item = &str> {
-    let mut chars = text.char_indices();
-    let mut prev = None;
-    let mut start_ix = 0;
+    split_tokens(text, |a, b| {
+        let kind = char_kind(a);
+        kind == char_kind(b) && (kind != CharKind::Punctuation || a == b)
+    })
+}
+
+fn split_tokens(
+    mut text: &str,
+    same_token: impl Fn(char, char) -> bool,
+) -> impl Iterator<Item = &str> {
     std::iter::from_fn(move || {
-        for (ix, c) in chars.by_ref() {
-            let mut token = None;
-            let kind = char_kind(c);
-            if let Some((prev_char, prev_kind)) = prev
-                && (kind != prev_kind || (kind == CharKind::Punctuation && c != prev_char))
-            {
-                token = Some(&text[start_ix..ix]);
-                start_ix = ix;
-            }
-            prev = Some((c, kind));
-            if token.is_some() {
-                return token;
-            }
-        }
-        if start_ix < text.len() {
-            let token = &text[start_ix..];
-            start_ix = text.len();
-            return Some(token);
-        }
-        None
+        let mut chars = text.char_indices();
+        let (_, first) = chars.next()?;
+        let end = chars
+            .find(|&(_, c)| !same_token(first, c))
+            .map_or(text.len(), |(i, _)| i);
+        let (token, rest) = text.split_at(end);
+        text = rest;
+        Some(token)
     })
 }
 

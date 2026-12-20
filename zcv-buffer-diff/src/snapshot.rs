@@ -5,8 +5,8 @@ use std::ops::Range;
 use imara_diff::{Algorithm, Diff, InternedInput};
 use sum_tree::{Item, SumTree};
 use zcv_text::{
-    Anchor, BufferVersion, ByteOffset, Line, Snapshot, TextRange,
-    word_diff::{MAX_WORD_DIFF_BYTES, MAX_WORD_DIFF_LINES, word_diff_ranges},
+    Anchor, BufferVersion, ByteOffset, Line, Snapshot, TextRange, TextSlice,
+    word_diff::for_each_word_change,
 };
 
 /// hunk 变化类型（判定规则：旧侧空→Added、新侧空→Deleted）。
@@ -95,56 +95,56 @@ pub enum DiffHunkStaging {
     NoStaging,
 }
 
-/// 给主 hunks 标上相对 index 参照的暂存语义。
-///
-/// index 参照为 None 时全部 NoStaging；否则逐个与 index→working hunks 比对。
-pub(crate) fn classify_staging(hunks: &mut [DiffHunk], index_hunks: Option<&[DiffHunk]>) {
-    match index_hunks {
-        None => {
-            for hunk in hunks {
-                hunk.staging = DiffHunkStaging::NoStaging;
-            }
-        }
-        Some(index_hunks) => {
-            for hunk in hunks {
-                hunk.staging = staging_against(hunk, index_hunks);
-            }
-        }
+/// 暂存判定只消费 index → working 的有序行范围，不构造展示用的锚点或词级结果。
+pub(crate) fn classify_staging(
+    hunks: &mut [DiffHunk],
+    base: Option<&str>,
+    index: Option<&str>,
+    working_text: &str,
+    working: &Snapshot,
+) {
+    if hunks.is_empty() {
+        return;
     }
-}
-
-/// 单个主 hunk 相对 index→working hunks 的暂存语义。
-///
-/// 范围完全一致即完全未暂存；有交集但不等即部分暂存；完全不相交即已暂存。
-/// 先找完全一致的匹配，避免被更早出现的部分重叠 hunk 短路。
-fn staging_against(hunk: &DiffHunk, index_hunks: &[DiffHunk]) -> DiffHunkStaging {
-    let range = hunk.buffer_range.start.offset().get()..hunk.buffer_range.end.offset().get();
-    let mut partial = false;
-    for index_hunk in index_hunks {
-        // 空 working 且空 base 的 index hunk 不表达任何改动，忽略。
-        let index_buffer_empty =
-            index_hunk.buffer_range.start.offset() == index_hunk.buffer_range.end.offset();
-        if index_buffer_empty && index_hunk.diff_base_byte_range.is_empty() {
-            continue;
+    let uniform = match index {
+        None => DiffHunkStaging::NoStaging,
+        Some(text) if text == working_text => DiffHunkStaging::Staged,
+        Some(text) if Some(text) == base => DiffHunkStaging::Unstaged,
+        Some(text) => {
+            let diff = line_diff(text, working_text);
+            let mut ranges = diff
+                .hunks()
+                .map(|h| {
+                    line_start_or_end(working, h.after.start as usize).get()
+                        ..line_start_or_end(working, h.after.end as usize).get()
+                })
+                .peekable();
+            for hunk in hunks {
+                let range =
+                    hunk.buffer_range.start.offset().get()..hunk.buffer_range.end.offset().get();
+                // 两组范围各自有序且互不相交。删除对应空区间，只与同起点的变更匹配。
+                while ranges
+                    .peek()
+                    .is_some_and(|r| r.start < range.start && r.end <= range.start)
+                {
+                    ranges.next();
+                }
+                hunk.staging = match ranges.peek() {
+                    Some(r) if *r == range => DiffHunkStaging::Unstaged,
+                    Some(r)
+                        if r.start == range.start
+                            || (!r.is_empty() && !range.is_empty() && r.start < range.end) =>
+                    {
+                        DiffHunkStaging::PartiallyStaged
+                    }
+                    _ => DiffHunkStaging::Staged,
+                };
+            }
+            return;
         }
-        let index_range = index_hunk.buffer_range.start.offset().get()
-            ..index_hunk.buffer_range.end.offset().get();
-        if index_range == range {
-            return DiffHunkStaging::Unstaged;
-        }
-        let overlaps = if range.is_empty() || index_range.is_empty() {
-            range.start == index_range.start
-        } else {
-            range.start < index_range.end && index_range.start < range.end
-        };
-        if overlaps {
-            partial = true;
-        }
-    }
-    if partial {
-        DiffHunkStaging::PartiallyStaged
-    } else {
-        DiffHunkStaging::Staged
+    };
+    for hunk in hunks {
+        hunk.staging = uniform;
     }
 }
 
@@ -354,45 +354,26 @@ impl Item for DiffHunk {
     }
 }
 
-/// 计算 index 参照（index→working）的 hunks。
-///
-/// - 无 index 参照 → None；
-/// - index 与 working 相同（已暂存视图）→ 空，主 hunk 全部 Staged；
-/// - index 与 base 相同（未暂存视图）→ 复用主 hunks，避免重复计算；
-/// - 其余（未提交视图）→ 按 (index, working) 计算。
-pub(crate) fn index_reference_hunks(
-    base_text: Option<&str>,
-    index_text: Option<&str>,
-    working_text: &str,
-    working: &Snapshot,
-    main_hunks: &[DiffHunk],
-) -> Option<Vec<DiffHunk>> {
-    let index = index_text?;
-    if index == working_text {
-        return Some(Vec::new());
-    }
-    if base_text == Some(index) {
-        return Some(main_hunks.to_vec());
-    }
-    Some(compute_hunks(Some(index), working_text, working))
+fn line_diff(base: &str, working: &str) -> Diff {
+    let input = InternedInput::new(base, working);
+    let mut diff = Diff::compute(Algorithm::Histogram, &input);
+    diff.postprocess_lines(&input);
+    diff
 }
 
+const MAX_WORD_DIFF_LINES: usize = 12;
+const MAX_WORD_DIFF_BYTES: usize = 2 * 1024;
+
 /// working 快照全文。
-pub(crate) fn full_text(working: &Snapshot) -> String {
+pub(crate) fn full_text(working: &Snapshot) -> TextSlice<'_> {
     working
         .slice_text(
             TextRange::new(ByteOffset::ZERO, working.len_bytes()).expect("全文范围必须有序"),
         )
         .expect("全文范围必须有效")
-        .as_str()
-        .to_owned()
 }
 
-/// 从明确的一对文本快照导出 anchor hunk；暂存语义由调用方随后标注。
-///
-///
-/// 返回的 `buffer_range` 归属于 working，`diff_base_byte_range` 归属于 base_text；
-/// 二者共同构成后台执行所需的确定编辑依据。暂存语义初值为 NoStaging，由调用方随后标注。
+/// 工作区范围使用锚点，基线范围使用字节偏移。暂存状态由调用方随后标注。
 pub(crate) fn compute_hunks(
     base_text: Option<&str>,
     working_str: &str,
@@ -410,14 +391,23 @@ pub(crate) fn compute_hunks(
             base_word_diffs: Vec::new(),
         }];
     };
-    let input = InternedInput::new(base_text, working_str);
-    let mut diff = Diff::compute(Algorithm::Histogram, &input);
-    diff.postprocess_lines(&input);
-    let old_offsets = line_offsets(base_text);
+    let diff = line_diff(base_text, working_str);
+    // hunk 按源顺序且互不重叠，基线行游标只需向前推进。
+    let mut lines = base_text.split_inclusive('\n');
+    let mut row = 0;
+    let mut offset = 0;
+    let mut advance_to = |target: u32| {
+        offset += lines
+            .by_ref()
+            .take((target - row) as usize)
+            .map(str::len)
+            .sum::<usize>();
+        row = target;
+        offset
+    };
     diff.hunks()
         .map(|hunk| {
-            let diff_base_byte_range =
-                old_offsets[hunk.before.start as usize]..old_offsets[hunk.before.end as usize];
+            let diff_base_byte_range = advance_to(hunk.before.start)..advance_to(hunk.before.end);
             let buffer_range =
                 anchor_line_range(working, hunk.after.start as usize..hunk.after.end as usize);
             let kind = if diff_base_byte_range.is_empty() {
@@ -427,22 +417,16 @@ pub(crate) fn compute_hunks(
             } else {
                 DiffHunkKind::Modified
             };
-            let base_line_count = hunk.before.end - hunk.before.start;
-            let new_line_count = hunk.after.end - hunk.after.start;
-            let working_byte_range = line_start_or_end(working, hunk.after.start as usize).get()
-                ..line_start_or_end(working, hunk.after.end as usize).get();
-            let (base_word_diffs, buffer_word_diffs) = if word_diff_comparable(
-                kind,
-                base_line_count,
-                new_line_count,
-                diff_base_byte_range.len(),
-            ) && working_byte_range.len()
-                <= MAX_WORD_DIFF_BYTES
+            let start = buffer_range.start.offset().get();
+            let end = buffer_range.end.offset().get();
+            let (base_word_diffs, buffer_word_diffs) = if kind == DiffHunkKind::Modified
+                && hunk.before.len().max(hunk.after.len()) <= MAX_WORD_DIFF_LINES
+                && diff_base_byte_range.len().max(end - start) <= MAX_WORD_DIFF_BYTES
             {
                 word_diff_anchors(
                     &base_text[diff_base_byte_range.clone()],
-                    &working_str[working_byte_range.clone()],
-                    working_byte_range.start,
+                    &working_str[start..end],
+                    start,
                     working,
                 )
             } else {
@@ -460,33 +444,30 @@ pub(crate) fn compute_hunks(
         .collect()
 }
 
-/// 词级 diff 只对规模受限、行数相同的修改块有意义；其余退回整行级别。
-fn word_diff_comparable(
-    kind: DiffHunkKind,
-    base_line_count: u32,
-    new_line_count: u32,
-    base_bytes: usize,
-) -> bool {
-    kind == DiffHunkKind::Modified
-        && base_line_count == new_line_count
-        && base_line_count > 0
-        && base_line_count as usize <= MAX_WORD_DIFF_LINES
-        && base_bytes <= MAX_WORD_DIFF_BYTES
+/// 整行变化已有行级底色，只为部分变化的行生成额外的高亮。
+fn partial_lines(text: &str, range: Range<usize>) -> impl Iterator<Item = Range<usize>> + '_ {
+    let mut offset = range.start;
+    text[range].split_inclusive('\n').filter_map(move |part| {
+        let start = offset;
+        offset += part.len();
+        let end = start + part.trim_end_matches(['\r', '\n']).len();
+        let whole = (start == 0 || text.as_bytes()[start - 1] == b'\n')
+            && (end == text.len() || matches!(text.as_bytes()[end], b'\r' | b'\n'));
+        (end > start && !whole).then_some(start..end)
+    })
 }
 
-/// 对一对可比文本片段做词级 diff，并把新侧范围换算为 working 锚点。
-///
-/// `working_offset` 是 working 片段在工作区全文中的起始字节，锚点由此定位。
 fn word_diff_anchors(
-    base_snippet: &str,
-    working_snippet: &str,
+    base: &str,
+    current: &str,
     working_offset: usize,
     working: &Snapshot,
 ) -> (Vec<Range<usize>>, Vec<Range<Anchor>>) {
-    let (base_word_diffs, buffer_word_diffs) = word_diff_ranges(base_snippet, working_snippet);
-    let buffer_word_diffs = buffer_word_diffs
-        .into_iter()
-        .map(|range| {
+    let mut removed = Vec::new();
+    let mut added = Vec::new();
+    for_each_word_change(base, current, |before, after| {
+        removed.extend(partial_lines(base, before));
+        added.extend(partial_lines(current, after).map(|range| {
             working.anchor_range_inside(
                 TextRange::new(
                     ByteOffset::new(working_offset + range.start),
@@ -494,9 +475,11 @@ fn word_diff_anchors(
                 )
                 .expect("词级范围必须正序"),
             )
-        })
-        .collect();
-    (base_word_diffs, buffer_word_diffs)
+        }));
+    });
+    removed.shrink_to_fit();
+    added.shrink_to_fit();
+    (removed, added)
 }
 
 /// 比较两组 hunk 的定位与类型是否等价（忽略锚点携带的版本）。
@@ -608,17 +591,6 @@ pub(crate) fn union_anchor_ranges(
     working: &Snapshot,
 ) -> Option<Range<Anchor>> {
     anchor_ranges_union(first.into_iter().chain(second), working)
-}
-
-/// 文本每一行起始字节偏移；末尾追加文本总长，便于把行范围右端映射为字节偏移。
-fn line_offsets(text: &str) -> Vec<usize> {
-    let mut offsets = vec![0];
-    let mut offset = 0;
-    for line in text.split_inclusive('\n') {
-        offset += line.len();
-        offsets.push(offset);
-    }
-    offsets
 }
 
 /// 行范围 → 半开锚点范围（行号右端等于 line_count 时取文本末尾）。

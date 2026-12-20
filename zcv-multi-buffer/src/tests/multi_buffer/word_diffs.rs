@@ -141,7 +141,8 @@ fn word_diffs_track_the_working_source_before_the_diff_recompute(cx: &mut TestAp
 #[gpui::test]
 fn visible_word_diffs_match_the_current_full_projection(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let base = (0..8)
+    let lines = 12;
+    let base = (0..lines)
         .map(|line| format!("let item_{line} = 100 + 300;\n"))
         .collect::<String>();
     let working = base.replace("100", "101").replace("300", "301");
@@ -174,7 +175,10 @@ fn visible_word_diffs_match_the_current_full_projection(cx: &mut TestAppContext)
             let snapshot = combined.update(cx, |buffer, cx| buffer.snapshot(cx));
             let full = snapshot.resolved_diff_hunks();
             assert_eq!(full.len(), 1);
-            assert_eq!(full[0].1.word_diffs.len(), 16 * (1 + usize::from(expanded)));
+            assert_eq!(
+                full[0].1.word_diffs.len(),
+                2 * lines * (1 + usize::from(expanded))
+            );
             for line in 0..snapshot.line_count() {
                 let start = snapshot.line_start_byte(Line::new(line)).unwrap().get();
                 let end = if line + 1 < snapshot.line_count() {
@@ -222,7 +226,7 @@ fn visible_word_diffs_match_the_current_full_projection(cx: &mut TestAppContext)
     });
     let snapshot = combined.update(cx, |buffer, cx| buffer.snapshot(cx));
     let full = snapshot.resolved_diff_hunks();
-    assert_eq!(full[0].1.word_diffs.len(), 31);
+    assert_eq!(full[0].1.word_diffs.len(), 4 * lines - 1);
     let first_line = full[0].1.hunk.range.start;
     let visible = snapshot.diff_hunks_in_lines(first_line..first_line + 1);
     let words = &visible[0].1.word_diffs;

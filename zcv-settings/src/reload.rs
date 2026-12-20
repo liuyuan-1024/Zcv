@@ -2,7 +2,7 @@
 //!
 //! 事件流在 SETTINGS_RELOAD_DEBOUNCE 窗口内合并 notify 事件；
 //! 批次命中 settings.jsonc 或配置目录 Rescan 时读取文件并写入 SettingsStore global。
-//! 订阅与读取都使用规范化路径，避免 macOS 等后端返回的规范化事件路径无法与前缀匹配。
+//! 事件匹配使用规范化路径，读取和原子替换使用配置入口路径。
 
 use std::{
     fs,
@@ -40,15 +40,15 @@ pub fn init(cx: &mut App) {
     let load_result = ensure_user_settings_file()
         .and_then(|_| load_user_settings_text())
         .and_then(|content| store.set_user_settings(&content));
-    if let Err(error) = load_result {
+    if let Some(message) = match load_result {
+        Ok(change) => change.warning,
+        Err(error) => Some(format!(
+            "加载设置文件失败（{}）：{error:#}",
+            settings_file().display()
+        )),
+    } {
         error_reporter.update(cx, |reporter, cx| {
-            reporter.report(
-                format!(
-                    "加载设置文件失败（{}）：{error:#}",
-                    settings_file().display()
-                ),
-                cx,
-            );
+            reporter.report(message, cx);
         });
     }
     cx.set_global(store);
@@ -77,31 +77,23 @@ pub fn init(cx: &mut App) {
                 continue;
             }
 
-            let content = match fs::read_to_string(&watched_settings) {
-                Ok(content) => content,
+            let result = load_user_settings_text()
+                .and_then(|text| cx.update(|cx| SettingsStore::reload(&text, cx)));
+            match result {
+                Ok(change) => {
+                    if change.changed {
+                        cx.update(|cx| cx.refresh_windows());
+                    }
+                    if let Some(message) = change.warning {
+                        error_reporter.update(cx, |reporter, cx| reporter.report(message, cx));
+                    }
+                }
                 Err(error) => {
                     error_reporter.update(cx, |reporter, cx| {
                         reporter.report(
-                            format!(
-                                "读取设置文件失败（{}）：{error:#}",
-                                watched_settings.display()
-                            ),
+                            format!("更新设置失败（{}）：{error:#}", watched_settings.display()),
                             cx,
                         )
-                    });
-                    continue;
-                }
-            };
-
-            match cx.update_global::<SettingsStore, _>(|store, _| store.set_user_settings(&content))
-            {
-                Ok(true) => {
-                    cx.update(|cx| cx.refresh_windows());
-                }
-                Ok(false) => {}
-                Err(error) => {
-                    error_reporter.update(cx, |reporter, cx| {
-                        reporter.report(format!("更新设置失败：{error:#}"), cx)
                     });
                 }
             }

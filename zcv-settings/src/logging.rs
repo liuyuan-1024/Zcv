@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use zcv_log::Policy;
 
 use super::{
-    merge::UserSettings, migrate::load_user_settings_text, schema::deserialize_non_null_option,
+    merge::merge_logging, migrate::load_user_settings_text, schema::deserialize_non_null_option,
 };
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -105,16 +105,12 @@ pub fn startup_logging_policy() -> Result<Policy> {
 }
 
 pub(crate) fn parse_startup_logging_policy(content: &str) -> Result<Policy> {
-    let defaults = UserSettings::default().logging;
-    if content.trim().is_empty() {
-        return Ok(defaults);
-    }
-    let envelope: StartupLoggingEnvelope =
-        serde_json_lenient::from_str(content).context("不是合法的 settings JSONC")?;
-    let policy = match envelope.logging {
-        Some(logging) => logging.merge(&defaults),
-        None => defaults,
+    let envelope = if content.trim().is_empty() {
+        StartupLoggingEnvelope::default()
+    } else {
+        serde_json_lenient::from_str(content).context("解析启动日志设置失败")?
     };
+    let policy = merge_logging(envelope.logging.as_ref());
     policy.validate()?;
     Ok(policy)
 }

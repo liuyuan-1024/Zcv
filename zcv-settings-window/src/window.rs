@@ -122,20 +122,23 @@ impl SettingsWindow {
         title: &'static str,
         change: impl FnOnce(&mut UserSettingsContent),
     ) {
-        if let Err(error) = update_user_settings(cx, change) {
-            self.show_error(format!("保存设置失败（{title}）：{error:#}"), cx);
+        match update_user_settings(cx, change) {
+            Ok(result) => {
+                if let Some(warning) = result.warning {
+                    self.show_message(ToastKind::Warning, format!("已保存{title}。{warning}"), cx);
+                }
+            }
+            Err(error) => self.show_error(format!("保存设置失败（{title}）：{error:#}"), cx),
         }
     }
 
     pub fn show_error(&self, message: String, cx: &mut Context<Self>) {
+        self.show_message(ToastKind::Error, message, cx);
+    }
+
+    fn show_message(&self, kind: ToastKind, message: String, cx: &mut Context<Self>) {
         self.toast_layer.update(cx, |layer, cx| {
-            layer.show(
-                ToastKind::Error,
-                message,
-                vec![],
-                Some(Duration::from_secs(8)),
-                cx,
-            );
+            layer.show(kind, message, vec![], Some(Duration::from_secs(8)), cx);
         });
     }
 
@@ -974,13 +977,12 @@ fn render_setting_dropdown<T: Copy + PartialEq + 'static>(
             ContextMenuEntry::new(label)
                 .checked(checked)
                 .handler(move |_, _, cx| {
-                    if !checked {
-                        entity
-                            .update(cx, |settings, cx| {
-                                settings.update_setting(cx, title, |content| write(content, value));
-                            })
-                            .ok();
-                    }
+                    // 当前显示的是生效值，磁盘上的无效覆盖也可通过重选该值修复。
+                    entity
+                        .update(cx, |settings, cx| {
+                            settings.update_setting(cx, title, |content| write(content, value));
+                        })
+                        .ok();
                 })
         })
         .collect();

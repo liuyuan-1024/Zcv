@@ -5,9 +5,18 @@ use std::{cell::Cell, fs, num::NonZeroU32, rc::Rc};
 use super::*;
 use crate::{
     file::ensure_settings_file,
-    schema::{TerminalShellSetting, parse_builtin_settings, parse_user_settings},
+    schema::{TerminalShellSetting, parse_builtin_settings},
     store::update_user_settings_at,
 };
+
+fn parse_user_settings(text: &str) -> anyhow::Result<UserSettingsContent> {
+    let (content, warning) =
+        document::SettingsDocument::parse(text)?.resolve(&UserSettingsContent::default())?;
+    if let Some(message) = warning {
+        anyhow::bail!(message);
+    }
+    Ok(content)
+}
 
 #[test]
 fn missing_user_settings_file_contains_only_overrides() {
@@ -273,25 +282,22 @@ fn invalid_user_field_fails_instead_of_using_default() {
 }
 
 #[gpui::test]
-fn invalid_user_settings_keep_the_last_valid_snapshot(cx: &mut TestAppContext) {
+fn invalid_field_keeps_only_its_last_valid_value(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        cx.set_global(SettingsStore::new(UserSettings::default()));
-        cx.update_global::<SettingsStore, _>(|store, _| {
-            assert!(
-                store
-                    .set_user_settings(r#"{"soft_wrap":"bounded"}"#)
-                    .unwrap()
-            );
-        });
-        let before = SettingsStore::get(cx);
-        cx.update_global::<SettingsStore, _>(|store, _| {
-            assert!(
-                store
-                    .set_user_settings(r#"{"soft_wrap":true,"theme":{"mode":"light"}}"#)
-                    .is_err()
-            );
-        });
-        assert_eq!(SettingsStore::get(cx), before);
+        let mut store = SettingsStore::new(UserSettings::default());
+        store
+            .set_user_settings(r#"{"soft_wrap":"bounded","ui_font_size":19}"#)
+            .unwrap();
+        let change = store
+            .set_user_settings(r#"{"soft_wrap":true,"theme":{"mode":"light"}}"#)
+            .unwrap();
+        assert!(change.changed);
+        assert!(change.warning.unwrap().contains("soft_wrap"));
+        cx.set_global(store);
+        let current = SettingsStore::get(cx);
+        assert_eq!(current.soft_wrap, SoftWrapMode::Bounded);
+        assert_eq!(current.theme.mode, ThemeMode::Light);
+        assert_eq!(current.ui_font_size, UserSettings::default().ui_font_size);
     });
 }
 
@@ -466,7 +472,7 @@ fn explicit_null_reports_location() {
     let error = parse_user_settings("{\n  \"theme\": null\n}").unwrap_err();
     let detailed = format!("{error:#}");
     assert!(detailed.contains("配置项不能为 null"), "{detailed}");
-    assert!(detailed.contains("line 3 column 1"), "{detailed}");
+    assert!(detailed.contains("第 2 行"), "{detailed}");
 }
 
 #[test]
@@ -486,7 +492,10 @@ fn serialized_overrides_round_trip_including_explicit_null_shell() {
         ..UserSettingsContent::default()
     };
 
-    let text = crate::jsonc::update_text("{}", &UserSettingsContent::default(), &content).unwrap();
+    let (text, _) = crate::document::SettingsDocument::parse("{}")
+        .unwrap()
+        .edit(|next| *next = content.clone())
+        .unwrap();
     assert!(text.contains("\"terminal_shell\": null"));
     assert_eq!(parse_user_settings(&text).unwrap(), content);
 }
@@ -552,7 +561,7 @@ fn settings_window_update_writes_file_and_manual_edit_reuses_the_same_store_path
             });
         })
         .expect("面板写入应成功");
-        assert!(changed);
+        assert!(changed.changed);
 
         let settings = SettingsStore::get(cx);
         assert_eq!(settings.theme.mode, ThemeMode::Dark);
@@ -592,7 +601,7 @@ fn settings_window_update_writes_file_and_manual_edit_reuses_the_same_store_path
         let changed = cx
             .update_global::<SettingsStore, _>(|store, _| store.set_user_settings(manually_edited))
             .expect("手工编辑应成功加载");
-        assert!(changed);
+        assert!(changed.changed);
 
         let settings = SettingsStore::get(cx);
         assert_eq!(settings.theme.mode, ThemeMode::Light);
@@ -638,11 +647,16 @@ fn settings_store_notifies_observers_for_settings_window_and_manual_updates(
         .expect("面板写入应成功");
     });
     assert_eq!(notifications.get(), 1, "面板写入应通知设置观察者");
+    let echo = fs::read_to_string(&path).unwrap();
+    cx.update(|cx| {
+        assert!(!SettingsStore::reload(&echo, cx).unwrap().changed);
+        assert!(SettingsStore::reload("{", cx).is_err());
+    });
+    assert_eq!(notifications.get(), 1, "回声和语法错误不应发布新快照");
 
     let manually_edited = r#"{"theme":{"mode":"light"}}"#;
     cx.update(|cx| {
-        cx.update_global::<SettingsStore, _>(|store, _| store.set_user_settings(manually_edited))
-            .expect("手工编辑应成功加载");
+        SettingsStore::reload(manually_edited, cx).expect("手工编辑应成功加载");
     });
     assert_eq!(notifications.get(), 2, "手工编辑应通知设置观察者");
     drop(subscription);
@@ -774,4 +788,156 @@ fn startup_logging_policy_still_rejects_invalid_logging_section() {
             "日志配置本身非法应拒绝：{content}"
         );
     }
+}
+
+#[gpui::test]
+fn panel_repairs_unknown_theme_without_rewriting_unrelated_errors(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.jsonc");
+    let original = "// 外观\r\n{ \"theme\": { \"light\": \"missing\", \"dark\": \"warm-dark\" }, \"tab_size\": 0, \"future\": true, \"ui_font_size\": 18 }";
+    fs::write(&path, original).unwrap();
+    cx.update(|cx| {
+        cx.set_global(SettingsStore::new(UserSettings::default()));
+        update_user_settings_at(&path, cx, |content| {
+            content.theme.get_or_insert_default().light =
+                Some(LightThemeId::from_config("light").unwrap());
+        })
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original.replace("missing", "light")
+        );
+        assert_eq!(SettingsStore::get(cx).theme.dark.id(), "warm-dark");
+        assert_eq!(SettingsStore::get(cx).ui_font_size, 18.0);
+    });
+}
+
+#[gpui::test]
+fn panel_changes_theme_and_migrates_other_slot_in_one_write(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.jsonc");
+    let original = r#"{
+        // 跟随外观
+        "theme": {"mode":"system","light":"paper-light","dark":"paper-dark",},
+        "terminal_shell":null,
+    }"#;
+    fs::write(&path, original).unwrap();
+    cx.update(|cx| {
+        cx.set_global(SettingsStore::new(UserSettings::default()));
+        let result = update_user_settings_at(&path, cx, |content| {
+            content.theme.as_mut().unwrap().light =
+                Some(LightThemeId::from_config("light").unwrap());
+        })
+        .unwrap();
+        assert!(result.warning.is_none());
+        let written = fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            written,
+            original
+                .replace("paper-light", "light")
+                .replace("paper-dark", "warm-dark")
+        );
+        assert_eq!(SettingsStore::get(cx).theme.resolve(true), "warm-dark");
+        let echoed = SettingsStore::reload(&written, cx).unwrap();
+        assert!(!echoed.changed);
+        assert!(echoed.warning.is_none());
+    });
+}
+
+#[gpui::test]
+fn invalid_reference_is_diagnosed_and_repairable_with_the_effective_value(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.jsonc");
+    let original = "{\n  \"theme\": {\"light\":\"gone\",\"dark\":\"warm-dark\"},\n  \"content_font_size\":16\n}";
+    fs::write(&path, original).unwrap();
+    cx.update(|cx| {
+        let mut store = SettingsStore::new(UserSettings::default());
+        store
+            .set_user_settings(r#"{"theme":{"light":"warm-light"}}"#)
+            .unwrap();
+        let warning = store.set_user_settings(original).unwrap().warning.unwrap();
+        assert!(
+            warning.contains("theme.light")
+                && warning.contains("未知浅色主题")
+                && warning.contains("第 2 行"),
+            "{warning}"
+        );
+        assert!(!warning.contains("语法错误"));
+        cx.set_global(store);
+        let light = SettingsStore::get(cx).theme.light;
+        assert_eq!(light.id(), "warm-light");
+        let change =
+            update_user_settings_at(&path, cx, |content| content.content_font_size = Some(18.0))
+                .unwrap();
+        assert!(change.warning.unwrap().contains("theme.light"));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original.replace("16", "18.0")
+        );
+        let change = update_user_settings_at(&path, cx, |content| {
+            content.theme.get_or_insert_default().light = Some(light)
+        })
+        .unwrap();
+        assert!(change.warning.is_none());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original.replace("16", "18.0").replace("gone", "warm-light")
+        );
+    });
+}
+
+#[gpui::test]
+fn unsafe_documents_never_replace_file_or_snapshot(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.jsonc");
+    cx.update(|cx| {
+        let mut store = SettingsStore::new(UserSettings::default());
+        store.set_user_settings(r#"{"ui_font_size":19}"#).unwrap();
+        cx.set_global(store);
+        let before = SettingsStore::get(cx);
+        for (source, reason) in [
+            (r#"{"theme": }"#, "语法错误"),
+            ("[]", "根节点"),
+            (
+                r#"{"theme":{"light":"paper-light","l\u0069ght":"light"}}"#,
+                "重复",
+            ),
+        ] {
+            fs::write(&path, source).unwrap();
+            let error =
+                update_user_settings_at(&path, cx, |content| content.ui_font_size = Some(20.0))
+                    .unwrap_err();
+            assert!(format!("{error:#}").contains(reason), "{error:#}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), source);
+            assert_eq!(SettingsStore::get(cx), before);
+        }
+    });
+}
+
+#[gpui::test]
+fn malformed_language_overrides_and_value_ranges_are_isolated(cx: &mut TestAppContext) {
+    let mut store = SettingsStore::new(UserSettings::default());
+    let result = store
+        .set_user_settings(
+            r#"{
+        "languages":{"Rust":{"tab_size":3,"indent_guides":{"enabled":false,"line_width":100}}},
+        "soft_wrap":true, "content_font_size": -1, "terminal_shell":null,
+        "theme":{"dark":"paper-dark","mode":"dark"}
+    }"#,
+        )
+        .unwrap();
+    let warning = result.warning.unwrap();
+    for key in [
+        "languages.Rust.indent_guides.line_width",
+        "soft_wrap",
+        "content_font_size",
+    ] {
+        assert!(warning.contains(key), "{warning}");
+    }
+    cx.update(|cx| cx.set_global(store));
+    let settings = cx.read(SettingsStore::get);
+    assert_eq!(settings.tab_for_language(Some("Rust")).tab_size(), 3);
+    assert!(!settings.indent_guides_for_language(Some("Rust")).enabled);
+    assert_eq!(settings.theme.resolve(false), "warm-dark");
+    assert!(settings.terminal_shell.is_none());
 }

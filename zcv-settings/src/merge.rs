@@ -5,7 +5,7 @@
 use std::{collections::HashMap, sync::LazyLock};
 
 use super::{
-    INITIAL_USER_SETTINGS,
+    INITIAL_USER_SETTINGS, LoggingSettingsContent,
     schema::{
         AutoIndentMode, AutosaveSetting, BuiltinSettingsContent, CursorShape, IndentGuideSettings,
         LanguageOverride, LanguageOverrideContent, SoftWrapMode, TabConfig, TerminalCursorShape,
@@ -79,6 +79,11 @@ fn default_content() -> &'static BuiltinSettingsContent {
         parse_builtin_settings(&INITIAL_USER_SETTINGS).expect("内置初始设置必须完整且合法")
     });
     &DEFAULTS
+}
+
+pub(crate) fn merge_logging(content: Option<&LoggingSettingsContent>) -> zcv_log::Policy {
+    let defaults = &default_content().logging;
+    content.map_or_else(|| defaults.clone(), |logging| logging.merge(defaults))
 }
 
 fn language_override(content: LanguageOverrideContent) -> LanguageOverride {
@@ -165,10 +170,7 @@ impl UserSettings {
     pub(crate) fn merge(content: UserSettingsContent) -> Self {
         let defaults = default_content();
         Self {
-            logging: content.logging.as_ref().map_or_else(
-                || defaults.logging.clone(),
-                |content| content.merge(&defaults.logging),
-            ),
+            logging: merge_logging(content.logging.as_ref()),
             theme: content.theme.map_or_else(
                 || defaults.theme.into_runtime(),
                 |content| content.merge(defaults.theme),

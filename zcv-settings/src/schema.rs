@@ -16,7 +16,7 @@ use serde::{
     de::{Error as _, Visitor},
 };
 
-use super::{LoggingSettingsContent, merge::UserSettings};
+use super::{LoggingSettingsContent, merge::merge_logging};
 
 /// 主题外观模式：跟随系统外观，或固定使用浅色/深色外观。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,10 +397,7 @@ impl IndentGuideSettingsContent {
     }
 }
 
-/// 用户设置文件的完整覆盖内容；字段为 `None` 表示未在用户文件中填写。
-///
-/// 该类型是面板与手写 `settings.jsonc` 共用的可编辑表示：两者都先经过
-/// `parse_user_settings` / `validate_user_settings`，再由 `merge` 生成运行时值。
+/// 可编辑的类型化覆盖值。原文与未通过校验的字段由设置文档持有。
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct UserSettingsContent {
@@ -679,19 +676,17 @@ where
     deserializer.deserialize_option(TerminalShellVisitor)
 }
 
-pub(crate) fn parse_user_settings(content: &str) -> Result<UserSettingsContent> {
-    if content.trim().is_empty() {
-        return Ok(UserSettingsContent::default());
-    }
-    let settings: UserSettingsContent =
-        serde_json_lenient::from_str(content).context("不是合法的 settings JSONC")?;
-    validate_user_settings(&settings)?;
-    Ok(settings)
+/// 将原始值解析成可合并的覆盖。未知主题等资源引用错误保留领域诊断。
+pub(crate) fn decode(value: &serde_json::Value) -> Result<UserSettingsContent> {
+    let content = UserSettingsContent::deserialize(value).context("设置内容无效")?;
+    validate_user_settings(&content).context("设置值无效")?;
+    Ok(content)
 }
 
-/// 用户文件与面板写入共用同一套值校验；解析只负责 JSON 结构与类型。
 pub(crate) fn validate_user_settings(settings: &UserSettingsContent) -> Result<()> {
-    UserSettings::merge(settings.clone()).logging.validate()?;
+    if settings.logging.is_some() {
+        merge_logging(settings.logging.as_ref()).validate()?;
+    }
     validate_positive_numbers(&[
         ("content_font_size", settings.content_font_size),
         ("ui_font_size", settings.ui_font_size),

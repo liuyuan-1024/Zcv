@@ -8,10 +8,10 @@ use anyhow::Result;
 use gpui::{App, BorrowAppContext as _, Context, Entity, EventEmitter, Global};
 
 use super::{
+    document::SettingsDocument,
     file::{read_user_settings_file_at, replace_user_settings_file, settings_file},
-    jsonc,
     merge::UserSettings,
-    schema::{AutosaveSetting, UserSettingsContent, parse_user_settings, validate_user_settings},
+    schema::{AutosaveSetting, UserSettingsContent},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,9 +39,16 @@ impl SettingsErrorReporter {
     }
 }
 
+/// 字段诊断与是否更新快照相互独立；整份文档无法处理时才返回错误。
+#[derive(Debug, Default)]
+pub struct SettingsChange {
+    pub changed: bool,
+    pub warning: Option<String>,
+}
+
 pub struct SettingsStore {
     settings: UserSettings,
-    /// 最近一次成功加载的用户覆盖值；面板读取它判断哪些字段被显式填写。
+    /// 当前生效的覆盖值；字段校验失败时仅保留该字段上次有效的覆盖。
     user_content: UserSettingsContent,
     last_user_settings_content: Option<String>,
 }
@@ -82,35 +89,51 @@ impl SettingsStore {
         cx.global::<Self>().settings.file_scan_exclusions.clone()
     }
 
-    pub fn set_user_settings(&mut self, content: &str) -> Result<bool> {
-        if self.last_user_settings_content.as_deref() == Some(content) {
-            return Ok(false);
+    fn prepare(&self, text: &str) -> Result<Option<(UserSettingsContent, Option<String>)>> {
+        if self.last_user_settings_content.as_deref() == Some(text) {
+            return Ok(None);
         }
-
-        let parsed = parse_user_settings(content)?;
-        Ok(self.apply_user_settings(parsed, content))
+        SettingsDocument::parse(text)?
+            .resolve(&self.user_content)
+            .map(Some)
     }
 
-    fn apply_user_settings(&mut self, content: UserSettingsContent, text: &str) -> bool {
+    /// GPUI 的可变全局访问本身会通知观察者，先排除重复事件和无法读取的文档。
+    pub(crate) fn reload(text: &str, cx: &mut App) -> Result<SettingsChange> {
+        let Some((content, warning)) = cx.global::<Self>().prepare(text)? else {
+            return Ok(SettingsChange::default());
+        };
+        Ok(cx
+            .update_global::<Self, _>(|store, _| store.apply_user_settings(content, text, warning)))
+    }
+
+    pub fn set_user_settings(&mut self, text: &str) -> Result<SettingsChange> {
+        let Some((content, warning)) = self.prepare(text)? else {
+            return Ok(SettingsChange::default());
+        };
+        Ok(self.apply_user_settings(content, text, warning))
+    }
+
+    fn apply_user_settings(
+        &mut self,
+        content: UserSettingsContent,
+        text: &str,
+        warning: Option<String>,
+    ) -> SettingsChange {
         let settings = UserSettings::merge(content.clone());
-        let changed = settings != self.settings;
+        let changed = settings != self.settings || content != self.user_content;
         self.user_content = content;
         self.last_user_settings_content = Some(text.to_owned());
-        if changed {
-            self.settings = settings;
-        }
-        changed
+        self.settings = settings;
+        SettingsChange { changed, warning }
     }
 }
 
-/// 更新用户设置文件并立即应用：面板与手工编辑共用同一解析、校验和生效流程。
-///
-/// 先读取并解析当前文件，校验修改后的覆盖内容并更新对应 JSONC 字段；
-/// 写入成功后才替换 `SettingsStore` 快照。写入失败时文件与运行时设置都保持原状。
+/// 基于磁盘原文编辑有效覆盖，保留未涉及的无效字段；原子写入成功后才发布快照。
 pub fn update_user_settings(
     cx: &mut App,
     update: impl FnOnce(&mut UserSettingsContent),
-) -> Result<bool> {
+) -> Result<SettingsChange> {
     update_user_settings_at(settings_file(), cx, update)
 }
 
@@ -118,19 +141,20 @@ pub(crate) fn update_user_settings_at(
     path: &Path,
     cx: &mut App,
     update: impl FnOnce(&mut UserSettingsContent),
-) -> Result<bool> {
+) -> Result<SettingsChange> {
     let old_text = read_user_settings_file_at(path)?;
-    let previous = parse_user_settings(&old_text)?;
-    let mut content = previous.clone();
-    update(&mut content);
-    validate_user_settings(&content)?;
-    let new_text = jsonc::update_text(&old_text, &previous, &content)?;
-    if new_text == old_text {
-        return Ok(false);
+    let (text, document) = SettingsDocument::parse(&old_text)?.edit(update)?;
+    let store = cx.global::<SettingsStore>();
+    let (content, warning) = document.resolve(&store.user_content)?;
+    if text != old_text {
+        replace_user_settings_file(path, &text)?;
+    } else if store.last_user_settings_content.as_deref() == Some(&text) {
+        return Ok(SettingsChange {
+            changed: false,
+            warning,
+        });
     }
-    let parsed = parse_user_settings(&new_text)?;
-    anyhow::ensure!(parsed == content, "设置原文编辑结果与请求的设置不一致");
-    replace_user_settings_file(path, &new_text)?;
-    Ok(cx
-        .update_global::<SettingsStore, _>(|store, _| store.apply_user_settings(parsed, &new_text)))
+    Ok(cx.update_global::<SettingsStore, _>(|store, _| {
+        store.apply_user_settings(content, &text, warning)
+    }))
 }

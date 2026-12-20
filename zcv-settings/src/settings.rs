@@ -7,6 +7,7 @@
 
 use std::{borrow::Cow, path::Path, sync::LazyLock};
 
+mod document;
 mod file;
 mod logging;
 pub use logging::{LoggingSettingsContent, startup_logging_policy};
@@ -28,8 +29,8 @@ pub use schema::{
     ThemeSettingsContent, UserSettingsContent,
 };
 pub use store::{
-    GlobalSettingsErrorReporter, SettingsError, SettingsErrorReporter, SettingsStore,
-    update_user_settings,
+    GlobalSettingsErrorReporter, SettingsChange, SettingsError, SettingsErrorReporter,
+    SettingsStore, update_user_settings,
 };
 
 /// 配置目录（用户主目录下的 `.zcv`）解析入口。

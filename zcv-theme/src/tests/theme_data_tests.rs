@@ -20,139 +20,147 @@ fn theme_registry_has_expected_entries() {
 
 /// 语义色由主题文件直接定义：抽样断言关键表面色与明度阶梯。
 #[test]
-fn dark_theme_colors_match_migrated_values() {
+fn dark_theme_colors_match_default_palette() {
     let theme = theme_by_id("dark").expect("内置深色主题应存在");
     let colors = theme.colors;
-    assert_eq!(colors.background, rgba(0x111317ff));
-    assert_eq!(colors.element_background, rgba(0x303744ff));
+    assert_eq!(colors.background, rgba(0x18191cff));
+    assert_eq!(colors.element_background, rgba(0x2d2f33ff));
     assert_eq!(colors.backdrop_background, rgba(0x00000073));
-    assert_eq!(colors.element_hover, rgba(0xdce0e512));
-    assert_eq!(colors.element_active, rgba(0xdce0e524));
-    assert_eq!(colors.element_selected, rgba(0x5b9cf626));
-    assert_eq!(colors.title_bar_background, rgba(0x111317ff));
-    assert_eq!(colors.status_bar_background, rgba(0x111317ff));
-    assert_eq!(colors.tab_bar_background, rgba(0x171a20ff));
-    assert_eq!(colors.panel_background, rgba(0x1d2128ff));
-    assert_eq!(colors.editor_background, rgba(0x232831ff));
-    assert_eq!(colors.editor_subheader_background, rgba(0x1d2128ff));
-    assert_eq!(colors.editor_indent_guide, rgba(0x4e5a5f80));
-    assert_eq!(colors.editor_indent_guide_active, rgba(0xa9afbcaa));
-    assert_eq!(colors.text, rgba(0xe4e8eeff));
-    assert_eq!(colors.accent, rgba(0x2f6ad4ff));
-    assert_eq!(colors.accent_hover, rgba(0x275cc0ff));
-    assert_eq!(colors.text_on_accent, rgba(0xffffffff));
-    assert_eq!(colors.editor_selection_background, rgba(0x74ade83d));
-    assert_eq!(colors.editor_invisible, rgba(0x4e5a5fff));
+    assert_eq!(colors.element_hover, rgba(0xccced112));
+    assert_eq!(colors.element_active, rgba(0xccced120));
+    assert_eq!(colors.element_selected, rgba(0x66aeb230));
+    assert_eq!(colors.title_bar_background, rgba(0x18191cff));
+    assert_eq!(colors.status_bar_background, rgba(0x18191cff));
+    assert_eq!(colors.tab_bar_background, rgba(0x1a1b1eff));
+    assert_eq!(colors.panel_background, rgba(0x1b1c1fff));
+    assert_eq!(colors.editor_background, rgba(0x202124ff));
+    assert_eq!(colors.editor_subheader_background, rgba(0x1b1c1fff));
+    assert_eq!(colors.editor_indent_guide, rgba(0x595d6359));
+    assert_eq!(colors.editor_indent_guide_active, rgba(0x92969b91));
+    assert_eq!(colors.text, rgba(0xccced1ff));
+    assert_eq!(colors.accent, rgba(0x66aeb2ff));
+    assert_eq!(colors.accent_hover, rgba(0x7bc0c4ff));
+    assert_eq!(colors.text_on_accent, rgba(0x102022ff));
+    assert_eq!(colors.editor_selection_background, rgba(0x66aeb226));
+    assert_eq!(colors.editor_invisible, rgba(0x565b61ff));
     assert_eq!(
         colors.editor_document_highlight_bracket_background,
-        rgba(0x74ade81a)
+        rgba(0x66aeb21c)
     );
     assert_ne!(
         colors.editor_document_highlight_bracket_background,
         colors.editor_selection_background
     );
-    assert_eq!(colors.elevated_surface_background, rgba(0x2b313cff));
-    assert_eq!(colors.scrollbar_thumb_hover_background, rgba(0xc8ccd473));
-    assert_eq!(colors.scrollbar_thumb_active_background, rgba(0xc8ccd499));
-    assert_eq!(colors.status_info, rgba(0x5da0f8ff));
-    assert_eq!(colors.version_control_added, rgba(0x3fb968ff));
-    assert_eq!(colors.version_control_modified, rgba(0xe5be3aff));
-    assert_eq!(colors.version_control_deleted, rgba(0xeb6772ff));
-    assert_eq!(colors.status_conflict, rgba(0xf25c96ff));
+    assert_ne!(
+        colors.search_match_background,
+        colors.editor_selection_background
+    );
+    assert_eq!(colors.elevated_surface_background, rgba(0x2a2b2fff));
+    assert_eq!(colors.scrollbar_thumb_hover_background, rgba(0xc4c9d25c));
+    assert_eq!(colors.scrollbar_thumb_active_background, rgba(0xc4c9d285));
+    assert_eq!(colors.status_info, rgba(0x74bbc0ff));
+    assert_eq!(colors.version_control_added, rgba(0x72b88aff));
+    assert_eq!(colors.version_control_modified, rgba(0xe0bc55ff));
+    assert_eq!(colors.version_control_deleted, rgba(0xe88088ff));
+    assert_eq!(colors.status_conflict, rgba(0xe86da0ff));
     assert_eq!(
         colors.editor_diff_added_background,
-        rgba(0x3fb968ff).opacity(0.12)
+        rgba(0x72b88aff).opacity(0.12)
     );
     assert_eq!(
         colors.editor_diff_added_hollow_background,
-        rgba(0x3fb968ff).opacity(0.06)
+        rgba(0x72b88aff).opacity(0.06)
     );
     assert_eq!(
         colors.editor_diff_added_hollow_border,
-        rgba(0x3fb968ff).opacity(0.36)
+        rgba(0x72b88aff).opacity(0.36)
     );
     assert_eq!(
         colors.editor_diff_deleted_background,
-        rgba(0xeb6772ff).opacity(0.12)
+        rgba(0xe88088ff).opacity(0.12)
     );
     assert_eq!(
         colors.editor_diff_deleted_hollow_background,
-        rgba(0xeb6772ff).opacity(0.06)
+        rgba(0xe88088ff).opacity(0.06)
     );
     assert_eq!(
         colors.editor_diff_deleted_hollow_border,
-        rgba(0xeb6772ff).opacity(0.36)
+        rgba(0xe88088ff).opacity(0.36)
     );
-    assert_eq!(colors.terminal_ansi_red, rgba(0xe06c75ff));
-    assert_eq!(colors.terminal_ansi_yellow, rgba(0xe5c07bff));
-    assert_eq!(colors.terminal_ansi_dim_blue, rgba(0x457cadff));
+    assert_eq!(colors.terminal_ansi_red, rgba(0xe0858bff));
+    assert_eq!(colors.terminal_ansi_yellow, rgba(0xdfc184ff));
+    assert_eq!(colors.terminal_ansi_dim_blue, rgba(0x5e89b8ff));
 }
 
 #[test]
-fn light_theme_colors_match_migrated_values() {
+fn light_theme_colors_match_default_palette() {
     let theme = theme_by_id("light").expect("内置浅色主题应存在");
     let colors = theme.colors;
-    assert_eq!(colors.background, rgba(0xdfe3eaff));
-    assert_eq!(colors.element_background, rgba(0xffffffff));
+    assert_eq!(colors.background, rgba(0xe9ecf0ff));
+    assert_eq!(colors.element_background, rgba(0xfdfdfeff));
     assert_eq!(colors.backdrop_background, rgba(0x00000038));
-    assert_eq!(colors.title_bar_background, rgba(0xdfe3eaff));
-    assert_eq!(colors.status_bar_background, rgba(0xdfe3eaff));
-    assert_eq!(colors.tab_bar_background, rgba(0xe7ebf0ff));
-    assert_eq!(colors.editor_background, rgba(0xffffffff));
-    assert_eq!(colors.editor_subheader_background, rgba(0xf1f3f6ff));
-    assert_eq!(colors.editor_indent_guide, rgba(0xb4b4bb80));
-    assert_eq!(colors.editor_indent_guide_active, rgba(0x58585aaa));
+    assert_eq!(colors.title_bar_background, rgba(0xe9ecf0ff));
+    assert_eq!(colors.status_bar_background, rgba(0xe9ecf0ff));
+    assert_eq!(colors.tab_bar_background, rgba(0xeef0f3ff));
+    assert_eq!(colors.editor_background, rgba(0xfdfdfeff));
+    assert_eq!(colors.editor_subheader_background, rgba(0xf4f5f7ff));
+    assert_eq!(colors.editor_indent_guide, rgba(0xc4c9d166));
+    assert_eq!(colors.editor_indent_guide_active, rgba(0x7a828e99));
     assert_eq!(colors.text, rgba(0x1f2328ff));
-    assert_eq!(colors.accent, rgba(0x3267d1ff));
-    assert_eq!(colors.accent_hover, rgba(0x2858baff));
+    assert_eq!(colors.accent, rgba(0x1d6f72ff));
+    assert_eq!(colors.accent_hover, rgba(0x155b5eff));
     assert_eq!(colors.text_on_accent, rgba(0xffffffff));
-    assert_eq!(colors.editor_selection_background, rgba(0x5c78e23d));
-    assert_eq!(colors.editor_invisible, rgba(0xb4b4bbff));
+    assert_eq!(colors.editor_selection_background, rgba(0x1d6f7224));
+    assert_eq!(colors.editor_invisible, rgba(0xb8bec7ff));
     assert_eq!(
         colors.editor_document_highlight_bracket_background,
-        rgba(0x5c78e225)
+        rgba(0x1d6f721a)
     );
     assert_ne!(
         colors.editor_document_highlight_bracket_background,
         colors.editor_selection_background
     );
+    assert_ne!(
+        colors.search_match_background,
+        colors.editor_selection_background
+    );
     assert_eq!(colors.elevated_surface_background, rgba(0xffffffff));
-    assert_eq!(colors.scrollbar_thumb_hover_background, rgba(0x383a4173));
-    assert_eq!(colors.scrollbar_thumb_active_background, rgba(0x383a4199));
+    assert_eq!(colors.scrollbar_thumb_hover_background, rgba(0x3b404861));
+    assert_eq!(colors.scrollbar_thumb_active_background, rgba(0x3b40488a));
     assert_eq!(colors.element_hover, rgba(0x1f23280a));
-    assert_eq!(colors.element_active, rgba(0x1f232818));
-    assert_eq!(colors.element_selected, rgba(0x3267d118));
-    assert_eq!(colors.status_info, rgba(0x2563c9ff));
-    assert_eq!(colors.version_control_added, rgba(0x157a3dff));
-    assert_eq!(colors.version_control_modified, rgba(0xc48a00ff));
-    assert_eq!(colors.version_control_deleted, rgba(0xc4303cff));
-    assert_eq!(colors.status_conflict, rgba(0xc42362ff));
+    assert_eq!(colors.element_active, rgba(0x1f232816));
+    assert_eq!(colors.element_selected, rgba(0x1d6f721a));
+    assert_eq!(colors.status_info, rgba(0x1d6f72ff));
+    assert_eq!(colors.version_control_added, rgba(0x1f7a3fff));
+    assert_eq!(colors.version_control_modified, rgba(0xcc9e16ff));
+    assert_eq!(colors.version_control_deleted, rgba(0xc42d37ff));
+    assert_eq!(colors.status_conflict, rgba(0xbe2663ff));
     assert_eq!(
         colors.editor_diff_added_background,
-        rgba(0x157a3dff).opacity(0.16)
+        rgba(0x1f7a3fff).opacity(0.16)
     );
     assert_eq!(
         colors.editor_diff_added_hollow_background,
-        rgba(0x157a3dff).opacity(0.08)
+        rgba(0x1f7a3fff).opacity(0.08)
     );
     assert_eq!(
         colors.editor_diff_added_hollow_border,
-        rgba(0x157a3dff).opacity(0.48)
+        rgba(0x1f7a3fff).opacity(0.48)
     );
     assert_eq!(
         colors.editor_diff_deleted_background,
-        rgba(0xc4303cff).opacity(0.16)
+        rgba(0xc42d37ff).opacity(0.16)
     );
     assert_eq!(
         colors.editor_diff_deleted_hollow_background,
-        rgba(0xc4303cff).opacity(0.08)
+        rgba(0xc42d37ff).opacity(0.08)
     );
     assert_eq!(
         colors.editor_diff_deleted_hollow_border,
-        rgba(0xc4303cff).opacity(0.48)
+        rgba(0xc42d37ff).opacity(0.48)
     );
-    assert_eq!(colors.terminal_ansi_yellow, rgba(0xd2b67cff));
-    assert_eq!(colors.terminal_ansi_blue, rgba(0x2f5af3ff));
+    assert_eq!(colors.terminal_ansi_yellow, rgba(0x8a590aff));
+    assert_eq!(colors.terminal_ansi_blue, rgba(0x1d58b8ff));
 }
 
 #[test]
@@ -197,10 +205,10 @@ fn ui_status_colors_are_shared_across_features() {
 }
 
 #[test]
-fn git_diff_syntax_colors_match_one_themes() {
+fn git_diff_syntax_colors_match_default_themes() {
     for (id, added, deleted) in [
-        ("dark", 0x98c379ff, 0xe06c75ff),
-        ("light", 0x2b7a3bff, 0xc7322aff),
+        ("dark", 0x91b59cff, 0xe89da4ff),
+        ("light", 0x1f703aff, 0xb52630ff),
     ] {
         let theme = theme_by_id(id).expect("内置主题应存在");
         assert_eq!(
@@ -402,4 +410,175 @@ fn syntax_table_skips_unresolved_color_tokens() {
     let table = parse_syntax_table(&toml::from_str(src).expect("应能解析")).expect("应能解析");
     assert!(!table.contains_key("keyword"));
     assert!(table.contains_key("string"));
+}
+
+fn luminance(color: Rgba) -> f32 {
+    let linear = |channel: f32| {
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+}
+
+fn contrast(background: Rgba, color: Rgba) -> f32 {
+    let bg = luminance(background);
+    let fg = luminance(background.blend(color));
+    (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05)
+}
+
+fn check_text_contrast(theme: &ThemeData, background: Rgba, minimum: f32) {
+    let check = |name: &str, color: Rgba| {
+        let ratio = contrast(background, color);
+        assert!(
+            ratio >= minimum,
+            "{} 的 {name} 在 {background:?} 上对比度仅为 {ratio:.2}",
+            theme.id
+        );
+    };
+    check("正文", theme.colors.text);
+    for (name, style) in theme.syntax_table.iter() {
+        if let Some(color) = style.color {
+            check(name, color.into());
+        }
+    }
+}
+
+#[test]
+fn default_themes_keep_text_readable_on_current_line_and_selection() {
+    for id in ["light", "dark"] {
+        let theme = theme_by_id(id).expect("内置主题应已注册");
+        let colors = theme.colors;
+        let page = colors.editor_background;
+        for base in [page, page.blend(colors.editor_active_line_background)] {
+            check_text_contrast(theme, base, 4.5);
+            check_text_contrast(theme, base.blend(colors.editor_selection_background), 4.5);
+        }
+    }
+}
+
+#[test]
+fn default_themes_keep_code_readable_in_search_and_diff_views() {
+    for id in ["light", "dark"] {
+        let theme = theme_by_id(id).unwrap();
+        let c = theme.colors;
+        let page = c.editor_background;
+        if id == "dark" {
+            assert!((9.0..=10.5).contains(&contrast(page, c.text)));
+            check_text_contrast(theme, page, 5.5);
+        } else {
+            assert!(contrast(page, c.text) >= 12.0);
+            check_text_contrast(theme, page, 5.0);
+        }
+        assert!(contrast(page, c.editor_line_number) >= 3.0);
+        for base in [page, page.blend(c.editor_active_line_background)] {
+            for overlay in [
+                c.search_match_background,
+                c.search_active_match_background,
+                c.editor_document_highlight_bracket_background,
+            ] {
+                check_text_contrast(theme, base.blend(overlay), 4.5);
+            }
+        }
+        for diff in [
+            c.editor_diff_added_background,
+            c.editor_diff_deleted_background,
+        ] {
+            check_text_contrast(theme, page.blend(diff), 4.5);
+        }
+        assert_eq!(
+            theme.syntax_table["variable"].color,
+            Some(c.text.into()),
+            "{id} 的普通变量应使用正文色"
+        );
+        for name in [
+            "property",
+            "variable.other.member",
+            "variable.parameter",
+            "operator",
+            "namespace",
+        ] {
+            assert_ne!(
+                theme.syntax_table[name].color,
+                Some(c.text.into()),
+                "{id} 的 {name} 应与正文色区分以提高扫描效率"
+            );
+        }
+    }
+}
+
+#[test]
+fn default_themes_keep_active_tabs_and_files_prominent() {
+    for id in ["light", "dark"] {
+        let c = theme_by_id(id).unwrap().colors;
+        assert_eq!(c.tab_active_background, c.editor_background);
+        assert_eq!(c.toolbar_background, c.editor_background);
+        let selected = c.panel_background.blend(c.element_selected);
+        for (active, inactive) in [
+            (c.tab_active_background, c.tab_bar_background),
+            (selected, c.panel_background),
+        ] {
+            let secondary = contrast(inactive, c.text_muted);
+            assert!(secondary >= 4.5, "{id} 的非活动文字应保持清晰");
+            assert!(contrast(active, c.text) > secondary, "{id} 应突出活动项");
+        }
+        assert!(contrast(c.editor_background, c.border) < 1.4);
+        assert!(contrast(c.panel_background, c.border_variant) < 1.4);
+    }
+}
+
+#[test]
+fn default_themes_keep_controls_and_terminal_colors_readable() {
+    for id in ["light", "dark"] {
+        let c = theme_by_id(id).unwrap().colors;
+        for base in [
+            c.background,
+            c.panel_background,
+            c.element_background,
+            c.elevated_surface_background,
+        ] {
+            for color in [
+                c.text,
+                c.text_muted,
+                c.text_placeholder,
+                c.status_success,
+                c.status_error,
+            ] {
+                assert!(
+                    contrast(base, color) >= 4.5,
+                    "{id} 的 {color:?} 在 {base:?} 上对比度不足"
+                );
+            }
+            // 浅色主题的警告与 Git 修改采用清澈金黄色（对齐 Zed One Light 取向），避免为拉高对比度压暗发棕。
+            let warning_minimum = if id == "light" { 2.0 } else { 4.5 };
+            assert!(contrast(base, c.status_warning) >= warning_minimum);
+        }
+        assert!(contrast(c.element_background, c.border_focused) >= 3.0);
+        assert!(contrast(c.editor_background, c.editor_cursor) >= 3.0);
+        assert!(contrast(c.panel_background.blend(c.element_selected), c.text) >= 4.5);
+        for accent in [c.accent, c.accent_hover] {
+            assert!(contrast(accent, c.text_on_accent) >= 4.5);
+        }
+        for color in [
+            c.terminal_ansi_red,
+            c.terminal_ansi_green,
+            c.terminal_ansi_yellow,
+            c.terminal_ansi_blue,
+            c.terminal_ansi_magenta,
+            c.terminal_ansi_cyan,
+            c.terminal_ansi_bright_red,
+            c.terminal_ansi_bright_green,
+            c.terminal_ansi_bright_yellow,
+            c.terminal_ansi_bright_blue,
+            c.terminal_ansi_bright_magenta,
+            c.terminal_ansi_bright_cyan,
+        ] {
+            assert!(
+                contrast(c.panel_background, color) >= 4.5,
+                "{id} 的终端颜色 {color:?} 对比度不足"
+            );
+        }
+    }
 }

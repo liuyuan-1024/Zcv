@@ -1,68 +1,65 @@
-# One Light 主题 —— 浅色背景语法高亮配色。
+# 默认浅色主题 —— 清透微柔亮白底面、扎实墨黑正文与清澈语义高亮。
 name = "浅色"
 appearance = "light"
-#
-# 与 dark.toml 保持同一 Helix 兼容格式；消费 fg 与 modifiers 字段。
-# palette 色值在浅色底色上保证 WCAG AA 级对比度（正文 ≥4.5:1）。
 
 "tag" = { fg = "blue" }
-"attribute" = { fg = "blue" }
-"array" = { fg = "#242529ff" }
-"assignvalue" = { fg = "#242529ff" }
-"comment" = { fg = "#6e7681ff" }
+"attribute" = { fg = "gold" }
+"array" = { fg = "ink" }
+"assignvalue" = { fg = "ink" }
+"comment" = { fg = "comment" }
 "boolean" = { fg = "gold" }
-"constant" = { fg = "yellow" }
+"constant" = { fg = "gold" }
 "constant.numeric" = { fg = "gold" }
 "constant.builtin" = { fg = "gold" }
-"constant.character.escape" = { fg = "gold" }
-"constructor" = { fg = "blue" }
+"constant.character.escape" = { fg = "terracotta" }
+"constructor" = { fg = "cyan" }
 "function" = { fg = "blue" }
 "function.builtin" = { fg = "blue" }
 "function.macro" = { fg = "purple" }
 "function.special" = { fg = "purple" }
 "keyword" = { fg = "purple" }
 "keyword.control" = { fg = "purple" }
-"keyword.control.import" = { fg = "red" }
-"keyword.import" = { fg = "red" }
+"keyword.control.import" = { fg = "purple" }
+"keyword.import" = { fg = "purple" }
 "keyword.directive" = { fg = "purple" }
 "keyword.storage" = { fg = "purple" }
-"label" = { fg = "blue" }
-"lifetime" = { fg = "blue" }
-"namespace" = { fg = "#242529ff" }
+"label" = { fg = "cyan" }
+"lifetime" = { fg = "purple" }
+"namespace" = { fg = "slate" }
 "number" = { fg = "gold" }
-"operator" = { fg = "#26689aff" }
+"operator" = { fg = "cyan" }
 "keyword.operator" = { fg = "purple" }
-"special" = { fg = "blue" }
-"delimiter" = { fg = "#4d4f52ff" }
-"punctuation.special" = { fg = "#b92b46ff" }
-"punctuation.bracket" = { fg = "#4d4f52ff" }
-"punctuation.delimiter" = { fg = "#4d4f52ff" }
+"special" = { fg = "purple" }
+"delimiter" = { fg = "muted" }
+"punctuation.special" = { fg = "red" }
+"punctuation.bracket" = { fg = "muted" }
+"punctuation.delimiter" = { fg = "muted" }
 "property" = { fg = "red" }
 "selector" = { fg = "red" }
 "string" = { fg = "green" }
-"text" = { fg = "#242529ff" }
-"type" = { fg = "#26689aff" }
-"variable" = { fg = "#242529ff" }
+"text" = { fg = "ink" }
+"type" = { fg = "cyan" }
+"variable" = { fg = "ink" }
 "variable.builtin" = { fg = "blue" }
-"variable.parameter" = { fg = "#b84334ff" }
+"variable.parameter" = { fg = "terracotta" }
 "variable.special" = { fg = "blue" }
 "variable.other.member" = { fg = "red" }
-"embedded" = { fg = "#242529ff" }
+"embedded" = { fg = "ink" }
 
-"markup.heading" = { fg = "red" }
+"markup.heading" = { fg = "blue" }
 "markup.raw.inline" = { fg = "green" }
 "markup.bold" = { fg = "gold", modifiers = ["bold"] }
 "markup.italic" = { fg = "purple", modifiers = ["italic"] }
 "markup.strikethrough" = { modifiers = ["crossed_out"] }
 "markup.list" = { fg = "red" }
 "markup.math" = { fg = "gold" }
-"markup.quote" = { fg = "gold" }
-"markup.link.url" = { fg = "cyan", modifiers = ["underlined"]}
-"markup.link.text" = { fg = "purple" }
-"text.title" = { fg = "red" }
+"markup.quote" = { fg = "muted" }
+"markup.link.url" = { fg = "cyan", modifiers = ["underlined"] }
+"markup.link.text" = { fg = "blue" }
+"text.title" = { fg = "blue" }
 "text.literal" = { fg = "green" }
-"text.uri" = { fg = "cyan", modifiers = ["underlined"]}
-"text.reference" = { fg = "purple" }
+"text.uri" = { fg = "cyan", modifiers = ["underlined"] }
+"text.reference" = { fg = "blue" }
 "text.emphasis" = { fg = "purple", modifiers = ["italic"] }
 "text.strong" = { fg = "gold", modifiers = ["bold"] }
 "text.strike" = { modifiers = ["crossed_out"] }
@@ -71,86 +68,90 @@ appearance = "light"
 "diff.minus" = "red"
 
 [palette]
-"yellow" = "#b57900ff"
-"blue" = "#3756c7ff"
-"red" = "#c7322aff"
-"purple" = "#933c9aff"
-"green" = "#2b7a3bff"
-"gold" = "#9a5d18ff"
-"cyan" = "#07758cff"
+"ink" = "#1f2328ff"
+"comment" = "#5b636dff"
+"muted" = "#57606aff"
+"slate" = "#465d75ff"
+"blue" = "#1d58b8ff"
+"red" = "#b52630ff"
+"terracotta" = "#9e4a22ff"
+"purple" = "#7c38a6ff"
+"green" = "#1f703aff"
+"gold" = "#8c4d08ff"
+"cyan" = "#0b6b7eff"
 
 [colors]
-"background" = "#dfe3eaff"
-"surface.background" = "#f1f3f6ff"
+"background" = "#e9ecf0ff"
+"surface.background" = "#f4f5f7ff"
 "elevated_surface.background" = "#ffffffff"
-"element.background" = "#ffffffff"
+"element.background" = "#fdfdfeff"
 "backdrop.background" = "#00000038"
 "element.hover" = "#1f23280a"
-"element.active" = "#1f232818"
-"element.selected" = "#3267d118"
-"border" = "#cdd2dcff"
-"border.variant" = "#dfe3eaff"
-"border.focused" = "#3267d1ff"
+"element.active" = "#1f232816"
+"element.selected" = "#1d6f721a"
+"border" = "#dcdfe6ff"
+"border.variant" = "#e7eaeeff"
+"border.focused" = "#1d6f72ff"
 "text" = "#1f2328ff"
-"text.muted" = "#57606aff"
-"text.disabled" = "#8c959fff"
-"text.placeholder" = "#6e7781ff"
-"icon" = "#1f2328ff"
-"icon.muted" = "#57606aff"
-"accent" = "#3267d1ff"
-"accent.hover" = "#2858baff"
+"text.muted" = "#59626dff"
+"text.disabled" = "#8c939eff"
+"text.placeholder" = "#5d656fff"
+"icon" = "#24292fff"
+"icon.muted" = "#59626dff"
+"accent" = "#1d6f72ff"
+"accent.hover" = "#155b5eff"
 "text.on_accent" = "#ffffffff"
-"icon.accent" = "#3267d1ff"
-"status.info" = "#2563c9ff"
-"status.green" = "#157a3dff"
-"status.yellow" = "#c48a00ff"
-"status.red" = "#c4303cff"
-"status.conflict" = "#c42362ff"
-"title_bar.background" = "#dfe3eaff"
-"status_bar.background" = "#dfe3eaff"
-"tab_bar.background" = "#e7ebf0ff"
-"tab.active_background" = "#ffffffff"
-"toolbar.background" = "#ffffffff"
-"panel.background" = "#f1f3f6ff"
-"editor.background" = "#ffffffff"
-"editor.subheader.background" = "#f1f3f6ff"
-"editor.active_line.background" = "#e6ebf2d9"
-"editor.indent_guide" = "#b4b4bb80"
-"editor.indent_guide.active" = "#58585aaa"
-"editor.line_number" = "#9ba1acff"
-"editor.active_line_number" = "#44454bff"
-"editor.selection.background" = "#5c78e23d"
-"editor.invisible" = "#b4b4bbff"
-"editor.document_highlight.bracket_background" = "#5c78e225"
-"search.match_background" = "#5c79e266"
-"search.active_match_background" = "#d0a92366"
-"editor.cursor" = "#5c78e2ff"
+"icon.accent" = "#1d6f72ff"
+"status.info" = "#1d6f72ff"
+"status.green" = "#1f7a3fff"
+"status.yellow" = "#cc9e16ff"
+"status.red" = "#c42d37ff"
+"status.conflict" = "#be2663ff"
+"title_bar.background" = "#e9ecf0ff"
+"status_bar.background" = "#e9ecf0ff"
+"tab_bar.background" = "#eef0f3ff"
+"tab.active_background" = "#fdfdfeff"
+"toolbar.background" = "#fdfdfeff"
+"panel.background" = "#f4f5f7ff"
+"editor.background" = "#fdfdfeff"
+"editor.subheader.background" = "#f4f5f7ff"
+"editor.active_line.background" = "#f3f5f8ff"
+"editor.indent_guide" = "#c4c9d166"
+"editor.indent_guide.active" = "#7a828e99"
+"editor.line_number" = "#8c939eff"
+"editor.active_line_number" = "#24292fff"
+"editor.selection.background" = "#1d6f7224"
+"editor.invisible" = "#b8bec7ff"
+"editor.document_highlight.bracket_background" = "#1d6f721a"
+"search.match_background" = "#e8b82842"
+"search.active_match_background" = "#f5a63142"
+"editor.cursor" = "#1d6f72ff"
 "scrollbar.track.background" = "#00000000"
-"scrollbar.thumb.background" = "#383a414c"
-"scrollbar.thumb.hover_background" = "#383a4173"
-"scrollbar.thumb.active_background" = "#383a4199"
+"scrollbar.thumb.background" = "#3b40483d"
+"scrollbar.thumb.hover_background" = "#3b404861"
+"scrollbar.thumb.active_background" = "#3b40488a"
 
-"terminal.ansi.black" = "#000000ff"
-"terminal.ansi.red" = "#de3e35ff"
-"terminal.ansi.green" = "#3f953aff"
-"terminal.ansi.yellow" = "#d2b67cff"
-"terminal.ansi.blue" = "#2f5af3ff"
-"terminal.ansi.magenta" = "#950095ff"
-"terminal.ansi.cyan" = "#0997b3ff"
-"terminal.ansi.white" = "#8c959fff"
-"terminal.ansi.bright_black" = "#6e7781ff"
-"terminal.ansi.bright_red" = "#de3e35ff"
-"terminal.ansi.bright_green" = "#3f953aff"
-"terminal.ansi.bright_yellow" = "#d2b67cff"
-"terminal.ansi.bright_blue" = "#2f5af3ff"
-"terminal.ansi.bright_magenta" = "#a00095ff"
-"terminal.ansi.bright_cyan" = "#0bbcd6ff"
+"terminal.ansi.black" = "#1f2328ff"
+"terminal.ansi.red" = "#c42d37ff"
+"terminal.ansi.green" = "#1f703aff"
+"terminal.ansi.yellow" = "#8a590aff"
+"terminal.ansi.blue" = "#1d58b8ff"
+"terminal.ansi.magenta" = "#7c38a6ff"
+"terminal.ansi.cyan" = "#0b6b7eff"
+"terminal.ansi.white" = "#5d656fff"
+"terminal.ansi.bright_black" = "#59626dff"
+"terminal.ansi.bright_red" = "#bf2a34ff"
+"terminal.ansi.bright_green" = "#1c753aff"
+"terminal.ansi.bright_yellow" = "#8a590aff"
+"terminal.ansi.bright_blue" = "#2568d4ff"
+"terminal.ansi.bright_magenta" = "#883cb8ff"
+"terminal.ansi.bright_cyan" = "#0b7085ff"
 "terminal.ansi.bright_white" = "#ffffffff"
-"terminal.ansi.dim_black" = "#555555ff"
-"terminal.ansi.dim_red" = "#9c2b26ff"
-"terminal.ansi.dim_green" = "#2b6927ff"
-"terminal.ansi.dim_yellow" = "#a48c5aff"
-"terminal.ansi.dim_blue" = "#2140abff"
-"terminal.ansi.dim_magenta" = "#6a006aff"
-"terminal.ansi.dim_cyan" = "#0a7b92ff"
-"terminal.ansi.dim_white" = "#888888ff"
+"terminal.ansi.dim_black" = "#363b42ff"
+"terminal.ansi.dim_red" = "#99232bff"
+"terminal.ansi.dim_green" = "#17572dff"
+"terminal.ansi.dim_yellow" = "#7a500bff"
+"terminal.ansi.dim_blue" = "#16448fff"
+"terminal.ansi.dim_magenta" = "#602b82ff"
+"terminal.ansi.dim_cyan" = "#085361ff"
+"terminal.ansi.dim_white" = "#848c96ff"

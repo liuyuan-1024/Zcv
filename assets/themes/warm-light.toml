@@ -1,12 +1,12 @@
-# 暖纸浅主题 —— 暖米白纸面与自然矿物语法配色，适合白天长时间阅读与编码。
-name = "暖纸浅"
+# 暖浅主题 —— 暖米白纸面与自然矿物语法配色，适合白天长时间阅读与编码。
+name = "暖浅"
 appearance = "light"
 
 "tag" = { fg = "#3b6e8cff" }
 "attribute" = { fg = "#a85d2eff" }
 "array" = { fg = "#2e2923ff" }
 "assignvalue" = { fg = "#2e2923ff" }
-"comment" = { fg = "#8b8274ff" }
+"comment" = { fg = "#696154ff" }
 "boolean" = { fg = "gold" }
 "constant" = { fg = "#a85d2eff" }
 "constant.numeric" = { fg = "gold" }
@@ -25,7 +25,7 @@ appearance = "light"
 "keyword.storage" = { fg = "purple" }
 "label" = { fg = "#3b6e8cff" }
 "lifetime" = { fg = "#3b6e8cff" }
-"namespace" = { fg = "#2e2923ff" }
+"namespace" = { fg = "#566369ff" }
 "number" = { fg = "gold" }
 "operator" = { fg = "#2f7a72ff" }
 "keyword.operator" = { fg = "purple" }
@@ -85,8 +85,8 @@ appearance = "light"
 "element.hover" = "#2e29230b"
 "element.active" = "#2e29231a"
 "element.selected" = "#9b53261a"
-"border" = "#d2c8b6ff"
-"border.variant" = "#e2dacbff"
+"border" = "#dcd3c3ff"
+"border.variant" = "#e8e1d3ff"
 "border.focused" = "#9b5326ff"
 "text" = "#2e2923ff"
 "text.muted" = "#61594eff"
@@ -100,7 +100,7 @@ appearance = "light"
 "icon.accent" = "#9b5326ff"
 "status.info" = "#2c668cff"
 "status.green" = "#1c7840ff"
-"status.yellow" = "#c48e00ff"
+"status.yellow" = "#cc9b12ff"
 "status.red" = "#bd2c31ff"
 "status.conflict" = "#bd245eff"
 "title_bar.background" = "#e2dacbff"
@@ -111,16 +111,16 @@ appearance = "light"
 "panel.background" = "#f2ece1ff"
 "editor.background" = "#faf6eeff"
 "editor.subheader.background" = "#f2ece1ff"
-"editor.active_line.background" = "#ede5d5d9"
-"editor.indent_guide" = "#b8ae9e80"
+"editor.active_line.background" = "#f1eadcff"
+"editor.indent_guide" = "#bfb5a466"
 "editor.indent_guide.active" = "#665e53aa"
 "editor.line_number" = "#9e9485ff"
 "editor.active_line_number" = "#474037ff"
 "editor.selection.background" = "#3b6e8c33"
 "editor.invisible" = "#b8ae9eff"
 "editor.document_highlight.bracket_background" = "#9b53261a"
-"search.match_background" = "#c9921c59"
-"search.active_match_background" = "#cf4b386b"
+"search.match_background" = "#d9a82e45"
+"search.active_match_background" = "#e0862b54"
 "editor.cursor" = "#a85d2eff"
 "scrollbar.track.background" = "#00000000"
 "scrollbar.thumb.background" = "#4a433944"

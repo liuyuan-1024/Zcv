@@ -1,12 +1,12 @@
-# 暖炭深主题 —— 暖黑曜石表面与低刺眼暖矿物语法配色。
-name = "暖炭深"
+# 暖深主题 —— 暖黑曜石表面与低刺眼暖矿物语法配色。
+name = "暖深"
 appearance = "dark"
 
 "tag" = { fg = "#7daea3ff" }
 "attribute" = { fg = "#d8a657ff" }
 "array" = { fg = "#e8dfd3ff" }
 "assignvalue" = { fg = "#e8dfd3ff" }
-"comment" = { fg = "#7c7368ff" }
+"comment" = { fg = "#9e9588ff" }
 "boolean" = { fg = "gold" }
 "constant" = { fg = "#d8a657ff" }
 "constant.numeric" = { fg = "gold" }
@@ -25,15 +25,15 @@ appearance = "dark"
 "keyword.storage" = { fg = "purple" }
 "label" = { fg = "#7daea3ff" }
 "lifetime" = { fg = "#7daea3ff" }
-"namespace" = { fg = "#e8dfd3ff" }
+"namespace" = { fg = "#b0b8b4ff" }
 "number" = { fg = "gold" }
 "operator" = { fg = "#89b482ff" }
 "keyword.operator" = { fg = "purple" }
 "special" = { fg = "blue" }
-"delimiter" = { fg = "#bdae9cff" }
+"delimiter" = { fg = "#aba092ff" }
 "punctuation.special" = { fg = "#c96f5bff" }
-"punctuation.bracket" = { fg = "#bdae9cff" }
-"punctuation.delimiter" = { fg = "#bdae9cff" }
+"punctuation.bracket" = { fg = "#aba092ff" }
+"punctuation.delimiter" = { fg = "#aba092ff" }
 "property" = { fg = "red" }
 "selector" = { fg = "red" }
 "string" = { fg = "#a9b665ff" }
@@ -77,7 +77,7 @@ appearance = "dark"
 "cyan" = "#89b482ff"
 
 [colors]
-"background" = "#11100eff"
+"background" = "#191714ff"
 "surface.background" = "#1f1c18ff"
 "elevated_surface.background" = "#2f2b25ff"
 "element.background" = "#353029ff"
@@ -85,7 +85,7 @@ appearance = "dark"
 "element.hover" = "#e8dfd312"
 "element.active" = "#e8dfd324"
 "element.selected" = "#d89b5626"
-"border" = "#423c35ff"
+"border" = "#3b352fff"
 "border.variant" = "#342f29ff"
 "border.focused" = "#d89b56ff"
 "text" = "#e8dfd3ff"
@@ -103,24 +103,24 @@ appearance = "dark"
 "status.yellow" = "#f0c243ff"
 "status.red" = "#eb5e65ff"
 "status.conflict" = "#f0628eff"
-"title_bar.background" = "#11100eff"
-"status_bar.background" = "#11100eff"
-"tab_bar.background" = "#181613ff"
+"title_bar.background" = "#191714ff"
+"status_bar.background" = "#191714ff"
+"tab_bar.background" = "#1c1916ff"
 "tab.active_background" = "#26221dff"
 "toolbar.background" = "#26221dff"
 "panel.background" = "#1f1c18ff"
 "editor.background" = "#26221dff"
 "editor.subheader.background" = "#1f1c18ff"
-"editor.active_line.background" = "#332e27cc"
-"editor.indent_guide" = "#5c534a80"
+"editor.active_line.background" = "#2f2a24ff"
+"editor.indent_guide" = "#5c534a66"
 "editor.indent_guide.active" = "#a89d8eaa"
 "editor.line_number" = "#6b6157ff"
 "editor.active_line_number" = "#e0d6c8ff"
 "editor.selection.background" = "#7daea33d"
 "editor.invisible" = "#5c534aff"
 "editor.document_highlight.bracket_background" = "#d89b561c"
-"search.match_background" = "#d8a6575c"
-"search.active_match_background" = "#ea696280"
+"search.match_background" = "#d8a65745"
+"search.active_match_background" = "#e68f455c"
 "editor.cursor" = "#e0a458ff"
 "scrollbar.track.background" = "#00000000"
 "scrollbar.thumb.background" = "#d4be9844"

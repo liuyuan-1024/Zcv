@@ -1,66 +1,65 @@
-# syntax theme loader 消费 fg 与 modifiers；
-# 独立 underline / bg 规则保留给后续诊断样式。
+# 默认深色主题，采用石墨灰底色。
 name = "深色"
 appearance = "dark"
 
-"tag" = { fg = "#74ade8ff" }
-"attribute" = { fg = "#74ade8ff" }
-"array" = { fg = "#dce0e5ff" }
-"assignvalue" = { fg = "#dce0e5ff" }
-"comment" = { fg = "#737b8cff" }
+"tag" = { fg = "blue" }
+"attribute" = { fg = "gold" }
+"array" = { fg = "ink" }
+"assignvalue" = { fg = "ink" }
+"comment" = { fg = "comment" }
 "boolean" = { fg = "gold" }
-"constant" = { fg = "#dfc184ff" }
+"constant" = { fg = "gold" }
 "constant.numeric" = { fg = "gold" }
 "constant.builtin" = { fg = "gold" }
-"constant.character.escape" = { fg = "gold" }
-"constructor" = { fg = "blue" }
+"constant.character.escape" = { fg = "terracotta" }
+"constructor" = { fg = "cyan" }
 "function" = { fg = "blue" }
 "function.builtin" = { fg = "blue" }
 "function.macro" = { fg = "purple" }
 "function.special" = { fg = "purple" }
-"keyword" = { fg = "#b477cfff" }
+"keyword" = { fg = "purple" }
 "keyword.control" = { fg = "purple" }
-"keyword.control.import" = { fg = "red" }
-"keyword.import" = { fg = "red" }
+"keyword.control.import" = { fg = "purple" }
+"keyword.import" = { fg = "purple" }
 "keyword.directive" = { fg = "purple" }
 "keyword.storage" = { fg = "purple" }
-"label" = { fg = "#74ade8ff" }
-"lifetime" = { fg = "#74ade8ff" }
-"namespace" = { fg = "#dce0e5ff" }
+"label" = { fg = "cyan" }
+"lifetime" = { fg = "purple" }
+"namespace" = { fg = "slate" }
 "number" = { fg = "gold" }
-"operator" = { fg = "#6eb4bfff" }
+"operator" = { fg = "cyan" }
 "keyword.operator" = { fg = "purple" }
-"special" = { fg = "blue" }
-"delimiter" = { fg = "#b2b9c6ff" }
-"punctuation.special" = { fg = "#b1574bff" }
-"punctuation.bracket" = { fg = "#b2b9c6ff" }
-"punctuation.delimiter" = { fg = "#b2b9c6ff" }
+"special" = { fg = "purple" }
+"delimiter" = { fg = "muted" }
+"punctuation.special" = { fg = "red" }
+"punctuation.bracket" = { fg = "muted" }
+"punctuation.delimiter" = { fg = "muted" }
 "property" = { fg = "red" }
 "selector" = { fg = "red" }
-"string" = { fg = "#a1c181ff" }
-"text" = { fg = "#dce0e5ff" }
-"type" = { fg = "#6eb4bfff" }
-"variable" = { fg = "#dce0e5ff" }
+"string" = { fg = "green" }
+"text" = { fg = "ink" }
+"type" = { fg = "cyan" }
+"variable" = { fg = "ink" }
 "variable.builtin" = { fg = "blue" }
-"variable.parameter" = { fg = "#d07277ff" }
+"variable.parameter" = { fg = "terracotta" }
 "variable.special" = { fg = "blue" }
 "variable.other.member" = { fg = "red" }
-"embedded" = { fg = "#dce0e5ff" }
+"embedded" = { fg = "ink" }
 
-"markup.heading" = { fg = "red" }
+"markup.heading" = { fg = "blue" }
 "markup.raw.inline" = { fg = "green" }
 "markup.bold" = { fg = "gold", modifiers = ["bold"] }
 "markup.italic" = { fg = "purple", modifiers = ["italic"] }
 "markup.strikethrough" = { modifiers = ["crossed_out"] }
 "markup.list" = { fg = "red" }
 "markup.math" = { fg = "gold" }
-"markup.quote" = { fg = "yellow" }
-"markup.link.url" = { fg = "cyan", modifiers = ["underlined"]}
-"markup.link.text" = { fg = "purple" }
-"text.title" = { fg = "red" }
-"text.literal" = { fg = "#a1c181ff" }
-"text.uri" = { fg = "cyan", modifiers = ["underlined"]}
-"text.reference" = { fg = "purple" }
+"markup.quote" = { fg = "muted" }
+"markup.link.url" = { fg = "cyan", modifiers = ["underlined"] }
+"markup.link.text" = { fg = "blue" }
+"text.title" = { fg = "blue" }
+"text.literal" = { fg = "green" }
+"text.uri" = { fg = "cyan", modifiers = ["underlined"] }
+"text.reference" = { fg = "blue" }
 "text.emphasis" = { fg = "purple", modifiers = ["italic"] }
 "text.strong" = { fg = "gold", modifiers = ["bold"] }
 "text.strike" = { modifiers = ["crossed_out"] }
@@ -69,86 +68,90 @@ appearance = "dark"
 "diff.minus" = "red"
 
 [palette]
-"yellow" = "#dfc184ff"
-"blue" = "#73ade9ff"
-"red" = "#e06c75ff"
-"purple" = "#b477cfff"
-"green" = "#98c379ff"
-"gold" = "#bf956aff"
-"cyan" = "#56b6c2ff"
+"ink" = "#ccced1ff"
+"comment" = "#a2a6acff"
+"muted" = "#abb0b5ff"
+"slate" = "#a4b6caff"
+"blue" = "#89b8ebff"
+"red" = "#e89da4ff"
+"terracotta" = "#dca182ff"
+"purple" = "#cda2e1ff"
+"green" = "#91b59cff"
+"gold" = "#d9b081ff"
+"cyan" = "#80bec3ff"
 
 [colors]
-"background" = "#111317ff"
-"surface.background" = "#1d2128ff"
-"elevated_surface.background" = "#2b313cff"
-"element.background" = "#303744ff"
+"background" = "#18191cff"
+"surface.background" = "#1b1c1fff"
+"elevated_surface.background" = "#2a2b2fff"
+"element.background" = "#2d2f33ff"
 "backdrop.background" = "#00000073"
-"element.hover" = "#dce0e512"
-"element.active" = "#dce0e524"
-"element.selected" = "#5b9cf626"
-"border" = "#3c4352ff"
-"border.variant" = "#2f3542ff"
-"border.focused" = "#5b9cf6ff"
-"text" = "#e4e8eeff"
-"text.muted" = "#9aa3b2ff"
-"text.disabled" = "#5c6472ff"
-"text.placeholder" = "#737c8cff"
-"icon" = "#dce0e5ff"
-"icon.muted" = "#9aa3b2ff"
-"accent" = "#2f6ad4ff"
-"accent.hover" = "#275cc0ff"
-"text.on_accent" = "#ffffffff"
-"icon.accent" = "#6aa6f8ff"
-"status.info" = "#5da0f8ff"
-"status.green" = "#3fb968ff"
-"status.yellow" = "#e5be3aff"
-"status.red" = "#eb6772ff"
-"status.conflict" = "#f25c96ff"
-"title_bar.background" = "#111317ff"
-"status_bar.background" = "#111317ff"
-"tab_bar.background" = "#171a20ff"
-"tab.active_background" = "#232831ff"
-"toolbar.background" = "#232831ff"
-"panel.background" = "#1d2128ff"
-"editor.background" = "#232831ff"
-"editor.subheader.background" = "#1d2128ff"
-"editor.active_line.background" = "#2f3644cc"
-"editor.indent_guide" = "#4e5a5f80"
-"editor.indent_guide.active" = "#a9afbcaa"
-"editor.line_number" = "#5c6473ff"
-"editor.active_line_number" = "#d0d4daff"
-"editor.selection.background" = "#74ade83d"
-"editor.invisible" = "#4e5a5fff"
-"editor.document_highlight.bracket_background" = "#74ade81a"
-"search.match_background" = "#74ade866"
-"search.active_match_background" = "#e8af7466"
-"editor.cursor" = "#74ade8ff"
+"element.hover" = "#ccced112"
+"element.active" = "#ccced120"
+"element.selected" = "#66aeb230"
+"border" = "#303135ff"
+"border.variant" = "#292a2eff"
+"border.focused" = "#66aeb2ff"
+"text" = "#ccced1ff"
+"text.muted" = "#969ba2ff"
+"text.disabled" = "#656a71ff"
+"text.placeholder" = "#989da4ff"
+"icon" = "#babec3ff"
+"icon.muted" = "#969ba2ff"
+"accent" = "#66aeb2ff"
+"accent.hover" = "#7bc0c4ff"
+"text.on_accent" = "#102022ff"
+"icon.accent" = "#74bbc0ff"
+"status.info" = "#74bbc0ff"
+"status.green" = "#72b88aff"
+"status.yellow" = "#e0bc55ff"
+"status.red" = "#e88088ff"
+"status.conflict" = "#e86da0ff"
+"title_bar.background" = "#18191cff"
+"status_bar.background" = "#18191cff"
+"tab_bar.background" = "#1a1b1eff"
+"tab.active_background" = "#202124ff"
+"toolbar.background" = "#202124ff"
+"panel.background" = "#1b1c1fff"
+"editor.background" = "#202124ff"
+"editor.subheader.background" = "#1b1c1fff"
+"editor.active_line.background" = "#282a2eff"
+"editor.indent_guide" = "#595d6359"
+"editor.indent_guide.active" = "#92969b91"
+"editor.line_number" = "#73777eff"
+"editor.active_line_number" = "#c3c6caff"
+"editor.selection.background" = "#66aeb226"
+"editor.invisible" = "#565b61ff"
+"editor.document_highlight.bracket_background" = "#66aeb21c"
+"search.match_background" = "#ebc13a1c"
+"search.active_match_background" = "#f6932c24"
+"editor.cursor" = "#74bbc0ff"
 "scrollbar.track.background" = "#00000000"
-"scrollbar.thumb.background" = "#c8ccd44c"
-"scrollbar.thumb.hover_background" = "#c8ccd473"
-"scrollbar.thumb.active_background" = "#c8ccd499"
+"scrollbar.thumb.background" = "#c4c9d233"
+"scrollbar.thumb.hover_background" = "#c4c9d25c"
+"scrollbar.thumb.active_background" = "#c4c9d285"
 
-"terminal.ansi.black" = "#282c34ff"
-"terminal.ansi.red" = "#e06c75ff"
-"terminal.ansi.green" = "#98c379ff"
-"terminal.ansi.yellow" = "#e5c07bff"
-"terminal.ansi.blue" = "#61afefff"
-"terminal.ansi.magenta" = "#c678ddff"
-"terminal.ansi.cyan" = "#56b6c2ff"
-"terminal.ansi.white" = "#abb2bfff"
-"terminal.ansi.bright_black" = "#636d83ff"
-"terminal.ansi.bright_red" = "#ea858bff"
-"terminal.ansi.bright_green" = "#aad581ff"
-"terminal.ansi.bright_yellow" = "#ffd885ff"
-"terminal.ansi.bright_blue" = "#85c1ffff"
-"terminal.ansi.bright_magenta" = "#d398ebff"
-"terminal.ansi.bright_cyan" = "#6ed5deff"
-"terminal.ansi.bright_white" = "#fafafaff"
-"terminal.ansi.dim_black" = "#3b3f4aff"
-"terminal.ansi.dim_red" = "#a7545aff"
-"terminal.ansi.dim_green" = "#6d8f59ff"
-"terminal.ansi.dim_yellow" = "#b8985bff"
-"terminal.ansi.dim_blue" = "#457cadff"
-"terminal.ansi.dim_magenta" = "#8d54a0ff"
-"terminal.ansi.dim_cyan" = "#3c818aff"
-"terminal.ansi.dim_white" = "#8f969bff"
+"terminal.ansi.black" = "#14171bff"
+"terminal.ansi.red" = "#e0858bff"
+"terminal.ansi.green" = "#91b59cff"
+"terminal.ansi.yellow" = "#dfc184ff"
+"terminal.ansi.blue" = "#7fb2e8ff"
+"terminal.ansi.magenta" = "#c292dcff"
+"terminal.ansi.cyan" = "#80bec3ff"
+"terminal.ansi.white" = "#b4bac4ff"
+"terminal.ansi.bright_black" = "#8c949fff"
+"terminal.ansi.bright_red" = "#eb969bff"
+"terminal.ansi.bright_green" = "#aed498ff"
+"terminal.ansi.bright_yellow" = "#ebd094ff"
+"terminal.ansi.bright_blue" = "#94c2f2ff"
+"terminal.ansi.bright_magenta" = "#d1a6e8ff"
+"terminal.ansi.bright_cyan" = "#84d2dcff"
+"terminal.ansi.bright_white" = "#f0f2f5ff"
+"terminal.ansi.dim_black" = "#191b1eff"
+"terminal.ansi.dim_red" = "#b0686dff"
+"terminal.ansi.dim_green" = "#789966ff"
+"terminal.ansi.dim_yellow" = "#b09665ff"
+"terminal.ansi.dim_blue" = "#5e89b8ff"
+"terminal.ansi.dim_magenta" = "#966fadff"
+"terminal.ansi.dim_cyan" = "#52969eff"
+"terminal.ansi.dim_white" = "#8a9099ff"

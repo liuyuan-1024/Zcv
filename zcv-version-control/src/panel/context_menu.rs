@@ -363,7 +363,10 @@ impl VersionControlPanel {
             );
             return;
         }
-        cx.emit(VersionControlEvent::TrashFiles(paths));
+        cx.emit(VersionControlEvent::TrashFiles {
+            workdir: target.workdir,
+            paths,
+        });
     }
 
     fn confirm_discard(&mut self, target: MenuTarget, cx: &mut Context<Self>) {

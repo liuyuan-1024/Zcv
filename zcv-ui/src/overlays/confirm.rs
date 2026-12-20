@@ -117,46 +117,41 @@ impl RenderOnce for ConfirmOverlay {
 
         // 按钮使用统一的 keyboard_focusable 焦点与键盘激活契约；
         // 焦点循环由 FocusTrap 统一封闭管理。
-        let confirm = {
+        let action_button = |selector: &'static str,
+                             suffix: &'static str,
+                             label: &SharedString,
+                             answer: ConfirmAnswer| {
             let on_answer = Rc::clone(&on_answer);
-            div()
-                .debug_selector(|| "confirm-overlay-confirm".into())
-                .child(
-                    Button::text(
-                        ElementId::from((self.id.clone(), "confirm")),
-                        self.confirm_label.to_string(),
-                    )
-                    .style(ButtonStyle::Solid)
-                    .keyboard_focusable()
-                    .on_click(move |_, window, cx| on_answer(ConfirmAnswer::Confirm, window, cx)),
+            div().debug_selector(move || selector.into()).child(
+                Button::text(
+                    ElementId::from((self.id.clone(), suffix)),
+                    label.to_string(),
                 )
+                .style(ButtonStyle::Solid)
+                .keyboard_focusable()
+                .on_click(move |_, window, cx| on_answer(answer, window, cx)),
+            )
         };
-        let skip = self.skip_label.map(|skip_label| {
-            let on_answer = Rc::clone(&on_answer);
-            div()
-                .debug_selector(|| "confirm-overlay-skip".into())
-                .child(
-                    Button::text(
-                        ElementId::from((self.id.clone(), "skip")),
-                        skip_label.to_string(),
-                    )
-                    .keyboard_focusable()
-                    .on_click(move |_, window, cx| on_answer(ConfirmAnswer::Skip, window, cx)),
-                )
+        let confirm = action_button(
+            "confirm-overlay-confirm",
+            "confirm",
+            &self.confirm_label,
+            ConfirmAnswer::Confirm,
+        );
+        let skip = self.skip_label.as_ref().map(|skip_label| {
+            action_button(
+                "confirm-overlay-skip",
+                "skip",
+                skip_label,
+                ConfirmAnswer::Skip,
+            )
         });
-        let cancel = {
-            let on_answer = Rc::clone(&on_answer);
-            div()
-                .debug_selector(|| "confirm-overlay-cancel".into())
-                .child(
-                    Button::text(
-                        ElementId::from((self.id.clone(), "cancel")),
-                        self.cancel_label.to_string(),
-                    )
-                    .keyboard_focusable()
-                    .on_click(move |_, window, cx| on_answer(ConfirmAnswer::Cancel, window, cx)),
-                )
-        };
+        let cancel = action_button(
+            "confirm-overlay-cancel",
+            "cancel",
+            &self.cancel_label,
+            ConfirmAnswer::Cancel,
+        );
 
         let card = Surface::modal(cx)
             .nested(ButtonSize::Loose.corner_radius(), scale::S10)

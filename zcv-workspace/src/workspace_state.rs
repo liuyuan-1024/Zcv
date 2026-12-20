@@ -17,8 +17,8 @@ use futures::{FutureExt as _, future::Shared};
 
 use gpui::{
     Action, AnyView, App, Context, Div, DragMoveEvent, Entity, EntityId, EventEmitter, FocusHandle,
-    Focusable, Render, SharedString, Stateful, Subscription, Task, Window, WindowHandle, div,
-    prelude::*,
+    Focusable, Render, SharedString, Stateful, Subscription, Task, WeakFocusHandle, Window,
+    WindowHandle, div, prelude::*,
 };
 use zcv_actions::{
     ActivateNextPane, ActivatePaneDown, ActivatePaneLeft, ActivatePaneRight, ActivatePaneUp,
@@ -132,6 +132,7 @@ struct PendingConfirm {
     detail: Option<SharedString>,
     buttons: ConfirmButtons,
     focus: FocusHandle,
+    previous_focus: Option<WeakFocusHandle>,
     answer_tx: futures::channel::oneshot::Sender<ConfirmAnswer>,
 }
 
@@ -591,6 +592,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> futures::channel::oneshot::Receiver<ConfirmAnswer> {
         let (tx, rx) = futures::channel::oneshot::channel();
+        let previous_focus = self
+            .pending_confirm
+            .take()
+            .and_then(|pending| pending.previous_focus)
+            .or_else(|| window.focused(cx).map(|focus| focus.downgrade()));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let sequence = self.next_confirm_sequence;
@@ -601,14 +607,23 @@ impl Workspace {
             detail: detail.map(SharedString::from),
             buttons,
             focus,
+            previous_focus,
             answer_tx: tx,
         });
         cx.notify();
         rx
     }
 
-    fn resolve_confirm(&mut self, answer: ConfirmAnswer, cx: &mut Context<Self>) {
+    fn resolve_confirm(
+        &mut self,
+        answer: ConfirmAnswer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(pending) = self.pending_confirm.take() {
+            if let Some(previous) = pending.previous_focus.and_then(|focus| focus.upgrade()) {
+                window.focus(&previous, cx);
+            }
             let _ = pending.answer_tx.send(answer);
             cx.notify();
         }
@@ -1648,9 +1663,9 @@ impl Render for Workspace {
             .confirm_label(confirm.buttons.confirm.clone())
             .cancel_label(confirm.buttons.cancel.clone())
             .focus_handle(confirm.focus.clone())
-            .on_answer(Rc::new(move |answer, _, cx| {
+            .on_answer(Rc::new(move |answer, window, cx| {
                 let _ = workspace.update(cx, |workspace, cx| {
-                    workspace.resolve_confirm(answer, cx);
+                    workspace.resolve_confirm(answer, window, cx);
                 });
             }));
             overlay = match confirm.buttons.skip.clone() {

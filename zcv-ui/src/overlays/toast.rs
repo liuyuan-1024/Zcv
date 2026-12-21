@@ -521,7 +521,8 @@ impl Render for ToastLayer {
                         layer.update(cx, |layer, cx| layer.hide(id, cx));
                     });
 
-            let mut bubble = Surface::modal(cx)
+            let mut bubble = Surface::inline(cx)
+                .bg(color::current(cx).elevated_surface_background)
                 .border_color(border_color)
                 .nested(ButtonSize::Compact.corner_radius(), scale::S8)
                 .id(("toast-bubble", id.sequence as usize))

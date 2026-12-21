@@ -43,7 +43,7 @@ impl Surface {
         }
     }
 
-    /// 模态与高优先级浮层（L4）：`QuickAccess`、`Confirm`、`Toast` 等。
+    /// 模态与高优先级浮层（L4）：`QuickAccess`、`Confirm` 等。
     pub fn modal(cx: &App) -> Self {
         let colors = color::current(cx);
         Self {

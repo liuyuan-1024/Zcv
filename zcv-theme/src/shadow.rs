@@ -83,7 +83,7 @@ pub fn medium(cx: &App) -> Vec<BoxShadow> {
     floating_shadows(cx, (0.44, 0.22), (0.16, 0.07), (6.0, 16.0), (2.0, 4.0))
 }
 
-/// 重阴影：用于 QuickAccess 命令面板、Confirm 模态框、Toast 通知等高优先级浮层。
+/// 重阴影：用于 QuickAccess 命令面板、Confirm 模态框等高优先级浮层。
 pub fn heavy(cx: &App) -> Vec<BoxShadow> {
     floating_shadows(cx, (0.56, 0.26), (0.20, 0.09), (12.0, 28.0), (4.0, 8.0))
 }

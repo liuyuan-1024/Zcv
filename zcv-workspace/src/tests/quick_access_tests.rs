@@ -1313,7 +1313,10 @@ fn file_with_line_column_opens_file_at_target_location(cx: &mut TestAppContext) 
 #[gpui::test]
 fn symbol_prefix_lists_filters_and_navigates_active_editor_symbols(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let languages = Arc::new(LanguageRegistry::new());
+    let languages = Arc::new(LanguageRegistry::with_grammars(
+        zcv_grammars::builtin_grammars(),
+        zcv_grammars::query,
+    ));
     let navigated_line_column = Arc::new(std::sync::Mutex::new(None));
     let navigated_anchor_range = Arc::new(std::sync::Mutex::new(None));
     cx.update(|cx| {

@@ -164,7 +164,7 @@ fn wrapped_unicode_markdown_queries_highlights_from_source_chunks(cx: &mut TestA
                 PathBuf::from("README.md"),
                 FileDiskState::Historic,
             )),
-            Arc::new(LanguageRegistry::new()),
+            crate::test_support::test_registry(),
             cx,
         )
     });

@@ -1,5 +1,5 @@
 use std::{path::PathBuf, sync::Arc};
-use zcv_language::{LanguageBuffer, LanguageRegistry};
+use zcv_language::LanguageBuffer;
 
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferOffset, MultiBufferRange};
@@ -9,6 +9,7 @@ use zcv_workspace::SearchableItem;
 use super::test_support::{buffer_text, focus_editor, test_file};
 use super::*;
 use crate::selection::{Selection, SelectionSet};
+use crate::test_support::test_registry;
 use zcv_settings::{SettingsStore, UserSettings};
 
 fn editor_with_path<'a>(
@@ -25,7 +26,7 @@ fn editor_with_path<'a>(
         LanguageBuffer::new(
             buffer,
             Some(test_file(PathBuf::from(path))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -322,7 +323,7 @@ fn read_only_word_delete_keeps_text_and_selection(cx: &mut TestAppContext) {
         LanguageBuffer::new(
             buffer,
             Some(test_file("main.js".into())),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -389,7 +390,7 @@ fn composite_excerpt_word_movement_stops_at_source_boundary(cx: &mut TestAppCont
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let first = Buffer::from_text("foo$bar".to_owned(), BufferConfig::default()).unwrap();
     let second = Buffer::from_text("baz".to_owned(), BufferConfig::default()).unwrap();
-    let registry = Arc::new(LanguageRegistry::new());
+    let registry = test_registry();
     let first = cx.new({
         let registry = Arc::clone(&registry);
         move |cx| LanguageBuffer::new(first, Some(test_file("a.js".into())), registry, cx)

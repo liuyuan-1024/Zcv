@@ -1,8 +1,9 @@
 //! 自动闭合配对行为测试：自动补全闭合符、跳过已存在闭合符、包裹选区、退格删除整对与撤销回放。
 
 use super::test_support::{buffer_text, test_file};
-use std::{path::PathBuf, sync::Arc};
-use zcv_language::{LanguageBuffer, LanguageRegistry};
+use crate::test_support::test_registry;
+use std::path::PathBuf;
+use zcv_language::LanguageBuffer;
 
 use gpui::{
     AppContext, BorrowAppContext, Entity, EntityInputHandler, TestAppContext, VisualTestContext,
@@ -32,7 +33,7 @@ fn editor_with_path<'a>(
         LanguageBuffer::new(
             buffer,
             Some(test_file(PathBuf::from(path))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -71,8 +72,7 @@ fn editor_without_language<'a>(
 ) {
     let buffer =
         Buffer::from_text(text.to_string(), BufferConfig::default()).expect("测试 Buffer 应能创建");
-    let language_buffer =
-        cx.new(move |cx| LanguageBuffer::new(buffer, None, Arc::new(LanguageRegistry::new()), cx));
+    let language_buffer = cx.new(move |cx| LanguageBuffer::new(buffer, None, test_registry(), cx));
     let editor = cx.add_window_view({
         let language_buffer = language_buffer.clone();
         move |_, cx| {
@@ -133,7 +133,7 @@ fn each_composite_selection_uses_its_source_language_pairs(cx: &mut TestAppConte
             Buffer::from_text("x ".to_owned(), BufferConfig::default())
                 .expect("测试 Buffer 应能创建"),
             None,
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -142,7 +142,7 @@ fn each_composite_selection_uses_its_source_language_pairs(cx: &mut TestAppConte
             Buffer::from_text("y ".to_owned(), BufferConfig::default())
                 .expect("测试 Buffer 应能创建"),
             Some(test_file(PathBuf::from("test.rs"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -221,7 +221,7 @@ fn each_composite_selection_uses_its_source_language_pairs(cx: &mut TestAppConte
 #[gpui::test]
 fn composite_rust_selections_use_each_sources_current_scope(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let registry = Arc::new(LanguageRegistry::new());
+    let registry = test_registry();
     let first = cx.new({
         let registry = registry.clone();
         move |cx| {
@@ -1018,7 +1018,7 @@ fn newline_at_composite_excerpt_boundary_does_not_borrow_next_scope(cx: &mut Tes
         LanguageBuffer::new(
             Buffer::from_text("- item".to_owned(), BufferConfig::default()).unwrap(),
             Some(test_file(PathBuf::from("README.md"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -1026,7 +1026,7 @@ fn newline_at_composite_excerpt_boundary_does_not_borrow_next_scope(cx: &mut Tes
         LanguageBuffer::new(
             Buffer::from_text("fn main() {}".to_owned(), BufferConfig::default()).unwrap(),
             Some(test_file(PathBuf::from("z.rs"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });

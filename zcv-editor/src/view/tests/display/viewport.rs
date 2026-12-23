@@ -184,7 +184,7 @@ fn long_line_highlight_query_is_clipped_to_render_budget(cx: &mut TestAppContext
         LanguageBuffer::new(
             buffer,
             Some(test_file(PathBuf::from("main.rs"))),
-            Arc::new(LanguageRegistry::new()),
+            crate::test_support::test_registry(),
             cx,
         )
     });
@@ -200,7 +200,11 @@ fn long_line_highlight_query_is_clipped_to_render_budget(cx: &mut TestAppContext
             .line_start_byte(Line::new(1))
             .expect("第二行行首应存在");
         // 查询范围不超过渲染预算：spans 终点不超过第一行的前 MAX_RENDERED_LINE_LEN 字节。
-        let covered = spans.iter().map(|span| span.range.end).max().unwrap_or(0);
+        let covered = spans
+            .iter()
+            .map(|span| span.range.end)
+            .max()
+            .expect("可见前缀应有语法高亮");
         assert!(
             covered <= 1024 && covered < second_line.get(),
             "超长行高亮终点应在预算内，实际 {covered}（第二行行首 {}）",

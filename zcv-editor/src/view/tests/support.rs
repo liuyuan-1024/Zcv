@@ -1,6 +1,6 @@
 use std::{ops::Range, path::PathBuf};
 
-use zcv_language::{FileDiskState, FileHandle, LanguageRegistry};
+use zcv_language::{FileDiskState, FileHandle};
 use zcv_multi_buffer::{
     DiffExcerptRanges, DiffFile, DisplayHunk, MultiBufferOffset, ResolvedDiffHunk, WordDiffs,
 };
@@ -87,14 +87,7 @@ pub(super) fn test_buffer(
 ) -> Entity<LanguageBuffer> {
     let buffer =
         Buffer::from_text(text.into(), BufferConfig::default()).expect("测试 Buffer 应能创建");
-    cx.new(|cx| {
-        LanguageBuffer::new(
-            buffer,
-            None,
-            std::sync::Arc::new(LanguageRegistry::new()),
-            cx,
-        )
-    })
+    cx.new(|cx| LanguageBuffer::new(buffer, None, crate::test_support::test_registry(), cx))
 }
 
 pub(super) fn focus_editor(editor: &Entity<Editor>, cx: &mut VisualTestContext) {

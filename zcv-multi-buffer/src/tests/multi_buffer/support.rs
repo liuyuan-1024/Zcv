@@ -90,11 +90,11 @@ pub(super) fn test_diff_entity(
     cx.new(|cx| {
         BufferDiff::new(
             BufferDiffInput {
+                language_registry: working.read(cx).language_registry(),
                 working,
                 path: native_path,
                 base_text: base.map(Arc::from),
                 index_text: index.map(Arc::from),
-                language_registry: Arc::new(LanguageRegistry::new()),
                 key: 0,
                 operations: None,
             },
@@ -129,11 +129,11 @@ impl MultiBuffer {
                 diff: cx.new(|cx| {
                     BufferDiff::new(
                         BufferDiffInput {
+                            language_registry: file.working.read(cx).language_registry(),
                             working: file.working,
                             path: file.path,
                             base_text: file.base_text,
                             index_text: file.index_text,
-                            language_registry: Arc::new(LanguageRegistry::new()),
                             key: 0,
                             operations: file.operations,
                         },
@@ -172,11 +172,11 @@ pub(super) fn test_diff_file(
         diff: cx.new(|cx| {
             BufferDiff::new(
                 BufferDiffInput {
+                    language_registry: working.read(cx).language_registry(),
                     working,
                     path: native_path,
                     base_text: Some(Arc::from(base)),
                     index_text: None,
-                    language_registry: Arc::new(LanguageRegistry::new()),
                     key: 0,
                     operations: None,
                 },
@@ -198,7 +198,10 @@ pub(super) fn singleton(path: &str, text: &str, cx: &mut TestAppContext) -> Enti
                 PathBuf::from(path),
                 FileDiskState::Historic,
             )),
-            Arc::new(LanguageRegistry::new()),
+            Arc::new(LanguageRegistry::with_grammars(
+                zcv_grammars::builtin_grammars(),
+                zcv_grammars::query,
+            )),
             cx,
         )
     })

@@ -11,6 +11,13 @@ use common::cached_rust_document;
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferSnapshot};
 use zcv_text::{Buffer, BufferConfig, ByteOffset, Line};
 
+fn language_registry() -> Arc<LanguageRegistry> {
+    Arc::new(LanguageRegistry::with_grammars(
+        zcv_grammars::builtin_grammars(),
+        zcv_grammars::query,
+    ))
+}
+
 const SOURCE_COUNTS: [usize; 2] = [2, 16];
 const SOURCE_BYTES: usize = 1024 * 1024;
 
@@ -32,7 +39,7 @@ fn projection_setup(
                         PathBuf::from(format!("src/source_{index}.rs")),
                         FileDiskState::Historic,
                     )),
-                    Arc::new(LanguageRegistry::new()),
+                    language_registry(),
                     cx,
                 )
             })
@@ -86,7 +93,7 @@ fn materialize_excerpts(c: &mut Criterion) {
 fn source_range_fixture(source_count: usize) -> MultiBufferSnapshot {
     let mut cx = TestAppContext::build(TestDispatcher::new(1), None);
     let multi_buffer = cx.new(MultiBuffer::empty);
-    let registry = Arc::new(LanguageRegistry::new());
+    let registry = language_registry();
     for index in 0..source_count {
         let source = cx.new(|cx| {
             LanguageBuffer::new(

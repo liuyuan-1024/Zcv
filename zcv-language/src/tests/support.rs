@@ -1,8 +1,6 @@
 use std::{path::Path, sync::Arc};
 
-use crate::{
-    registry::LanguageRegistry, syntax_map::SyntaxMap, tree_sitter_utils::ParseCancellation,
-};
+use crate::{syntax_map::SyntaxMap, tree_sitter_utils::ParseCancellation};
 use zcv_text::{Buffer, BufferConfig, Line};
 
 /// 按 Rust 文件解析文本，返回 Buffer 与已安装解析结果的语法映射。
@@ -23,7 +21,10 @@ pub(crate) fn parsed_syntax_with_config(
 ) -> (Buffer, SyntaxMap) {
     let buffer = Buffer::from_text(text.to_owned(), config).unwrap();
     let snapshot = buffer.snapshot();
-    let registry = Arc::new(LanguageRegistry::new());
+    let registry = Arc::new(crate::LanguageRegistry::with_grammars(
+        zcv_grammars::builtin_grammars(),
+        zcv_grammars::query,
+    ));
     let mut syntax = SyntaxMap::new(Arc::clone(&registry), &snapshot);
     let first_line = snapshot
         .slice_line(Line::ZERO)

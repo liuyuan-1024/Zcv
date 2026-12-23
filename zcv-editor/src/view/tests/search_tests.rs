@@ -14,6 +14,7 @@ use crate::display_map::{
     ChunkSource, ChunkText, DisplayRow, HighlightStyles, WrapChunks,
     test_support::{WrapRowKind, project_display_snapshot, projected_line_text},
 };
+use crate::test_support::test_registry;
 use std::{iter, sync::Arc};
 use zcv_settings::{SettingsStore, UserSettings};
 
@@ -406,7 +407,7 @@ fn replace_keeps_syntax_snapshot_in_sync(cx: &mut TestAppContext) {
         LanguageBuffer::new(
             buffer,
             Some(test_file(PathBuf::from("main.rs"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -611,10 +612,11 @@ zcv final
         LanguageBuffer::new(
             buffer,
             Some(test_file(std::path::PathBuf::from("search_fixture.md"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
+    cx.run_until_parked();
     let (editor, cx) =
         cx.add_window_view(move |_, cx| Editor::for_language_buffer(language_buffer, cx));
 
@@ -655,6 +657,7 @@ zcv final
             .rows(DisplayRow::new(0), line_count)
             .source_line_ranges();
         let syntax_spans = display.highlighted_spans_for_source_ranges(source_ranges);
+        assert!(!syntax_spans.is_empty(), "Markdown 搜索结果应保留语法高亮");
         let mut with_bg = 0usize;
         for row in &viewport {
             let WrapRowKind::Text {

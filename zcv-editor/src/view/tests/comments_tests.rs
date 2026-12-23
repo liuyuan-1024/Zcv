@@ -23,7 +23,7 @@ fn language_editor<'a>(
                 PathBuf::from(path),
                 FileDiskState::Historic,
             )),
-            Arc::new(LanguageRegistry::new()),
+            crate::test_support::test_registry(),
             cx,
         )
     });

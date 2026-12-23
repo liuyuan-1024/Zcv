@@ -3,7 +3,10 @@ use std::sync::Arc;
 use super::{LanguageRegistry, SnippetHighlightCancellation, highlight_snippet_with_cancellation};
 
 fn test_registry() -> Arc<LanguageRegistry> {
-    Arc::new(LanguageRegistry::new())
+    Arc::new(LanguageRegistry::with_grammars(
+        zcv_grammars::builtin_grammars(),
+        zcv_grammars::query,
+    ))
 }
 
 #[test]

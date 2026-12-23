@@ -11,6 +11,7 @@ use zcv_text::{Buffer, BufferConfig};
 
 use super::test_support::{buffer_text, focus_editor, scrolling_text, test_buffer, test_file};
 use super::*;
+use crate::test_support::test_registry;
 use crate::{
     display_map::{DisplayColumn, DisplayPoint, DisplayRow},
     selection::{Selection, SelectionSet},
@@ -528,7 +529,7 @@ fn selection_extension_crosses_folded_placeholder_and_continues(cx: &mut TestApp
         LanguageBuffer::new(
             raw_buffer,
             Some(test_file(PathBuf::from("main.rs"))),
-            std::sync::Arc::new(zcv_language::LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -982,7 +983,7 @@ fn text_context_menu_folds_and_unfolds_current_region_from_inside_block(cx: &mut
                 PathBuf::from("main.rs"),
                 zcv_language::FileDiskState::Historic,
             )),
-            Arc::new(zcv_language::LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });

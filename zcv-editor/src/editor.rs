@@ -88,3 +88,7 @@ impl ErasedEditor for ErasedEditorHandle {
 }
 
 pub use workspace_item::file_folding_button;
+
+#[cfg(test)]
+#[path = "tests/support.rs"]
+mod test_support;

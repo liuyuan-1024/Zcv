@@ -11,13 +11,133 @@ use zcv_text::{BufferVersion, WordBoundaryPolicy};
 
 use crate::{
     AutoClosePair, BlockCommentConfig, JsxTagAutoCloseConfig, LanguageInputConfig,
-    OrderedListMatch, TaskListConfig,
-    available_languages::{
-        LanguageQuerySources, LanguageSpec, LanguageSupport as LanguageSupportSpec,
-        builtin_languages,
-    },
-    builtin_grammars::register_builtin_grammars,
+    OrderedListMatch, TaskListConfig, available_languages::builtin_languages,
 };
+
+/// 文件识别规则：扩展名 + 首行模式。
+pub(crate) struct LanguageMatcher {
+    pub(crate) suffixes: &'static [&'static str],
+    pub(crate) first_line_pattern: Option<regex::Regex>,
+}
+
+/// 语言的语法支持类型。
+///
+/// 只有真正的纯文本没有 grammar 引用；
+/// Tree-sitter 语言通过 `grammar_name` 与 `query_dir` 引用外部提供的语法和 `.scm` 查询资产。
+pub(crate) enum LanguageSupport {
+    PlainText,
+    TreeSitter {
+        grammar_name: &'static str,
+        query_dir: &'static str,
+    },
+}
+
+/// 一门已登记语言的完整规格。
+pub(crate) struct LanguageSpec {
+    pub(crate) name: &'static str,
+    pub(crate) matcher: LanguageMatcher,
+    pub(crate) support: LanguageSupport,
+    /// 注入查询使用的别名；只参与注入查找，不参与文件识别。
+    pub(crate) injection_alias: Option<&'static str>,
+    pub(crate) auto_close_pairs: &'static [AutoClosePair],
+    pub(crate) autoclose_before: &'static str,
+    pub(crate) input: LanguageInputConfig,
+    /// 除字母数字与 `_` 外，本语言额外视为词字符的字符集合（对齐 word_characters）。
+    pub(crate) word_characters: &'static str,
+    /// `overrides.scm` 捕获名到额外词字符的完整覆盖值。
+    pub(crate) word_character_overrides: &'static [(&'static str, &'static str)],
+    /// JSX/TSX 标签自动闭合的语法节点配置；没有该结构的语言为 `None`。
+    pub(crate) jsx_tag_auto_close: Option<JsxTagAutoCloseConfig>,
+}
+
+impl LanguageSpec {
+    pub(crate) fn tree_sitter(
+        name: &'static str,
+        matcher: LanguageMatcher,
+        grammar_name: &'static str,
+        query_dir: &'static str,
+        injection_alias: Option<&'static str>,
+        auto_close_pairs: &'static [AutoClosePair],
+        autoclose_before: &'static str,
+    ) -> Self {
+        Self {
+            name,
+            matcher,
+            support: LanguageSupport::TreeSitter {
+                grammar_name,
+                query_dir,
+            },
+            injection_alias,
+            auto_close_pairs,
+            autoclose_before,
+            input: LanguageInputConfig::empty(),
+            word_characters: "",
+            word_character_overrides: &[],
+            jsx_tag_auto_close: None,
+        }
+    }
+
+    pub(crate) fn plain_text(name: &'static str, matcher: LanguageMatcher) -> Self {
+        Self {
+            name,
+            matcher,
+            support: LanguageSupport::PlainText,
+            injection_alias: None,
+            auto_close_pairs: &[],
+            autoclose_before: "",
+            input: LanguageInputConfig::empty(),
+            word_characters: "",
+            word_character_overrides: &[],
+            jsx_tag_auto_close: None,
+        }
+    }
+
+    /// 声明语言的额外词字符（对齐 `LanguageConfig::word_characters`）。
+    pub(crate) fn with_word_characters(mut self, word_characters: &'static str) -> Self {
+        self.word_characters = word_characters;
+        self
+    }
+
+    pub(crate) fn with_word_character_overrides(
+        mut self,
+        overrides: &'static [(&'static str, &'static str)],
+    ) -> Self {
+        self.word_character_overrides = overrides;
+        self
+    }
+
+    /// 声明语言的注释与列表换行政策。
+    pub(crate) fn with_input(mut self, input: LanguageInputConfig) -> Self {
+        self.input = input;
+        self
+    }
+
+    /// 声明语言的 JSX/TSX 标签自动闭合结构。
+    pub(crate) fn with_jsx_tag_auto_close(mut self, config: JsxTagAutoCloseConfig) -> Self {
+        self.jsx_tag_auto_close = Some(config);
+        self
+    }
+
+    /// 注入名匹配：别名、语言名与文件后缀均忽略大小写。
+    pub(crate) fn matches_injection_name(&self, name: &str) -> bool {
+        let name = name.trim();
+        self.injection_alias
+            .is_some_and(|alias| alias.eq_ignore_ascii_case(name))
+            || self.name.eq_ignore_ascii_case(name)
+            || self
+                .matcher
+                .suffixes
+                .iter()
+                .any(|suffix| suffix.eq_ignore_ascii_case(name))
+    }
+
+    /// 仅依赖语言元信息的词边界策略，无需加载 grammar 或编译查询。
+    pub(crate) fn word_boundary(&self) -> WordBoundaryPolicy {
+        WordBoundaryPolicy {
+            word_characters: self.word_characters,
+        }
+    }
+}
 
 /// 一门已加载语言。
 #[derive(Debug)]
@@ -310,12 +430,17 @@ impl Language {
 }
 
 impl LanguageSpec {
-    fn load(&self, grammar: Option<tree_sitter::Language>) -> Language {
-        let syntax = match (&self.support, grammar) {
-            (LanguageSupportSpec::PlainText, _)
-            | (LanguageSupportSpec::TreeSitter { .. }, None) => LanguageSyntax::NoGrammar,
-            (LanguageSupportSpec::TreeSitter { queries, .. }, Some(grammar)) => {
-                let queries = compile_queries(self.name, &grammar, *queries);
+    fn load(
+        &self,
+        grammar: Option<tree_sitter::Language>,
+        query_loader: Option<QueryLoader>,
+    ) -> Language {
+        let syntax = match (&self.support, grammar, query_loader) {
+            (LanguageSupport::PlainText, _, _)
+            | (LanguageSupport::TreeSitter { .. }, None, _)
+            | (LanguageSupport::TreeSitter { .. }, _, None) => LanguageSyntax::NoGrammar,
+            (LanguageSupport::TreeSitter { query_dir, .. }, Some(grammar), Some(loader)) => {
+                let queries = compile_queries(self.name, &grammar, query_dir, loader);
                 for pair in self.auto_close_pairs {
                     for scope in pair.not_in {
                         let query = queries.overrides.as_ref().unwrap_or_else(|| {
@@ -389,16 +514,50 @@ impl LanguageSpec {
 fn compile_queries(
     language_name: &str,
     grammar: &tree_sitter::Language,
-    sources: LanguageQuerySources,
+    query_dir: &str,
+    loader: QueryLoader,
 ) -> CompiledLanguageQueries {
+    let highlights_source = loader(query_dir, "highlights.scm").unwrap_or_else(|| {
+        panic!("{language_name} 缺少必需的高亮查询（{query_dir}/highlights.scm）")
+    });
     CompiledLanguageQueries {
-        highlights: compile_query(language_name, "高亮", grammar, sources.highlights),
-        injections: compile_optional_query(language_name, "注入", grammar, sources.injections),
-        brackets: compile_optional_query(language_name, "括号", grammar, sources.brackets),
-        indents: compile_optional_query(language_name, "缩进", grammar, sources.indents),
-        folds: compile_optional_query(language_name, "折叠", grammar, sources.folds),
-        outline: compile_optional_query(language_name, "大纲", grammar, sources.outline),
-        overrides: compile_optional_query(language_name, "覆盖作用域", grammar, sources.overrides),
+        highlights: compile_query(language_name, "高亮", grammar, highlights_source),
+        injections: compile_optional_query(
+            language_name,
+            "注入",
+            grammar,
+            loader(query_dir, "injections.scm"),
+        ),
+        brackets: compile_optional_query(
+            language_name,
+            "括号",
+            grammar,
+            loader(query_dir, "brackets.scm"),
+        ),
+        indents: compile_optional_query(
+            language_name,
+            "缩进",
+            grammar,
+            loader(query_dir, "indents.scm"),
+        ),
+        folds: compile_optional_query(
+            language_name,
+            "折叠",
+            grammar,
+            loader(query_dir, "folds.scm"),
+        ),
+        outline: compile_optional_query(
+            language_name,
+            "大纲",
+            grammar,
+            loader(query_dir, "outline.scm"),
+        ),
+        overrides: compile_optional_query(
+            language_name,
+            "覆盖作用域",
+            grammar,
+            loader(query_dir, "overrides.scm"),
+        ),
     }
 }
 
@@ -424,7 +583,10 @@ fn compile_query(
 }
 
 /// 静态编译期 grammar 构造器。
-pub(crate) type StaticGrammarLoader = fn() -> tree_sitter::Language;
+pub type StaticGrammarLoader = fn() -> tree_sitter::Language;
+
+/// `.scm` 查询资产加载器：接收 `(query_dir, filename)`，返回查询源码。
+pub type QueryLoader = fn(&str, &str) -> Option<&'static str>;
 
 /// 注册表中单个 grammar 的惰性状态。
 enum AvailableGrammar {
@@ -434,48 +596,57 @@ enum AvailableGrammar {
     Loaded(tree_sitter::Language),
 }
 
-/// 语言注册表：持有语言元信息规格、grammar 注册表与已装配语言缓存。
+/// 语言注册表：持有内置语言元信息、grammar 注册表与已装配语言缓存。
 ///
 /// 由应用装配层创建一次并以 `Arc` 显式注入 `LanguageBuffer`/`SyntaxMap`，不提供全局单例。
 pub struct LanguageRegistry {
     languages: Vec<LanguageSpec>,
-    grammars: RwLock<HashMap<Arc<str>, AvailableGrammar>>,
+    query_loader: Option<QueryLoader>,
+    grammars: RwLock<HashMap<&'static str, AvailableGrammar>>,
     loaded_languages: Mutex<HashMap<&'static str, Arc<Language>>>,
 }
 
 impl LanguageRegistry {
-    /// 创建包含内置语言元信息与当前构建已启用 grammar 的注册表。
+    /// 创建包含内置语言元信息、尚未注册 grammar 或查询资产的注册表。
     pub fn new() -> Self {
-        let this = Self::empty();
-        register_builtin_grammars(&this);
-        this
-    }
-
-    /// 创建仅包含语言元信息与 `.scm` 查询源、尚未注册任何 grammar 的注册表。
-    pub(crate) fn empty() -> Self {
         Self {
             languages: builtin_languages(),
+            query_loader: None,
             grammars: RwLock::new(HashMap::new()),
             loaded_languages: Mutex::new(HashMap::new()),
         }
     }
 
+    /// 创建包含内置语言元信息并注册给定静态 grammar 集合与查询加载器的注册表。
+    pub fn with_grammars(
+        grammars: impl IntoIterator<Item = (&'static str, StaticGrammarLoader)>,
+        query_loader: QueryLoader,
+    ) -> Self {
+        let mut this = Self::new();
+        this.query_loader = Some(query_loader);
+        for (name, loader) in grammars {
+            this.register_static_grammar(name, loader);
+        }
+        this
+    }
+
     /// 注册一个静态 grammar 构造器，并失效依赖该 grammar 的已缓存语言。
-    pub(crate) fn register_static_grammar(
-        &self,
-        name: impl Into<Arc<str>>,
-        loader: StaticGrammarLoader,
-    ) {
-        let name = name.into();
+    pub(crate) fn register_static_grammar(&self, name: &'static str, loader: StaticGrammarLoader) {
         self.grammars
             .write()
             .expect("grammar 注册表写锁不应中毒")
-            .insert(Arc::clone(&name), AvailableGrammar::Static(loader));
+            .insert(name, AvailableGrammar::Static(loader));
+        self.invalidate_languages_for_grammar(name);
+    }
+
+    fn invalidate_languages_for_grammar(&self, grammar_name: &str) {
         let mut loaded = self.loaded_languages.lock().expect("语言缓存锁不应中毒");
         for spec in &self.languages {
             if matches!(
                 spec.support,
-                LanguageSupportSpec::TreeSitter { grammar_name, .. } if grammar_name == name.as_ref()
+                LanguageSupport::TreeSitter {
+                    grammar_name: name, ..
+                } if name == grammar_name
             ) {
                 loaded.remove(spec.name);
             }
@@ -510,12 +681,12 @@ impl LanguageRegistry {
             }
         }
         let grammar = match entry.support {
-            LanguageSupportSpec::PlainText => None,
-            LanguageSupportSpec::TreeSitter { grammar_name, .. } => {
+            LanguageSupport::PlainText => None,
+            LanguageSupport::TreeSitter { grammar_name, .. } => {
                 self.get_or_load_grammar(grammar_name)
             }
         };
-        let compiled = Arc::new(entry.load(grammar));
+        let compiled = Arc::new(entry.load(grammar, self.query_loader));
         let mut loaded = self.loaded_languages.lock().expect("语言缓存锁不应中毒");
         Arc::clone(loaded.entry(entry.name).or_insert(compiled))
     }
@@ -605,7 +776,7 @@ impl LanguageRegistry {
         matched.or_else(|| {
             self.languages
                 .iter()
-                .find(|entry| matches!(&entry.support, LanguageSupportSpec::PlainText))
+                .find(|entry| matches!(&entry.support, LanguageSupport::PlainText))
         })
     }
 }

@@ -18,6 +18,7 @@ unicode-segmentation.workspace = true
 sum-tree.workspace = true
 
 [dev-dependencies]
+zcv-grammars.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 
 [lints]

@@ -8,7 +8,10 @@ use super::*;
 use zcv_settings::{SettingsStore, UserSettings};
 
 fn test_registry() -> Arc<LanguageRegistry> {
-    Arc::new(LanguageRegistry::new())
+    Arc::new(LanguageRegistry::with_grammars(
+        zcv_grammars::builtin_grammars(),
+        zcv_grammars::query,
+    ))
 }
 
 fn test_buffer(text: &str) -> Buffer {

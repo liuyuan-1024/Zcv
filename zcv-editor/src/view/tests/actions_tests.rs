@@ -8,6 +8,7 @@ use zcv_text::{Edit, TransactionId, TransactionMetadata};
 
 use super::test_support::{buffer_text, focus_editor, inject_file_diff, test_buffer, test_file};
 use super::*;
+use crate::test_support::test_registry;
 use crate::{
     display_map::{DisplayPoint, DisplayRow},
     scroll::ScrollViewport,
@@ -397,7 +398,7 @@ fn breadcrumb_symbols_follow_cursor_and_navigate_after_unicode_edit(cx: &mut Tes
         LanguageBuffer::new(
             raw,
             Some(test_file(PathBuf::from("main.rs"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -497,7 +498,7 @@ fn outline_entries_filter_and_navigate_using_current_snapshot(cx: &mut TestAppCo
             LanguageBuffer::new(
                 raw_buffer,
                 Some(test_file(PathBuf::from("main.rs"))),
-                Arc::new(LanguageRegistry::new()),
+                test_registry(),
                 cx,
             )
         }
@@ -541,7 +542,7 @@ fn stale_outline_label_survives_utf8_shift_and_navigates_by_anchor(cx: &mut Test
         LanguageBuffer::new(
             raw_buffer,
             Some(test_file(PathBuf::from("main.rs"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -599,7 +600,7 @@ fn diff_injection_keeps_outline_entries_spanning_hunks(cx: &mut TestAppContext) 
             LanguageBuffer::new(
                 raw_buffer,
                 Some(test_file(PathBuf::from("README.md"))),
-                Arc::new(LanguageRegistry::new()),
+                test_registry(),
                 cx,
             )
         }
@@ -991,7 +992,7 @@ fn select_larger_smaller_syntax_node_uses_tree_sitter_ancestors(cx: &mut TestApp
             LanguageBuffer::new(
                 raw_buffer,
                 Some(test_file(PathBuf::from("main.rs"))),
-                Arc::new(LanguageRegistry::new()),
+                test_registry(),
                 cx,
             )
         }
@@ -1087,7 +1088,7 @@ fn select_larger_syntax_node_reaches_file_root_from_rust_imports_and_structures(
             LanguageBuffer::new(
                 raw_buffer,
                 Some(test_file(PathBuf::from("main.rs"))),
-                Arc::new(LanguageRegistry::new()),
+                test_registry(),
                 cx,
             )
         }
@@ -1130,7 +1131,7 @@ fn matching_brackets_come_from_tree_sitter_query(cx: &mut TestAppContext) {
             LanguageBuffer::new(
                 raw_buffer,
                 Some(test_file(PathBuf::from("main.rs"))),
-                Arc::new(LanguageRegistry::new()),
+                test_registry(),
                 cx,
             )
         }
@@ -1842,7 +1843,7 @@ fn newline_uses_tree_sitter_indent_query(cx: &mut TestAppContext) {
             LanguageBuffer::new(
                 raw_buffer,
                 Some(test_file(PathBuf::from("main.rs"))),
-                Arc::new(LanguageRegistry::new()),
+                test_registry(),
                 cx,
             )
         }
@@ -1874,7 +1875,7 @@ fn composite_excerpt_uses_its_source_tree_sitter_indent_query(cx: &mut TestAppCo
             LanguageBuffer::new(
                 raw_buffer,
                 Some(test_file(PathBuf::from("main.rs"))),
-                Arc::new(LanguageRegistry::new()),
+                test_registry(),
                 cx,
             )
         }
@@ -1922,7 +1923,7 @@ fn newline_does_not_compound_indent_inside_an_outer_rust_block(cx: &mut TestAppC
             LanguageBuffer::new(
                 raw_buffer,
                 Some(test_file(PathBuf::from("main.rs"))),
-                Arc::new(LanguageRegistry::new()),
+                test_registry(),
                 cx,
             )
         }
@@ -1958,7 +1959,7 @@ fn newline_uses_the_nearest_code_line_as_its_indent_basis(cx: &mut TestAppContex
             LanguageBuffer::new(
                 raw_buffer,
                 Some(test_file(PathBuf::from("main.rs"))),
-                Arc::new(LanguageRegistry::new()),
+                test_registry(),
                 cx,
             )
         }

@@ -2,7 +2,6 @@
 //! 此文件是 `zcv-language` crate 的公共入口。
 
 mod available_languages;
-mod builtin_grammars;
 mod file;
 mod highlighting;
 mod registry;
@@ -26,7 +25,9 @@ pub use language_buffer::{
     EditedLanguageBufferSnapshot, LanguageBuffer, LanguageBufferEvent, LanguageBufferSnapshot,
 };
 pub use language_settings::LanguageSettings;
-pub use registry::{CommentTogglePolicy, InputScope, Language, LanguageRegistry};
+pub use registry::{
+    CommentTogglePolicy, InputScope, Language, LanguageRegistry, QueryLoader, StaticGrammarLoader,
+};
 pub use snippet::{
     SnippetHighlightCancellation, SnippetHighlights, highlight_snippet_with_cancellation,
 };

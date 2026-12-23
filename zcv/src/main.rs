@@ -140,7 +140,10 @@ fn main() {
     if let Ok(http_client) = http_client {
         application = application.with_http_client(http_client);
     }
-    let languages = Arc::new(LanguageRegistry::new());
+    let languages = Arc::new(LanguageRegistry::with_grammars(
+        zcv_grammars::builtin_grammars(),
+        zcv_grammars::query,
+    ));
     let watcher_factory = default_file_watcher_factory();
     let (open_urls_tx, mut open_urls_rx) = mpsc::unbounded::<Vec<String>>();
     #[cfg(target_os = "windows")]

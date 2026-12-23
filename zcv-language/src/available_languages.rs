@@ -7,210 +7,8 @@
 use crate::{
     AutoClosePair, BlockCommentConfig, JsxTagAutoCloseConfig, LanguageInputConfig,
     OrderedListConfig, TaskListConfig,
+    registry::{LanguageMatcher, LanguageSpec},
 };
-
-/// 文件识别规则：扩展名 + 首行模式。
-pub(crate) struct LanguageMatcher {
-    pub(crate) suffixes: &'static [&'static str],
-    pub(crate) first_line_pattern: Option<regex::Regex>,
-}
-
-/// 一门 Tree-sitter 语言的全部查询源。
-///
-/// 高亮查询是语法支持的必需能力；文件语言必须提供括号、缩进和折叠查询，
-/// 内嵌辅助语言可省略结构查询，注入查询则按真实嵌套语义选择。
-#[derive(Clone, Copy)]
-pub(crate) struct LanguageQuerySources {
-    pub(crate) highlights: &'static str,
-    pub(crate) injections: Option<&'static str>,
-    pub(crate) brackets: Option<&'static str>,
-    pub(crate) indents: Option<&'static str>,
-    pub(crate) folds: Option<&'static str>,
-    pub(crate) outline: Option<&'static str>,
-    pub(crate) overrides: Option<&'static str>,
-}
-
-impl LanguageQuerySources {
-    pub(crate) const fn file_language(
-        highlights: &'static str,
-        brackets: &'static str,
-        indents: &'static str,
-        folds: &'static str,
-    ) -> Self {
-        Self {
-            highlights,
-            injections: None,
-            brackets: Some(brackets),
-            indents: Some(indents),
-            folds: Some(folds),
-            outline: None,
-            overrides: None,
-        }
-    }
-
-    pub(crate) const fn embedded(highlights: &'static str) -> Self {
-        Self {
-            highlights,
-            injections: None,
-            brackets: None,
-            indents: None,
-            folds: None,
-            outline: None,
-            overrides: None,
-        }
-    }
-
-    pub(crate) const fn with_injections(mut self, source: &'static str) -> Self {
-        self.injections = Some(source);
-        self
-    }
-
-    pub(crate) const fn with_outline(mut self, source: &'static str) -> Self {
-        self.outline = Some(source);
-        self
-    }
-
-    pub(crate) const fn with_overrides(mut self, source: &'static str) -> Self {
-        self.overrides = Some(source);
-        self
-    }
-}
-
-macro_rules! file_language_queries {
-    ($language:literal) => {
-        file_language_queries!(
-            $language,
-            include_str!(concat!("../queries/", $language, "/highlights.scm"))
-        )
-    };
-    ($language:literal, $highlights:expr) => {
-        LanguageQuerySources::file_language(
-            $highlights,
-            include_str!(concat!("../queries/", $language, "/brackets.scm")),
-            include_str!(concat!("../queries/", $language, "/indents.scm")),
-            include_str!(concat!("../queries/", $language, "/folds.scm")),
-        )
-    };
-}
-
-/// 语言的语法支持类型。
-///
-/// 只有真正的纯文本没有 grammar 引用；
-/// Tree-sitter 语言通过 `grammar_name` 引用注册表中的语法，与具体加载方式解耦。
-pub(crate) enum LanguageSupport {
-    PlainText,
-    TreeSitter {
-        grammar_name: &'static str,
-        queries: LanguageQuerySources,
-    },
-}
-
-/// 一门内置语言的唯一规格。
-pub(crate) struct LanguageSpec {
-    pub(crate) name: &'static str,
-    pub(crate) matcher: LanguageMatcher,
-    pub(crate) support: LanguageSupport,
-    /// 注入查询使用的别名；只参与注入查找，不参与文件识别。
-    pub(crate) injection_alias: Option<&'static str>,
-    pub(crate) auto_close_pairs: &'static [AutoClosePair],
-    pub(crate) autoclose_before: &'static str,
-    pub(crate) input: LanguageInputConfig,
-    /// 除字母数字与 `_` 外，本语言额外视为词字符的字符集合（对齐 word_characters）。
-    pub(crate) word_characters: &'static str,
-    /// `overrides.scm` 捕获名到额外词字符的完整覆盖值。
-    pub(crate) word_character_overrides: &'static [(&'static str, &'static str)],
-    /// JSX/TSX 标签自动闭合的语法节点配置；没有该结构的语言为 `None`。
-    pub(crate) jsx_tag_auto_close: Option<JsxTagAutoCloseConfig>,
-}
-
-impl LanguageSpec {
-    fn tree_sitter(
-        name: &'static str,
-        matcher: LanguageMatcher,
-        grammar_name: &'static str,
-        queries: LanguageQuerySources,
-        injection_alias: Option<&'static str>,
-        auto_close_pairs: &'static [AutoClosePair],
-        autoclose_before: &'static str,
-    ) -> Self {
-        Self {
-            name,
-            matcher,
-            support: LanguageSupport::TreeSitter {
-                grammar_name,
-                queries,
-            },
-            injection_alias,
-            auto_close_pairs,
-            autoclose_before,
-            input: LanguageInputConfig::empty(),
-            word_characters: "",
-            word_character_overrides: &[],
-            jsx_tag_auto_close: None,
-        }
-    }
-
-    fn plain_text(name: &'static str, matcher: LanguageMatcher) -> Self {
-        Self {
-            name,
-            matcher,
-            support: LanguageSupport::PlainText,
-            injection_alias: None,
-            auto_close_pairs: &[],
-            autoclose_before: "",
-            input: LanguageInputConfig::empty(),
-            word_characters: "",
-            word_character_overrides: &[],
-            jsx_tag_auto_close: None,
-        }
-    }
-
-    /// 声明语言的额外词字符（对齐 `LanguageConfig::word_characters`）。
-    fn with_word_characters(mut self, word_characters: &'static str) -> Self {
-        self.word_characters = word_characters;
-        self
-    }
-
-    fn with_word_character_overrides(
-        mut self,
-        overrides: &'static [(&'static str, &'static str)],
-    ) -> Self {
-        self.word_character_overrides = overrides;
-        self
-    }
-
-    /// 声明语言的注释与列表换行政策。
-    fn with_input(mut self, input: LanguageInputConfig) -> Self {
-        self.input = input;
-        self
-    }
-
-    /// 声明语言的 JSX/TSX 标签自动闭合结构。
-    fn with_jsx_tag_auto_close(mut self, config: JsxTagAutoCloseConfig) -> Self {
-        self.jsx_tag_auto_close = Some(config);
-        self
-    }
-
-    /// 注入名匹配：别名、语言名与文件后缀均忽略大小写。
-    pub(crate) fn matches_injection_name(&self, name: &str) -> bool {
-        let name = name.trim();
-        self.injection_alias
-            .is_some_and(|alias| alias.eq_ignore_ascii_case(name))
-            || self.name.eq_ignore_ascii_case(name)
-            || self
-                .matcher
-                .suffixes
-                .iter()
-                .any(|suffix| suffix.eq_ignore_ascii_case(name))
-    }
-
-    /// 仅依赖语言元信息的词边界策略，无需加载 grammar 或编译查询。
-    pub(crate) fn word_boundary(&self) -> zcv_text::WordBoundaryPolicy {
-        zcv_text::WordBoundaryPolicy {
-            word_characters: self.word_characters,
-        }
-    }
-}
 
 /// 首行识别模式。
 ///
@@ -1406,10 +1204,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "rust",
-            file_language_queries!("rust")
-                .with_injections(include_str!("../queries/rust/injections.scm"))
-                .with_outline(include_str!("../queries/rust/outline.scm"))
-                .with_overrides(include_str!("../queries/rust/overrides.scm")),
+            "rust",
             None,
             RUST_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1422,9 +1217,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "c",
-            file_language_queries!("c")
-                .with_injections(include_str!("../queries/c/injections.scm"))
-                .with_overrides(include_str!("../queries/c/overrides.scm")),
+            "c",
             None,
             C_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1440,9 +1233,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: first_line(r"^//.*-\*-\s*C\+\+\s*-\*-"),
             },
             "cpp",
-            file_language_queries!("cpp")
-                .with_injections(include_str!("../queries/cpp/injections.scm"))
-                .with_overrides(include_str!("../queries/cpp/overrides.scm")),
+            "cpp",
             None,
             CPP_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1455,9 +1246,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: first_line(r"^//.*\bgo run\b"),
             },
             "go",
-            file_language_queries!("go")
-                .with_injections(include_str!("../queries/go/injections.scm"))
-                .with_overrides(include_str!("../queries/go/overrides.scm")),
+            "go",
             Some("golang"),
             GO_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1472,10 +1261,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 ),
             },
             "python",
-            file_language_queries!("python")
-                .with_injections(include_str!("../queries/python/injections.scm"))
-                .with_outline(include_str!("../queries/python/outline.scm"))
-                .with_overrides(include_str!("../queries/python/overrides.scm")),
+            "python",
             None,
             PYTHON_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1490,10 +1276,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 ),
             },
             "tsx",
-            file_language_queries!("javascript")
-                .with_injections(include_str!("../queries/javascript/injections.scm"))
-                .with_outline(include_str!("../queries/javascript/outline.scm"))
-                .with_overrides(include_str!("../queries/javascript/overrides.scm")),
+            "javascript",
             None,
             SCRIPT_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1509,10 +1292,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "tsx",
-            file_language_queries!("jsx", include_str!("../queries/javascript/highlights.scm"))
-                .with_injections(include_str!("../queries/jsx/injections.scm"))
-                .with_outline(include_str!("../queries/jsx/outline.scm"))
-                .with_overrides(include_str!("../queries/jsx/overrides.scm")),
+            "jsx",
             None,
             SCRIPT_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1528,10 +1308,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "typescript",
-            file_language_queries!("typescript")
-                .with_injections(include_str!("../queries/typescript/injections.scm"))
-                .with_outline(include_str!("../queries/typescript/outline.scm"))
-                .with_overrides(include_str!("../queries/typescript/overrides.scm")),
+            "typescript",
             None,
             TS_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1545,10 +1322,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "tsx",
-            file_language_queries!("tsx")
-                .with_injections(include_str!("../queries/tsx/injections.scm"))
-                .with_outline(include_str!("../queries/tsx/outline.scm"))
-                .with_overrides(include_str!("../queries/tsx/overrides.scm")),
+            "tsx",
             None,
             TS_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1563,7 +1337,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "java",
-            file_language_queries!("java"),
+            "java",
             None,
             COMMON_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1577,8 +1351,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 ),
             },
             "bash",
-            file_language_queries!("bash")
-                .with_overrides(include_str!("../queries/bash/overrides.scm")),
+            "bash",
             None,
             SHELL_PAIRS,
             SHELL_INPUT_FOLLOWERS,
@@ -1591,8 +1364,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: first_line(r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?pwsh(?:\s|$)"),
             },
             "powershell",
-            file_language_queries!("powershell")
-                .with_overrides(include_str!("../queries/powershell/overrides.scm")),
+            "powershell",
             Some("pwsh"),
             POWERSHELL_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1606,8 +1378,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "batch",
-            file_language_queries!("batch")
-                .with_overrides(include_str!("../queries/batch/overrides.scm")),
+            "batch",
             None,
             BATCH_PAIRS,
             SHELL_INPUT_FOLLOWERS,
@@ -1623,8 +1394,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 ),
             },
             "lua",
-            file_language_queries!("lua")
-                .with_injections(include_str!("../queries/lua/injections.scm")),
+            "lua",
             None,
             COMMON_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1636,7 +1406,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "sql",
-            file_language_queries!("sql"),
+            "sql",
             None,
             COMMON_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1648,7 +1418,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "toml",
-            file_language_queries!("toml"),
+            "toml",
             None,
             COMMON_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1661,8 +1431,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "json",
-            file_language_queries!("json")
-                .with_overrides(include_str!("../queries/json/overrides.scm")),
+            "json",
             None,
             JSON_PAIRS,
             JSON_INPUT_FOLLOWERS,
@@ -1676,9 +1445,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "yaml",
-            file_language_queries!("yaml")
-                .with_injections(include_str!("../queries/yaml/injections.scm"))
-                .with_overrides(include_str!("../queries/yaml/overrides.scm")),
+            "yaml",
             None,
             YAML_PAIRS,
             JSON_INPUT_FOLLOWERS,
@@ -1691,8 +1458,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "latex",
-            file_language_queries!("latex")
-                .with_outline(include_str!("../queries/latex/outline.scm")),
+            "latex",
             None,
             COMMON_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1708,8 +1474,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "bibtex",
-            file_language_queries!("bibtex")
-                .with_overrides(include_str!("../queries/bibtex/overrides.scm")),
+            "bibtex",
             None,
             BIBTEX_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1721,9 +1486,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "markdown",
-            file_language_queries!("markdown")
-                .with_injections(include_str!("../queries/markdown/injections.scm"))
-                .with_outline(include_str!("../queries/markdown/outline.scm")),
+            "markdown",
             None,
             MARKDOWN_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1736,10 +1499,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "markdown_inline",
-            LanguageQuerySources::embedded(include_str!(
-                "../queries/markdown_inline/highlights.scm"
-            ))
-            .with_injections(include_str!("../queries/markdown_inline/injections.scm")),
+            "markdown_inline",
             Some("markdown_inline"),
             COMMON_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
@@ -1751,10 +1511,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "html",
-            file_language_queries!("html")
-                .with_injections(include_str!("../queries/html/injections.scm"))
-                .with_outline(include_str!("../queries/html/outline.scm"))
-                .with_overrides(include_str!("../queries/html/overrides.scm")),
+            "html",
             None,
             HTML_PAIRS,
             HTML_INPUT_FOLLOWERS,
@@ -1767,8 +1524,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 first_line_pattern: None,
             },
             "css",
-            file_language_queries!("css")
-                .with_overrides(include_str!("../queries/css/overrides.scm")),
+            "css",
             None,
             CSS_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,

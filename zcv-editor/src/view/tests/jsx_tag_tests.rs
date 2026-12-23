@@ -3,8 +3,9 @@
 //! 每个样例同时校验输入后的文本与光标；撤销、重做、重复触发与手动闭合另列专测。
 
 use super::test_support::{buffer_text, test_file};
-use std::{path::PathBuf, sync::Arc};
-use zcv_language::{LanguageBuffer, LanguageRegistry};
+use crate::test_support::test_registry;
+use std::path::PathBuf;
+use zcv_language::LanguageBuffer;
 
 use gpui::{AppContext, Entity, EntityInputHandler, TestAppContext, VisualTestContext};
 use zcv_actions::Backspace;
@@ -57,7 +58,7 @@ pub(super) fn editor_with_state<'a>(
         LanguageBuffer::new(
             buffer,
             Some(test_file(PathBuf::from(path))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -303,7 +304,7 @@ fn tsx_tag_autoclose_is_rejected_in_read_only_excerpt(cx: &mut TestAppContext) {
 #[gpui::test]
 fn tsx_tag_autoclose_applies_per_excerpt_in_composite_document(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let registry = Arc::new(LanguageRegistry::new());
+    let registry = test_registry();
     let first = cx.new({
         let registry = registry.clone();
         move |cx| {
@@ -512,7 +513,7 @@ fn tsx_tag_autoclose_pending_request_is_dropped_when_editor_closes(cx: &mut Test
         LanguageBuffer::new(
             Buffer::from_text("<div".to_owned(), BufferConfig::default()).unwrap(),
             Some(test_file(PathBuf::from("test.tsx"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -587,7 +588,7 @@ fn tsx_tag_autoclose_composite_document_subset_completion_commits_in_one_undo_st
     cx: &mut TestAppContext,
 ) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let registry = Arc::new(LanguageRegistry::new());
+    let registry = test_registry();
     let first = cx.new({
         let registry = registry.clone();
         move |cx| {

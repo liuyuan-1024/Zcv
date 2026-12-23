@@ -34,6 +34,7 @@ zcv-fs-watch.workspace = true
 futures.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
+zcv-grammars = { workspace = true, features = ["all-grammars"] }
 
 [lints]
 workspace = true

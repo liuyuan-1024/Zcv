@@ -38,6 +38,13 @@ use zcv_language::{
 };
 use zcv_settings::{SettingsStore, UserSettings};
 
+fn test_registry() -> Arc<LanguageRegistry> {
+    Arc::new(LanguageRegistry::with_grammars(
+        zcv_grammars::builtin_grammars(),
+        zcv_grammars::query,
+    ))
+}
+
 /// 无事件监听器：避免真实 OS 监听线程在测试调度器上投递事件。
 struct TestWatcher;
 
@@ -56,9 +63,7 @@ impl Watcher for TestWatcher {
 }
 
 fn test_project(cx: &mut TestAppContext) -> Entity<Project> {
-    cx.new(|cx| {
-        Project::empty_with_watcher(Arc::new(LanguageRegistry::new()), Arc::new(TestWatcher), cx)
-    })
+    cx.new(|cx| Project::empty_with_watcher(test_registry(), Arc::new(TestWatcher), cx))
 }
 
 fn plain(text: &str) -> Inline {
@@ -129,7 +134,7 @@ fn navigating_to_a_heading_reveals_it_in_preview(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let body = "正文段落。\n\n".repeat(80);
     let source = format!("# 第一节\n\n{body}# 目标标题\n\n尾部正文\n");
-    let editor = cx.new(|cx| Editor::auto_height(1, None, Arc::new(LanguageRegistry::new()), cx));
+    let editor = cx.new(|cx| Editor::auto_height(1, None, test_registry(), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text(&source, cx);
         editor
@@ -357,7 +362,7 @@ fn applies_language_highlights_to_fenced_code_blocks() {
     let mut blocks = parse("```rust\nfn main() {}\n```");
     assert!(highlight_code_blocks(
         &mut blocks,
-        &Arc::new(LanguageRegistry::new()),
+        &test_registry(),
         &SnippetHighlightCancellation::default()
     ));
     assert!(matches!(
@@ -372,7 +377,7 @@ fn applies_language_highlights_to_fenced_code_blocks() {
 #[gpui::test]
 fn preview_rebuilds_when_source_document_changes(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
+    let editor = cx.new(|cx| Editor::single_line(test_registry(), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text("# 初始标题", cx);
         editor
@@ -431,7 +436,7 @@ fn preview_rebuilds_when_source_document_changes(cx: &mut TestAppContext) {
 #[gpui::test]
 fn preview_coalesces_rapid_document_changes(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
+    let editor = cx.new(|cx| Editor::single_line(test_registry(), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text("初始正文", cx);
         editor
@@ -485,7 +490,7 @@ fn preview_coalesces_rapid_document_changes(cx: &mut TestAppContext) {
 #[gpui::test]
 fn preview_exposes_associated_editor(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
+    let editor = cx.new(|cx| Editor::single_line(test_registry(), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text("# 标题", cx);
         editor
@@ -535,7 +540,7 @@ fn preview_exposes_associated_editor(cx: &mut TestAppContext) {
 #[gpui::test]
 fn line_column_navigation_updates_source_selection_and_reveals_preview(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let editor = cx.new(|cx| Editor::auto_height(1, None, Arc::new(LanguageRegistry::new()), cx));
+    let editor = cx.new(|cx| Editor::auto_height(1, None, test_registry(), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text("# 标题\n\n正文", cx);
         editor
@@ -874,7 +879,7 @@ fn inline_math_paints_on_the_wrapped_line_where_the_placeholder_starts(cx: &mut 
 fn selection_survives_renders_and_presentation_updates(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let source = "前缀段落\n\n中间 $x^2$ 公式段落\n\n后缀段落\n";
-    let editor = cx.new(|cx| Editor::auto_height(1, None, Arc::new(LanguageRegistry::new()), cx));
+    let editor = cx.new(|cx| Editor::auto_height(1, None, test_registry(), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text(source, cx);
         editor
@@ -970,7 +975,7 @@ fn selection_survives_renders_and_presentation_updates(cx: &mut TestAppContext) 
 fn keyboard_actions_extend_selection_from_click_anchor(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let source = "hello world\n";
-    let editor = cx.new(|cx| Editor::auto_height(1, None, Arc::new(LanguageRegistry::new()), cx));
+    let editor = cx.new(|cx| Editor::auto_height(1, None, test_registry(), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text(source, cx);
         editor
@@ -1050,7 +1055,7 @@ fn keyboard_actions_extend_selection_from_click_anchor(cx: &mut TestAppContext) 
 fn table_cell_click_hits_the_clicked_cell(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let source = "前导段落文本\n\n| 甲列 | 乙列 |\n| -- | -- |\n| 丙格 | 丁格 |\n";
-    let editor = cx.new(|cx| Editor::auto_height(1, None, Arc::new(LanguageRegistry::new()), cx));
+    let editor = cx.new(|cx| Editor::auto_height(1, None, test_registry(), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text(source, cx);
         editor
@@ -1117,7 +1122,7 @@ fn table_cell_click_hits_the_clicked_cell(cx: &mut TestAppContext) {
 fn clicking_file_link_in_preview_opens_the_path(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let source = "[跳转目标](./target.md)\n";
-    let editor = cx.new(|cx| Editor::auto_height(1, None, Arc::new(LanguageRegistry::new()), cx));
+    let editor = cx.new(|cx| Editor::auto_height(1, None, test_registry(), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text(source, cx);
         editor
@@ -1191,7 +1196,7 @@ fn local_markdown_images_resolve_to_reloadable_project_documents(cx: &mut TestAp
     std::fs::write(&image_path, SMALL_IMAGE_SVG).expect("应写入图片");
     let document_path = directory.path().join("doc.md");
 
-    let editor = cx.new(|cx| Editor::auto_height(1, None, Arc::new(LanguageRegistry::new()), cx));
+    let editor = cx.new(|cx| Editor::auto_height(1, None, test_registry(), cx));
     editor.update(cx, |editor, cx| {
         editor.set_text("![图](img.svg)\n", cx);
         editor

@@ -813,7 +813,7 @@ fn folding_a_section_with_soft_wrap_enabled_keeps_wrap_map_invariant(cx: &mut Te
         LanguageBuffer::new(
             buffer,
             Some(test_file(PathBuf::from("docs/架构决策记录.md"))),
-            Arc::new(LanguageRegistry::new()),
+            crate::test_support::test_registry(),
             cx,
         )
     });

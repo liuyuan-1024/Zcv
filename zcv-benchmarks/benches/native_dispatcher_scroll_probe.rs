@@ -91,7 +91,10 @@ fn build_editor(
     initial: usize,
     staged: bool,
 ) -> (Entity<Editor>, Vec<DiffFile>) {
-    let registry = Arc::new(LanguageRegistry::new());
+    let registry = Arc::new(LanguageRegistry::with_grammars(
+        zcv_grammars::builtin_grammars(),
+        zcv_grammars::query,
+    ));
     let base = (0..ROWS_PER_FILE)
         .map(|row| format!("old\t{row} {}\n", "中文 abcdefghij ".repeat(20)))
         .collect::<String>();

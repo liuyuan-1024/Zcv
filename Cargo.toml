@@ -15,6 +15,7 @@ members = [
     "zcv-fs-watch",
     "zcv-fuzzy",
     "zcv-git",
+    "zcv-grammars",
     "zcv-keymap",
     "zcv-language",
     "zcv-log",
@@ -44,7 +45,7 @@ members = [
 ]
 resolver = "3"
 [workspace.package]
-version = "0.12.90"
+version = "0.12.91"
 edition = "2024"
 
 [workspace.lints.rust]
@@ -63,8 +64,9 @@ zcv-editor = { path = "zcv-editor" }
 zcv-fs-watch = { path = "zcv-fs-watch" }
 zcv-fuzzy = { path = "zcv-fuzzy" }
 zcv-git = { path = "zcv-git" }
+zcv-grammars = { path = "zcv-grammars", default-features = false }
 zcv-keymap = { path = "zcv-keymap" }
-zcv-language = { path = "zcv-language", default-features = false }
+zcv-language = { path = "zcv-language" }
 zcv-multi-buffer = { path = "zcv-multi-buffer" }
 zcv-outline = { path = "zcv-outline" }
 zcv-picker = { path = "zcv-picker" }

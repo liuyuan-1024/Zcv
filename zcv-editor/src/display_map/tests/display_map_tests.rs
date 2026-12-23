@@ -1,4 +1,5 @@
 use crate::display_map::test_support::TextBlockSource;
+use crate::test_support::test_registry;
 use std::{
     iter,
     num::NonZeroUsize,
@@ -105,7 +106,7 @@ fn display_snapshot_resolves_syntax_styles_from_current_theme(cx: &mut TestAppCo
                 PathBuf::from("main.rs"),
                 FileDiskState::Historic,
             )),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -131,7 +132,7 @@ fn syntax_fold_candidates_project_across_diff_fragments(cx: &mut TestAppContext)
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let base = "fn first() {\n    let a = 1;\n    let b = 3;\n}\nfn second() {\n    let c = 1;\n    let d = 3;\n}\n";
     let working = base.replace("= 1", "= 2");
-    let registry = Arc::new(LanguageRegistry::new());
+    let registry = test_registry();
     let source = cx.new(|cx| {
         LanguageBuffer::new(
             Buffer::from_text(working, BufferConfig::default()).unwrap(),

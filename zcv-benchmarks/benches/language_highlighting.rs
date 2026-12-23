@@ -11,12 +11,19 @@ use zcv_language::{
     LanguageRegistry, SnippetHighlightCancellation, highlight_snippet_with_cancellation,
 };
 
+fn language_registry() -> Arc<LanguageRegistry> {
+    Arc::new(LanguageRegistry::with_grammars(
+        zcv_grammars::builtin_grammars(),
+        zcv_grammars::query,
+    ))
+}
+
 const DOCUMENT_SIZES: [usize; 3] = [64 * 1024, 1024 * 1024, 16 * 1024 * 1024];
 
 /// 代表性 Rust 文档（宏密度贴近真实源码）的整块高亮，是解读高亮成本的默认档。
 fn highlight_rust_document(c: &mut Criterion) {
     let mut group = c.benchmark_group("language/highlight_rust_document");
-    let registry = Arc::new(LanguageRegistry::new());
+    let registry = language_registry();
 
     for size in DOCUMENT_SIZES {
         let text = cached_rust_document(size);
@@ -42,7 +49,7 @@ fn highlight_rust_document(c: &mut Criterion) {
 /// 用于压测注入引擎，非代表性负载；绝对数字须与 `highlight_rust_document` 对照解读。
 fn highlight_injection_stress(c: &mut Criterion) {
     let mut group = c.benchmark_group("language/highlight_injection_stress");
-    let registry = Arc::new(LanguageRegistry::new());
+    let registry = language_registry();
 
     for size in DOCUMENT_SIZES {
         let text = cached_injection_stress_document(size);

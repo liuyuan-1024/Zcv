@@ -1,9 +1,9 @@
+use crate::test_support::test_registry;
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::TestAppContext;
 
 use zcv_buffer_diff::{BufferDiff, BufferDiffInput, DiffHunkKind, DiffHunkStaging};
-use zcv_language::LanguageRegistry;
 use zcv_multi_buffer::{
     DiffExcerptRanges, DiffFile, DisplayHunk, ExcerptRange, MultiBuffer, MultiBufferOffset,
     MultiBufferRange,
@@ -40,7 +40,7 @@ fn test_file_buffer(cx: &mut TestAppContext, path: &str, text: &str) -> Entity<L
         LanguageBuffer::new(
             buffer,
             Some(test_file(PathBuf::from(path))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     })
@@ -85,7 +85,7 @@ fn toggle_fold_collapses_and_expands_the_cursor_block(cx: &mut TestAppContext) {
         LanguageBuffer::new(
             buffer,
             Some(test_file(PathBuf::from("main.rs"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });

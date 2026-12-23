@@ -18,6 +18,13 @@ use gpui::{
     AppContext as _, AvailableSpace, Entity, IntoElement as _, MouseMoveEvent, ScrollDelta,
     ScrollEvent, TestAppContext, TestDispatcher, point, px, size,
 };
+fn language_registry() -> Arc<LanguageRegistry> {
+    Arc::new(LanguageRegistry::with_grammars(
+        zcv_grammars::builtin_grammars(),
+        zcv_grammars::query,
+    ))
+}
+
 mod common;
 
 use common::cached_rust_document;
@@ -74,7 +81,7 @@ fn fixture(text: String) -> Fixture {
                 PathBuf::from("src/main.rs"),
                 FileDiskState::Historic,
             )),
-            Arc::new(LanguageRegistry::new()),
+            language_registry(),
             cx,
         )
     });
@@ -186,7 +193,7 @@ fn multi_excerpt_edit_only(c: &mut Criterion) {
                             PathBuf::from(format!("src/f{index}.rs")),
                             FileDiskState::Historic,
                         )),
-                        Arc::new(LanguageRegistry::new()),
+                        language_registry(),
                         cx,
                     )
                 })
@@ -245,7 +252,7 @@ fn multi_excerpt_model_edit_only(c: &mut Criterion) {
                             PathBuf::from(format!("src/f{index}.rs")),
                             FileDiskState::Historic,
                         )),
-                        Arc::new(LanguageRegistry::new()),
+                        language_registry(),
                         cx,
                     )
                 })
@@ -306,7 +313,7 @@ fn multi_excerpt_idle_frame(c: &mut Criterion) {
                             PathBuf::from(format!("src/f{index}.rs")),
                             FileDiskState::Historic,
                         )),
-                        Arc::new(LanguageRegistry::new()),
+                        language_registry(),
                         cx,
                     )
                 })
@@ -361,7 +368,7 @@ fn multi_excerpt_scroll_frame(c: &mut Criterion) {
                             PathBuf::from(format!("src/f{index}.rs")),
                             FileDiskState::Historic,
                         )),
-                        Arc::new(LanguageRegistry::new()),
+                        language_registry(),
                         cx,
                     )
                 })
@@ -500,7 +507,7 @@ fn diff_scroll_frame_scenarios(
         for (staging, staged) in [("staged", true), ("unstaged", false)] {
             for file_count in file_counts.iter().copied() {
                 let mut cx = TestAppContext::build(TestDispatcher::new(1), None);
-                let language_registry = Arc::new(LanguageRegistry::new());
+                let language_registry = language_registry();
                 let files = (0..file_count)
                     .map(|index| {
                         let (base_text, working_text, windows) = small_file_documents
@@ -732,7 +739,7 @@ fn multi_excerpt_edit_frame(c: &mut Criterion) {
                             PathBuf::from(format!("src/f{index}.rs")),
                             FileDiskState::Historic,
                         )),
-                        Arc::new(LanguageRegistry::new()),
+                        language_registry(),
                         cx,
                     )
                 })

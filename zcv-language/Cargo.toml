@@ -2,41 +2,10 @@
 name = "zcv-language"
 version.workspace = true
 edition.workspace = true
-description = "语言注册、tree-sitter 解析与语法高亮"
+description = "语言注册、tree-sitter 解析与语法高亮引擎"
 
 [lib]
 path = "src/language.rs"
-
-[features]
-default = ["all-grammars"]
-all-grammars = [
-    "lang-bash",
-    "lang-batch",
-    "lang-bibtex",
-    "lang-c",
-    "lang-cpp",
-    "lang-css",
-    "lang-go",
-    "lang-html",
-    "lang-java",
-    "lang-latex",
-    "lang-lua",
-    "lang-powershell",
-    "lang-sql",
-]
-lang-bash = ["dep:tree-sitter-bash"]
-lang-batch = ["dep:tree-sitter-batch"]
-lang-bibtex = ["dep:tree-sitter-bibtex"]
-lang-c = ["dep:tree-sitter-c"]
-lang-cpp = ["dep:tree-sitter-cpp"]
-lang-css = ["dep:tree-sitter-css"]
-lang-go = ["dep:tree-sitter-go"]
-lang-html = ["dep:tree-sitter-html"]
-lang-java = ["dep:tree-sitter-java"]
-lang-latex = ["dep:tree-sitter-latex"]
-lang-lua = ["dep:tree-sitter-lua"]
-lang-powershell = ["dep:tree-sitter-powershell"]
-lang-sql = ["dep:tree-sitter-sequel"]
 
 [dependencies]
 zcv-path.workspace = true
@@ -45,33 +14,12 @@ gpui.workspace = true
 lru.workspace = true
 regex.workspace = true
 tree-sitter.workspace = true
-# 核心层：始终静态编译。
-tree-sitter-json.workspace = true
-tree-sitter-md.workspace = true
-tree-sitter-python.workspace = true
-tree-sitter-rust.workspace = true
-tree-sitter-toml-ng.workspace = true
-tree-sitter-typescript.workspace = true
-tree-sitter-yaml.workspace = true
-# 按需层：开发期可通过关闭默认特性跳过编译。
-tree-sitter-bash = { workspace = true, optional = true }
-tree-sitter-batch = { workspace = true, optional = true }
-tree-sitter-bibtex = { workspace = true, optional = true }
-tree-sitter-c = { workspace = true, optional = true }
-tree-sitter-cpp = { workspace = true, optional = true }
-tree-sitter-css = { workspace = true, optional = true }
-tree-sitter-go = { workspace = true, optional = true }
-tree-sitter-html = { workspace = true, optional = true }
-tree-sitter-java = { workspace = true, optional = true }
-tree-sitter-latex = { workspace = true, optional = true }
-tree-sitter-lua = { workspace = true, optional = true }
-tree-sitter-powershell = { workspace = true, optional = true }
-tree-sitter-sequel = { workspace = true, optional = true }
 zcv-settings.workspace = true
 zcv-text.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+zcv-grammars = { workspace = true, features = ["all-grammars"] }
 
 [lints]
 workspace = true

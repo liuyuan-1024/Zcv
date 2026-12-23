@@ -3,7 +3,6 @@ use std::{path::PathBuf, sync::Arc};
 use gpui::{Modifiers, TestAppContext, point, px};
 
 use zcv_buffer_diff::DiffHunkKind;
-use zcv_language::LanguageRegistry;
 use zcv_multi_buffer::{MultiBufferOffset, MultiBufferRange};
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{Buffer, BufferConfig, Edit, Line, TransactionMetadata};
@@ -19,6 +18,7 @@ use crate::display_map::{
     DisplayColumn, DisplayPoint, DisplayRow, DisplayRowEvent, HighlightStyles,
     test_support::{WrapRowKind, hunk_rendering, projected_line_text, resolved_hunks},
 };
+use crate::test_support::test_registry;
 
 /// 折叠占位符的渲染描述：取首个占位符 chunk 的 renderer。
 fn first_placeholder_renderer(
@@ -53,7 +53,7 @@ fn clicking_deep_after_fold_preserves_the_visual_column(cx: &mut TestAppContext)
         LanguageBuffer::new(
             raw_buffer,
             Some(test_file(PathBuf::from("default-macos.json"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -126,7 +126,7 @@ fn indent_guides_follow_the_editor_fold_projection(cx: &mut TestAppContext) {
         LanguageBuffer::new(
             raw,
             Some(test_file(PathBuf::from("main.rs"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -161,7 +161,7 @@ fn toggling_crease_renders_ellipsis_element(cx: &mut TestAppContext) {
         LanguageBuffer::new(
             buffer,
             Some(test_file(PathBuf::from("main.rs"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -194,7 +194,7 @@ fn clicking_the_crease_toggles_fold_without_selecting_the_line(cx: &mut TestAppC
         LanguageBuffer::new(
             buffer,
             Some(test_file(PathBuf::from("main.rs"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -318,7 +318,7 @@ fn fold_ranges_survive_edits_and_folded_state_follows(cx: &mut TestAppContext) {
         LanguageBuffer::new(
             buffer,
             Some(test_file(PathBuf::from("main.rs"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -381,7 +381,7 @@ fn folded_bracket_highlight_lands_on_merged_row(cx: &mut TestAppContext) {
         LanguageBuffer::new(
             buffer,
             Some(test_file(PathBuf::from("main.rs"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -440,7 +440,7 @@ fn horizontal_movement_jumps_over_folded_content(cx: &mut TestAppContext) {
         LanguageBuffer::new(
             buffer,
             Some(test_file(PathBuf::from("main.rs"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -505,7 +505,7 @@ fn folded_rows_keep_the_following_line_clickable_and_editable(cx: &mut TestAppCo
         LanguageBuffer::new(
             raw_buffer,
             Some(test_file(PathBuf::from("main.rs"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });
@@ -590,7 +590,7 @@ fn unfold_all_expands_every_fold(cx: &mut TestAppContext) {
         LanguageBuffer::new(
             buffer,
             Some(test_file(PathBuf::from("main.rs"))),
-            Arc::new(LanguageRegistry::new()),
+            test_registry(),
             cx,
         )
     });

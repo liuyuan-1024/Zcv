@@ -192,7 +192,10 @@ fn measure<T>(
 fn main() {
     let mut rss = RssMeter::new();
     let mut samples = Vec::new();
-    let language_registry = Arc::new(LanguageRegistry::new());
+    let language_registry = Arc::new(LanguageRegistry::with_grammars(
+        zcv_grammars::builtin_grammars(),
+        zcv_grammars::query,
+    ));
 
     for size in [64 * 1024, 1024 * 1024, 16 * 1024 * 1024] {
         let text = cached_rust_document(size);

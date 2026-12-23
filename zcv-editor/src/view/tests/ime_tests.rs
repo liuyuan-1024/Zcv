@@ -147,7 +147,7 @@ fn ime_candidate_remains_in_the_syntax_highlight_pipeline(cx: &mut TestAppContex
         LanguageBuffer::new(
             raw_buffer,
             Some(test_file(PathBuf::from("main.rs"))),
-            std::sync::Arc::new(zcv_language::LanguageRegistry::new()),
+            crate::test_support::test_registry(),
             cx,
         )
     });

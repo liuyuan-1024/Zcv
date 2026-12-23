@@ -11,6 +11,13 @@ use crate::{
     test_support::{parsed_syntax, parsed_syntax_with_config, rust_buffer},
 };
 
+fn test_registry() -> Arc<LanguageRegistry> {
+    Arc::new(LanguageRegistry::with_grammars(
+        zcv_grammars::builtin_grammars(),
+        zcv_grammars::query,
+    ))
+}
+
 /// 测试共用：按给定编辑把语法映射推进到新版本（插值 + 后台解析 + 安装）。
 fn edit_and_reparse(buffer: &mut Buffer, syntax: &mut SyntaxMap, edits: Vec<Edit>) {
     buffer.edit(edits, TransactionMetadata::default()).unwrap();
@@ -146,7 +153,7 @@ fn input_scope_uses_known_language_without_tree_and_survives_syntax_error() {
     let buffer =
         Buffer::from_text("let x = \"unfinished".to_owned(), BufferConfig::default()).unwrap();
     let text = buffer.snapshot();
-    let registry = std::sync::Arc::new(crate::LanguageRegistry::new());
+    let registry = test_registry();
     let mut syntax = SyntaxMap::new(registry, &text);
     syntax.set_language_for_file(std::path::Path::new("main.rs"), None, &text);
     let unparsed = syntax.snapshot();
@@ -822,7 +829,7 @@ fn time_sliced_parse_resumes_and_matches_single_pass_result() {
     }
     let buffer = Buffer::from_text(source.to_owned(), BufferConfig::default()).unwrap();
     let snapshot = buffer.snapshot();
-    let language = Arc::new(LanguageRegistry::new())
+    let language = test_registry()
         .language_for_file(Path::new("main.rs"), None)
         .expect("Rust 语言应可加载");
     let cancellation = ParseCancellation::default();
@@ -863,7 +870,7 @@ fn time_sliced_parse_aborts_on_cancellation() {
     let source = "fn main() { let value = 1; }\n";
     let buffer = Buffer::from_text(source.to_owned(), BufferConfig::default()).unwrap();
     let snapshot = buffer.snapshot();
-    let language = Arc::new(LanguageRegistry::new())
+    let language = test_registry()
         .language_for_file(Path::new("main.rs"), None)
         .expect("Rust 语言应可加载");
     let cancellation = ParseCancellation::default();
@@ -896,7 +903,7 @@ fn parse_slice_reports_setup_failure_instead_of_budget_exhaustion() {
     let source = "fn main() {}\n";
     let buffer = Buffer::from_text(source.to_owned(), BufferConfig::default()).unwrap();
     let snapshot = buffer.snapshot();
-    let language = Arc::new(LanguageRegistry::new())
+    let language = test_registry()
         .language_for_file(Path::new("main.rs"), None)
         .expect("Rust 语言应可加载");
     let cancellation = ParseCancellation::default();
@@ -922,7 +929,7 @@ fn parse_slice_reports_setup_failure_instead_of_budget_exhaustion() {
 fn cancelled_parse_produces_no_installable_snapshot() {
     let buffer = Buffer::from_text("fn main() {}\n".to_owned(), Default::default()).unwrap();
     let snapshot = buffer.snapshot();
-    let mut syntax = SyntaxMap::new(Arc::new(LanguageRegistry::new()), &snapshot);
+    let mut syntax = SyntaxMap::new(test_registry(), &snapshot);
     let first_line = "fn main() {}";
     syntax.set_language_for_file(Path::new("main.rs"), Some(first_line), &snapshot);
     let cancellation = ParseCancellation::default();

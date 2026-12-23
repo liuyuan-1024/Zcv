@@ -3,8 +3,8 @@
 //! 列表行的选中样式和内容布局。
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, CursorStyle, ElementId, IntoElement, RenderOnce, ViewElement,
-    Window, div, prelude::*,
+    AbsoluteLength, AnyElement, App, CursorStyle, Div, ElementId, IntoElement, RenderOnce,
+    Stateful, ViewElement, Window, div, prelude::*,
 };
 use zcv_theme::{color, radius, scale};
 
@@ -34,6 +34,27 @@ pub struct ListItem {
 impl ListItem {
     /// 圆角模式下的行圆角，供外层容器（如 `ContextMenu`）推导同心外圆角。
     pub const CORNER_RADIUS: AbsoluteLength = radius::R4;
+
+    /// 自行布局内容的操作行。菜单与选择器由键盘和指针共同维护选中项，使用 new 渲染。
+    pub fn interactive(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
+        let colors = *color::current(cx);
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .when_else(
+                selected,
+                |row| row.bg(colors.element_selected).text_color(colors.text),
+                |row| {
+                    row.text_color(colors.text_muted)
+                        .hover(move |style| style.bg(colors.element_hover).text_color(colors.text))
+                        .active(move |style| {
+                            style.bg(colors.element_active).text_color(colors.text)
+                        })
+                },
+            )
+    }
 
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {

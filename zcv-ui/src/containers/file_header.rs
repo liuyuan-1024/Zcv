@@ -4,14 +4,14 @@ use std::{path::PathBuf, rc::Rc};
 
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, MouseButton, MouseDownEvent, Pixels, Window, div, prelude::*,
+    LayoutId, MouseDownEvent, Pixels, Window, div, prelude::*,
 };
 use zcv_theme::{
     color, radius, scale,
     typography::{self, FILE_HEADER_LINES, Typography},
 };
 
-use crate::{SvgIcon, content_inset, control_inset};
+use crate::{MouseInteraction, SvgIcon, content_inset, control_inset};
 
 type RightClickHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
@@ -193,9 +193,7 @@ impl FileHeader {
                     .border_color(colors.border)
                     .bg(colors.editor_subheader_background)
                     .when_some(on_right_click, |header, handler| {
-                        header.on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
+                        header.on_context_press(move |event, window, cx| {
                             handler(event, window, cx);
                         })
                     })

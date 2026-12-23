@@ -1,6 +1,6 @@
 //! Checkbox —— 复选方框组件。
 //!
-//! 构建在 [`Clickable`] 交互底座之上：外层使用统一的紧凑正方形热区承载点击、遮蔽与悬停反馈，内层视觉方框保持 `window.rem_size()`，使视觉尺寸与图标体系一致而交互热区易于命中。
+//! 构建在 [`Clickable`] 交互底座之上：外层使用统一的紧凑正方形热区承载点击与悬停反馈，内层视觉方框保持 `window.rem_size()`，使视觉尺寸与图标体系一致而交互热区易于命中。
 
 use gpui::{App, ElementId, IntoElement, RenderOnce, ViewElement, Window, div, prelude::*};
 use zcv_theme::{color, radius};

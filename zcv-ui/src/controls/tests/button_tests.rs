@@ -130,6 +130,7 @@ fn loose_size_scales_height_and_padding(cx: &mut TestAppContext) {
 }
 
 struct ScrollButtonHost {
+    hovered: Rc<Cell<bool>>,
     scroll: ScrollHandle,
     button_clicks: Rc<Cell<usize>>,
     row_clicks: Rc<Cell<usize>>,
@@ -137,6 +138,7 @@ struct ScrollButtonHost {
 
 impl Render for ScrollButtonHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let hovered = self.hovered.clone();
         let button_clicks = self.button_clicks.clone();
         let row_clicks = self.row_clicks.clone();
         div()
@@ -148,6 +150,15 @@ impl Render for ScrollButtonHost {
             .child(
                 div()
                     .id("button-row")
+                    .on_hover(move |inside, _, _| hovered.set(*inside))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, _| {
+                        panic!("按钮按下不应触发行操作")
+                    })
+                    .child(
+                        div()
+                            .debug_selector(|| "disabled-button".into())
+                            .child(Button::text("disabled", "不可用").disabled(true)),
+                    )
                     .on_click(move |_, _, _| row_clicks.set(row_clicks.get() + 1))
                     .child(
                         div().debug_selector(|| "scrollable-button".into()).child(
@@ -166,7 +177,9 @@ fn button_keeps_click_isolation_but_allows_parent_scrolling(cx: &mut TestAppCont
     let button_clicks = Rc::new(Cell::new(0));
     let row_clicks = Rc::new(Cell::new(0));
     let scroll = ScrollHandle::new();
+    let hovered = Rc::new(Cell::new(false));
     let (_, cx) = cx.add_window_view(|_, _| ScrollButtonHost {
+        hovered: hovered.clone(),
         scroll: scroll.clone(),
         button_clicks: button_clicks.clone(),
         row_clicks: row_clicks.clone(),
@@ -174,6 +187,13 @@ fn button_keeps_click_isolation_but_allows_parent_scrolling(cx: &mut TestAppCont
     let button = cx
         .debug_bounds("scrollable-button")
         .expect("按钮应参与布局");
+    cx.simulate_mouse_move(button.center(), None, gpui::Modifiers::default());
+    assert!(hovered.get(), "按钮热区应保留父行悬停");
+    let disabled = cx.debug_bounds("disabled-button").unwrap();
+    cx.simulate_mouse_move(disabled.center(), None, gpui::Modifiers::default());
+    assert!(hovered.get(), "禁用按钮也应保留父行悬停");
+    cx.simulate_click(disabled.center(), gpui::Modifiers::default());
+    assert_eq!(row_clicks.get(), 0, "禁用按钮不能触发行点击");
     cx.simulate_click(button.center(), gpui::Modifiers::default());
     assert_eq!(button_clicks.get(), 1);
     assert_eq!(row_clicks.get(), 0, "行内按钮不能触发所在行的点击");

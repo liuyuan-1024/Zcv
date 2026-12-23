@@ -362,3 +362,44 @@ fn toast_renders_all_caller_actions_and_closes_only_the_chosen_toast(cx: &mut Te
     assert!(cx.debug_bounds("toast-1").is_none(), "操作后只关闭本条提示");
     assert!(cx.debug_bounds("toast-0").is_some(), "已有提示仍保留");
 }
+
+#[gpui::test]
+fn toast_stack_blocks_only_its_own_area(cx: &mut TestAppContext) {
+    use gpui::{
+        Context, Entity, Modifiers, MouseButton, Render, Window, div, point, prelude::*, px,
+    };
+    struct Host {
+        layer: Entity<ToastLayer>,
+        clicks: Rc<Cell<usize>>,
+    }
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let clicks = self.clicks.clone();
+            div()
+                .size_full()
+                .relative()
+                .child(
+                    div()
+                        .size_full()
+                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                            clicks.set(clicks.get() + 1)
+                        }),
+                )
+                .child(self.layer.clone())
+        }
+    }
+    let layer = cx.new(|_| ToastLayer::default());
+    let clicks = Rc::new(Cell::new(0));
+    let (_, cx) = cx.add_window_view(|_, _| Host {
+        layer: layer.clone(),
+        clicks: clicks.clone(),
+    });
+    layer.update(cx, |layer, cx| {
+        layer.show(ToastKind::Info, "提示", vec![], None, cx)
+    });
+    let toast = cx.debug_bounds("toast-0").unwrap();
+    cx.simulate_click(toast.center(), Modifiers::default());
+    assert_eq!(clicks.get(), 0, "提示内部点击不能穿透");
+    cx.simulate_click(point(px(20.), px(20.)), Modifiers::default());
+    assert_eq!(clicks.get(), 1, "提示以外仍应能操作工作区");
+}

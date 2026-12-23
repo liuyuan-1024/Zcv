@@ -17,8 +17,8 @@ use zcv_actions::menu::{
 use zcv_theme::{color, scale};
 
 use crate::{
-    Divider, ListItem, OverlayAnchor, OverlayPlacement, OverlaySide, Scrollbar, Shortcut, Surface,
-    SvgIcon, overlay, row_height,
+    Divider, ListItem, MouseInteraction, OverlayAnchor, OverlayPlacement, OverlaySide, Scrollbar,
+    Shortcut, Surface, SvgIcon, overlay, row_height,
 };
 
 /// 菜单项确认回调；参数为菜单打开时的焦点上下文。
@@ -755,7 +755,7 @@ impl ContextMenu {
                                 }
                             },
                         ))
-                        .on_click(cx.listener(
+                        .on_action_click(cx.listener(
                             move |this, _, window, cx| {
                                 if is_submenu {
                                     this.point_at_submenu(ix, cx);
@@ -820,7 +820,7 @@ impl ContextMenu {
                                 this.point_at_root(ix, event.position, window, cx);
                             },
                         ))
-                        .on_click(cx.listener(
+                        .on_action_click(cx.listener(
                             move |this, _, window, cx| {
                                 this.click_root(ix, window, cx);
                             },

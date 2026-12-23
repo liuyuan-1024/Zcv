@@ -35,22 +35,37 @@ fn builder_methods_override_labels_and_detail() {
     assert!(two_button.skip_label.is_none());
 }
 
-/// 渲染冒烟：挂载含浮层的宿主视图，遮罩 + 卡片 + 三按钮结构可正常构建。
-struct OverlayHost;
-
-impl Render for OverlayHost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(
-            ConfirmOverlay::new("tree-conflict", "目标已存在：a.txt")
-                .detail("第 1/3 项")
-                .on_answer(Rc::new(|_, _, _| {})),
-        )
-    }
-}
-
 #[gpui::test]
-fn renders_overlay_with_mask_and_buttons(cx: &mut TestAppContext) {
-    let (_view, _cx) = cx.add_window_view(|_, _| OverlayHost);
+fn confirm_mask_blocks_clicks_and_scroll_behind_it(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, ScrollHandle, point};
+
+    struct OverlayHost(ScrollHandle);
+    impl Render for OverlayHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .id("background")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.0)
+                        .on_mouse_down(MouseButton::Left, |_, _, _| panic!("点击穿透了确认遮罩"))
+                        .child(div().h(px(3000.))),
+                )
+                .child(ConfirmOverlay::new("tree-conflict", "目标已存在：a.txt"))
+        }
+    }
+    let scroll = ScrollHandle::new();
+    let (_, cx) = cx.add_window_view(|_, _| OverlayHost(scroll.clone()));
+    let mask = point(px(20.), px(20.));
+    cx.simulate_click(mask, Modifiers::default());
+    cx.simulate_event(ScrollEvent {
+        position: mask,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
+        ..Default::default()
+    });
+    assert_eq!(scroll.offset().y, px(0.));
 }
 
 struct InteractiveOverlayHost {

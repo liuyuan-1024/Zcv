@@ -447,6 +447,7 @@ impl Render for ToastLayer {
         let ui_size = window.rem_size();
         let mut stack = div()
             .id("toast-stack")
+            .occlude()
             .flex()
             .flex_col()
             .items_end()
@@ -502,7 +503,6 @@ impl Render for ToastLayer {
                 ("icons/copy.svg", "复制")
             };
             let copy_button = Button::icon(format!("toast-copy-{}", id.sequence), copy_icon)
-                .no_occlude()
                 .when(toast.copied, |button| {
                     button.color(color::current(cx).status_success)
                 })
@@ -515,7 +515,6 @@ impl Render for ToastLayer {
             let layer = cx.entity().clone();
             let close_button =
                 Button::icon(format!("toast-close-{}", id.sequence), "icons/close.svg")
-                    .no_occlude()
                     .label("关闭")
                     .on_click(move |_, _window, cx| {
                         layer.update(cx, |layer, cx| layer.hide(id, cx));
@@ -590,7 +589,6 @@ impl Render for ToastLayer {
                                     action.label.clone(),
                                 )
                                 .style(ButtonStyle::Solid)
-                                .no_occlude()
                                 .on_click(move |_, window, cx| {
                                     on_click(window, cx);
                                     layer.update(cx, |layer, cx| layer.hide(id, cx));

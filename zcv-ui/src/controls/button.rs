@@ -62,7 +62,7 @@ impl Button {
 
     fn new(id: impl Into<ElementId>, content: ButtonContent) -> Self {
         Self {
-            base: Clickable::new(id).occlude(true),
+            base: Clickable::new(id),
             content,
             size: ButtonSize::Compact,
             corner_radius: None,
@@ -71,12 +71,6 @@ impl Button {
             wrap_text: false,
             keyboard_focusable: false,
         }
-    }
-
-    /// 关闭 hitbox 遮蔽：按钮位于浮层内时避免遮蔽外层元素的 hover 命中。
-    pub fn no_occlude(mut self) -> Self {
-        self.base = self.base.occlude(false);
-        self
     }
 
     /// 在可用宽度内换行，并随文字增加按钮高度。

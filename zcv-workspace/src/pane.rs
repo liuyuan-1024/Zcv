@@ -1386,7 +1386,6 @@ fn is_preview_item(item: &dyn ItemHandle, cx: &App) -> bool {
 fn close_button(pane_entity: &Entity<Pane>, item_id: EntityId, cx: &App) -> impl IntoElement {
     let entity = pane_entity.clone();
     Button::icon(("tab-close", item_id), "icons/close.svg")
-        .no_occlude()
         .label("关闭")
         .shortcut(zcv_keymap::display_shortcut(&CloseTab, cx))
         .on_click(move |_: &gpui::ClickEvent, window, cx: &mut App| {

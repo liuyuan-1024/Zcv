@@ -1,4 +1,4 @@
-//! `Clickable` —— 为自定义内容和交互控件提供统一鼠标交互、热区与遮蔽的轻量容器。
+//! `Clickable` —— 为自定义内容和交互控件提供统一鼠标交互与热区的轻量容器。
 //!
 //! 适用于内容布局不属于标准图文按钮、但仍需要悬停提示或鼠标操作的场景。
 
@@ -11,7 +11,7 @@ use gpui::{
 };
 use zcv_theme::{color, radius, scale, typography};
 
-use crate::TooltipSpec;
+use crate::{MouseInteraction, TooltipSpec};
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -130,7 +130,6 @@ pub struct Clickable {
     style: ButtonStyle,
     hover_fill: bool,
     disabled: bool,
-    occlude: bool,
     tooltip: TooltipSpec,
     on_click: Option<ClickHandler>,
     on_right_click: Option<RightClickHandler>,
@@ -148,7 +147,6 @@ impl Clickable {
             style: ButtonStyle::Ghost,
             hover_fill: true,
             disabled: false,
-            occlude: false,
             tooltip: TooltipSpec::default(),
             on_click: None,
             on_right_click: None,
@@ -212,12 +210,6 @@ impl Clickable {
         self.disabled
     }
 
-    /// 遮蔽下层鼠标交互，保留滚轮事件。
-    pub(crate) fn occlude(mut self, occlude: bool) -> Self {
-        self.occlude = occlude;
-        self
-    }
-
     pub(crate) fn shortcut(mut self, shortcut: Option<impl Into<String>>) -> Self {
         self.tooltip = self.tooltip.with_shortcut(shortcut);
         self
@@ -262,11 +254,10 @@ impl Clickable {
         self.id.clone()
     }
 
-    /// 渲染正方形紧凑交互热区：外层按 [`ButtonSize::Compact`] 正方形尺寸布局并居中承载内层视觉图形，实现视觉尺寸与交互热区的解耦。
+    /// 紧凑热区只决定尺寸和对齐。行内控件与父行共享悬停，点击由各自的事件处理器隔离。
     pub(crate) fn render_compact_target(self, window: &Window, cx: &App) -> Stateful<Div> {
         let hit_size = ButtonSize::Compact.square_size(window, cx);
         self.padding(Pixels::ZERO)
-            .occlude(true)
             .render_root(cx)
             .size(hit_size)
             .flex()
@@ -281,8 +272,7 @@ impl Clickable {
             .id(self.id)
             .rounded(self.corner_radius)
             .px(self.padding_x)
-            .py(self.padding_y)
-            .when(self.occlude, |element| element.block_mouse_except_scroll());
+            .py(self.padding_y);
         element = match self.flex_sizing {
             FlexSizing::Fixed => element.flex_none(),
             FlexSizing::Grow => element.flex_1().min_w_0(),
@@ -306,33 +296,23 @@ impl Clickable {
                 element = element.active(move |style| style.bg(active));
             }
         }
-        if !self.disabled
-            && let Some(on_click) = self.on_click
-        {
-            element = element
-                .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                    cx.stop_propagation();
-                })
-                .on_click(move |event, window, cx| {
-                    if event.is_right_click() {
-                        return;
-                    }
-                    on_click(event, window, cx);
-                    cx.stop_propagation();
-                });
+        if self.disabled {
+            element = element.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        } else if let Some(on_click) = self.on_click {
+            element = element.on_action_click(move |event, window, cx| on_click(event, window, cx));
         }
-        if !self.disabled
-            && let Some(on_right_click) = self.on_right_click
-        {
-            element = element
-                .on_mouse_down(MouseButton::Right, |_event, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-                .on_mouse_up(MouseButton::Right, move |event, window, cx| {
-                    on_right_click(event, window, cx);
-                    cx.stop_propagation();
-                });
+        if let Some(on_right_click) = self.on_right_click.filter(|_| !self.disabled) {
+            element =
+                element
+                    .on_context_press(|_, _, _| {})
+                    .on_aux_click(move |event, window, cx| {
+                        if let ClickEvent::Mouse(click) = event
+                            && event.is_right_click()
+                        {
+                            cx.stop_propagation();
+                            on_right_click(&click.up, window, cx);
+                        }
+                    });
         }
         if let Some(build) = self.tooltip.build() {
             element = element.tooltip(build);

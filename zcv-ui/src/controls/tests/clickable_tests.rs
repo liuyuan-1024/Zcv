@@ -58,3 +58,32 @@ fn solid_button_blends_hover_and_active_over_element_background(cx: &mut TestApp
         );
     });
 }
+
+#[gpui::test]
+fn right_click_requires_press_and_release_on_the_same_control(cx: &mut TestAppContext) {
+    use gpui::{Context, Modifiers, Render, point};
+    use std::cell::Cell;
+
+    struct Host(Rc<Cell<usize>>);
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let clicks = self.0.clone();
+            div().size_full().child(
+                div().w(px(80.)).child(
+                    Clickable::new("target")
+                        .child("菜单")
+                        .on_right_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                ),
+            )
+        }
+    }
+    let clicks = Rc::new(Cell::new(0));
+    let (_, cx) = cx.add_window_view(|_, _| Host(clicks.clone()));
+    let inside = point(px(10.), px(10.));
+    let outside = point(px(120.), px(120.));
+    for (down, up) in [(outside, inside), (inside, outside), (inside, inside)] {
+        cx.simulate_mouse_down(down, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(up, MouseButton::Right, Modifiers::default());
+    }
+    assert_eq!(clicks.get(), 1);
+}

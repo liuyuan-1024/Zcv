@@ -1,6 +1,6 @@
 use super::*;
 
-use gpui::{Context, Modifiers, Render, TestAppContext};
+use gpui::{Context, InteractiveElement, Modifiers, Render, TestAppContext};
 
 #[derive(Clone)]
 struct TestScrollHandle {
@@ -28,6 +28,7 @@ impl ScrollableHandle for TestScrollHandle {
 }
 
 struct ScrollbarTestView {
+    covered: bool,
     scrollbar: Scrollbar<TestScrollHandle>,
     render_count: Rc<Cell<usize>>,
 }
@@ -39,6 +40,7 @@ impl Render for ScrollbarTestView {
             .size_full()
             .relative()
             .child(div().absolute().inset_0().child(self.scrollbar.clone()))
+            .children(self.covered.then(|| div().absolute().inset_0().occlude()))
     }
 }
 
@@ -51,6 +53,7 @@ fn dragging_the_scrollbar_thumb_updates_its_handle(cx: &mut TestAppContext) {
     let scrollbar = Scrollbar::vertical(handle.clone());
     let render_count = Rc::new(Cell::new(0));
     let (_, cx) = cx.add_window_view(move |_window, _cx| ScrollbarTestView {
+        covered: false,
         scrollbar,
         render_count,
     });
@@ -90,6 +93,7 @@ fn hovering_scrollbar_thumb_transitions_state_and_refreshes_immediately(cx: &mut
     let render_count = Rc::new(Cell::new(0));
     let render_count_for_view = Rc::clone(&render_count);
     let (_, cx) = cx.add_window_view(move |_window, _cx| ScrollbarTestView {
+        covered: false,
         scrollbar,
         render_count: render_count_for_view,
     });
@@ -135,4 +139,20 @@ fn hovering_scrollbar_thumb_transitions_state_and_refreshes_immediately(cx: &mut
         "移出滑块热区应立即回到 Idle"
     );
     assert!(render_count.get() > after_enter, "退出悬停态应立即触发重绘");
+}
+
+#[gpui::test]
+fn covered_scrollbar_cannot_start_dragging(cx: &mut TestAppContext) {
+    let handle = TestScrollHandle {
+        requested_offset: Rc::new(Cell::new(Pixels::ZERO)),
+        drag_started: Rc::new(Cell::new(false)),
+    };
+    let (_, cx) = cx.add_window_view(|_, _| ScrollbarTestView {
+        covered: true,
+        scrollbar: Scrollbar::vertical(handle.clone()),
+        render_count: Rc::new(Cell::new(0)),
+    });
+    let thumb = cx.update(|window, _| point(window.bounds().right() - px(4.), px(10.)));
+    cx.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::default());
+    assert!(!handle.drag_started.get(), "浮层下的滚动条不应响应按下");
 }

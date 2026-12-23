@@ -6,6 +6,7 @@ mod canvas_viewport;
 mod contrast;
 mod divider;
 mod layout;
+mod mouse;
 mod selection_shape;
 mod surface;
 mod text;
@@ -19,6 +20,7 @@ pub use layout::{
     Bar, bar_height, centered_empty_state, content_inset, control_inset, row_height,
     tree_vertical_inset,
 };
+pub use mouse::{MouseInteraction, on_hitbox_press};
 pub use selection_shape::{
     ALL_STRAIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, Corner, CornerStyle, SelectionContourLine,
     SelectionSegmentShape, TOP_LEFT, TOP_RIGHT, paint_selection_segment, selection_corner_radius,

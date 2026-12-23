@@ -1,6 +1,6 @@
 //! 树行的折叠控件；展开状态由所在面板提供。
 //!
-//! 构建在 [`Clickable`] 之上：外层使用紧凑热区提供点击容错与下层遮蔽，内层折叠图标保持 `window.rem_size()`，与树形图标体系对齐。
+//! 构建在 [`Clickable`] 之上：外层使用紧凑热区扩大可点击范围并保留父行悬停，内层折叠图标保持 `window.rem_size()`，与树形图标体系对齐。
 
 use gpui::{App, ElementId, IntoElement, RenderOnce, Role, ViewElement, Window, prelude::*};
 

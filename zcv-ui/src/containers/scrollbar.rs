@@ -6,9 +6,9 @@ use std::{cell::Cell, ops::Range, rc::Rc};
 use gpui::{
     AnyElement, App, Bounds, Corners, CursorStyle, DefiniteLength, DispatchPhase, Div, Element,
     ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    Point, ScrollEvent, ScrollHandle, Style, Styled, UniformListDecoration,
-    UniformListScrollHandle, Window, div, fill, point, px, relative, size,
+    ListState, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
+    ScrollEvent, ScrollHandle, Style, Styled, UniformListDecoration, UniformListScrollHandle,
+    Window, div, fill, point, px, relative, size,
 };
 use zcv_theme::{color, scale};
 
@@ -460,15 +460,7 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
 
         let interaction = Rc::clone(&self.interaction);
         let handle = self.handle.clone();
-        let down_hitbox = hitbox.clone();
-        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            // 不能依赖 is_hovered：终端刚接收键盘输入时，框架会暂时关闭悬停状态。
-            if phase != DispatchPhase::Bubble
-                || event.button != MouseButton::Left
-                || !down_hitbox.bounds.contains(&event.position)
-            {
-                return;
-            }
+        crate::on_hitbox_press(hitbox.clone(), window, move |event, window, _| {
             let drag_scroll_position = (-axis.max_offset(handle.offset()))
                 .clamp(Pixels::ZERO, axis.max_offset(handle.max_offset()));
             interaction.set_state(
@@ -479,7 +471,6 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
                 window,
             );
             handle.drag_started();
-            cx.stop_propagation();
         });
 
         let interaction = Rc::clone(&self.interaction);

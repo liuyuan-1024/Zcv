@@ -1,12 +1,12 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Context, Modifiers, MouseButton, Pixels, Render, TestAppContext, Window, div, point,
-    prelude::*, px,
+    Context, Modifiers, MouseButton, Pixels, Render, ScrollDelta, ScrollEvent, ScrollHandle,
+    TestAppContext, Window, div, point, prelude::*, px,
 };
 
 use super::Checkbox;
-use crate::{ButtonSize, row_height};
+use crate::{ButtonSize, TreeRowFrame, row_height};
 
 fn assert_close(actual: Pixels, expected: Pixels, what: &str) {
     assert!(
@@ -103,4 +103,68 @@ fn checkbox_decouples_visual_box_from_compact_hit_target(cx: &mut TestAppContext
     // 点击父行其他位置应正常触发父行。
     cx.simulate_click(label_bounds.center(), Modifiers::default());
     assert_eq!(row_clicks.get(), 1);
+}
+
+#[gpui::test]
+fn checkbox_keeps_row_hover_and_list_scrolling(cx: &mut TestAppContext) {
+    struct CheckboxList {
+        hovered: Rc<Cell<bool>>,
+        scroll: ScrollHandle,
+        checked: Rc<Cell<bool>>,
+    }
+
+    impl Render for CheckboxList {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let hovered = self.hovered.clone();
+            let checked = self.checked.clone();
+            div()
+                .id("changes")
+                .w(px(240.))
+                .h(px(100.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(
+                    TreeRowFrame::default()
+                        .content("文件.rs")
+                        .trailing(
+                            Checkbox::new("stage", checked.get())
+                                .on_click(move |_, _| checked.set(true)),
+                        )
+                        .interactive("file", window, cx)
+                        .debug_selector(|| "file-row".into())
+                        .on_hover(move |inside, _, _| hovered.set(*inside))
+                        .on_click(|_, _, _| panic!("点击复选框不应触发行点击")),
+                )
+                .child(div().h(px(400.)))
+        }
+    }
+
+    let hovered = Rc::new(Cell::new(false));
+    let scroll = ScrollHandle::new();
+    let checked = Rc::new(Cell::new(false));
+    let (_, cx) = cx.add_window_view(|_, _| CheckboxList {
+        hovered: hovered.clone(),
+        scroll: scroll.clone(),
+        checked: checked.clone(),
+    });
+    let row = cx.debug_bounds("file-row").unwrap();
+    let checkbox = cx.debug_bounds("checkbox-box").unwrap();
+    cx.simulate_mouse_move(row.center(), None, Modifiers::default());
+    assert!(hovered.get(), "进入文件行应触发行悬停");
+    cx.simulate_mouse_move(checkbox.center(), None, Modifiers::default());
+    assert!(hovered.get(), "移到复选框时应保留整行悬停");
+    cx.simulate_click(checkbox.center(), Modifiers::default());
+    assert!(checked.get(), "点击复选框应触发自身操作");
+    cx.simulate_event(ScrollEvent {
+        position: checkbox.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-50.))),
+        ..Default::default()
+    });
+    assert!(scroll.offset().y < px(0.), "在复选框上滚动应移动列表");
+    cx.simulate_mouse_move(
+        row.bottom_right() + point(px(1.), px(1.)),
+        None,
+        Modifiers::default(),
+    );
+    assert!(!hovered.get(), "离开文件行应取消悬停");
 }

@@ -29,7 +29,6 @@ impl Switch {
         Self {
             base: Clickable::new(id)
                 .padding(scale::S2)
-                .occlude(true)
                 .without_hover_fill()
                 .on_click(move |_, window, cx| on_change(!checked, window, cx)),
             checked,

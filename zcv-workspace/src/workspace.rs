@@ -70,7 +70,7 @@ pub use searchable::{
     Direction, SearchEvent, SearchableItem, SearchableItemHandle, WeakSearchableItemHandle,
 };
 pub use status_bar::StatusItemView;
-pub use top_bar::TopBar;
+pub use top_bar::{AppMenuItem, AppSubmenuItem, ApplicationMenuSpec, TopBar, set_application_menu};
 pub use window_bounds::load_window_bounds;
 pub use window_zoom::{WindowZoom, ZoomChange, ZoomTarget};
 pub use workspace_state::{

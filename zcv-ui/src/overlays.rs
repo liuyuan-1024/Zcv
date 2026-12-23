@@ -11,12 +11,14 @@ mod toast;
 mod tooltip;
 
 pub use confirm::{ConfirmAnswer, ConfirmOverlay};
-pub use context_menu::{ContextMenu, ContextMenuEntry, ContextMenuItem};
+pub use context_menu::{
+    ContextMenu, ContextMenuEntry, ContextMenuItem, ContextMenuSubmenu, SubmenuItem,
+};
 pub use context_menu_host::ContextMenuHost;
 pub use dropdown_menu::DropdownMenu;
 pub use focus_trap::FocusTrap;
 pub(crate) use focus_trap::register_focus_stop;
-pub use overlay::{OverlayAnchor, overlay};
+pub use overlay::{OverlayAnchor, OverlayPlacement, OverlaySide, overlay};
 pub use popover_host::{PopoverHost, PopoverLayer};
 pub use toast::{ToastAction, ToastId, ToastKind, ToastLayer};
 pub use tooltip::{ShortcutResolver, TooltipSpec};

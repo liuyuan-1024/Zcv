@@ -14,6 +14,9 @@ use crate::{
 mod application_menu;
 
 use application_menu::ApplicationMenu;
+pub use application_menu::{
+    AppMenuItem, AppSubmenuItem, ApplicationMenuSpec, set_application_menu,
+};
 
 pub struct TopBar {
     pub recent_projects: Entity<RecentProjects>,

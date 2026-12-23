@@ -1,17 +1,19 @@
-//! 窗口内应用菜单由 GPUI 的应用菜单定义派生。
+//! 窗口内应用菜单由应用装配层安装的 `ApplicationMenuSpec` 直接呈现。
+
+use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, Entity, OwnedMenu, OwnedMenuItem, Render, Window, div, prelude::*,
+    Action, AnyElement, App, Context, Entity, Render, SharedString, Window, div, prelude::*,
 };
-use zcv_actions::CheckForUpdates;
 use zcv_theme::color;
 use zcv_title_bar::TitleBar;
 use zcv_ui::{
-    Button, ContextMenu, ContextMenuEntry, ContextMenuHost, ContextMenuItem, OverlayAnchor,
-    PopoverLayer,
+    Button, ContextMenu, ContextMenuEntry, ContextMenuHost, ContextMenuSubmenu, OverlayAnchor,
+    PopoverLayer, SubmenuItem,
 };
 
 use super::super::super::TopBar;
+use super::super::{AppMenuItem, AppSubmenuItem, ApplicationMenuSpec};
 
 pub(in crate::top_bar) struct ApplicationMenu {
     view: Entity<ApplicationMenuView>,
@@ -30,16 +32,36 @@ impl ApplicationMenu {
 }
 
 struct ApplicationMenuView {
-    menus: Vec<OwnedMenu>,
+    items: Rc<[AppMenuItem]>,
     host: ContextMenuHost,
+}
+
+fn build_action_entry(
+    label: &SharedString,
+    action: &dyn Action,
+    checked: bool,
+    disabled: bool,
+    cx: &App,
+) -> ContextMenuEntry {
+    let mut entry = ContextMenuEntry::action(label.clone(), action.boxed_clone())
+        .checked(checked)
+        .disabled(disabled);
+    if let Some(shortcut) = zcv_keymap::display_shortcut(action, cx) {
+        entry = entry.end_slot_text(shortcut);
+    }
+    entry
 }
 
 impl ApplicationMenuView {
     fn new(layer: PopoverLayer, cx: &mut Context<Self>) -> Self {
-        let menus = cx.get_menus().expect("应用菜单必须先于工作区安装");
-        assert!(!menus.is_empty(), "应用菜单至少需要一个顶层菜单");
+        let items = cx
+            .try_global::<ApplicationMenuSpec>()
+            .expect("应用菜单必须先于工作区安装")
+            .items
+            .clone();
+        assert!(!items.is_empty(), "应用菜单至少需要一个顶层条目");
         Self {
-            menus,
+            items,
             host: ContextMenuHost::in_layer(cx.focus_handle(), layer),
         }
     }
@@ -49,54 +71,58 @@ impl ApplicationMenuView {
             self.host.dismiss(window, cx);
             return;
         }
+        let items = Rc::clone(&self.items);
         let menu = ContextMenu::build(window, cx, |mut panel, window, cx| {
             if let Some(context) = window.focused(cx) {
                 panel = panel.context(context);
             }
-            let mut update = None;
-            for menu in &self.menus {
-                let mut items = Vec::new();
-                for item in &menu.items {
-                    match item {
-                        OwnedMenuItem::Separator => items.push(ContextMenuItem::Separator),
-                        OwnedMenuItem::Action {
-                            name,
-                            action,
-                            checked,
-                            disabled,
-                            ..
-                        } => {
-                            let mut entry =
-                                ContextMenuEntry::action(name.clone(), action.boxed_clone())
-                                    .checked(*checked)
-                                    .disabled(*disabled || menu.disabled);
-                            if let Some(shortcut) = zcv_keymap::display_shortcut(&**action, cx) {
-                                entry = entry.end_slot_text(shortcut);
-                            }
-                            if action.as_any().is::<CheckForUpdates>() {
-                                update = Some(entry);
-                            } else {
-                                items.push(entry.into());
-                            }
-                        }
-                        _ => panic!("窗口内应用菜单只支持操作与分隔线"),
+            for item in items.iter() {
+                match item {
+                    AppMenuItem::Item(AppSubmenuItem::Separator) => panel = panel.separator(),
+                    AppMenuItem::Item(AppSubmenuItem::Info(text)) => {
+                        panel = panel.info(text.clone())
+                    }
+                    AppMenuItem::Item(AppSubmenuItem::Action {
+                        label,
+                        action,
+                        checked,
+                        disabled,
+                    }) => {
+                        panel = panel.entry(build_action_entry(
+                            label, &**action, *checked, *disabled, cx,
+                        ))
+                    }
+                    AppMenuItem::Submenu {
+                        label,
+                        disabled,
+                        items,
+                    } => {
+                        let submenu_items = items
+                            .iter()
+                            .map(|sub| match sub {
+                                AppSubmenuItem::Separator => SubmenuItem::Separator,
+                                AppSubmenuItem::Info(text) => SubmenuItem::Info(text.clone()),
+                                AppSubmenuItem::Action {
+                                    label,
+                                    action,
+                                    checked,
+                                    disabled: item_disabled,
+                                } => build_action_entry(
+                                    label,
+                                    &**action,
+                                    *checked,
+                                    *item_disabled || *disabled,
+                                    cx,
+                                )
+                                .into(),
+                            })
+                            .collect();
+                        panel = panel.submenu(
+                            ContextMenuSubmenu::new(label.clone(), submenu_items)
+                                .disabled(*disabled),
+                        );
                     }
                 }
-                // GPUI 使用 Window 标识 AppKit 窗口菜单。
-                let label = if menu.name.as_ref() == "Window" {
-                    "窗口"
-                } else {
-                    menu.name.as_ref()
-                };
-                panel = panel.entry(
-                    ContextMenuEntry::submenu(label.to_owned(), items).disabled(menu.disabled),
-                );
-            }
-            panel = panel.separator().entry(
-                ContextMenuEntry::new(concat!("版本 ", env!("CARGO_PKG_VERSION"))).disabled(true),
-            );
-            if let Some(update) = update {
-                panel = panel.entry(update);
             }
             panel.select_checked_or_first()
         });

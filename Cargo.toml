@@ -44,7 +44,7 @@ members = [
 ]
 resolver = "3"
 [workspace.package]
-version = "0.12.86"
+version = "0.12.87"
 edition = "2024"
 
 [workspace.lints.rust]

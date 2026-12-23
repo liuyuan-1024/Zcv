@@ -24,8 +24,9 @@ pub use controls::{
 };
 pub use overlays::{
     ConfirmAnswer, ConfirmOverlay, ContextMenu, ContextMenuEntry, ContextMenuHost, ContextMenuItem,
-    DropdownMenu, FocusTrap, OverlayAnchor, PopoverHost, PopoverLayer, ShortcutResolver,
-    ToastAction, ToastId, ToastKind, ToastLayer, TooltipSpec, overlay,
+    ContextMenuSubmenu, DropdownMenu, FocusTrap, OverlayAnchor, OverlayPlacement, OverlaySide,
+    PopoverHost, PopoverLayer, ShortcutResolver, SubmenuItem, ToastAction, ToastId, ToastKind,
+    ToastLayer, TooltipSpec, overlay,
 };
 pub use primitives::{
     ALL_STRAIGHT, AUTOSCROLL_INTERVAL, BOTTOM_LEFT, BOTTOM_RIGHT, Bar, BlinkManager,

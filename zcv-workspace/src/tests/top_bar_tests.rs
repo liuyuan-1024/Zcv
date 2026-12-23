@@ -28,6 +28,8 @@ fn quick_access_leaves_room_for_top_bar_buttons_at_large_ui_sizes(cx: &mut TestA
         zcv_editor::init(cx, languages.clone());
         cx.on_action(move |_: &OpenSettings, _| opened.set(true));
         #[cfg(not(target_os = "macos"))]
+        crate::set_application_menu(vec![crate::AppMenuItem::action("设置", OpenSettings)], cx);
+        #[cfg(target_os = "macos")]
         cx.set_menus([
             gpui::Menu::new("应用").items([gpui::MenuItem::action("设置", OpenSettings)])
         ]);

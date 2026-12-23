@@ -1,10 +1,10 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Context, FocusHandle, IntoElement, Menu, MenuItem, Modifiers, Render, TestAppContext,
-    VisualTestContext, Window, point, px, size,
+    Context, FocusHandle, IntoElement, Modifiers, Render, TestAppContext, VisualTestContext,
+    Window, point, px, size,
 };
-use zcv_actions::{About, CheckForUpdates, menu};
+use zcv_actions::{About, CheckForUpdates, Undo, menu};
 
 use super::*;
 
@@ -25,18 +25,54 @@ impl Render for MenuHost {
 
 fn install_menus(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        cx.set_menus([
-            Menu::new("Zcv").items([
-                MenuItem::action("关于", About),
-                MenuItem::separator(),
-                MenuItem::action("检查更新", CheckForUpdates),
-            ]),
-            Menu::new("帮助").items([
-                MenuItem::action("不可用", About).disabled(true),
-                MenuItem::separator(),
-                MenuItem::action("帮助信息", About),
-            ]),
-        ]);
+        crate::set_application_menu(
+            vec![
+                AppMenuItem::Submenu {
+                    label: "分类一".into(),
+                    disabled: false,
+                    items: vec![
+                        AppSubmenuItem::Action {
+                            label: "关于".into(),
+                            action: Box::new(About),
+                            checked: false,
+                            disabled: false,
+                        },
+                        AppSubmenuItem::Separator,
+                        AppSubmenuItem::Action {
+                            label: "撤销".into(),
+                            action: Box::new(Undo),
+                            checked: false,
+                            disabled: false,
+                        },
+                    ]
+                    .into(),
+                },
+                AppMenuItem::Submenu {
+                    label: "帮助".into(),
+                    disabled: false,
+                    items: vec![
+                        AppSubmenuItem::Action {
+                            label: "不可用".into(),
+                            action: Box::new(About),
+                            checked: false,
+                            disabled: true,
+                        },
+                        AppSubmenuItem::Separator,
+                        AppSubmenuItem::Action {
+                            label: "帮助信息".into(),
+                            action: Box::new(About),
+                            checked: false,
+                            disabled: false,
+                        },
+                    ]
+                    .into(),
+                },
+                AppMenuItem::separator(),
+                AppMenuItem::info("版本 1.0.0"),
+                AppMenuItem::action("检查更新", CheckForUpdates),
+            ],
+            cx,
+        );
     });
 }
 
@@ -81,7 +117,7 @@ fn application_menu_restores_focus_after_close(cx: &mut TestAppContext) {
 #[gpui::test]
 fn application_menu_switches_on_hover(cx: &mut TestAppContext) {
     let (_, visual, _) = open_application_menu(cx);
-    let root = visual.debug_bounds("overlay-panel").unwrap();
+    let root = visual.debug_bounds("context-menu").unwrap();
     let trigger = visual.debug_bounds("application-menu-trigger").unwrap();
     assert!(root.top() >= trigger.bottom());
     for selector in ["context-menu-item-0", "context-menu-item-1"] {
@@ -90,7 +126,7 @@ fn application_menu_switches_on_hover(cx: &mut TestAppContext) {
         visual.run_until_parked();
         let child = visual.debug_bounds("submenu-panel").unwrap();
         assert!(child.left() > row.center().x);
-        assert_eq!(visual.debug_bounds("overlay-panel"), Some(root));
+        assert_eq!(visual.debug_bounds("context-menu"), Some(root));
     }
     let row = visual
         .debug_bounds("submenu-item-2")
@@ -177,4 +213,73 @@ fn application_menu_exposes_update_at_root(cx: &mut TestAppContext) {
     visual.dispatch_action(menu::Confirm);
     visual.run_until_parked();
     assert!(invoked.get());
+}
+
+#[gpui::test]
+fn application_menu_dispatches_edit_action_to_previous_focus_chain(cx: &mut TestAppContext) {
+    install_menus(cx);
+    let undo_count = Rc::new(Cell::new(0usize));
+
+    struct FocusChainMenuHost {
+        menu: Entity<ApplicationMenuView>,
+        target_focus: FocusHandle,
+        undo_count: Rc<Cell<usize>>,
+    }
+
+    impl Render for FocusChainMenuHost {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let undo_count = self.undo_count.clone();
+            div()
+                .size_full()
+                .flex()
+                .items_start()
+                .child(self.menu.clone())
+                .child(
+                    div()
+                        .track_focus(&self.target_focus)
+                        .on_action(cx.listener(move |_, _: &Undo, _, _| {
+                            undo_count.set(undo_count.get() + 1);
+                        }))
+                        .size(px(20.0)),
+                )
+        }
+    }
+
+    let (host, visual) = cx.add_window_view(|_, cx| {
+        let menu = cx.new(|cx| ApplicationMenuView::new(PopoverLayer::default(), cx));
+        FocusChainMenuHost {
+            menu,
+            target_focus: cx.focus_handle(),
+            undo_count: undo_count.clone(),
+        }
+    });
+    let window = *visual.windows().last().expect("窗口应已创建");
+    visual.simulate_window_resize(window, size(px(720.0), px(600.0)));
+    let target_focus = visual.read_entity(&host, |host, _| host.target_focus.clone());
+    visual.update(|window, cx| {
+        window.focus(&target_focus, cx);
+    });
+
+    let trigger = visual.debug_bounds("application-menu-trigger").unwrap();
+    visual.simulate_click(trigger.center(), Modifiers::default());
+    visual.run_until_parked();
+
+    visual.dispatch_action(menu::OpenSubmenu);
+    visual.run_until_parked();
+    // 跳过第 0 项（关于）和第 1 项（分隔线），选中第 2 项（撤销）。
+    visual.dispatch_action(menu::SelectNext);
+    visual.dispatch_action(menu::Confirm);
+    visual.run_until_parked();
+
+    assert_eq!(
+        undo_count.get(),
+        1,
+        "编辑类 Action 应派发到打开菜单前的焦点链"
+    );
+    visual.update(|window, _| {
+        assert!(
+            target_focus.is_focused(window),
+            "执行命令后应把焦点归还给打开前的焦点链"
+        );
+    });
 }

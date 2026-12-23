@@ -1,4 +1,4 @@
-//! 多 Pane 分屏、克隆、预览右侧分屏、跨 Pane 拖拽与递归持久化行为测试。
+//! 多 Pane 分屏、克隆、源码与预览分屏、跨 Pane 拖拽与递归持久化行为测试。
 
 use std::{
     cell::RefCell,
@@ -12,9 +12,10 @@ use std::{
 };
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Render, SharedString,
-    TestAppContext, Window, div,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Modifiers, Render, SharedString,
+    TestAppContext, VisualTestContext, Window, div,
 };
+use zcv_actions::TogglePreview;
 use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::MultiBuffer;
 use zcv_path::AbsolutePathBuf;
@@ -24,9 +25,10 @@ use zcv_text::{Buffer, BufferConfig};
 
 use super::super::*;
 use crate::{
-    Item, ItemEvent, ItemHandle, ItemProvider, LoadedFile, PreviewDocument, PreviewItem,
-    PreviewProvider, SplitDirection, StatusItemView, WindowZoom, register, register_item_provider,
-    test_support::{QuietWatcher, init_test_storage},
+    Item, ItemEvent, ItemHandle, ItemProvider, LoadedFile, PreviewControls, PreviewDocument,
+    PreviewItem, PreviewItemHandle, PreviewProvider, SplitDirection, StatusItemView, WindowZoom,
+    register, register_item_provider,
+    test_support::{QuietWatcher, empty_workspace, init_test_storage},
 };
 
 struct SplitTestItem {
@@ -160,7 +162,7 @@ impl Item for SplitPreviewView {
         &self,
         self_handle: &Entity<Self>,
         _: &App,
-    ) -> Option<Box<dyn crate::PreviewItemHandle>> {
+    ) -> Option<Box<dyn PreviewItemHandle>> {
         Some(Box::new(self_handle.clone()))
     }
 }
@@ -357,64 +359,168 @@ fn split_moves_non_cloneable_item_and_skips_single_non_cloneable_tab(cx: &mut Te
     });
 }
 
-#[gpui::test]
-fn toggle_preview_opens_in_right_split_and_reuses_existing_preview(cx: &mut TestAppContext) {
+fn preview_workspace(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     cx.update(|cx| {
         cx.set_global(SettingsStore::new(UserSettings::default()));
         register(MarkdownTestPreviewProvider, cx);
     });
-    let directory = tempfile::tempdir().unwrap();
     let (workspace, visual) = cx.add_window_view(|window, cx| {
-        init_test_storage(cx);
-        Workspace::build(
-            empty_project(cx),
-            directory.path().to_path_buf(),
-            directory.path().join("bounds.json"),
-            WindowZoom::default(),
-            window,
-            cx,
-            |_, _, _| {},
-        )
+        empty_workspace(Arc::new(LanguageRegistry::new()), window, cx)
+    });
+    visual.run_until_parked();
+    (workspace, visual)
+}
+
+fn attach_preview_controls(pane: &Entity<Pane>, window: &mut Window, cx: &mut Context<Workspace>) {
+    let workspace = cx.weak_entity();
+    let controls = cx.new(|_| PreviewControls::new(workspace));
+    let toolbar = pane.read(cx).toolbar().clone();
+    toolbar.update(cx, |toolbar, cx| toolbar.add_item(controls, window, cx));
+}
+
+#[gpui::test]
+fn toggle_preview_opens_source_on_right_and_reuses_right_pane(cx: &mut TestAppContext) {
+    let (workspace, visual) = preview_workspace(cx);
+
+    workspace.update_in(visual, |workspace, window, cx| {
+        let preview_pane = workspace.active_pane().clone();
+        let source = markdown_source(cx);
+        let source_id = source.entity_id();
+        let preview = cx.new(|cx| SplitPreviewView {
+            path: PathBuf::from("README.md"),
+            source: Box::new(source),
+            focus: cx.focus_handle(),
+        });
+        let preview_id = preview.entity_id();
+        preview_pane.update(cx, |pane, cx| {
+            pane.open_item(Box::new(preview), false, window, cx)
+        });
+
+        workspace.toggle_preview(preview_id, window, cx);
+        let right = workspace.active_pane().clone();
+        assert_eq!(workspace.panes(), vec![preview_pane.clone(), right.clone()]);
+        assert_eq!(right.read(cx).active_item().unwrap().item_id(), source_id);
+        assert_eq!(preview_pane.read(cx).tabs().count(), 1);
     });
     visual.run_until_parked();
 
     workspace.update_in(visual, |workspace, window, cx| {
-        let source_pane = workspace.active_pane().clone();
-        let buffer = Buffer::from_text("# 标题".to_string(), BufferConfig::default()).unwrap();
-        let lang_buffer =
-            cx.new(|cx| LanguageBuffer::new(buffer, None, Arc::new(LanguageRegistry::new()), cx));
-        let multi_buffer = cx.new(|cx| MultiBuffer::singleton(lang_buffer, cx));
-        let md_path = PathBuf::from("README.md");
-        let source_item =
-            cx.new(|cx| SplitTestItem::with_buffer("README.md", md_path.clone(), multi_buffer, cx));
-        source_pane.update(cx, |pane, cx| {
-            pane.open_item(Box::new(source_item), false, window, cx)
+        let right = workspace.active_pane().clone();
+        let preview_pane = workspace.panes()[0].clone();
+        let source_id = right.read(cx).active_item().unwrap().item_id();
+        right.update(cx, |pane, cx| {
+            let other = cx.new(|cx| SplitTestItem::non_cloneable("其他", cx));
+            pane.open_item(Box::new(other), false, window, cx);
+            pane.remove_tab(source_id, window, cx);
         });
-
-        // 首次触发预览：自动向右分屏并在右侧打开预览。
-        workspace.toggle_preview(window, cx);
+        workspace.toggle_preview(
+            preview_pane.read(cx).active_item().unwrap().item_id(),
+            window,
+            cx,
+        );
         assert_eq!(workspace.pane_count(), 2);
-        let preview_pane = workspace.active_pane().clone();
-        assert_ne!(preview_pane, source_pane);
+        assert!(workspace.is_active_pane(&right));
+        assert_eq!(right.read(cx).active_item().unwrap().item_id(), source_id);
+        assert_eq!(right.read(cx).tabs().count(), 2);
+    });
+}
+
+fn markdown_source(cx: &mut App) -> Entity<SplitTestItem> {
+    let buffer = Buffer::from_text("# 标题".to_string(), BufferConfig::default()).unwrap();
+    let lang_buffer =
+        cx.new(|cx| LanguageBuffer::new(buffer, None, Arc::new(LanguageRegistry::new()), cx));
+    let multi_buffer = cx.new(|cx| MultiBuffer::singleton(lang_buffer, cx));
+    cx.new(|cx| {
+        SplitTestItem::with_buffer("README.md", PathBuf::from("README.md"), multi_buffer, cx)
+    })
+}
+
+#[gpui::test]
+fn preview_button_reopens_preview_after_closing_original_tab(cx: &mut TestAppContext) {
+    let (workspace, visual) = preview_workspace(cx);
+
+    workspace.update_in(visual, |workspace, window, cx| {
+        let origin = workspace.active_pane().clone();
+        let source = markdown_source(cx);
+        let preview = cx.new(|cx| SplitPreviewView {
+            path: PathBuf::from("README.md"),
+            source: Box::new(source),
+            focus: cx.focus_handle(),
+        });
+        let id = preview.entity_id();
+        origin.update(cx, |pane, cx| {
+            let other = cx.new(|cx| SplitTestItem::non_cloneable("其他", cx));
+            pane.open_item(Box::new(other), false, window, cx);
+            pane.open_item(Box::new(preview), false, window, cx);
+        });
+        workspace.toggle_preview(id, window, cx);
+        attach_preview_controls(workspace.active_pane(), window, cx);
+
+        workspace.activate_pane(origin.clone(), window, cx);
+        origin.update(cx, |pane, cx| pane.remove_tab(id, window, cx));
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        visual.read_entity(&workspace, |workspace, _| workspace.pane_count()),
+        2
+    );
+    let button = visual.debug_bounds("document-preview").unwrap();
+    visual.simulate_click(button.center(), Modifiers::default());
+    visual.run_until_parked();
+    visual.read_entity(&workspace, |workspace, cx| {
+        assert_eq!(workspace.pane_count(), 3);
         assert!(
-            preview_pane
+            workspace
+                .active_pane()
                 .read(cx)
                 .active_item()
                 .unwrap()
                 .as_preview_item(cx)
                 .is_some()
         );
-
-        // 在预览上再次触发：焦点切回左侧源码分屏。
-        workspace.toggle_preview(window, cx);
-        assert!(workspace.is_active_pane(&source_pane));
-        assert_eq!(workspace.pane_count(), 2);
-
-        // 在源码上再次触发：复用已有右侧预览，不创建第三个分屏。
-        workspace.toggle_preview(window, cx);
-        assert!(workspace.is_active_pane(&preview_pane));
-        assert_eq!(workspace.pane_count(), 2);
     });
+}
+
+#[gpui::test]
+fn toggle_preview_opens_in_right_split_and_reuses_existing_preview(cx: &mut TestAppContext) {
+    let (workspace, visual) = preview_workspace(cx);
+
+    workspace.update_in(visual, |workspace, window, cx| {
+        let source_pane = workspace.active_pane().clone();
+        let source_item = markdown_source(cx);
+        source_pane.update(cx, |pane, cx| {
+            pane.open_item(Box::new(source_item), false, window, cx)
+        });
+
+        attach_preview_controls(&source_pane, window, cx);
+    });
+    visual.run_until_parked();
+
+    // 分屏后按钮位置改变，第二次仍点击源码侧的预览按钮。
+    for _ in 0..2 {
+        let button = visual.debug_bounds("document-preview").unwrap();
+        visual.simulate_click(button.center(), Modifiers::default());
+        visual.run_until_parked();
+        workspace.update_in(visual, |workspace, window, cx| {
+            assert_eq!(workspace.pane_count(), 2);
+            let right = workspace.panes()[1].clone();
+            assert!(workspace.is_active_pane(&right));
+            let item = right.read(cx).active_item().unwrap();
+            assert!(item.as_preview_item(cx).is_some());
+            assert!(item.item_focus_handle(cx).is_focused(window));
+        });
+    }
+
+    // 快捷键跟随工作区活动标签，在已有的源码和预览之间切换。
+    let panes = visual.read_entity(&workspace, |workspace, _| workspace.panes());
+    for expected in &panes {
+        visual.dispatch_action(TogglePreview);
+        visual.run_until_parked();
+        visual.read_entity(&workspace, |workspace, _| {
+            assert!(workspace.is_active_pane(expected));
+            assert_eq!(workspace.panes(), panes);
+        });
+    }
 }
 
 #[gpui::test]

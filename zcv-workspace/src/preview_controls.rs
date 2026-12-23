@@ -1,53 +1,48 @@
 //! 活动标签的预览操作入口及事件订阅。
 
-use gpui::{App, Context, EventEmitter, Render, Subscription, Window, div, prelude::*};
+use gpui::{
+    App, Context, EntityId, EventEmitter, Render, Subscription, WeakEntity, Window, div, prelude::*,
+};
 use zcv_actions::TogglePreview;
 use zcv_ui::{Bar, Button};
 
 use crate::{
     ItemEvent, ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView,
-    preview::SourcePreview,
+    Workspace, preview::PreviewAction,
 };
 
 /// 跟随活动 Item 呈现源码与预览切换，以及预览的滚动同步操作。
-#[derive(Default)]
 pub struct PreviewControls {
+    workspace: WeakEntity<Workspace>,
     active_item: Option<Box<dyn ItemHandle>>,
-    action: Option<PreviewAction>,
     _subscription: Option<Subscription>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PreviewAction {
-    Open(&'static str),
-    ReturnToSource,
-}
-
 impl PreviewControls {
-    fn action_for(item: &dyn ItemHandle, cx: &App) -> Option<PreviewAction> {
-        if item.as_preview_item(cx).is_some() {
-            return Some(PreviewAction::ReturnToSource);
+    pub fn new(workspace: WeakEntity<Workspace>) -> Self {
+        Self {
+            workspace,
+            active_item: None,
+            _subscription: None,
         }
-        SourcePreview::for_item(item, cx).map(|preview| PreviewAction::Open(preview.label()))
     }
 
-    fn location(&self) -> PaneToolbarItemLocation {
-        if self.action.is_some() {
+    fn open_button(label: &'static str, cx: &App) -> Button {
+        Button::icon("toolbar-preview", "icons/eye.svg")
+            .label(label)
+            .shortcut(zcv_keymap::display_shortcut(&TogglePreview, cx))
+    }
+
+    fn action(&self, cx: &App) -> Option<(EntityId, PreviewAction)> {
+        let item = self.active_item.as_deref()?;
+        Some((item.item_id(), PreviewAction::for_item(item, cx)?))
+    }
+
+    fn location(&self, cx: &App) -> PaneToolbarItemLocation {
+        if self.action(cx).is_some() {
             PaneToolbarItemLocation::PrimaryRight
         } else {
             PaneToolbarItemLocation::Hidden
-        }
-    }
-
-    fn refresh_action(&mut self, cx: &mut Context<Self>) {
-        let action = self
-            .active_item
-            .as_deref()
-            .and_then(|item| Self::action_for(item, cx));
-        if self.action != action {
-            self.action = action;
-            cx.emit(PaneToolbarItemEvent::ChangeLocation(self.location()));
-            cx.notify();
         }
     }
 }
@@ -67,30 +62,40 @@ impl PaneToolbarItemView for PreviewControls {
             item.subscribe_to_item_events(
                 cx,
                 Box::new(move |event, cx| {
-                    if event == ItemEvent::PathChanged {
-                        let controls = controls.clone();
-                        cx.defer(move |cx| {
-                            let _ = controls.update(cx, |controls, cx| controls.refresh_action(cx));
-                        });
+                    if event != ItemEvent::PathChanged {
+                        return;
                     }
+                    let controls = controls.clone();
+                    cx.defer(move |cx| {
+                        let _ = controls.update(cx, |controls, cx| {
+                            cx.emit(PaneToolbarItemEvent::ChangeLocation(controls.location(cx)));
+                            cx.notify();
+                        });
+                    });
                 }),
             )
         });
-        let action = item.and_then(|item| Self::action_for(item, cx));
-        if self.action != action {
-            self.action = action;
-            cx.notify();
-        }
-        self.location()
+        cx.notify();
+        self.location(cx)
     }
 }
 
 impl Render for PreviewControls {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sync_button = self
-            .active_item
-            .as_deref()
-            .and_then(|item| item.as_preview_item(cx))
+        let Some((item_id, action)) = self.action(cx) else {
+            return div();
+        };
+        let (button, preview) = match action {
+            PreviewAction::Source(preview) => (
+                Button::icon("preview-toolbar-source", "icons/eye_off.svg").label("源码"),
+                Some(preview),
+            ),
+            PreviewAction::Tab { .. } => (Self::open_button("预览", cx), None),
+            PreviewAction::External { provider, .. } => {
+                (Self::open_button(provider.label(), cx), None)
+            }
+        };
+        let sync_button = preview
             .filter(|preview| preview.supports_scroll_sync(cx))
             .map(|preview| {
                 let locked = preview.is_scroll_sync_enabled(cx);
@@ -116,21 +121,15 @@ impl Render for PreviewControls {
                 )
             });
 
-        let button = match self.action {
-            Some(PreviewAction::Open(label)) => Button::icon("toolbar-preview", "icons/eye.svg")
-                .label(label)
-                .shortcut(zcv_keymap::display_shortcut(&TogglePreview, cx)),
-            Some(PreviewAction::ReturnToSource) => {
-                Button::icon("preview-toolbar-source", "icons/eye_off.svg").label("返回源码")
-            }
-            None => return div(),
-        };
+        let workspace = self.workspace.clone();
         Bar::actions()
             .debug_selector(|| "document-preview".into())
-            .children(sync_button)
             .child(button.on_click(move |_, window, cx| {
-                window.dispatch_action(Box::new(TogglePreview), cx);
+                let _ = workspace.update(cx, |workspace, cx| {
+                    workspace.toggle_preview(item_id, window, cx)
+                });
             }))
+            .children(sync_button)
     }
 }
 

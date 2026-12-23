@@ -25,7 +25,7 @@ use zcv_actions::{
     ActivatePrevPane, Cancel, CloseWindow, CopyPath, CopyRelativePath, DecreaseContentZoom,
     DecreaseUiZoom, FocusOrHidePanel, IncreaseContentZoom, IncreaseUiZoom, MinimizeWindow,
     ReopenClosedTab, ResetContentZoom, ResetPaneSizes, ResetUiZoom, SplitDown, SplitLeft,
-    SplitRight, SplitUp, ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow,
+    SplitRight, SplitUp, ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow, TogglePreview,
 };
 use zcv_project::{
     FileSaveConflictPolicy, FileWatcherError, FileWatcherOperation, Project, ProjectEvent,
@@ -427,8 +427,10 @@ impl Workspace {
         workspace.register_action(|workspace, _: &ResetUiZoom, window, cx| {
             workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Reset, window, cx);
         });
-        workspace.register_action(|workspace, _: &zcv_actions::TogglePreview, window, cx| {
-            workspace.toggle_preview(window, cx);
+        workspace.register_action(|workspace, _: &TogglePreview, window, cx| {
+            if let Some(item) = workspace.active_pane().read(cx).active_item() {
+                workspace.toggle_preview(item.item_id(), window, cx);
+            }
         });
         workspace.register_action(|workspace, _: &ReopenClosedTab, window, cx| {
             workspace.reopen_closed_tab(workspace.active_pane.clone(), window, cx);
@@ -1013,19 +1015,6 @@ impl Workspace {
     ) -> Entity<Pane> {
         if let Some(adjacent) = self.center.find_pane_in_direction(from_pane, direction) {
             return adjacent;
-        }
-        // 在无布局几何信息的测试环境中，若同轴已有其他分屏也尽量复用非当前 Pane。
-        let panes = self.center.panes();
-        if panes.len() > 1 {
-            let current_ix = panes.iter().position(|pane| pane == from_pane).unwrap_or(0);
-            let candidate_ix = if direction.increasing() {
-                (current_ix + 1).min(panes.len() - 1)
-            } else {
-                current_ix.saturating_sub(1)
-            };
-            if candidate_ix != current_ix {
-                return panes[candidate_ix].clone();
-            }
         }
         let new_pane = self.create_pane(window, cx);
         self.center.split(from_pane, &new_pane, direction);

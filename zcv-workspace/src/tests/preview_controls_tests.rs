@@ -1,9 +1,8 @@
 use super::*;
-use crate::{Breadcrumbs, Item, PreviewItem, PreviewItemHandle};
+use crate::{Breadcrumbs, Item, PreviewItem, PreviewItemHandle, test_support::empty_workspace};
 use gpui::{Entity, FocusHandle, Focusable, TestAppContext};
 use std::sync::Arc;
-use zcv_fs_watch::FsWatcher;
-use zcv_project::Project;
+use zcv_language::LanguageRegistry;
 use zcv_settings::{SettingsStore, UserSettings};
 
 struct ProbeItem {
@@ -54,28 +53,15 @@ impl PreviewItem for ProbeItem {
     }
 }
 
-struct TestView;
-
-impl Render for TestView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
-
-/// 文件 Item 显示面包屑但没有「返回源码」，源码派生预览显示返回按钮。
+/// 普通文件显示面包屑，只有源码派生预览显示「源码」按钮。
 #[gpui::test]
 fn preview_controls_follow_preview_items(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let project = cx.new(|cx| {
-        Project::empty_with_watcher(
-            Arc::new(zcv_language::LanguageRegistry::new()),
-            Arc::new(FsWatcher::new()),
-            cx,
-        )
-    });
-    let breadcrumbs = cx.new(|cx| Breadcrumbs::new(project, cx));
-    let controls = cx.new(|_| PreviewControls::default());
     cx.add_window_view(|window, cx| {
+        let workspace = empty_workspace(Arc::new(LanguageRegistry::new()), window, cx);
+        let owner = cx.weak_entity();
+        let breadcrumbs = cx.new(|cx| Breadcrumbs::new(workspace.project().clone(), cx));
+        let controls = cx.new(|_| PreviewControls::new(owner));
         let preview = cx.new(|cx| ProbeItem {
             focus: cx.focus_handle(),
             has_path: true,
@@ -124,10 +110,6 @@ fn preview_controls_follow_preview_items(cx: &mut TestAppContext) {
             )),
             PaneToolbarItemLocation::PrimaryRight
         );
-        assert_eq!(
-            controls.read(cx).action,
-            Some(PreviewAction::ReturnToSource)
-        );
 
         let plain = cx.new(|cx| ProbeItem {
             focus: cx.focus_handle(),
@@ -150,6 +132,6 @@ fn preview_controls_follow_preview_items(cx: &mut TestAppContext) {
             )),
             PaneToolbarItemLocation::Hidden
         );
-        TestView
+        workspace
     });
 }

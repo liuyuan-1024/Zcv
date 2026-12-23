@@ -20,7 +20,7 @@
 ## 不变量
 
 - 画布预览必须经 `zcv_ui::CanvasViewport` 展示。
-- 源码与预览切换由工作区预览编排执行，`zcv_workspace::PreviewControls` 作为工具项派发窗口命令，预览视图不持有也不返回工具栏视图。
+- 源码与预览切换由工作区预览编排执行，`zcv_workspace::PreviewControls` 将当前标签的身份交给工作区，预览视图不持有也不返回工具栏视图。
 - 光栅化在后台执行，渲染线程不阻塞。
 - 光栅化直接产出 GPUI 的 `RenderImage`，沿用 tiny-skia 的去预乘舍入规则并转换为 BGRA；不经 PNG 编码和图片解码中转。图像与光栅比例作为同一结果发布，由预览视图持有。
 

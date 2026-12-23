@@ -2,7 +2,7 @@ use std::{
     cell::RefCell,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 use gpui::{
@@ -11,16 +11,17 @@ use gpui::{
 };
 use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{MultiBuffer, MultiBufferAnchor};
+use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{Buffer, BufferConfig};
 
 use super::*;
 use crate::{
     Item, PreviewDocument, PreviewItem, PreviewItemHandle, PreviewProvider, SerializedPaneItem,
     pane_toolbar::{PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView},
+    preview::{PreviewContext, open_persistent_preview, open_source},
     register,
-    test_support::empty_project,
+    test_support::{empty_project, empty_workspace},
 };
-use zcv_settings::{SettingsStore, UserSettings};
 
 fn test_pane(cx: &mut Context<Pane>) -> Pane {
     let project = empty_project(Arc::new(LanguageRegistry::new()), cx);
@@ -60,7 +61,7 @@ impl Render for TestView {
 
 /// 记录最近一次活动 Item 的工具项，用于断言 Pane 会把活动项同步给工具区。
 struct RecordingPaneToolbarItem {
-    active_item: Option<gpui::EntityId>,
+    active_item: Option<EntityId>,
 }
 
 impl EventEmitter<PaneToolbarItemEvent> for RecordingPaneToolbarItem {}
@@ -135,12 +136,12 @@ fn open_item_in_test(
 ) {
     cx.add_window_view(|window, cx| {
         pane.update(cx, |p, cx| {
-            let item = cx.new(|cx| TestSourceItem::new(multi_buffer.clone(), path.clone(), cx));
-            let context = crate::preview::PreviewContext {
+            let item = cx.new(|cx| TestSourceItem::new(multi_buffer, path, cx));
+            let context = PreviewContext {
                 project: p.project.clone(),
                 open_path: None,
             };
-            crate::preview::open_source(p, Box::new(item), allow_transient, &context, window, cx);
+            open_source(p, Box::new(item), allow_transient, &context, window, cx);
         });
         TestView
     });
@@ -164,69 +165,37 @@ fn open_transient_file_in_test(
     open_item_in_test(cx, pane, path, multi_buffer, true);
 }
 
-fn toggle_preview_in_pane(
-    pane: &mut Pane,
-    context: &crate::preview::PreviewContext,
-    window: &mut Window,
-    cx: &mut Context<Pane>,
-) -> Option<PathBuf> {
-    let item = pane.active_item()?.boxed_clone();
-    let item_id = item.item_id();
-    let transient = pane.is_transient_item(item_id);
-    if let Some(preview) = item.as_preview_item(cx) {
-        let source = preview.source_item(cx);
-        let source_id = source.item_id();
-        if let Some(index) = pane.index_for_item(source_id) {
-            pane.activate_item_at(index, window, cx);
-        } else {
-            pane.add_item_at(source, None, transient, window, cx);
-        }
-        return None;
-    }
-    match crate::preview::SourcePreview::for_item(item.as_ref(), cx)? {
-        crate::preview::SourcePreview::External { path, .. } => {
-            assert_eq!(item.item_path(cx).as_deref(), Some(path.as_path()));
-            Some(path)
-        }
-        crate::preview::SourcePreview::Tab { provider, path } => {
-            let existing = pane.tabs().position(|tab| {
-                tab.as_preview_item(cx).is_some()
-                    && tab.item_path(cx).as_deref() == Some(path.as_path())
-            });
-            if let Some(index) = existing {
-                pane.activate_item_at(index, window, cx);
-            } else {
-                let index = pane.index_for_item(item_id)?;
-                let preview = provider.create(
-                    crate::PreviewDocument {
-                        path,
-                        multi_buffer: item.multi_buffer(cx)?,
-                        source_item: item,
-                        project: context.project.clone(),
-                        open_path: context.open_path.clone(),
-                    },
-                    cx,
-                );
-                pane.add_item_at(preview, Some(index + 1), transient, window, cx);
-            }
-            None
-        }
-    }
-}
-
-fn toggle_preview_in_test(cx: &mut TestAppContext, pane: &Entity<Pane>) -> Option<PathBuf> {
-    let mut external_path = None;
+fn open_fixed_preview(cx: &mut TestAppContext, pane: &Entity<Pane>) {
     cx.add_window_view(|window, cx| {
-        external_path = pane.update(cx, |pane, cx| {
-            let context = crate::preview::PreviewContext {
+        pane.update(cx, |pane, cx| {
+            let source = pane.active_item().unwrap().boxed_clone();
+            let context = PreviewContext {
                 project: pane.project.clone(),
                 open_path: None,
             };
-            toggle_preview_in_pane(pane, &context, window, cx)
+            open_persistent_preview(pane, source, &context, window, cx).unwrap();
         });
         TestView
     });
-    external_path
+}
+
+fn with_transient_file(
+    cx: &mut TestAppContext,
+    path: &str,
+    check: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>),
+) {
+    let buffer = test_buffer(cx, "");
+    let (workspace, visual) = cx.add_window_view(|window, cx| {
+        empty_workspace(Arc::new(LanguageRegistry::new()), window, cx)
+    });
+    workspace.update_in(visual, |workspace, window, cx| {
+        let source = cx.new(|cx| TestSourceItem::new(buffer, path.into(), cx));
+        let context = workspace.preview_context(cx);
+        workspace.active_pane().update(cx, |pane, cx| {
+            open_source(pane, Box::new(source), true, &context, window, cx);
+        });
+        check(workspace, window, cx);
+    });
 }
 
 fn test_buffer(cx: &mut TestAppContext, text: impl Into<String>) -> Entity<MultiBuffer> {
@@ -624,42 +593,29 @@ fn opening_another_transient_preview_replaces_the_previous_preview(cx: &mut Test
 }
 
 #[gpui::test]
-fn preview_toggle_switches_tabs_and_preserves_transient_lifecycle(cx: &mut TestAppContext) {
+fn preview_toggle_preserves_transient_tabs_across_panes(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     init_previews(cx);
-    let pane = cx.new(test_pane);
-    let svg_buffer = test_buffer(cx, r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#);
-    open_transient_file_in_test(cx, &pane, PathBuf::from("toggle.svg"), svg_buffer);
-
-    let preview_id = cx.read_entity(&pane, |pane, _| {
-        let preview_id = pane.active.unwrap();
-        assert_eq!(pane.tabs.len(), 1);
-        assert!(pane.is_transient_item(preview_id));
-        assert_eq!(pane.transient_items.len(), 1);
-        preview_id
-    });
-    let source_id = cx.read_entity(&pane, |pane, cx| {
-        pane.tabs[0]
+    with_transient_file(cx, "toggle.svg", |workspace, window, cx| {
+        let left = workspace.active_pane().clone();
+        let preview = left.read(cx).active_item().unwrap();
+        let preview_id = preview.item_id();
+        let source_id = preview
             .as_preview_item(cx)
-            .map(|preview| preview.source_item(cx))
             .unwrap()
-            .item_id()
-    });
-    toggle_preview_in_test(cx, &pane);
-    cx.read_entity(&pane, |pane, cx| {
-        assert_eq!(pane.tabs.len(), 2);
-        assert!(pane.is_transient_item(source_id));
-        assert!(pane.is_transient_item(preview_id));
-        assert_eq!(pane.active, Some(source_id));
-        assert!(is_preview_item(pane.tabs[0].as_ref(), cx));
-        assert!(!is_preview_item(pane.tabs[1].as_ref(), cx));
-        assert_active_is_preview(pane, cx, false);
-    });
-    toggle_preview_in_test(cx, &pane);
-    cx.read_entity(&pane, |pane, cx| {
-        assert_eq!(pane.tabs.len(), 2);
-        assert_eq!(pane.active, Some(preview_id));
-        assert_active_is_preview(pane, cx, true);
+            .source_item(cx)
+            .item_id();
+        workspace.toggle_preview(preview_id, window, cx);
+        let right = workspace.active_pane().clone();
+        assert_eq!(workspace.panes(), vec![left.clone(), right.clone()]);
+        assert_eq!(right.read(cx).active_item().unwrap().item_id(), source_id);
+        assert!(right.read(cx).is_transient_item(source_id));
+        assert!(left.read(cx).is_transient_item(preview_id));
+
+        workspace.toggle_preview(source_id, window, cx);
+        assert!(workspace.is_active_pane(&left));
+        assert_eq!(left.read(cx).active_item().unwrap().item_id(), preview_id);
+        assert_eq!(workspace.pane_count(), 2);
     });
 }
 
@@ -688,7 +644,7 @@ fn only_transient_svg_files_open_in_preview_by_default(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn preview_is_unique_and_shares_the_source_document(cx: &mut TestAppContext) {
+fn fixed_preview_shares_the_source_document(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     init_previews(cx);
     let pane = cx.new(test_pane);
@@ -697,9 +653,7 @@ fn preview_is_unique_and_shares_the_source_document(cx: &mut TestAppContext) {
     let source_document = cx.read_entity(&pane, |pane, cx| {
         pane.active_item().unwrap().multi_buffer(cx).unwrap()
     });
-    toggle_preview_in_test(cx, &pane);
-    toggle_preview_in_test(cx, &pane);
-    toggle_preview_in_test(cx, &pane);
+    open_fixed_preview(cx, &pane);
 
     cx.read_entity(&pane, |pane, cx| {
         assert_eq!(pane.tabs.len(), 2, "源码和预览应分别保留为两个标签");
@@ -726,7 +680,7 @@ fn fixed_preview_is_reused_after_source_is_opened_again(cx: &mut TestAppContext)
         assert_active_is_preview(pane, cx, false);
     });
 
-    toggle_preview_in_test(cx, &pane);
+    open_fixed_preview(cx, &pane);
     cx.read_entity(&pane, |pane, cx| {
         assert_eq!(pane.tabs.len(), 2, "同一路径只能有一个预览标签");
         assert_eq!(pane.active, Some(preview_id));
@@ -749,7 +703,7 @@ fn serialized_pane_keeps_fixed_preview_and_its_active_position(cx: &mut TestAppC
     let pane = cx.new(test_pane);
     let buffer = test_buffer(cx, r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#);
     open_file_in_test(cx, &pane, PathBuf::from("persisted.svg"), buffer);
-    toggle_preview_in_test(cx, &pane);
+    open_fixed_preview(cx, &pane);
 
     cx.read_entity(&pane, |pane, cx| {
         let state = pane.serialized(cx);
@@ -816,11 +770,11 @@ fn restored_preview_is_fixed(cx: &mut TestAppContext) {
         pane.update(cx, |pane, cx| {
             let source =
                 cx.new(|cx| TestSourceItem::new(buffer.clone(), PathBuf::from("restored.svg"), cx));
-            let context = crate::preview::PreviewContext {
+            let context = PreviewContext {
                 project: pane.project.clone(),
                 open_path: None,
             };
-            crate::preview::open_persistent_preview(pane, Box::new(source), &context, window, cx)
+            open_persistent_preview(pane, Box::new(source), &context, window, cx)
                 .expect("已注册的预览应能恢复");
         });
         TestView
@@ -837,11 +791,14 @@ fn restored_preview_is_fixed(cx: &mut TestAppContext) {
 fn unsupported_file_does_not_open_a_preview_tab(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     init_previews(cx);
-    let pane = cx.new(test_pane);
-    let text_buffer = test_buffer(cx, "普通文本");
-    open_file_in_test(cx, &pane, PathBuf::from("plain.txt"), text_buffer);
-    toggle_preview_in_test(cx, &pane);
-    cx.read_entity(&pane, |pane, _| assert_eq!(pane.tabs.len(), 1));
+    with_transient_file(cx, "plain.txt", |workspace, window, cx| {
+        let pane = workspace.active_pane().clone();
+        let id = pane.read(cx).active_item().unwrap().item_id();
+        workspace.toggle_preview(id, window, cx);
+        assert_eq!(workspace.pane_count(), 1);
+        assert_eq!(pane.read(cx).tabs().count(), 1);
+        assert_eq!(pane.read(cx).active_item().unwrap().item_id(), id);
+    });
 }
 
 #[gpui::test]
@@ -851,7 +808,7 @@ async fn closing_preview_keeps_the_source_tab(cx: &mut TestAppContext) {
     let pane = cx.new(test_pane);
     let svg_buffer = test_buffer(cx, r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#);
     open_file_in_test(cx, &pane, PathBuf::from("close.svg"), svg_buffer);
-    toggle_preview_in_test(cx, &pane);
+    open_fixed_preview(cx, &pane);
     let preview_id = cx.read_entity(&pane, |pane, _| pane.active.unwrap());
 
     close_tab_in_test(cx, &pane, preview_id)
@@ -871,7 +828,7 @@ async fn closing_source_keeps_its_preview(cx: &mut TestAppContext) {
     let pane = cx.new(test_pane);
     let buffer = test_buffer(cx, r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#);
     open_file_in_test(cx, &pane, PathBuf::from("close-source.svg"), buffer);
-    toggle_preview_in_test(cx, &pane);
+    open_fixed_preview(cx, &pane);
     let source_id = cx.read_entity(&pane, |pane, cx| {
         pane.tabs
             .iter()
@@ -891,13 +848,13 @@ async fn closing_source_keeps_its_preview(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn showing_source_from_an_orphaned_preview_appends_a_tab(cx: &mut TestAppContext) {
+async fn reopening_source_after_closing_it_reuses_the_preview_source(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     init_previews(cx);
     let pane = cx.new(test_pane);
     let svg_buffer = test_buffer(cx, r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#);
     open_file_in_test(cx, &pane, PathBuf::from("orphaned.svg"), svg_buffer);
-    toggle_preview_in_test(cx, &pane);
+    open_fixed_preview(cx, &pane);
     let source_id = cx.read_entity(&pane, |pane, cx| {
         pane.tabs
             .iter()
@@ -911,17 +868,8 @@ async fn showing_source_from_an_orphaned_preview_appends_a_tab(cx: &mut TestAppC
         .expect("已挂载 Pane 的关闭任务应成功");
     let text_buffer = test_buffer(cx, "另一个标签");
     open_file_in_test(cx, &pane, PathBuf::from("other.txt"), text_buffer);
-    cx.add_window_view(|window, cx| {
-        pane.update(cx, |pane, cx| {
-            pane.activate_item_at(0, window, cx);
-            let context = crate::preview::PreviewContext {
-                project: pane.project.clone(),
-                open_path: None,
-            };
-            toggle_preview_in_pane(pane, &context, window, cx);
-        });
-        TestView
-    });
+    let buffer = test_buffer(cx, "");
+    open_file_in_test(cx, &pane, PathBuf::from("orphaned.svg"), buffer);
 
     cx.read_entity(&pane, |pane, cx| {
         assert_eq!(pane.tabs.len(), 3);
@@ -934,7 +882,7 @@ async fn showing_source_from_an_orphaned_preview_appends_a_tab(cx: &mut TestAppC
             pane.tabs[2].item_path(cx).as_deref(),
             Some(Path::new("orphaned.svg"))
         );
-        assert_eq!(pane.active, Some(pane.tabs[2].item_id()));
+        assert_eq!(pane.active, Some(source_id));
     });
 }
 
@@ -1159,7 +1107,7 @@ fn clicking_empty_pane_area_moves_focus_to_pane(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn external_preview_opens_only_on_explicit_toggle(cx: &mut TestAppContext) {
-    struct ExternalPreview;
+    struct ExternalPreview(Arc<OnceLock<PathBuf>>);
 
     impl crate::ExternalPreviewProvider for ExternalPreview {
         fn supports(&self, _: &dyn ItemHandle, path: &Path, _: &App) -> bool {
@@ -1172,34 +1120,36 @@ fn external_preview_opens_only_on_explicit_toggle(cx: &mut TestAppContext) {
 
         fn open(
             &self,
-            _: &mut crate::Workspace,
+            _: &mut Workspace,
             _: Box<dyn ItemHandle>,
-            _: PathBuf,
+            path: PathBuf,
             _: &mut Window,
-            _: &mut Context<crate::Workspace>,
+            _: &mut Context<Workspace>,
         ) {
+            self.0.set(path).unwrap();
         }
     }
 
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    cx.update(|cx| crate::register_external_preview(ExternalPreview, cx));
-    let pane = cx.new(test_pane);
-    let path = PathBuf::from("paper.svg");
-    let buffer = test_buffer(cx, "论文");
-    open_transient_file_in_test(cx, &pane, path.clone(), buffer);
+    let opened = Arc::new(OnceLock::new());
+    cx.update(|cx| crate::register_external_preview(ExternalPreview(opened.clone()), cx));
+    with_transient_file(cx, "paper.svg", |workspace, window, cx| {
+        assert!(opened.get().is_none());
+        let pane = workspace.active_pane().clone();
+        let id = pane.read(cx).active_item().unwrap().item_id();
+        workspace.toggle_preview(id, window, cx);
+        assert_eq!(
+            opened.get().map(PathBuf::as_path),
+            Some(Path::new("paper.svg"))
+        );
+        assert_eq!(workspace.pane_count(), 1);
+        assert_eq!(pane.read(cx).tabs().count(), 1);
 
-    let external = toggle_preview_in_test(cx, &pane);
-    assert_eq!(external.as_ref(), Some(&path));
-    cx.read_entity(&pane, |pane, cx| {
-        assert_eq!(pane.tabs().len(), 1);
-        assert_eq!(pane.active_path(cx), Some(path));
-    });
-
-    // 同一源码有多个适用的预览实现时，显式操作使用最后注册的实现。
-    init_previews(cx);
-    assert!(toggle_preview_in_test(cx, &pane).is_none());
-    cx.read_entity(&pane, |pane, cx| {
-        assert!(pane.active_item().unwrap().as_preview_item(cx).is_some());
+        // 同一源码有多个适用的预览实现时，显式操作使用最后注册的实现。
+        register(FakePreviewProvider, cx);
+        workspace.toggle_preview(id, window, cx);
+        assert_eq!(workspace.pane_count(), 2);
+        assert_active_is_preview(workspace.active_pane().read(cx), cx, true);
     });
 }
 

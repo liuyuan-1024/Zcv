@@ -7,12 +7,12 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{App, Context, Entity, FocusHandle, Subscription, Window};
+use gpui::{App, Context, Entity, EntityId, FocusHandle, Subscription, Window};
 use zcv_multi_buffer::MultiBuffer;
 use zcv_project::Project;
 
 use crate::{
-    Item, ItemEvent, ItemHandle, LoadedFile, Pane, SplitDirection, Workspace,
+    Item, ItemEvent, ItemHandle, LoadedFile, OpenOptions, Pane, SplitDirection, Workspace,
     provider_registry::ProviderRegistry,
 };
 
@@ -131,7 +131,8 @@ pub fn register_external_preview<P: ExternalPreviewProvider>(provider: P, cx: &m
     );
 }
 
-pub(crate) enum SourcePreview {
+pub(crate) enum PreviewAction {
+    Source(Box<dyn PreviewItemHandle>),
     Tab {
         provider: Arc<dyn PreviewProvider>,
         path: PathBuf,
@@ -142,8 +143,11 @@ pub(crate) enum SourcePreview {
     },
 }
 
-impl SourcePreview {
+impl PreviewAction {
     pub(crate) fn for_item(item: &dyn ItemHandle, cx: &App) -> Option<Self> {
+        if let Some(preview) = item.as_preview_item(cx) {
+            return Some(Self::Source(preview));
+        }
         let path = item.item_path(cx)?;
         ProviderRegistry::<RegisteredPreview>::find_map(cx, |entry| match entry.as_ref() {
             RegisteredPreview::Tab(provider)
@@ -162,13 +166,6 @@ impl SourcePreview {
             }
             _ => None,
         })
-    }
-
-    pub(crate) fn label(&self) -> &'static str {
-        match self {
-            Self::Tab { .. } => "预览",
-            Self::External { provider, .. } => provider.label(),
-        }
     }
 }
 
@@ -209,7 +206,7 @@ impl Workspace {
                 let _ = workspace.update(cx, |workspace, cx| {
                     workspace.open_path(
                         path,
-                        crate::OpenOptions {
+                        OpenOptions {
                             focus: true,
                             transient: false,
                         },
@@ -221,80 +218,73 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn toggle_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let source_pane = self.active_pane().clone();
-        let Some(item) = source_pane
-            .read(cx)
-            .active_item()
-            .map(ItemHandle::boxed_clone)
-        else {
+    pub(crate) fn toggle_preview(
+        &mut self,
+        item_id: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((origin, item)) = self.panes().into_iter().find_map(|pane| {
+            let item = pane.read(cx).active_item()?;
+            (item.item_id() == item_id).then(|| (pane, item.boxed_clone()))
+        }) else {
             return;
         };
-        let item_id = item.item_id();
-        let transient = source_pane.read(cx).is_transient_item(item_id);
-
-        if let Some(preview) = item.as_preview_item(cx) {
-            let source = preview.source_item(cx);
-            let source_id = source.item_id();
-            // 优先聚焦已打开该源码的任意 Pane（如左侧源码分屏）。
-            for pane in self.panes() {
-                if let Some(index) = pane.read(cx).index_for_item(source_id) {
-                    let focus =
-                        pane.update(cx, |pane, cx| pane.activate_item_at(index, window, cx));
-                    self.set_active_pane(pane, cx);
-                    window.focus(&focus, cx);
-                    window.refresh();
+        let transient = origin.read(cx).is_transient_item(item_id);
+        let Some(action) = PreviewAction::for_item(item.as_ref(), cx) else {
+            return;
+        };
+        let target = match action {
+            PreviewAction::External { provider, path } => {
+                provider.open(self, item, path, window, cx);
+                return;
+            }
+            PreviewAction::Source(preview) => {
+                let source = preview.source_item(cx);
+                let id = source.item_id();
+                if self.activate_preview_target(|pane, _| pane.index_for_item(id), window, cx) {
                     return;
                 }
+                source
             }
-            let focus = source_pane.update(cx, |pane, cx| {
-                pane.add_item_at(source, None, transient, window, cx)
-            });
-            window.focus(&focus, cx);
-            window.refresh();
-            return;
-        }
-
-        let Some(source_preview) = SourcePreview::for_item(item.as_ref(), cx) else {
-            return;
-        };
-        match source_preview {
-            SourcePreview::External { provider, path } => {
-                provider.open(self, item, path, window, cx);
-            }
-            SourcePreview::Tab { provider, path } => {
-                // 若已有分屏打开了该文件的预览，直接激活该预览。
-                for pane in self.panes() {
-                    if let Some(index) = preview_index(pane.read(cx), &path, cx) {
-                        let focus =
-                            pane.update(cx, |pane, cx| pane.activate_item_at(index, window, cx));
-                        self.set_active_pane(pane, cx);
-                        window.focus(&focus, cx);
-                        window.refresh();
-                        return;
-                    }
+            PreviewAction::Tab { provider, path } => {
+                if self.activate_preview_target(
+                    |pane, cx| preview_index(pane, &path, cx),
+                    window,
+                    cx,
+                ) {
+                    return;
                 }
                 let anchor = item.visible_source_anchor(cx);
-                let context = self.preview_context(cx);
-                let preview = context.create(item, provider.as_ref(), cx);
+                let preview = self.preview_context(cx).create(item, provider.as_ref(), cx);
                 if let Some(anchor) = anchor {
                     preview.reveal_source_anchor(anchor, cx);
                 }
-                // 默认在右侧分屏打开预览（若右侧已有相邻分屏则复用）。
-                let target_pane = self.find_or_create_adjacent_pane(
-                    &source_pane,
-                    SplitDirection::Right,
-                    window,
-                    cx,
-                );
-                let focus = target_pane.update(cx, |pane, cx| {
-                    pane.add_item_at(preview, None, transient, window, cx)
-                });
-                self.set_active_pane(target_pane, cx);
-                window.focus(&focus, cx);
-                window.refresh();
+                preview
+            }
+        };
+
+        let pane = self.find_or_create_adjacent_pane(&origin, SplitDirection::Right, window, cx);
+        pane.update(cx, |pane, cx| {
+            pane.add_item_at(target, None, transient, window, cx);
+        });
+        self.activate_pane(pane, window, cx);
+    }
+
+    fn activate_preview_target(
+        &mut self,
+        find: impl Fn(&Pane, &App) -> Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        for pane in self.panes() {
+            if let Some(index) = find(pane.read(cx), cx) {
+                pane.update(cx, |pane, cx| pane.activate_item_at(index, window, cx));
+                self.activate_pane(pane, window, cx);
+                return true;
             }
         }
+        false
     }
 }
 

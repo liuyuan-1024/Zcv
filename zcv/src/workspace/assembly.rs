@@ -119,7 +119,7 @@ pub(super) fn assemble_workspace(
         move |pane, window, cx| {
             let pane_toolbar = pane.read(cx).toolbar().clone();
             let breadcrumbs = cx.new(|cx| Breadcrumbs::new(project_for_breadcrumbs.clone(), cx));
-            let preview_controls = cx.new(|_| PreviewControls::default());
+            let preview_controls = cx.new(|_| PreviewControls::new(workspace_entity.clone()));
             pane_toolbar.update(cx, |pane_toolbar, cx| {
                 pane_toolbar.add_item(breadcrumbs, window, cx);
                 pane_toolbar.add_item(preview_controls, window, cx);

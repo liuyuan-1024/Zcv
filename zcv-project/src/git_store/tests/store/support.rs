@@ -6,7 +6,5 @@ pub(super) fn test_registry() -> Arc<LanguageRegistry> {
 }
 
 pub(super) fn absolute(path: PathBuf) -> AbsolutePathBuf {
-    AbsolutePathBuf::canonicalize(&path)
-        .or_else(|_| AbsolutePathBuf::new(path))
-        .expect("测试路径必须是绝对路径")
+    AbsolutePathBuf::canonicalize(&path).expect("GitStore 测试路径应已存在且可规范化")
 }

@@ -318,14 +318,20 @@ impl DisplayPath {
         &self.relative
     }
 
-    /// 根标签 + 相对路径；项目根自身仅返回根标签。用于搜索 header、大纲等需要单行路径的显示面。
+    /// 显示路径统一使用 `/` 连接根标签和根内路径，项目根自身仅显示根标签。
     pub fn to_path_buf(&self) -> PathBuf {
-        let relative = self.relative.as_path();
-        if relative.as_os_str().is_empty() {
-            PathBuf::from(self.root.label())
-        } else {
-            PathBuf::from(self.root.label()).join(relative)
+        let label = self.root.label();
+        let mut text = match PathStyle::local() {
+            PathStyle::Unix => label.to_owned(),
+            PathStyle::Windows => label.replace('\\', "/"),
+        };
+        if !self.relative.is_empty() {
+            if !text.ends_with('/') {
+                text.push('/');
+            }
+            text.push_str(self.relative.as_str());
         }
+        PathBuf::from(text)
     }
 
     /// 按单根／多根规则格式化项目相对路径。

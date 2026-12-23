@@ -221,17 +221,18 @@ fn project_paths_keep_root_identity_and_display_paths_are_derived() {
         full_path,
     };
     let display = DisplayPath::new(root_display.clone(), relative);
+    // Windows 的路径相等比较会忽略分隔符差异，剪贴板和界面消费的是实际文本。
     assert_eq!(
-        display.to_path_buf(),
-        PathBuf::from("apps/frontend/src/main.rs")
+        display.to_path_buf().to_str(),
+        Some("apps/frontend/src/main.rs")
     );
     assert_eq!(
-        display.project_relative_path(false),
-        Some(PathBuf::from("src/main.rs"))
+        display.project_relative_path(false).unwrap().to_str(),
+        Some("src/main.rs")
     );
     assert_eq!(
-        display.project_relative_path(true),
-        Some(PathBuf::from("apps/frontend/src/main.rs"))
+        display.project_relative_path(true).unwrap().to_str(),
+        Some("apps/frontend/src/main.rs")
     );
     assert_eq!(display.root().id, first_root);
 
@@ -244,5 +245,23 @@ fn project_paths_keep_root_identity_and_display_paths_are_derived() {
     assert_eq!(
         root_only.project_relative_path(true),
         Some(PathBuf::from("apps/frontend"))
+    );
+}
+
+#[test]
+fn display_path_joins_volume_root_without_an_extra_separator() {
+    #[cfg(target_os = "windows")]
+    let (label, expected) = ("C:\\", "C:/main.rs");
+    #[cfg(unix)]
+    let (label, expected) = ("/", "/main.rs");
+    let root = ProjectRootDisplay {
+        id: ProjectRootId::new(1),
+        label: Arc::from(label),
+        full_path: AbsolutePathBuf::new(PathBuf::from(label)).unwrap(),
+    };
+    let file = RelativePathBuf::from_path(Path::new("main.rs")).unwrap();
+    assert_eq!(
+        DisplayPath::new(root, file).to_path_buf().to_str(),
+        Some(expected)
     );
 }

@@ -13,7 +13,7 @@ use gpui::{
 
 use zcv_fs_watch::{FsEventStream, FsWatcher, Watcher};
 use zcv_language::LanguageRegistry;
-use zcv_path::AbsolutePathBuf;
+use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
 use zcv_project::Project;
 use zcv_workspace::{WindowZoom, WorkspaceStorage};
 
@@ -70,11 +70,8 @@ pub(super) fn test_tree(
     ProjectTreePanel::new(project, WeakEntity::new_invalid(), cx)
 }
 
-pub(super) fn abs(path: impl Into<PathBuf>) -> AbsolutePathBuf {
-    let path = path.into();
-    AbsolutePathBuf::canonicalize(&path)
-        .or_else(|_| AbsolutePathBuf::new(path))
-        .expect("测试树路径必须是绝对路径")
+pub(super) fn abs(path: impl AsRef<Path>) -> AbsolutePathBuf {
+    normalize_for_comparison(path.as_ref()).expect("项目树测试路径应可规范化")
 }
 
 pub(super) struct TestView;

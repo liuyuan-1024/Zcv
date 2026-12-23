@@ -104,7 +104,9 @@ fn trash_files_requires_confirmation_before_moving_new_files_to_trash(cx: &mut T
     let dir = init_test_repo();
     let new_file = dir.path().join("new-theme.toml");
     std::fs::write(&new_file, "name = \"测试\"\n").unwrap();
-    let canonical_root = std::fs::canonicalize(dir.path()).unwrap();
+    let canonical_root = AbsolutePathBuf::canonicalize(dir.path())
+        .unwrap()
+        .into_path_buf();
     let canonical_file = AbsolutePathBuf::canonicalize(&new_file).unwrap();
 
     let (panel, visual) = setup_workspace_panel(canonical_root.clone(), true, cx);

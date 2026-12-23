@@ -81,7 +81,8 @@ fn terminal_creation_failure_keeps_panel_empty_and_controls_available(cx: &mut T
             Workspace::new_with_project(project, WindowZoom::default(), window, cx, |_, _, _| {})
         }
     });
-    let panel = cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), cx));
+    let panel =
+        cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), |_, _| gpui::px(200.), cx));
     std::fs::remove_dir(temporary_directory.path()).expect("应移除已创建的项目目录");
 
     cx.update(|window, cx| {
@@ -131,7 +132,8 @@ fn opening_hidden_terminal_panel_focuses_the_active_terminal(cx: &mut TestAppCon
             Workspace::new_with_project(project, WindowZoom::default(), window, cx, |_, _, _| {})
         }
     });
-    let panel = cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), cx));
+    let panel =
+        cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), |_, _| gpui::px(200.), cx));
     let terminal = cx.new(|cx| display_only_terminal(&TerminalBuilder::new(), cx));
     let view = cx.new(|cx| TerminalView::new(terminal.clone(), cx));
     let terminal_focus = cx.update(|_, cx| view.read(cx).focus_handle());
@@ -174,7 +176,8 @@ fn closing_terminal_tabs_activates_the_remaining_tab_then_hides_the_panel(cx: &m
             Workspace::new_with_project(project, WindowZoom::default(), window, cx, |_, _, _| {})
         }
     });
-    let panel = cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), cx));
+    let panel =
+        cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), |_, _| gpui::px(200.), cx));
     let pane = cx.read_entity(&panel, |panel, _| panel.pane.clone());
     let [first, second] = std::array::from_fn(|_| {
         let terminal = cx.new(|cx| display_only_terminal(&TerminalBuilder::new(), cx));
@@ -249,7 +252,8 @@ fn terminal_maximize_button_preserves_the_session(cx: &mut TestAppContext) {
             Workspace::new_with_project(project, WindowZoom::default(), window, cx, |_, _, _| {})
         }
     });
-    let panel = cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), cx));
+    let panel =
+        cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), |_, _| gpui::px(200.), cx));
     let pane = cx.read_entity(&panel, |panel, _| panel.pane.clone());
     let terminal = cx.new(|cx| display_only_terminal(&TerminalBuilder::new(), cx));
     let view = cx.new(|cx| TerminalView::new(terminal.clone(), cx));
@@ -322,7 +326,8 @@ fn side_panel_does_not_receive_maximization_controls(cx: &mut TestAppContext) {
             Workspace::new_with_project(project, WindowZoom::default(), window, cx, |_, _, _| {})
         }
     });
-    let panel = cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), cx));
+    let panel =
+        cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), |_, _| gpui::px(200.), cx));
     let terminal = cx.new(|cx| display_only_terminal(&TerminalBuilder::new(), cx));
     let view = cx.new(|cx| TerminalView::new(terminal, cx));
     workspace.update_in(cx, |workspace, window, cx| {

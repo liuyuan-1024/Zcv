@@ -248,7 +248,6 @@ impl Workspace {
             Dock::new(
                 DockPosition::Left,
                 Vec::new(),
-                DockPosition::Left.default_size(),
                 Some(restored_layout.docks.left.clone()),
                 window,
                 cx,
@@ -258,7 +257,6 @@ impl Workspace {
             Dock::new(
                 DockPosition::Right,
                 Vec::new(),
-                DockPosition::Right.default_size(),
                 Some(restored_layout.docks.right.clone()),
                 window,
                 cx,
@@ -268,7 +266,6 @@ impl Workspace {
             Dock::new(
                 DockPosition::Bottom,
                 Vec::new(),
-                DockPosition::Bottom.default_size(),
                 Some(restored_layout.docks.bottom.clone()),
                 window,
                 cx,

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gpui::{App, Context, FocusHandle, Render, TestAppContext, Window, div, px};
+use gpui::{App, Context, FocusHandle, Render, TestAppContext, Window, div};
 
 use super::*;
 use crate::{Panel, PanelEvent, PanelHandle};
@@ -90,14 +90,7 @@ fn focusing_dock_enters_the_active_panel_input(cx: &mut TestAppContext) {
     let input_focus = cx.read_entity(&panel, |panel, _| panel.input_focus.clone());
     let handle: Arc<dyn PanelHandle> = Arc::new(panel);
     let (dock, cx) = cx.add_window_view(move |window, cx| {
-        let mut dock = Dock::new(
-            DockPosition::Bottom,
-            Vec::new(),
-            px(200.0),
-            None,
-            window,
-            cx,
-        );
+        let mut dock = Dock::new(DockPosition::Bottom, Vec::new(), None, window, cx);
         dock.add_panel(handle, window, cx);
         dock.set_open(true, window, cx);
         dock
@@ -134,14 +127,7 @@ fn restores_active_panel_after_late_registration(cx: &mut TestAppContext) {
         size: Some(333.0),
     };
     let (dock, cx) = cx.add_window_view(move |window, cx| {
-        let mut dock = Dock::new(
-            DockPosition::Left,
-            Vec::new(),
-            DockPosition::Left.default_size(),
-            Some(state),
-            window,
-            cx,
-        );
+        let mut dock = Dock::new(DockPosition::Left, Vec::new(), Some(state), window, cx);
         dock.add_panel(first_handle, window, cx);
         assert!(!dock.is_open());
         dock.add_panel(second_handle, window, cx);
@@ -173,7 +159,6 @@ fn serialized_visible_dock_opens_on_panel_registration(cx: &mut TestAppContext) 
         let mut dock = Dock::new(
             DockPosition::Bottom,
             Vec::new(),
-            px(200.0),
             Some(serialized),
             window,
             cx,
@@ -195,14 +180,7 @@ fn capture_uses_stable_panel_name_not_index(cx: &mut TestAppContext) {
     });
     let handle: Arc<dyn PanelHandle> = Arc::new(panel);
     let (dock, cx) = cx.add_window_view(move |window, cx| {
-        let mut dock = Dock::new(
-            DockPosition::Bottom,
-            Vec::new(),
-            px(200.0),
-            None,
-            window,
-            cx,
-        );
+        let mut dock = Dock::new(DockPosition::Bottom, Vec::new(), None, window, cx);
         dock.add_panel(handle, window, cx);
         dock.set_open(true, window, cx);
         dock

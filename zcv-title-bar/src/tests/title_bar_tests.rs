@@ -43,18 +43,31 @@ impl gpui::Render for TopBarLayout {
 fn top_bar_centers_search_with_a_bottom_border(cx: &mut TestAppContext) {
     let frame_bounds = Rc::new(RefCell::new(None));
     let search_bounds = Rc::new(RefCell::new(None));
-    let _window = cx.add_window(|_, _| TopBarLayout {
+    let (_, visual) = cx.add_window_view(|_, _| TopBarLayout {
         title_bar: TitleBar::default(),
         frame_bounds: frame_bounds.clone(),
         search_bounds: search_bounds.clone(),
     });
-    cx.run_until_parked();
-
-    let frame = frame_bounds.borrow().expect("顶栏应完成布局");
-    let search = search_bounds.borrow().expect("搜索框应完成布局");
-    let frame_center = f32::from(frame.top()) + f32::from(frame.size.height) / 2.0;
-    let search_center = f32::from(search.top()) + f32::from(search.size.height) / 2.0;
-    assert_eq!(frame_center, search_center);
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+        visual.simulate_scale_factor_change(scale);
+        visual.run_until_parked();
+        let scale_factor = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.scale_factor()
+        });
+        let frame = frame_bounds.take().expect("顶栏应完成布局");
+        let search = search_bounds.take().expect("搜索框应完成布局");
+        // 边缘吸附到设备像素后，奇偶高度不同的两个矩形中心最多相差半个物理像素。
+        let center_y = |bounds: Bounds<Pixels>| {
+            let bounds = bounds.to_device_pixels(scale_factor);
+            (bounds.top().0 + bounds.bottom().0) as f32 / 2.0
+        };
+        let offset = (center_y(frame) - center_y(search)).abs();
+        assert!(
+            offset <= 0.5,
+            "缩放 {scale_factor} 下搜索框垂直偏移 {offset} 个物理像素，顶栏 {frame:?}，搜索框 {search:?}"
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]

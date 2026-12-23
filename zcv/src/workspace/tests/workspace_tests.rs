@@ -1037,6 +1037,110 @@ fn closing_file_with_autosave_conflict_waits_for_discard(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn terminal_tab_border_aligns_with_commit_section_across_ui_zoom(cx: &mut TestAppContext) {
+    use gpui::{
+        App, Context, EventEmitter, FocusHandle, IntoElement, Pixels, Render, Window, px, size,
+    };
+    use zcv_workspace::{Panel, PanelEvent, PanelHandle, ZoomChange, ZoomTarget};
+
+    // 复用实际终端视图与尺寸策略，跳过会启动 PTY 线程的激活回调。
+    struct TerminalLayout(Arc<dyn PanelHandle>);
+    impl EventEmitter<PanelEvent> for TerminalLayout {}
+    impl Render for TerminalLayout {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.0.to_any()
+        }
+    }
+    impl Panel for TerminalLayout {
+        fn icon() -> &'static str {
+            "icons/terminal.svg"
+        }
+        fn label() -> &'static str {
+            "终端布局"
+        }
+        fn persistent_name() -> &'static str {
+            "terminal-layout"
+        }
+        fn focus_handle(&self, cx: &App) -> FocusHandle {
+            self.0.focus_handle(cx)
+        }
+        fn default_size(&self, window: &mut Window, cx: &mut App) -> Pixels {
+            self.0.default_size(window, cx)
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = AbsolutePathBuf::canonicalize(temp.path()).unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(root.as_path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    cx.update(|cx| {
+        init_test_settings(cx);
+        zcv_editor::init(cx, test_languages());
+        app_menus::install(cx);
+    });
+    let (workspace, visual) = cx.add_window_view(move |window, cx| {
+        build_workspace(
+            &[root],
+            test_languages(),
+            quiet_watcher_factory(),
+            WindowZoom::default(),
+            window,
+            cx,
+        )
+    });
+    visual.simulate_resize(size(px(1200.), px(900.)));
+    visual.run_until_parked();
+    workspace.update_in(visual, |workspace, window, cx| {
+        assert!(workspace.open_panel("version-control", window, cx));
+        let terminal = workspace
+            .dock(DockPosition::Bottom)
+            .read(cx)
+            .panels()
+            .iter()
+            .find(|panel| panel.persistent_name() == "terminal")
+            .unwrap()
+            .clone();
+        let layout = cx.new(|_| TerminalLayout(terminal));
+        workspace.register_panel(layout, DockPosition::Bottom, window, cx);
+        assert!(workspace.open_panel(TerminalLayout::persistent_name(), window, cx));
+    });
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        visual.simulate_scale_factor_change(scale);
+        for change in [ZoomChange::Reset]
+            .into_iter()
+            .chain([ZoomChange::Decrease; 5])
+            .chain([ZoomChange::Increase; 15])
+        {
+            let zoom = workspace.update_in(visual, |workspace, window, cx| {
+                workspace.change_zoom(ZoomTarget::Ui, change, window, cx);
+                workspace.window_zoom().percent(ZoomTarget::Ui)
+            });
+            visual.run_until_parked();
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            let tabs = visual.debug_bounds("tab-bar-area").expect("终端标签栏");
+            let section = visual
+                .debug_bounds("version-control-commit-section")
+                .expect("提交区");
+            let bottom = (f32::from(tabs.bottom()) * scale).round();
+            let top = (f32::from(section.top()) * scale).round();
+            let border = visual.update(|window, _| window.pixel_snap(zcv_theme::fixed::HAIRLINE));
+            let border = (f32::from(border) * scale).round();
+            assert_eq!(
+                bottom - border,
+                top,
+                "显示缩放 {scale}，界面缩放 {zoom}% {tabs:?} {section:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn change_tree_context_menu_opens_working_file_without_reentrant_panel_updates(
     cx: &mut TestAppContext,
 ) {

@@ -64,7 +64,7 @@ impl Workspace {
         position: DockPosition,
         cursor: Point<Pixels>,
         bounds: Bounds<Pixels>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let requested = match position {
@@ -72,39 +72,27 @@ impl Workspace {
             DockPosition::Right => bounds.right() - cursor.x,
             DockPosition::Bottom => bounds.bottom() - cursor.y,
         };
-        self.resize_dock(position, requested, bounds, window, cx);
+        self.resize_dock(position, Some(requested), bounds, window, cx);
     }
 
     pub(super) fn reset_dock_size(
         &mut self,
         position: DockPosition,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.resize_dock(
-            position,
-            position.default_size(),
-            window.bounds(),
-            window,
-            cx,
-        );
+        self.resize_dock(position, None, window.bounds(), window, cx);
     }
 
     fn resize_dock(
         &mut self,
         position: DockPosition,
-        requested: Pixels,
+        requested: Option<Pixels>,
         bounds: Bounds<Pixels>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let minimum = dock::min_size(window);
-        let maximum = match position {
-            DockPosition::Left | DockPosition::Right => bounds.size.width - minimum * 2.,
-            DockPosition::Bottom => bounds.size.height - minimum,
-        }
-        .max(minimum);
-        let size = requested.clamp(minimum, maximum);
+        let size = requested.map(|size| position.constrain(size, bounds.size, window));
         self.dock(position)
             .clone()
             .update(cx, |dock, cx| dock.set_size(size, cx));
@@ -114,10 +102,17 @@ impl Workspace {
             DockPosition::Bottom => None,
         };
         if let Some(opposite) = opposite {
-            let maximum = (bounds.size.width - size - minimum).max(minimum);
-            if opposite.read(cx).size() > maximum {
-                opposite.update(cx, |dock, cx| dock.set_size(maximum, cx));
-            }
+            let minimum = dock::min_size(window);
+            let width = self
+                .dock(position)
+                .clone()
+                .update(cx, |dock, cx| dock.size(window, cx));
+            let maximum = (bounds.size.width - width - minimum).max(minimum);
+            opposite.update(cx, |dock, cx| {
+                if dock.size(window, cx) > maximum {
+                    dock.set_size(Some(maximum), cx);
+                }
+            });
         }
     }
 }

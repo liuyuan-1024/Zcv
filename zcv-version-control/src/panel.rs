@@ -44,6 +44,8 @@ use crate::{
     repository_picker::RepositoryPicker,
 };
 
+const COMMIT_LINES: usize = 7;
+
 /// 面板只发布明确的领域请求，工作区接入入口负责执行跨实体操作。
 #[derive(Clone)]
 pub(crate) enum VersionControlEvent {
@@ -373,6 +375,7 @@ pub struct VersionControlPanel {
     scrollbar: Scrollbar<UniformListScrollHandle>,
     /// 每个仓库独立的提交信息编辑器；切换仓库保留草稿，仓库消失时释放。
     commit_states: HashMap<AbsolutePathBuf, CommitState>,
+    commit_layout: Option<render::CommitLayout>,
     repository_picker: Entity<RepositoryPicker>,
     branch_picker: Entity<BranchPicker>,
     context_menu: ContextMenuHost,
@@ -488,6 +491,7 @@ impl VersionControlPanel {
             scroll_handle: scroll_handle.clone(),
             scrollbar: Scrollbar::vertical(scroll_handle),
             commit_states: HashMap::new(),
+            commit_layout: None,
             repository_picker,
             branch_picker,
             context_menu: ContextMenuHost::new(changes_tree_focus),
@@ -564,7 +568,8 @@ impl VersionControlPanel {
             }
             let language_registry = self.project.read(cx).language_registry();
             let editor = cx.new(move |cx| {
-                let mut editor = Editor::auto_height(7, Some(7), language_registry, cx);
+                let mut editor =
+                    Editor::auto_height(COMMIT_LINES, Some(COMMIT_LINES), language_registry, cx);
                 editor.set_placeholder_text("输入提交信息…", cx);
                 editor
             });

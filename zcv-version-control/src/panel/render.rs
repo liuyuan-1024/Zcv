@@ -3,8 +3,8 @@
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Render, SharedString,
-    UniformListScrollHandle, WeakEntity, Window, div, prelude::*, uniform_list,
+    AnyElement, App, AvailableSpace, Context, Div, ElementId, Entity, FocusHandle, Pixels, Render,
+    SharedString, UniformListScrollHandle, WeakEntity, Window, div, prelude::*, size, uniform_list,
 };
 use zcv_actions::{Commit, ToggleStaged, Uncommit};
 use zcv_activity::ActivityPhase;
@@ -22,7 +22,7 @@ use zcv_ui::{
 };
 use zcv_workspace::OpenOptions;
 
-use super::{GitRow, GitSection, VersionControlPanel, row_entry_key};
+use super::{COMMIT_LINES, GitRow, GitSection, VersionControlPanel, row_entry_key};
 use crate::{branch_picker::BranchPicker, repository_picker::RepositoryPicker};
 
 #[derive(Clone)]
@@ -132,7 +132,8 @@ impl Render for VersionControlPanel {
         }
         body = body.child(content);
         if let Some(footer) = footer {
-            body = body.child(footer);
+            // 让两侧使用同一设备像素高度，避免独立布局在分数缩放下各自取整。
+            body = body.child(footer.h(self.commit_section_height(window, cx)));
         }
         div()
             .size_full()
@@ -624,106 +625,169 @@ fn render_commit_footer(
     let has_last_commit = last_commit_message.is_some();
     // child 接受 'static 内容，&str 借用先转为 owned。
     let last_commit_text = last_commit_message.unwrap_or("暂无提交").to_string();
-    let content_pad = content_inset(window);
     let editor_focus = editor.read(cx).focus_handle();
+    let body = div()
+        .key_context("CommitEditor")
+        .bg(colors.editor_background)
+        .cursor_text()
+        .on_primary_press(move |_, window, cx| {
+            window.focus(&editor_focus, cx);
+        });
+    let button = commit_button()
+        .disabled(!has_staged_changes)
+        .label("提交当前暂存")
+        .shortcut(display_shortcut(&Commit, cx))
+        .on_click({
+            let weak = weak.clone();
+            move |_, window, cx| {
+                if let Some(panel) = weak.upgrade() {
+                    panel.update(cx, |panel, cx| {
+                        panel.handle_commit(&Commit, window, cx);
+                    });
+                }
+            }
+        });
+    let last_commit = last_commit_bar(window, cx)
+        .child(
+            Clickable::new("version-control-last-commit")
+                .flex_grow()
+                .tooltip(if has_last_commit {
+                    TooltipSpec::from_lines([format!("最近提交：{last_commit_text}")])
+                } else {
+                    TooltipSpec::default()
+                })
+                .child(
+                    div()
+                        .overflow_hidden()
+                        .truncate()
+                        .text_color(if has_last_commit {
+                            colors.text
+                        } else {
+                            colors.text_muted
+                        })
+                        .child(last_commit_text),
+                ),
+        )
+        // 撤销按钮：仅在有提交时显示（无提交时 uncommit 无意义）。
+        // hover 提示"撤销提交"。
+        .when(has_last_commit, |element| {
+            element.child(
+                div()
+                    .debug_selector(|| "version-control-uncommit-button".into())
+                    .child(
+                        Button::icon("version-control-uncommit", "icons/undo.svg")
+                            .label("撤销提交")
+                            .on_click({
+                                let weak = weak.clone();
+                                move |_, window, cx| {
+                                    if let Some(panel) = weak.upgrade() {
+                                        panel.update(cx, |panel, cx| {
+                                            panel.handle_uncommit(&Uncommit, window, cx);
+                                        });
+                                    }
+                                }
+                            }),
+                    ),
+            )
+        });
+    commit_section(body, editor.clone(), button, last_commit, window, cx)
+}
+
+fn last_commit_bar(window: &Window, cx: &App) -> Div {
+    Bar::header(window, cx)
+        .border_t_1()
+        .border_color(Divider::color(DividerTone::Subtle, cx))
+        .gap(scale::S6)
+}
+
+fn commit_button() -> Button {
+    Button::text("version-control-commit", "提交")
+        .size(ButtonSize::Medium)
+        .style(ButtonStyle::Solid)
+}
+
+#[derive(PartialEq)]
+struct CommitMetrics {
+    rem: Pixels,
+    editor_line: Pixels,
+    ui_line: Pixels,
+    scale: f32,
+}
+
+pub(super) struct CommitLayout {
+    metrics: CommitMetrics,
+    height: Pixels,
+}
+
+impl VersionControlPanel {
+    /// 布局阶段按当前窗口排版测量。纵向尺寸与仓库内容无关，无需挂载编辑器实体。
+    pub fn commit_section_height(&mut self, window: &mut Window, cx: &mut App) -> Pixels {
+        let metrics = CommitMetrics {
+            rem: window.rem_size(),
+            editor_line: zcv_workspace::typography_for_window(window, cx).ui_line(),
+            ui_line: zcv_theme::typography::ui_line_at(window.rem_size(), cx),
+            scale: window.scale_factor(),
+        };
+        if let Some(layout) = &self.commit_layout
+            && layout.metrics == metrics
+        {
+            return layout.height;
+        }
+        let editor = div().h(metrics.editor_line * COMMIT_LINES);
+        let height = commit_section(
+            div(),
+            editor,
+            commit_button(),
+            last_commit_bar(window, cx),
+            window,
+            cx,
+        )
+        .into_any_element()
+        .layout_as_root(
+            size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+            window,
+            cx,
+        )
+        .height;
+        self.commit_layout = Some(CommitLayout { metrics, height });
+        height
+    }
+}
+
+fn commit_section(
+    body: Div,
+    editor: impl IntoElement,
+    button: Button,
+    last_commit: Div,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let pad = content_inset(window);
     div()
+        .debug_selector(|| "version-control-commit-section".into())
         .border_t_1()
         .border_color(Divider::color(DividerTone::Subtle, cx))
         .flex()
         .flex_col()
-        // 提交信息编辑区（observe 已让按键即时触发重绘；点击卡片内空白保持焦点在提交编辑器）。
         .child(
-            div()
-                .key_context("CommitEditor")
-                .bg(colors.editor_background)
-                .cursor_text()
-                .flex()
+            body.flex()
                 .flex_col()
-                .on_primary_press(move |_, window, cx| {
-                    window.focus(&editor_focus, cx);
-                })
-                .child(div().pt(content_pad).px(content_pad).child(editor.clone()))
-                // 容器内底部 commit-footer：提交按钮（空消息时淡显，点击由 handler 兜底聚焦回编辑器）。
+                .child(div().pt(pad).px(pad).child(editor))
                 .child(
                     div()
                         .id("version-control-commit-footer")
                         .debug_selector(|| "version-control-commit-footer".into())
-                        .p(content_pad)
+                        .p(pad)
                         .flex()
                         .justify_end()
                         .child(
                             div()
                                 .debug_selector(|| "version-control-commit-button".into())
-                                .child(
-                                    Button::text("version-control-commit", "提交")
-                                        .size(ButtonSize::Medium)
-                                        .style(ButtonStyle::Solid)
-                                        .disabled(!has_staged_changes)
-                                        .label("提交当前暂存")
-                                        .shortcut(display_shortcut(&Commit, cx))
-                                        .on_click({
-                                            let weak = weak.clone();
-                                            move |_, window, cx| {
-                                                if let Some(panel) = weak.upgrade() {
-                                                    panel.update(cx, |panel, cx| {
-                                                        panel.handle_commit(&Commit, window, cx);
-                                                    });
-                                                }
-                                            }
-                                        }),
-                                ),
+                                .child(button),
                         ),
                 ),
         )
-        // 上次提交信息（左右均含交互控件：`Clickable` 文本与撤销 `Button::icon`，用 `Bar::header` 与地平线对齐）。
-        .child(
-            Bar::header(window, cx)
-                .border_t_1()
-                .border_color(Divider::color(DividerTone::Subtle, cx))
-                .gap(scale::S6)
-                .child(
-                    Clickable::new("version-control-last-commit")
-                        .flex_grow()
-                        .tooltip(if has_last_commit {
-                            TooltipSpec::from_lines([format!("最近提交：{last_commit_text}")])
-                        } else {
-                            TooltipSpec::default()
-                        })
-                        .child(
-                            div()
-                                .overflow_hidden()
-                                .truncate()
-                                .text_color(if has_last_commit {
-                                    colors.text
-                                } else {
-                                    colors.text_muted
-                                })
-                                .child(last_commit_text),
-                        ),
-                )
-                // 撤销按钮：仅在有提交时显示（无提交时 uncommit 无意义）。
-                // hover 提示"撤销提交"。
-                .when(has_last_commit, |element| {
-                    element.child(
-                        div()
-                            .debug_selector(|| "version-control-uncommit-button".into())
-                            .child(
-                                Button::icon("version-control-uncommit", "icons/undo.svg")
-                                    .label("撤销提交")
-                                    .on_click({
-                                        let weak = weak.clone();
-                                        move |_, window, cx| {
-                                            if let Some(panel) = weak.upgrade() {
-                                                panel.update(cx, |panel, cx| {
-                                                    panel.handle_uncommit(&Uncommit, window, cx);
-                                                });
-                                            }
-                                        }
-                                    }),
-                            ),
-                    )
-                }),
-        )
+        .child(last_commit)
 }
 
 fn centered_placeholder(cx: &App) -> Div {

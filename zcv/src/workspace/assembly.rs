@@ -91,7 +91,6 @@ pub(super) fn assemble_workspace(
     let outline =
         cx.new(|cx| OutlinePanel::new(workspace_entity, initial_pane, language_registry, cx));
     workspace.register_panel(outline, DockPosition::Left, window, cx);
-    zcv_terminal::install(workspace, DockPosition::Bottom, window, cx);
 
     let status_bar = workspace.status_bar().clone();
     let left_dock = workspace.dock(DockPosition::Left).clone();
@@ -132,7 +131,15 @@ pub(super) fn assemble_workspace(
     zcv_find::install(workspace, window, cx);
     let project = workspace.project().clone();
     let version_control = zcv_version_control::install(workspace, window, cx);
-    workspace.register_panel(version_control, DockPosition::Left, window, cx);
+    workspace.register_panel(version_control.clone(), DockPosition::Left, window, cx);
+    zcv_terminal::install(
+        workspace,
+        move |window, cx| {
+            version_control.update(cx, |panel, cx| panel.commit_section_height(window, cx))
+        },
+        window,
+        cx,
+    );
 
     // ═══ 状态栏注册 ═══════════════════════════════════════════════
 

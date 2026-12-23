@@ -343,6 +343,34 @@ fn uncommit_button_restores_message_without_panel_focus(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn commit_section_reserves_editor_lines_and_footer_across_font_sizes(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    let (root, _temp) = test_repo();
+    let project = test_project(root, cx);
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        init(cx).expect("应注册内置快捷键");
+        VersionControlPanel::new(project, window, cx)
+    });
+    cx.run_until_parked();
+    for size in [14., 17.] {
+        let (line, inset, bar) = cx.update(|window, cx| {
+            window.set_rem_size(gpui::px(size));
+            window.draw(cx).clear(cx);
+            (
+                zcv_workspace::typography_for_window(window, cx).ui_line(),
+                zcv_ui::content_inset(window),
+                zcv_ui::bar_height(window, cx),
+            )
+        });
+        let section = cx.debug_bounds("version-control-commit-section").unwrap();
+        let footer = cx.debug_bounds("version-control-commit-footer").unwrap();
+        let editor = footer.top() - section.top() - zcv_theme::fixed::HAIRLINE - inset;
+        assert!((editor - line * 7).abs() < gpui::px(1.));
+        assert_eq!(section.bottom() - footer.bottom(), bar);
+    }
+}
+
+#[gpui::test]
 fn clicking_commit_footer_blank_area_focuses_and_keeps_commit_editor(cx: &mut TestAppContext) {
     init_test_context(cx);
     let (root, _temp) = test_repo();

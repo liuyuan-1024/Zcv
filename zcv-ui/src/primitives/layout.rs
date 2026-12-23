@@ -22,14 +22,12 @@ const HEADER_BAR_BREATHING: DefiniteLength = scale::S4;
 
 /// 需要跨区域地平线对齐的固定结构栏高度（`TabBar`、`Tab`、单行 `PaneToolbar` 主行、面板首行与底栏共用）。
 ///
-/// 直接由 [`InputShell::single_line_height`] 与对称呼吸留白 [`HEADER_BAR_BREATHING`] 派生并取整像素，
-/// 从架构上保证任何容纳单行输入框的地平线栏在所有字号下都具备清晰整像素与充足上下呼吸。
+/// 在组合其他区域的高度前吸附到设备像素，避免分数缩放时相邻区域各自取整。
 pub fn bar_height(window: &Window, cx: &App) -> Pixels {
-    px(f32::from(
+    window.pixel_snap(
         InputShell::single_line_height(window, cx)
             + scale::to_pixels(HEADER_BAR_BREATHING, window) * 2.0,
     )
-    .round())
 }
 
 /// 密集列表与树行的统一单行高度（`TreeRowFrame` 与单行 `ListItem` 共用）。

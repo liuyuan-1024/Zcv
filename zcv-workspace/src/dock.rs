@@ -42,6 +42,7 @@ pub enum DockPosition {
 pub struct SerializedDockState {
     pub visible: bool,
     pub active_panel: Option<String>,
+    /// 仅保存显式尺寸，空值表示按窗口布局计算。
     pub size: Option<f32>,
 }
 
@@ -53,17 +54,19 @@ pub(crate) struct DockStructure {
     pub bottom: SerializedDockState,
 }
 
-/// 未恢复持久化状态时采用的 Dock 默认尺寸：侧向按宽度、底部按高度。
-const DEFAULT_SIDE_SIZE: Pixels = px(245.0);
-const DEFAULT_BOTTOM_SIZE: Pixels = px(237.0);
-
 impl DockPosition {
-    /// 未恢复持久化状态时采用的 Dock 单一默认尺寸。
-    pub(crate) fn default_size(self) -> Pixels {
-        match self {
-            Self::Left | Self::Right => DEFAULT_SIDE_SIZE,
-            Self::Bottom => DEFAULT_BOTTOM_SIZE,
-        }
+    pub(crate) fn constrain(
+        self,
+        size: Pixels,
+        bounds: gpui::Size<Pixels>,
+        window: &Window,
+    ) -> Pixels {
+        let minimum = min_size(window);
+        let maximum = match self {
+            Self::Left | Self::Right => bounds.width - minimum * 2.,
+            Self::Bottom => bounds.height - minimum,
+        };
+        size.clamp(minimum, maximum.max(minimum))
     }
 }
 
@@ -88,7 +91,7 @@ impl Render for DraggedDock {
 pub struct Dock {
     position: DockPosition,
     is_open: bool,
-    size: Pixels,
+    size_override: Option<Pixels>,
     active_panel_index: Option<usize>,
     panels: Vec<Arc<dyn PanelHandle>>,
     /// 允许布局先于具体 panel 注册载入；每次 add_panel 后重试恢复。
@@ -102,11 +105,16 @@ impl Dock {
     pub fn new(
         position: DockPosition,
         panels: Vec<Arc<dyn PanelHandle>>,
-        initial_size: Pixels,
-        serialized_dock: Option<SerializedDockState>,
+        mut serialized_dock: Option<SerializedDockState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // 尺寸只恢复一次，后续面板注册只需匹配活动面板。
+        let size_override = serialized_dock
+            .as_mut()
+            .and_then(|state| state.size.take())
+            .filter(|size| size.is_finite() && *size > 0.0)
+            .map(px);
         let active_panel_index = if panels.is_empty() { None } else { Some(0) };
         let focus = cx.focus_handle();
         let focus_subscription = cx.on_focus(&focus, window, |dock, window, cx| {
@@ -117,7 +125,7 @@ impl Dock {
         Self {
             position,
             is_open: false,
-            size: initial_size,
+            size_override,
             active_panel_index,
             panels,
             serialized_dock,
@@ -262,17 +270,6 @@ impl Dock {
         let Some(state) = self.serialized_dock.clone() else {
             return false;
         };
-        let min_size = min_size(window);
-        if let Some(size) = state.size.filter(|size| size.is_finite() && *size > 0.0) {
-            let window_size = window.bounds().size;
-            let max_size = match self.position {
-                DockPosition::Left | DockPosition::Right => window_size.width - min_size,
-                DockPosition::Bottom => window_size.height - min_size,
-            }
-            .max(min_size);
-            self.size = px(size).clamp(min_size, max_size);
-        }
-
         let restored_index = state.active_panel.as_deref().and_then(|name| {
             self.panels
                 .iter()
@@ -294,18 +291,24 @@ impl Dock {
             active_panel: self
                 .active_panel()
                 .map(|panel| panel.persistent_name().to_owned()),
-            size: Some(f32::from(self.size)),
+            size: self.size_override.map(f32::from),
         }
     }
 
-    pub(crate) fn size(&self) -> Pixels {
-        self.size
+    pub(crate) fn size(&self, window: &mut Window, cx: &mut App) -> Pixels {
+        let requested = match (self.size_override, self.active_panel()) {
+            (Some(size), _) => size,
+            (None, Some(panel)) => panel.default_size(window, cx),
+            (None, None) => return Pixels::ZERO,
+        };
+        self.position
+            .constrain(requested, window.bounds().size, window)
     }
 
-    /// 尺寸约束由 Workspace 计算，Dock 只提交自身的普通尺寸。
-    pub(crate) fn set_size(&mut self, size: Pixels, cx: &mut Context<Self>) {
-        if self.size != size {
-            self.size = size;
+    /// 只保存显式调整值，窗口临时变小不改写用户偏好。
+    pub(crate) fn set_size(&mut self, size: Option<Pixels>, cx: &mut Context<Self>) {
+        if self.size_override != size {
+            self.size_override = size;
             cx.emit(DockEvent::SizeChanged);
             cx.notify();
         }
@@ -313,7 +316,7 @@ impl Dock {
 }
 
 impl Render for Dock {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let expanded = self.position == DockPosition::Bottom
             && self
                 .visible_panel()
@@ -340,19 +343,24 @@ impl Render for Dock {
                 this.key_context(panel.persistent_name())
             });
 
+        let size = if is_open {
+            self.size(window, cx)
+        } else {
+            Pixels::ZERO
+        };
         let frame = match self.position {
             DockPosition::Left => frame
-                .w(if is_open { self.size } else { Pixels::ZERO })
+                .w(size)
                 .h_full()
                 .when(is_open, |this| this.border_r_1())
                 .border_color(color::current(cx).border),
             DockPosition::Right => frame
-                .w(if is_open { self.size } else { Pixels::ZERO })
+                .w(size)
                 .h_full()
                 .when(is_open, |this| this.border_l_1())
                 .border_color(color::current(cx).border),
             DockPosition::Bottom => frame
-                .h(if is_open { self.size } else { Pixels::ZERO })
+                .h(size)
                 .w_full()
                 .when(is_open, |this| this.border_t_1())
                 .border_color(color::current(cx).border),

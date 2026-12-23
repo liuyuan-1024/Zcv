@@ -228,6 +228,10 @@ impl TestPanel {
 impl EventEmitter<PanelEvent> for TestPanel {}
 
 impl Panel for TestPanel {
+    fn default_size(&self, window: &mut Window, _: &mut App) -> gpui::Pixels {
+        window.rem_size() * 12.
+    }
+
     fn set_active(&mut self, active: bool, _window: &mut Window, _cx: &mut Context<Self>) {
         self.activations.push(active);
     }
@@ -430,6 +434,23 @@ fn workspace_restores_visible_dock(cx: &mut TestAppContext) {
     visual.read_entity(&workspace, |workspace, cx| {
         assert!(workspace.bottom_dock.read(cx).is_open());
     });
+    for height in [900., 160., 900.] {
+        visual.simulate_resize(size(px(1200.), px(height)));
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let dock = visual.debug_bounds("workspace-dock-Bottom").unwrap();
+        if height < 200. {
+            assert!(dock.size.height < px(height));
+        } else {
+            assert_eq!(dock.size.height, px(200.));
+        }
+        visual.read_entity(&workspace, |workspace, cx| {
+            assert_eq!(
+                workspace.bottom_dock.read(cx).capture_state().size,
+                Some(200.)
+            );
+        });
+    }
 }
 
 struct RestoredPanel {
@@ -527,12 +548,22 @@ fn dock_resize_and_reset_save_layout(cx: &mut TestAppContext) {
         workspace.layout_directory = layout_path.parent().unwrap().to_path_buf();
     });
 
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.open_panel("test-panel", window, cx);
+    });
+    cx.refresh().unwrap();
+    let initial = cx
+        .debug_bounds("workspace-dock-Bottom")
+        .unwrap()
+        .size
+        .height;
+
     // 拖拽调整：尺寸应落盘。
     workspace.update_in(cx, |workspace, window, cx| {
         let bounds = window.bounds();
         workspace.resize_dock_to(
             DockPosition::Bottom,
-            point(bounds.size.width / 2.0, px(0.0)),
+            point(bounds.size.width / 2.0, bounds.bottom() - px(320.)),
             bounds,
             window,
             cx,
@@ -544,7 +575,23 @@ fn dock_resize_and_reset_save_layout(cx: &mut TestAppContext) {
         .unwrap()
         .expect("应保存布局快照");
     let dragged = saved.docks.bottom.size.expect("拖拽尺寸应保存");
-    assert_ne!(dragged, f32::from(DockPosition::Bottom.default_size()));
+    assert_eq!(dragged, 320.);
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.change_zoom(ZoomTarget::Ui, ZoomChange::Increase, window, cx);
+        assert_eq!(
+            workspace.bottom_dock.read(cx).capture_state().size,
+            Some(dragged)
+        );
+    });
+
+    cx.refresh().unwrap();
+    assert_eq!(
+        cx.debug_bounds("workspace-dock-Bottom")
+            .unwrap()
+            .size
+            .height,
+        px(dragged)
+    );
 
     // 双击重置：恢复默认尺寸并同样落盘。
     workspace.update_in(cx, |workspace, _window, cx| {
@@ -557,11 +604,15 @@ fn dock_resize_and_reset_save_layout(cx: &mut TestAppContext) {
     let saved = layout_state::load(&layout_path)
         .unwrap()
         .expect("应保存布局快照");
-    assert_eq!(
-        saved.docks.bottom.size,
-        Some(f32::from(DockPosition::Bottom.default_size())),
-        "双击重置的尺寸应触发保存"
-    );
+    assert_eq!(saved.docks.bottom.size, None, "双击重置应清除固定高度");
+    cx.refresh().unwrap();
+    let height = cx
+        .debug_bounds("workspace-dock-Bottom")
+        .unwrap()
+        .size
+        .height;
+    assert!(height > initial);
+    cx.update(|window, _| assert!((height - window.rem_size() * 12.).abs() < px(1.)));
 }
 
 #[gpui::test]
@@ -870,10 +921,7 @@ fn maximized_bottom_panel_preserves_sidebars_and_normal_height(cx: &mut TestAppC
         px(0.)
     );
     cx.read_entity(&workspace, |workspace, cx| {
-        assert_eq!(
-            workspace.bottom_dock.read(cx).capture_state().size,
-            Some(f32::from(normal.size.height))
-        );
+        assert_eq!(workspace.bottom_dock.read(cx).capture_state().size, None);
     });
 
     workspace.update_in(cx, |workspace, window, cx| {
@@ -1100,25 +1148,26 @@ fn dock_resize_coordinates_opposite_sizes_in_the_workspace(cx: &mut TestAppConte
     let (workspace, cx) =
         cx.add_window_view(|window, cx| empty_workspace(test_languages(), window, cx));
     workspace.update_in(cx, |workspace, window, cx| {
+        for position in [DockPosition::Left, DockPosition::Right] {
+            let panel = cx.new(|cx| TestPanel {
+                maximization: cx.new(|_| crate::PanelMaximization::default()),
+                activations: Vec::new(),
+                focus: cx.focus_handle(),
+                activation_focus: cx.focus_handle(),
+            });
+            workspace.register_panel(panel, position, window, cx);
+        }
         let bounds = window.bounds();
-        workspace.resize_dock_to(
-            DockPosition::Left,
-            bounds.bottom_right(),
-            bounds,
-            window,
-            cx,
-        );
         let minimum = crate::dock::min_size(window);
-        assert!(
-            workspace.left_dock.read(cx).size() + workspace.right_dock.read(cx).size()
-                <= bounds.size.width - minimum
-        );
-        assert!(workspace.right_dock.read(cx).size() >= minimum);
-        workspace.resize_dock_to(DockPosition::Right, bounds.origin, bounds, window, cx);
-        assert!(
-            workspace.left_dock.read(cx).size() + workspace.right_dock.read(cx).size()
-                <= bounds.size.width - minimum
-        );
-        assert!(workspace.left_dock.read(cx).size() >= minimum);
+        for (position, cursor) in [
+            (DockPosition::Left, bounds.bottom_right()),
+            (DockPosition::Right, bounds.origin),
+        ] {
+            workspace.resize_dock_to(position, cursor, bounds, window, cx);
+            let [left, right] = [&workspace.left_dock, &workspace.right_dock]
+                .map(|dock| dock.update(cx, |dock, cx| dock.size(window, cx)));
+            assert!(left >= minimum && right >= minimum);
+            assert!(left + right <= bounds.size.width - minimum);
+        }
     });
 }

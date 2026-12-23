@@ -8,13 +8,13 @@ use std::{
 };
 
 use gpui::{
-    App, Context, Entity, EntityId, EventEmitter, FocusHandle, IntoElement, Render, Subscription,
-    WeakEntity, Window, div, prelude::*,
+    App, Context, Entity, EntityId, EventEmitter, FocusHandle, IntoElement, Pixels, Render,
+    Subscription, WeakEntity, Window, div, prelude::*,
 };
 use serde::{Deserialize, Serialize};
 use zcv_actions::NewTerminal;
 use zcv_project::Project;
-use zcv_ui::{Button, ToastKind};
+use zcv_ui::{Button, ToastKind, bar_height};
 use zcv_workspace::{
     DockPosition, Pane, PaneEvent, Panel, PanelEvent, PanelMaximization, Workspace,
 };
@@ -28,7 +28,10 @@ struct SerializedTerminal {
 
 use crate::{TerminalBuilder, TerminalView};
 
+type ContentHeight = dyn Fn(&mut Window, &mut App) -> Pixels;
+
 struct TerminalPanel {
+    default_content_height: Box<ContentHeight>,
     maximization: Entity<PanelMaximization>,
     project: Entity<Project>,
     workspace: WeakEntity<Workspace>,
@@ -42,26 +45,27 @@ impl EventEmitter<PanelEvent> for TerminalPanel {}
 /// 安装终端面板及新建命令，共用面板自己的创建与错误处理流程。
 pub fn install(
     workspace: &mut Workspace,
-    position: DockPosition,
+    default_content_height: impl Fn(&mut Window, &mut App) -> Pixels + 'static,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
     let project = workspace.project().clone();
     let owner = cx.weak_entity();
-    let panel = cx.new(|cx| TerminalPanel::new(project, owner, cx));
+    let panel = cx.new(|cx| TerminalPanel::new(project, owner, default_content_height, cx));
     let command_panel = panel.clone();
     workspace.register_action(move |workspace, _: &NewTerminal, window, cx| {
         if command_panel.update(cx, |panel, cx| panel.new_terminal(window, cx)) {
             workspace.open_panel("terminal", window, cx);
         }
     });
-    workspace.register_panel(panel, position, window, cx);
+    workspace.register_panel(panel, DockPosition::Bottom, window, cx);
 }
 
 impl TerminalPanel {
     fn new(
         project: Entity<Project>,
         workspace: WeakEntity<Workspace>,
+        default_content_height: impl Fn(&mut Window, &mut App) -> Pixels + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
         let pane = cx.new(|cx| Pane::new(project.clone(), cx));
@@ -101,6 +105,7 @@ impl TerminalPanel {
             | PaneEvent::CloseSaveNeedsAttention { .. } => {}
         });
         TerminalPanel {
+            default_content_height: Box::new(default_content_height),
             maximization: cx.new(|_| PanelMaximization::default()),
             project,
             workspace,
@@ -168,6 +173,11 @@ fn project_terminal_cwd(project: &Project) -> Option<PathBuf> {
 mod tests;
 
 impl Panel for TerminalPanel {
+    fn default_size(&self, window: &mut Window, cx: &mut App) -> Pixels {
+        // Dock 顶边占用的高度与标签栏内覆盖的底线相同。
+        (self.default_content_height)(window, cx) + bar_height(window, cx)
+    }
+
     fn pane(&self, _cx: &App) -> Option<Entity<Pane>> {
         Some(self.pane.clone())
     }

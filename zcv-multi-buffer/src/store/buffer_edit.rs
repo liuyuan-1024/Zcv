@@ -335,12 +335,12 @@ impl MultiBuffer {
         if transactions.is_empty() {
             return None;
         }
-        // 源历史合并进前一节点（如输入法组合的 MergeWithPrevious）时，组合历史同样并入前一条目，保持「一次组合会话 = 一个撤销步」；
+        // 源历史合并进前一节点（如输入法组合或延迟自动闭合的 MergeWithPrevious）时，
+        // 只要本次涉及的所有源均并入前一组合条目的对应源事务，组合历史同样并入前一条目；
         // 此时返回被并入条目的身份，宿主据此清理本次会话的孤儿选区记录。
         if let Some(previous) = undo_stack.last()
-            && previous.buffers.len() == transactions.len()
-            && previous.buffers.iter().all(|(buffer, previous_id)| {
-                transactions.iter().any(|(candidate, candidate_id)| {
+            && transactions.iter().all(|(candidate, candidate_id)| {
+                previous.buffers.iter().any(|(buffer, previous_id)| {
                     candidate.entity_id() == buffer.entity_id() && candidate_id == previous_id
                 })
             })

@@ -383,6 +383,7 @@ impl Editor {
     ///
     /// 历史回放不经过编辑事务会话（`change` 会开启新会话并记录选区），这里直接回放 MultiBuffer 历史并以被回放事务的身份只读恢复 SelectionHistory。
     fn replay_history(&mut self, redo: bool, cx: &mut Context<Self>) {
+        self.pending_jsx_autoclose = None;
         self.break_undo_group();
         if self.is_read_only(cx) {
             return;

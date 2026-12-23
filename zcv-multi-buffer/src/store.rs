@@ -41,9 +41,9 @@ use sum_tree::{Bias, SeekTarget, SumTree, TreeMap};
 use unicode_segmentation::UnicodeSegmentation;
 use zcv_buffer_diff::{DiffHunkKind, DiffHunkStaging};
 use zcv_language::{
-    BracketPair, HighlightCache, HighlightSpan, InputScope, LanguageBuffer, LanguageBufferEvent,
-    LanguageBufferSnapshot, LanguageRegistry, LanguageSettings, NewlineIndent, OutlineItem,
-    SyntaxSnapshot,
+    BracketPair, HighlightCache, HighlightSpan, InputScope, JsxTagCloseQuery, LanguageBuffer,
+    LanguageBufferEvent, LanguageBufferSnapshot, LanguageRegistry, LanguageSettings, NewlineIndent,
+    OutlineItem, SyntaxSnapshot,
 };
 use zcv_path::ProjectPath;
 use zcv_settings::IndentGuideSettings;

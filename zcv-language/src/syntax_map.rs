@@ -402,6 +402,16 @@ impl SyntaxSnapshot {
         self.version
     }
 
+    /// 语法树真正完成解析的文本版本。
+    pub fn parsed_version(&self) -> BufferVersion {
+        self.parsed_version
+    }
+
+    /// 当前快照的语法树是否已完成对应文本版本的解析（而非仅插值）。
+    pub fn is_parsed(&self) -> bool {
+        self.parsed_version == self.version
+    }
+
     /// 不带位置的全局操作采用宿主语言政策，不以某个假定光标查询作用域。
     pub fn global_word_boundary(&self) -> WordBoundaryPolicy {
         self.language

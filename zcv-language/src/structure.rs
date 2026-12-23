@@ -13,6 +13,7 @@ mod outline;
 pub use brackets::BracketPair;
 pub use folds::FoldRange;
 pub use indent::NewlineIndent;
+pub use jsx_tag::JsxTagCloseQuery;
 pub use nodes::SyntaxNode;
 pub use outline::OutlineItem;
 

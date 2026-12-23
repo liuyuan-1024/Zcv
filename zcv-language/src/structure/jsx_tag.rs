@@ -13,12 +13,23 @@ use crate::{JsxTagAutoCloseConfig, syntax_map::SyntaxSnapshot, tree_sitter_utils
 /// 继续向上遍历整棵树代价高且容易把远处的同名闭合标签误判为当前标签的闭合。
 const ALREADY_CLOSED_PARENT_ELEMENT_WALK_BACK_LIMIT: usize = 2;
 
+/// JSX/TSX 标签自动闭合的语法查询结果。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JsxTagCloseQuery {
+    /// 当前文本的后台语法解析尚未落地，调用方应等待解析完成后再重查。
+    PendingParse,
+    /// 当前位置无需补全闭合标签（非标签、已闭合、无语法等）。
+    NotNeeded,
+    /// 需要插入的闭合标签文本（如 `</div>`）。
+    Close(String),
+}
+
 impl SyntaxSnapshot {
     /// 在刚输入 `>` 之后的光标位置判断是否应补全 JSX/TSX 闭合标签。
     ///
-    /// 返回闭合标签文本（如 `</div>`）；
-    /// 当前语法层没有标签结构、开放标签已闭合、或该 `>` 不属于开放标签时返回 `None`。
-    pub fn jsx_tag_close_text_at(&self, offset: ByteOffset, text: &Snapshot) -> Option<String> {
+    /// 当语法树尚未完成当前版本的解析时返回 `PendingParse`，不用插值旧树猜测结构；
+    /// 已完成解析时返回 `Close(text)` 或 `NotNeeded`。
+    pub fn jsx_tag_close_at(&self, offset: ByteOffset, text: &Snapshot) -> JsxTagCloseQuery {
         assert_eq!(
             self.version(),
             text.version(),
@@ -26,18 +37,35 @@ impl SyntaxSnapshot {
         );
         let caret = offset.get();
         if caret == 0 || caret > text.len_bytes().get() {
-            return None;
+            return JsxTagCloseQuery::NotNeeded;
         }
         // 编辑区间只覆盖刚插入的 `>`；它不是开放标签的结束符时不补全。
         let edited = caret - 1..caret;
         if node_text(text, edited.clone()).as_deref() != Some(">") {
-            return None;
+            return JsxTagCloseQuery::NotNeeded;
+        }
+        if self
+            .language
+            .as_ref()
+            .and_then(|language| language.grammar())
+            .is_none()
+        {
+            return JsxTagCloseQuery::NotNeeded;
+        }
+        if !self.is_parsed() {
+            return JsxTagCloseQuery::PendingParse;
         }
         // 文末光标点在节点右开区间之外，按 `>` 自身的位置选层。
-        let layer = self.selected_layer_at(edited.start, text)?;
-        let config = layer.language.jsx_tag_auto_close()?;
+        let Some(layer) = self.selected_layer_at(edited.start, text) else {
+            return JsxTagCloseQuery::NotNeeded;
+        };
+        let Some(config) = layer.language.jsx_tag_auto_close() else {
+            return JsxTagCloseQuery::NotNeeded;
+        };
         let root = layer.tree.root_node();
-        let node = root.named_descendant_for_byte_range(edited.start, edited.end)?;
+        let Some(node) = root.named_descendant_for_byte_range(edited.start, edited.end) else {
+            return JsxTagCloseQuery::NotNeeded;
+        };
         let open_tag = if node.kind() == config.open_tag_node_name {
             node
         } else if let Some(parent) = node.parent()
@@ -45,16 +73,22 @@ impl SyntaxSnapshot {
         {
             parent
         } else {
-            return None;
+            return JsxTagCloseQuery::NotNeeded;
         };
         // 片段以外必须以 `<` 开头；文档类型与闭合标签不自动补全。
-        let open_tag_text = node_text(text, open_tag.byte_range())?;
+        let Some(open_tag_text) = node_text(text, open_tag.byte_range()) else {
+            return JsxTagCloseQuery::NotNeeded;
+        };
         let mut prefix = open_tag_text.chars();
         if prefix.next() != Some('<') || matches!(prefix.next(), Some('!') | Some('/')) {
-            return None;
+            return JsxTagCloseQuery::NotNeeded;
         }
         let tag_name = jsx_tag_name(&open_tag, &config, text);
-        has_unclosed_open_tag(&open_tag, &config, &tag_name, text).then(|| format!("</{tag_name}>"))
+        if has_unclosed_open_tag(&open_tag, &config, &tag_name, text) {
+            JsxTagCloseQuery::Close(format!("</{tag_name}>"))
+        } else {
+            JsxTagCloseQuery::NotNeeded
+        }
     }
 }
 

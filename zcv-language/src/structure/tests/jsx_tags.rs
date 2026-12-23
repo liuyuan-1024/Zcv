@@ -2,28 +2,37 @@
 //!
 //! 测试通过公开的 `SyntaxSnapshot` 查询验证坐标、注入层、作用域和折叠边界，不依赖各模块的内部实现细节。
 
+use crate::JsxTagCloseQuery;
 use zcv_text::{ByteOffset, Edit, TransactionMetadata};
 
 #[test]
 fn tsx_tag_autoclose_detects_zed_open_tag_cases() {
-    let cases: &[(&str, usize, Option<&str>)] = &[
-        ("<div>", 5, Some("</div>")),
-        ("<div><div>", 10, Some("</div>")),
-        ("<div><div></div>", 10, Some("</div>")),
-        ("</div>", 6, None),
-        ("const n = a>", 12, None),
-        ("<>", 2, Some("</>")),
-        ("<Component.Foo>", 15, Some("</Component.Foo>")),
-        ("<!DOCTYPE html>", 15, None),
-        ("<!-- comment -->", 16, None),
+    let cases: &[(&str, usize, JsxTagCloseQuery)] = &[
+        ("<div>", 5, JsxTagCloseQuery::Close("</div>".into())),
+        ("<div><div>", 10, JsxTagCloseQuery::Close("</div>".into())),
+        (
+            "<div><div></div>",
+            10,
+            JsxTagCloseQuery::Close("</div>".into()),
+        ),
+        ("</div>", 6, JsxTagCloseQuery::NotNeeded),
+        ("const n = a>", 12, JsxTagCloseQuery::NotNeeded),
+        ("<>", 2, JsxTagCloseQuery::Close("</>".into())),
+        (
+            "<Component.Foo>",
+            15,
+            JsxTagCloseQuery::Close("</Component.Foo>".into()),
+        ),
+        ("<!DOCTYPE html>", 15, JsxTagCloseQuery::NotNeeded),
+        ("<!-- comment -->", 16, JsxTagCloseQuery::NotNeeded),
     ];
     for (source, offset, expected) in cases {
         let (buffer, syntax) = crate::test_support::parsed_syntax("view.tsx", source);
         let snapshot = buffer.snapshot();
         let close = syntax
             .snapshot()
-            .jsx_tag_close_text_at(ByteOffset::new(*offset), &snapshot);
-        assert_eq!(close.as_deref(), *expected, "样例 {source:?}");
+            .jsx_tag_close_at(ByteOffset::new(*offset), &snapshot);
+        assert_eq!(close, *expected, "样例 {source:?}");
     }
 }
 
@@ -49,8 +58,8 @@ fn jsx_tag_close_does_not_guess_without_a_current_parse() {
         "插值树仍应记录尚未重新解析"
     );
     assert_eq!(
-        syntax_snapshot.jsx_tag_close_text_at(ByteOffset::new(5), &snapshot),
-        None,
-        "插值树没有开放标签节点时不得凭旧文本猜测闭合标签"
+        syntax_snapshot.jsx_tag_close_at(ByteOffset::new(5), &snapshot),
+        JsxTagCloseQuery::PendingParse,
+        "插值树尚未完成当前版本解析时应明确返回 PendingParse"
     );
 }

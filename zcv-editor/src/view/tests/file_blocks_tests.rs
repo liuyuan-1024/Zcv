@@ -4,7 +4,7 @@ use crate::{display_map::DisplayBlockKind, scroll::ScrollViewport};
 use gpui::TestAppContext;
 use zcv_multi_buffer::ExcerptRange;
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_text::ByteOffset;
+use zcv_text::{ByteOffset, Edit};
 
 fn mixed_editor(
     cx: &mut TestAppContext,

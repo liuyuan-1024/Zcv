@@ -97,6 +97,7 @@ impl Editor {
         if self.is_read_only(cx) {
             return;
         }
+        self.pending_jsx_autoclose = None;
         let before_selections = self.resolved_selections(cx);
         let composition = self.composition.take();
         let group_attempt = (allow_grouping

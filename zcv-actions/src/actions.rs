@@ -174,6 +174,10 @@ pub mod menu {
         [
             /// 确认当前选中的菜单项。
             Confirm,
+            /// 展开当前分类。
+            OpenSubmenu,
+            /// 返回上一级菜单。
+            CloseSubmenu,
             /// 关闭菜单。
             Cancel,
             /// 选中下一项。

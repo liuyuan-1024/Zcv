@@ -86,7 +86,7 @@ impl gpui::Render for TopBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         self.title_bar.render_centered(
             "top-bar",
-            cluster(leading_slots(self, cx)),
+            cluster(leading_slots(self)),
             self.quick_access.clone(),
             cluster(trailing_slots(self.update_control.as_ref(), cx)),
             window,
@@ -99,14 +99,11 @@ fn cluster(items: Vec<AnyElement>) -> Div {
     div().flex().items_center().gap(scale::S6).children(items)
 }
 
-fn leading_slots(top_bar: &TopBar, cx: &App) -> Vec<AnyElement> {
+fn leading_slots(top_bar: &TopBar) -> Vec<AnyElement> {
     let mut out: Vec<AnyElement> = Vec::new();
 
     if let Some(menu) = top_bar.application_menu.leading_slot() {
         out.push(menu);
-    }
-    if top_bar.application_menu.is_expanded(cx) {
-        return out;
     }
 
     // 项目选择器

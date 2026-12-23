@@ -11,7 +11,7 @@ mod toast;
 mod tooltip;
 
 pub use confirm::{ConfirmAnswer, ConfirmOverlay};
-pub use context_menu::{ContextMenu, ContextMenuEntry};
+pub use context_menu::{ContextMenu, ContextMenuEntry, ContextMenuItem};
 pub use context_menu_host::ContextMenuHost;
 pub use dropdown_menu::DropdownMenu;
 pub use focus_trap::FocusTrap;

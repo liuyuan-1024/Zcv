@@ -4,13 +4,16 @@
 //! 菜单部署由 ContextMenuHost 管理。
 //! 菜单外观（背景、边框、勾选列、尾部说明列）由本组件统一提供。
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Action, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
-    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
+    Action, App, AvailableSpace, Bounds, Context, DismissEvent, Entity, EventEmitter, FocusHandle,
+    Focusable, Pixels, Point, ScrollHandle, SharedString, Subscription, Window, canvas, div, point,
+    prelude::*, px, size,
 };
-use zcv_actions::menu::{Cancel, Confirm, SelectFirst, SelectLast, SelectNext, SelectPrevious};
+use zcv_actions::menu::{
+    Cancel, CloseSubmenu, Confirm, OpenSubmenu, SelectFirst, SelectLast, SelectNext, SelectPrevious,
+};
 use zcv_theme::{color, scale};
 
 use crate::{Divider, ListItem, Scrollbar, Shortcut, Surface, SvgIcon, row_height};
@@ -19,7 +22,8 @@ use crate::{Divider, ListItem, Scrollbar, Shortcut, Surface, SvgIcon, row_height
 type EntryHandler = Rc<dyn Fn(Option<&FocusHandle>, &mut Window, &mut App)>;
 
 /// 菜单项：分隔线或可选中的条目。
-pub(crate) enum ContextMenuItem {
+#[derive(Clone)]
+pub enum ContextMenuItem {
     Separator,
     Entry(ContextMenuEntry),
 }
@@ -34,7 +38,13 @@ pub struct ContextMenuEntry {
     end_slot_text: Option<SharedString>,
     checked: bool,
     disabled: bool,
-    handler: EntryHandler,
+    behavior: EntryBehavior,
+}
+
+#[derive(Clone)]
+enum EntryBehavior {
+    Invoke(EntryHandler),
+    Submenu(Rc<[ContextMenuItem]>),
 }
 
 impl ContextMenuEntry {
@@ -45,7 +55,7 @@ impl ContextMenuEntry {
             end_slot_text: None,
             checked: false,
             disabled: false,
-            handler: Rc::new(|_, _, _| {}),
+            behavior: EntryBehavior::Invoke(Rc::new(|_, _, _| {})),
         }
     }
 
@@ -59,6 +69,13 @@ impl ContextMenuEntry {
                 window.dispatch_action(action.boxed_clone(), cx);
             },
         )
+    }
+
+    pub fn submenu(label: impl Into<SharedString>, items: Vec<ContextMenuItem>) -> Self {
+        Self {
+            behavior: EntryBehavior::Submenu(items.into()),
+            ..Self::new(label)
+        }
     }
 
     /// 勾选态：菜单含勾选项时统一预留勾选列。
@@ -77,7 +94,7 @@ impl ContextMenuEntry {
         mut self,
         handler: impl Fn(Option<&FocusHandle>, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.handler = Rc::new(handler);
+        self.behavior = EntryBehavior::Invoke(Rc::new(handler));
         self
     }
 
@@ -96,13 +113,37 @@ impl From<ContextMenuEntry> for ContextMenuItem {
 
 /// 通用菜单面板。
 pub struct ContextMenu {
-    items: Vec<ContextMenuItem>,
+    root: MenuPanel,
+    submenu: Option<MenuPanel>,
     focus_handle: FocusHandle,
     action_context: Option<FocusHandle>,
+    _on_blur_subscription: Subscription,
+}
+
+struct MenuPanel {
+    items: Vec<ContextMenuItem>,
     selected_index: Option<usize>,
     scroll_handle: ScrollHandle,
     scrollbar: Scrollbar<ScrollHandle>,
-    _on_blur_subscription: Subscription,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+}
+
+impl MenuPanel {
+    fn new(items: Vec<ContextMenuItem>) -> Self {
+        let scroll_handle = ScrollHandle::new();
+        Self {
+            items,
+            selected_index: None,
+            scrollbar: Scrollbar::vertical(scroll_handle.clone()),
+            scroll_handle,
+            bounds: Rc::default(),
+        }
+    }
+
+    fn select(&mut self, index: usize) {
+        self.selected_index = Some(index);
+        self.scroll_handle.scroll_to_item(index);
+    }
 }
 
 impl Focusable for ContextMenu {
@@ -134,19 +175,16 @@ impl ContextMenu {
         build: impl FnOnce(Self, &mut Window, &mut Context<Self>) -> Self,
     ) -> Self {
         let focus_handle = cx.focus_handle();
-        let scroll_handle = ScrollHandle::new();
         // 焦点离开菜单（如点击窗口其他区域）即关闭。
         let _on_blur_subscription = cx.on_blur(&focus_handle, window, |this, window, cx| {
             this.cancel(&Cancel, window, cx);
         });
         build(
             Self {
-                items: Vec::new(),
+                root: MenuPanel::new(Vec::new()),
+                submenu: None,
                 focus_handle,
                 action_context: None,
-                selected_index: None,
-                scrollbar: Scrollbar::vertical(scroll_handle.clone()),
-                scroll_handle,
                 _on_blur_subscription,
             },
             window,
@@ -162,12 +200,12 @@ impl ContextMenu {
     }
 
     pub fn separator(mut self) -> Self {
-        self.items.push(ContextMenuItem::Separator);
+        self.root.items.push(ContextMenuItem::Separator);
         self
     }
 
     pub fn entry(mut self, entry: ContextMenuEntry) -> Self {
-        self.items.push(ContextMenuItem::Entry(entry));
+        self.root.items.push(ContextMenuItem::Entry(entry));
         self
     }
 
@@ -175,57 +213,91 @@ impl ContextMenu {
         matches!(item, ContextMenuItem::Entry(entry) if !entry.disabled)
     }
 
-    /// 确认当前选中项；无选中项时关闭菜单。
+    // 两个面板共用一个焦点和关闭会话。鼠标与键盘都操作当前展开的面板。
+    fn active(&self) -> &MenuPanel {
+        self.submenu.as_ref().unwrap_or(&self.root)
+    }
+
+    pub(super) fn submenu_contains(&self, position: Point<Pixels>) -> bool {
+        self.submenu
+            .as_ref()
+            .is_some_and(|panel| panel.bounds.get().contains(&position))
+    }
+
+    fn open_submenu(&mut self, _: &OpenSubmenu, _: &mut Window, cx: &mut Context<Self>) {
+        if self.submenu.is_some() {
+            return;
+        }
+        let Some(ix) = self.root.selected_index else {
+            return;
+        };
+        if let ContextMenuItem::Entry(ContextMenuEntry {
+            behavior: EntryBehavior::Submenu(items),
+            ..
+        }) = &self.root.items[ix]
+        {
+            let mut panel = MenuPanel::new(items.to_vec());
+            if let Some(index) = panel.items.iter().position(Self::is_selectable) {
+                panel.select(index);
+            }
+            self.submenu = Some(panel);
+            cx.notify();
+        }
+    }
+
+    fn close_submenu(&mut self, _: &CloseSubmenu, _: &mut Window, cx: &mut Context<Self>) {
+        if self.submenu.take().is_some() {
+            cx.notify();
+        }
+    }
+
     fn confirm(&mut self, _: &Confirm, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ix) = self.selected_index else {
+        let panel = self.active();
+        let Some(ix) = panel.selected_index else {
             cx.emit(DismissEvent);
             return;
         };
-        // 选中项只会落在可选中条目上（导航只选可选中项），无需再查禁用态。
-        let Some(ContextMenuItem::Entry(entry)) = self.items.get(ix) else {
-            return;
-        };
-        let context = self.action_context.clone();
-        let handler = entry.handler.clone();
-        handler(context.as_ref(), window, cx);
-        cx.emit(DismissEvent);
+        if let ContextMenuItem::Entry(entry) = &panel.items[ix] {
+            match &entry.behavior {
+                EntryBehavior::Submenu(_) => self.open_submenu(&OpenSubmenu, window, cx),
+                EntryBehavior::Invoke(handler) => {
+                    handler(self.action_context.as_ref(), window, cx);
+                    cx.emit(DismissEvent);
+                }
+            }
+        }
     }
 
-    /// 关闭菜单。
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(DismissEvent);
     }
 
     fn select_first(&mut self, _: &SelectFirst, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(ix) = self.items.iter().position(Self::is_selectable) {
+        if let Some(ix) = self.active().items.iter().position(Self::is_selectable) {
             self.select_index(ix, cx);
         }
     }
 
     /// 初始高亮已勾选的可用项，否则高亮第一项，并将其滚入可见区域。
     pub fn select_checked_or_first(mut self) -> Self {
-        self.selected_index = self
-            .items
-            .iter()
-            .position(|item| {
-                matches!(item, ContextMenuItem::Entry(entry) if entry.checked && !entry.disabled)
-            })
-            .or_else(|| self.items.iter().position(Self::is_selectable));
-        if let Some(index) = self.selected_index {
-            self.scroll_handle.scroll_to_item(index);
+        if let Some(index) = self.root.items.iter()
+            .position(|item| matches!(item, ContextMenuItem::Entry(entry) if entry.checked && !entry.disabled))
+            .or_else(|| self.root.items.iter().position(Self::is_selectable)) {
+            self.root.select(index);
         }
         self
     }
 
     fn handle_select_last(&mut self, _: &SelectLast, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(ix) = self.items.iter().rposition(Self::is_selectable) {
+        if let Some(ix) = self.active().items.iter().rposition(Self::is_selectable) {
             self.select_index(ix, cx);
         }
     }
 
     fn select_next(&mut self, _: &SelectNext, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(ix) = self.selected_index
+        if let Some(ix) = self.active().selected_index
             && let Some(next) = self
+                .active()
                 .items
                 .iter()
                 .enumerate()
@@ -240,8 +312,9 @@ impl ContextMenu {
     }
 
     fn select_previous(&mut self, _: &SelectPrevious, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(ix) = self.selected_index
+        if let Some(ix) = self.active().selected_index
             && let Some(previous) = self
+                .active()
                 .items
                 .iter()
                 .enumerate()
@@ -257,21 +330,36 @@ impl ContextMenu {
     }
 
     fn select_index(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if self.selected_index != Some(ix) {
-            self.selected_index = Some(ix);
-            self.scroll_handle.scroll_to_item(ix);
+        if self.active().selected_index != Some(ix) {
+            self.submenu.as_mut().unwrap_or(&mut self.root).select(ix);
             cx.notify();
+        }
+    }
+
+    fn point_at(&mut self, child: bool, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !child && self.root.selected_index != Some(ix) {
+            self.close_submenu(&CloseSubmenu, window, cx);
+        }
+        if child || self.submenu.is_none() {
+            self.select_index(ix, cx);
+            if !child {
+                self.open_submenu(&OpenSubmenu, window, cx);
+            }
         }
     }
 
     /// 单个菜单项的行内容：名称靠左、行尾说明贴行尾。
     fn render_entry(
         &self,
+        child: bool,
         ix: usize,
         entry: &ContextMenuEntry,
         has_toggles: bool,
+        window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
+        let prefix = if child { "submenu" } else { "context-menu" };
+        let selected = if child { self.active() } else { &self.root }.selected_index == Some(ix);
         let colors = *color::current(cx);
         let ContextMenuEntry {
             label,
@@ -284,11 +372,11 @@ impl ContextMenu {
         let row = ListItem::new(("context-menu-item", ix))
             .rounded()
             .disabled(*disabled)
-            .toggle_state(Some(ix) == self.selected_index)
+            .toggle_state(selected)
             .when(has_toggles, |row| {
                 row.start_slot(
                     div()
-                        .debug_selector(move || format!("context-menu-check-{ix}"))
+                        .debug_selector(move || format!("{prefix}-check-{ix}"))
                         // 未勾选的项用不可见占位保持同列对齐。
                         .when(!*checked, |slot| slot.invisible())
                         .child(SvgIcon::new("icons/check.svg").color(if *disabled {
@@ -300,39 +388,93 @@ impl ContextMenu {
             })
             .child(
                 div()
-                    .debug_selector(move || format!("context-menu-label-{ix}"))
+                    .debug_selector(move || format!("{prefix}-label-{ix}"))
                     .min_w_0()
                     .text_ellipsis()
                     .child(label.clone()),
             )
+            .when(matches!(entry.behavior, EntryBehavior::Submenu(_)), |row| {
+                row.end_slot(SvgIcon::new("icons/chevron_right.svg"))
+            })
             .when_some(end_slot_text.clone(), |row, text| {
                 row.end_slot(
                     Shortcut::new(text)
                         .disabled(*disabled)
-                        .debug_selector(format!("context-menu-shortcut-{ix}")),
+                        .debug_selector(format!("{prefix}-shortcut-{ix}")),
                 )
             });
 
         div()
             .id(("context-menu-row", ix))
-            .debug_selector(move || format!("context-menu-item-{ix}"))
+            .debug_selector(move || format!("{prefix}-item-{ix}"))
             .when(!*disabled, |row| {
-                row.on_mouse_move(cx.listener(move |this, _, _, cx| {
-                    this.select_index(ix, cx);
+                row.on_mouse_move(cx.listener(move |this, _, window, cx| {
+                    this.point_at(child, ix, window, cx);
                 }))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.select_index(ix, cx);
-                    this.confirm(&Confirm, window, cx);
+                    this.point_at(child, ix, window, cx);
+                    if child || this.submenu.is_none() {
+                        this.confirm(&Confirm, window, cx);
+                    }
                 }))
             })
+            .relative()
             .child(row)
+            .when(!child && selected, |row| {
+                row.children(self.submenu.as_ref().map(|panel| {
+                    let content = self.render_panel(panel, true, window, cx);
+                    let bounds = panel.bounds.clone();
+                    canvas(
+                        move |trigger, window, cx| {
+                            let margin = scale::to_pixels(scale::S6, window);
+                            let viewport = window.viewport_size();
+                            let mut element = div()
+                                .min_w(
+                                    Self::SUGGESTED_WIDTH
+                                        .min((viewport.width - margin * 2.).max(Pixels::ZERO)),
+                                )
+                                .occlude()
+                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation()
+                                })
+                                .debug_selector(|| "submenu-panel".into())
+                                .child(content)
+                                .into_any_element();
+                            let size = element.layout_as_root(
+                                size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+                                window,
+                                cx,
+                            );
+                            let right = viewport.width - margin - size.width;
+                            let x = if trigger.right() <= right {
+                                trigger.right()
+                            } else {
+                                (trigger.left() - size.width).max(margin)
+                            };
+                            let y = trigger
+                                .top()
+                                .min(viewport.height - margin - size.height)
+                                .max(margin);
+                            bounds.set(Bounds::new(point(x, y), size));
+                            window.defer_draw(element, point(x, y), 2, None);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0()
+                }))
+            })
     }
-}
 
-impl Render for ContextMenu {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_panel(
+        &self,
+        panel: &MenuPanel,
+        child: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
         // 勾选列只在菜单确实含勾选项时占用，普通菜单项不预留缩进。
-        let has_toggles = self
+        let has_toggles = panel
             .items
             .iter()
             .any(|item| matches!(item, ContextMenuItem::Entry(entry) if entry.checked));
@@ -349,10 +491,10 @@ impl Render for ContextMenu {
             .debug_selector(|| "context-menu-rows".into())
             .max_h(max_height)
             .min_h_0()
-            .track_scroll(&self.scroll_handle)
+            .track_scroll(&panel.scroll_handle)
             .overflow_y_scroll();
 
-        for (ix, item) in self.items.iter().enumerate() {
+        for (ix, item) in panel.items.iter().enumerate() {
             match item {
                 ContextMenuItem::Separator => {
                     rows = rows.child(
@@ -363,7 +505,7 @@ impl Render for ContextMenu {
                     );
                 }
                 ContextMenuItem::Entry(entry) => {
-                    rows = rows.child(self.render_entry(ix, entry, has_toggles, cx));
+                    rows = rows.child(self.render_entry(child, ix, entry, has_toggles, window, cx));
                 }
             }
         }
@@ -379,20 +521,33 @@ impl Render for ContextMenu {
             .flex_col()
             .min_h_0()
             .occlude()
-            .track_focus(&self.focus_handle)
-            .key_context("menu")
-            .on_action(cx.listener(Self::select_first))
-            .on_action(cx.listener(Self::handle_select_last))
-            .on_action(cx.listener(Self::select_next))
-            .on_action(cx.listener(Self::select_previous))
-            .on_action(cx.listener(Self::confirm))
-            .on_action(cx.listener(Self::cancel))
+            .when(!child, |surface| {
+                surface
+                    .track_focus(&self.focus_handle)
+                    .key_context("menu")
+                    .on_action(cx.listener(Self::select_first))
+                    .on_action(cx.listener(Self::handle_select_last))
+                    .on_action(cx.listener(Self::select_next))
+                    .on_action(cx.listener(Self::select_previous))
+                    .on_action(cx.listener(Self::confirm))
+                    .on_action(cx.listener(Self::cancel))
+                    .on_action(cx.listener(Self::open_submenu))
+                    .on_action(cx.listener(Self::close_submenu))
+            })
             .child(rows)
             .child(
-                self.scrollbar
+                panel
+                    .scrollbar
                     .overlay()
                     .debug_selector(|| "context-menu-scrollbar".into()),
             )
+            .into_any_element()
+    }
+}
+
+impl Render for ContextMenu {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_panel(&self.root, false, window, cx)
     }
 }
 

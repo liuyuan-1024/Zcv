@@ -122,20 +122,13 @@ impl ContextMenuHost {
     fn mount_dismissible(&self, window: &Window, min_width: Option<Pixels>) -> Option<Div> {
         let deployed = self.active_menu()?;
         let menu = deployed.menu.downgrade();
-        Some(deployed.mount(window, min_width, move |_, _, cx| {
+        Some(deployed.mount(window, min_width, move |event, _, cx| {
             // 穿透点击可能部署另一份菜单。关闭事件只发给收到外部点击的面板。
-            if let Some(menu) = menu.upgrade() {
+            if let Some(menu) = menu.upgrade()
+                && !menu.read(cx).submenu_contains(event.position)
+            {
                 menu.update(cx, |_, cx| cx.emit(DismissEvent));
             }
         }))
-    }
-
-    pub fn mount(
-        &self,
-        window: &Window,
-        min_width: Option<Pixels>,
-        on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    ) -> Option<Div> {
-        Some(self.active_menu()?.mount(window, min_width, on_dismiss))
     }
 }

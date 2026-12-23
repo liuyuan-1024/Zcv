@@ -1,25 +1,33 @@
-//! 应用菜单的唯一内容定义；平台只决定呈现方式。
+//! 应用菜单的命令定义与平台分组。
 
 use gpui::{App, Menu, MenuItem, OsAction};
 use zcv_actions::{
-    About, CheckForUpdates, CloseTab, Copy, Cut, DeployDocumentFind, DeployDocumentReplace,
+    CheckForUpdates, CloseTab, Copy, Cut, DeployDocumentFind, DeployDocumentReplace,
     DeployProjectFind, FocusCommands, FocusLineColumn, FocusQuickAccess, MinimizeWindow,
     OpenLocalDirectory, OpenLocalFile, OpenLogsDirectory, OpenSettings, OpenSettingsFile, Paste,
     Quit, Redo, Save, SelectAll, ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow, Undo,
 };
 
 pub(crate) fn install(cx: &App) {
+    let settings = [
+        MenuItem::action("打开设置", OpenSettings),
+        MenuItem::action("打开设置文件", OpenSettingsFile),
+        MenuItem::action("打开日志文件夹", OpenLogsDirectory),
+    ];
+    let update = MenuItem::action("检查更新", CheckForUpdates);
+    let quit = MenuItem::action("退出 Zcv", Quit);
     cx.set_menus([
-        Menu::new("Zcv").items([
-            MenuItem::action("关于 Zcv", About),
-            MenuItem::action("检查更新", CheckForUpdates),
-            MenuItem::separator(),
-            MenuItem::action("打开设置", OpenSettings),
-            MenuItem::action("打开设置文件", OpenSettingsFile),
-            MenuItem::action("打开日志文件夹", OpenLogsDirectory),
-            MenuItem::separator(),
-            MenuItem::action("退出 Zcv", Quit),
-        ]),
+        #[cfg(not(target_os = "windows"))]
+        Menu::new("Zcv").items(
+            [
+                MenuItem::action("关于 Zcv", zcv_actions::About),
+                update,
+                MenuItem::separator(),
+            ]
+            .into_iter()
+            .chain(settings)
+            .chain([MenuItem::separator(), quit]),
+        ),
         Menu::new("文件").items([
             MenuItem::action("打开本地文件…", OpenLocalFile),
             MenuItem::action("打开本地目录…", OpenLocalDirectory),
@@ -27,6 +35,10 @@ pub(crate) fn install(cx: &App) {
             MenuItem::separator(),
             MenuItem::action("保存", Save),
             MenuItem::action("关闭标签页", CloseTab),
+            #[cfg(target_os = "windows")]
+            MenuItem::separator(),
+            #[cfg(target_os = "windows")]
+            quit,
         ]),
         Menu::new("编辑").items([
             MenuItem::os_action("撤销", Undo, OsAction::Undo),
@@ -54,6 +66,8 @@ pub(crate) fn install(cx: &App) {
             MenuItem::action("最小化", MinimizeWindow),
             MenuItem::action("最大化或恢复", ToggleMaximizeWindow),
         ]),
+        #[cfg(target_os = "windows")]
+        Menu::new("设置").items(settings.into_iter().chain([update])),
     ]);
 }
 

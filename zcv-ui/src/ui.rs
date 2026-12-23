@@ -23,9 +23,9 @@ pub use controls::{
     ProgressMode, Shortcut, Stepper, SvgIcon, Switch,
 };
 pub use overlays::{
-    ConfirmAnswer, ConfirmOverlay, ContextMenu, ContextMenuEntry, ContextMenuHost, DropdownMenu,
-    FocusTrap, OverlayAnchor, PopoverHost, PopoverLayer, ShortcutResolver, ToastAction, ToastId,
-    ToastKind, ToastLayer, TooltipSpec, overlay,
+    ConfirmAnswer, ConfirmOverlay, ContextMenu, ContextMenuEntry, ContextMenuHost, ContextMenuItem,
+    DropdownMenu, FocusTrap, OverlayAnchor, PopoverHost, PopoverLayer, ShortcutResolver,
+    ToastAction, ToastId, ToastKind, ToastLayer, TooltipSpec, overlay,
 };
 pub use primitives::{
     ALL_STRAIGHT, AUTOSCROLL_INTERVAL, BOTTOM_LEFT, BOTTOM_RIGHT, Bar, BlinkManager,

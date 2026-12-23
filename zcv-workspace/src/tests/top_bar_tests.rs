@@ -65,6 +65,21 @@ fn quick_access_leaves_room_for_top_bar_buttons_at_large_ui_sizes(cx: &mut TestA
         visual.run_until_parked();
         let gap = visual.update(|window, _| scale::to_pixels(scale::S6, window));
         let project = bounds(visual, "recent-projects-button");
+        #[cfg(not(target_os = "macos"))]
+        {
+            let button = bounds(visual, "application-menu-trigger");
+            assert_eq!(
+                button.size.width, button.size.height,
+                "应用图标按钮应为方形"
+            );
+            visual.simulate_click(button.center(), Modifiers::default());
+            visual.run_until_parked();
+            assert!(visual.debug_bounds("overlay-panel").is_some());
+            assert_eq!(bounds(visual, "recent-projects-button"), project);
+            visual.simulate_click(button.center(), Modifiers::default());
+            visual.run_until_parked();
+            assert!(visual.debug_bounds("overlay-panel").is_none());
+        }
         let settings = bounds(visual, "top-bar-settings");
         let trigger = bounds(visual, "quick-access-input");
         assert!(

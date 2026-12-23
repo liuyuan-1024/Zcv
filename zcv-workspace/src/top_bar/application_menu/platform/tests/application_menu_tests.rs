@@ -1,8 +1,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Context, IntoElement, Menu, MenuItem, Render, TestAppContext, VisualTestContext, Window, px,
-    size,
+    Context, FocusHandle, IntoElement, Menu, MenuItem, Modifiers, Render, TestAppContext,
+    VisualTestContext, Window, point, px, size,
 };
 use zcv_actions::{About, CheckForUpdates, menu};
 
@@ -15,7 +15,11 @@ struct MenuHost {
 
 impl Render for MenuHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.menu.clone())
+        div()
+            .size_full()
+            .flex()
+            .items_start()
+            .child(self.menu.clone())
     }
 }
 
@@ -30,16 +34,15 @@ fn install_menus(cx: &mut TestAppContext) {
             Menu::new("帮助").items([
                 MenuItem::action("不可用", About).disabled(true),
                 MenuItem::separator(),
-                MenuItem::action("检查更新", CheckForUpdates),
+                MenuItem::action("帮助信息", About),
             ]),
         ]);
     });
 }
 
-/// 安装应用菜单并打开指定顶层菜单，返回菜单视图与窗口级上下文。
+/// 安装应用菜单并点击顶栏按钮，返回菜单视图与窗口级上下文。
 fn open_application_menu(
     cx: &mut TestAppContext,
-    index: usize,
 ) -> (
     Entity<ApplicationMenuView>,
     &mut VisualTestContext,
@@ -58,7 +61,8 @@ fn open_application_menu(
         window.focus(&focus, cx);
         focus
     });
-    menu.update_in(visual, |menu, window, cx| menu.open_menu(index, window, cx));
+    let trigger = visual.debug_bounds("application-menu-trigger").unwrap();
+    visual.simulate_click(trigger.center(), Modifiers::default());
     visual.run_until_parked();
     (menu, visual, previous)
 }
@@ -66,7 +70,7 @@ fn open_application_menu(
 /// 菜单关闭后焦点归还打开前的位置。
 #[gpui::test]
 fn application_menu_restores_focus_after_close(cx: &mut TestAppContext) {
-    let (_, visual, previous) = open_application_menu(cx, 0);
+    let (_, visual, previous) = open_application_menu(cx);
     visual.dispatch_action(menu::Cancel);
     visual.run_until_parked();
 
@@ -76,23 +80,21 @@ fn application_menu_restores_focus_after_close(cx: &mut TestAppContext) {
 /// 悬停切换顶层菜单：面板重建为对应菜单，禁用项不可被键盘选中。
 #[gpui::test]
 fn application_menu_switches_on_hover(cx: &mut TestAppContext) {
-    let (menu, visual, _) = open_application_menu(cx, 0);
-    let first_focus = visual.update(|window, cx| window.focused(cx).expect("首个菜单应取得焦点"));
-
-    menu.update_in(visual, |menu, window, cx| {
-        menu.hover_menu(1, true, window, cx)
-    });
-    visual.run_until_parked();
-
-    menu.update_in(visual, |menu, _, _| {
-        assert_eq!(menu.active_menu, 1, "悬停应切换到第二个顶层菜单");
-        assert!(menu.host.is_open(), "悬停切换不应关闭浮层会话");
-    });
-    visual.update(|window, cx| assert_ne!(window.focused(cx), Some(first_focus)));
-    visual.dispatch_action(menu::SelectFirst);
+    let (_, visual, _) = open_application_menu(cx);
+    let root = visual.debug_bounds("overlay-panel").unwrap();
+    let trigger = visual.debug_bounds("application-menu-trigger").unwrap();
+    assert!(root.top() >= trigger.bottom());
+    for selector in ["context-menu-item-0", "context-menu-item-1"] {
+        let row = visual.debug_bounds(selector).unwrap();
+        visual.simulate_mouse_move(row.center(), None, Modifiers::default());
+        visual.run_until_parked();
+        let child = visual.debug_bounds("submenu-panel").unwrap();
+        assert!(child.left() > row.center().x);
+        assert_eq!(visual.debug_bounds("overlay-panel"), Some(root));
+    }
     let row = visual
-        .debug_bounds("context-menu-item-2")
-        .expect("第二个菜单应包含检查更新");
+        .debug_bounds("submenu-item-2")
+        .expect("应显示帮助信息");
     visual.update(|window, cx| {
         let center = row.center().scale(window.scale_factor());
         let highlight = color::current(cx).element_selected.into();
@@ -116,8 +118,15 @@ fn application_menu_dispatches_confirmed_action(cx: &mut TestAppContext) {
         cx.on_action(move |_: &About, _| invoked_by_action.set(true));
     });
 
-    let (menu, visual, _) = open_application_menu(cx, 0);
-    visual.dispatch_action(menu::SelectFirst);
+    let (menu, visual, _) = open_application_menu(cx);
+    visual.dispatch_action(menu::OpenSubmenu);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("submenu-panel").is_some());
+    visual.dispatch_action(menu::CloseSubmenu);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("submenu-panel").is_none());
+    visual.dispatch_action(menu::Confirm);
+    assert!(!invoked.get());
     visual.dispatch_action(menu::Confirm);
     visual.run_until_parked();
 
@@ -129,4 +138,43 @@ fn application_menu_dispatches_confirmed_action(cx: &mut TestAppContext) {
     menu.update_in(visual, |menu, _, _| {
         assert!(!menu.host.is_open(), "确认后浮层会话应关闭");
     });
+}
+
+#[gpui::test]
+fn application_menu_clicks_inside_child_and_outside_session(cx: &mut TestAppContext) {
+    let invoked = Rc::new(Cell::new(false));
+    let action = invoked.clone();
+    cx.update(|cx| {
+        cx.on_action(move |_: &About, _| action.set(true));
+    });
+    let (_, visual, _) = open_application_menu(cx);
+    let row = visual.debug_bounds("context-menu-item-0").unwrap();
+    visual.simulate_mouse_move(row.center(), None, Modifiers::default());
+    visual.run_until_parked();
+    let child = visual.debug_bounds("submenu-item-0").unwrap();
+    visual.simulate_click(child.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert!(invoked.get());
+    assert!(visual.debug_bounds("overlay-panel").is_none());
+    let trigger = visual.debug_bounds("application-menu-trigger").unwrap();
+    visual.simulate_click(trigger.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("overlay-panel").is_some());
+    visual.simulate_click(point(px(680.), px(550.)), Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("overlay-panel").is_none());
+}
+
+#[gpui::test]
+fn application_menu_exposes_update_at_root(cx: &mut TestAppContext) {
+    let invoked = Rc::new(Cell::new(false));
+    let action = invoked.clone();
+    cx.update(|cx| {
+        cx.on_action(move |_: &CheckForUpdates, _| action.set(true));
+    });
+    let (_, visual, _) = open_application_menu(cx);
+    visual.dispatch_action(menu::SelectLast);
+    visual.dispatch_action(menu::Confirm);
+    visual.run_until_parked();
+    assert!(invoked.get());
 }

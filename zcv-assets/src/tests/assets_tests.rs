@@ -10,6 +10,7 @@ fn embeds_each_resource_category() {
         "fonts/SarasaMonoSC-Regular.ttf",
         "fonts/SarasaMonoSC-Bold.ttf",
         "icons/settings.svg",
+        "icons/zcv_mark.svg",
         "icons/file_icons/file_icons.json",
         "keymaps/default-macos.json",
         "keymaps/default-windows.json",

@@ -1,6 +1,6 @@
 //! macOS 的应用菜单由 GPUI 交给系统菜单栏呈现，顶栏不再绘制一份菜单。
 
-use gpui::{AnyElement, App, Context};
+use gpui::{AnyElement, Context};
 use zcv_ui::PopoverLayer;
 
 use super::super::super::TopBar;
@@ -15,9 +15,5 @@ impl ApplicationMenu {
 
     pub(in crate::top_bar) fn leading_slot(&self) -> Option<AnyElement> {
         None
-    }
-
-    pub(in crate::top_bar) fn is_expanded(&self, _cx: &App) -> bool {
-        false
     }
 }

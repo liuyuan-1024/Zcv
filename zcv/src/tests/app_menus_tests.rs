@@ -11,10 +11,19 @@ fn application_menus_expose_existing_editor_commands(cx: &mut TestAppContext) {
             .iter()
             .map(|menu| menu.name.as_ref())
             .collect::<Vec<_>>();
+        #[cfg(target_os = "windows")]
+        assert_eq!(names, ["文件", "编辑", "视图", "转到", "Window", "设置"]);
+        #[cfg(not(target_os = "windows"))]
         assert_eq!(names, ["Zcv", "文件", "编辑", "视图", "转到", "Window"]);
 
-        let action_names = |menu_index: usize| {
-            menus[menu_index]
+        let menu = |name: &str| {
+            menus
+                .iter()
+                .find(|menu| menu.name.as_ref() == name)
+                .unwrap()
+        };
+        let action_names = |name: &str| {
+            menu(name)
                 .items
                 .iter()
                 .filter_map(|item| match item {
@@ -24,8 +33,19 @@ fn application_menus_expose_existing_editor_commands(cx: &mut TestAppContext) {
                 })
                 .collect::<Vec<_>>()
         };
+        #[cfg(target_os = "windows")]
         assert_eq!(
-            action_names(0),
+            action_names("设置"),
+            [
+                "workspace::OpenSettings",
+                "workspace::OpenSettingsFile",
+                "workspace::OpenLogsDirectory",
+                "app::CheckForUpdates",
+            ]
+        );
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(
+            action_names("Zcv"),
             [
                 "app::About",
                 "app::CheckForUpdates",
@@ -36,17 +56,19 @@ fn application_menus_expose_existing_editor_commands(cx: &mut TestAppContext) {
             ]
         );
         assert_eq!(
-            action_names(1),
+            action_names("文件"),
             [
                 "workspace::OpenLocalFile",
                 "workspace::OpenLocalDirectory",
                 "recent_projects::ToggleRecentProjects",
                 "workspace::Save",
                 "pane::CloseTab",
+                #[cfg(target_os = "windows")]
+                "app::Quit",
             ]
         );
         assert_eq!(
-            menus[1]
+            menu("文件")
                 .items
                 .iter()
                 .filter_map(|item| match item {
@@ -58,7 +80,7 @@ fn application_menus_expose_existing_editor_commands(cx: &mut TestAppContext) {
             ["打开本地文件…", "打开本地目录…"]
         );
         assert_eq!(
-            action_names(2),
+            action_names("编辑"),
             [
                 "editor::Undo",
                 "editor::Redo",
@@ -69,7 +91,7 @@ fn application_menus_expose_existing_editor_commands(cx: &mut TestAppContext) {
             ]
         );
         assert_eq!(
-            action_names(4),
+            action_names("转到"),
             [
                 "workspace::FocusQuickAccess",
                 "workspace::FocusCommands",

@@ -70,13 +70,13 @@ fn long_context_menu_stays_inside_window_and_scrolls_to_keyboard_selection(
         );
         menu.read_with(visual, |menu, _| {
             assert!(
-                menu.scroll_handle.max_offset().y > px(0.0),
+                menu.root.scroll_handle.max_offset().y > px(0.0),
                 "长列表必须有真实滚动范围"
             );
             assert!(
                 crate::thumb_geometry(
-                    menu.scroll_handle.bounds().size.height,
-                    menu.scroll_handle.max_offset().y,
+                    menu.root.scroll_handle.bounds().size.height,
+                    menu.root.scroll_handle.max_offset().y,
                     px(0.0)
                 )
                 .is_some(),
@@ -183,7 +183,7 @@ fn dropdown_initially_selects_the_checked_choice(cx: &mut TestAppContext) {
     });
 
     assert_eq!(
-        visual.read_entity(&menu, |menu, _| menu.selected_index),
+        visual.read_entity(&menu, |menu, _| menu.root.selected_index),
         Some(1),
         "展开时应高亮已勾选的选项",
     );
@@ -205,16 +205,20 @@ fn navigation_skips_separators_disabled_and_wraps(cx: &mut TestAppContext) {
 
     menu.update_in(visual, |menu, window, cx| {
         menu.select_first(&menu::SelectFirst, window, cx);
-        assert_eq!(menu.selected_index, Some(0), "第一项应被选中");
+        assert_eq!(menu.root.selected_index, Some(0), "第一项应被选中");
 
         menu.select_next(&menu::SelectNext, window, cx);
-        assert_eq!(menu.selected_index, Some(3), "下一项应跳过分隔线与禁用项");
+        assert_eq!(
+            menu.root.selected_index,
+            Some(3),
+            "下一项应跳过分隔线与禁用项"
+        );
 
         menu.select_next(&menu::SelectNext, window, cx);
-        assert_eq!(menu.selected_index, Some(0), "末尾后应环绕回首项");
+        assert_eq!(menu.root.selected_index, Some(0), "末尾后应环绕回首项");
 
         menu.select_previous(&menu::SelectPrevious, window, cx);
-        assert_eq!(menu.selected_index, Some(3), "首项之前应环绕到末项");
+        assert_eq!(menu.root.selected_index, Some(3), "首项之前应环绕到末项");
     });
 }
 
@@ -237,14 +241,14 @@ fn mouse_and_keyboard_share_the_highlight_and_confirmation(cx: &mut TestAppConte
         .center();
     visual.simulate_mouse_move(pointer, None, gpui::Modifiers::default());
     assert_eq!(
-        visual.read_entity(&menu, |menu, _| menu.selected_index),
+        visual.read_entity(&menu, |menu, _| menu.root.selected_index),
         Some(2)
     );
     assert!(!confirmed.get(), "移动鼠标只改变高亮");
 
     visual.dispatch_action(menu::SelectNext);
     assert_eq!(
-        visual.read_entity(&menu, |menu, _| menu.selected_index),
+        visual.read_entity(&menu, |menu, _| menu.root.selected_index),
         Some(3),
         "方向键从鼠标选中的项继续移动高亮",
     );
@@ -255,7 +259,7 @@ fn mouse_and_keyboard_share_the_highlight_and_confirmation(cx: &mut TestAppConte
         .center();
     visual.simulate_mouse_move(disabled, None, gpui::Modifiers::default());
     assert_eq!(
-        visual.read_entity(&menu, |menu, _| menu.selected_index),
+        visual.read_entity(&menu, |menu, _| menu.root.selected_index),
         Some(3),
         "禁用项不可被鼠标选中",
     );

@@ -113,10 +113,17 @@ impl ButtonSize {
 
 type RightClickHandler = Rc<dyn Fn(&MouseUpEvent, &mut Window, &mut App)>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlexSizing {
+    Fixed,
+    Grow,
+    Shrink,
+}
+
 /// 自定义内容的鼠标交互容器。
 pub struct Clickable {
     id: ElementId,
-    flex_grow: bool,
+    flex_sizing: FlexSizing,
     padding_x: DefiniteLength,
     padding_y: DefiniteLength,
     corner_radius: AbsoluteLength,
@@ -134,7 +141,7 @@ impl Clickable {
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
-            flex_grow: false,
+            flex_sizing: FlexSizing::Fixed,
             padding_x: ButtonSize::Compact.horizontal_padding(),
             padding_y: ButtonSize::Compact.padding(),
             corner_radius: radius::R4,
@@ -164,7 +171,13 @@ impl Clickable {
 
     /// 使容器占用弹性布局的剩余空间。
     pub fn flex_grow(mut self) -> Self {
-        self.flex_grow = true;
+        self.flex_sizing = FlexSizing::Grow;
+        self
+    }
+
+    /// 允许容器在空间不足时按内容收缩，同时保持短内容不主动拉宽。
+    pub fn flex_shrink(mut self) -> Self {
+        self.flex_sizing = FlexSizing::Shrink;
         self
     }
 
@@ -266,12 +279,15 @@ impl Clickable {
         let colors = color::current(cx);
         let mut element = div()
             .id(self.id)
-            .flex_none()
             .rounded(self.corner_radius)
             .px(self.padding_x)
             .py(self.padding_y)
-            .when(self.occlude, |element| element.block_mouse_except_scroll())
-            .when(self.flex_grow, |element| element.flex_1().min_w_0());
+            .when(self.occlude, |element| element.block_mouse_except_scroll());
+        element = match self.flex_sizing {
+            FlexSizing::Fixed => element.flex_none(),
+            FlexSizing::Grow => element.flex_1().min_w_0(),
+            FlexSizing::Shrink => element.flex_shrink(1.0).min_w_0().max_w_full(),
+        };
 
         if self.style == ButtonStyle::Solid {
             element = element

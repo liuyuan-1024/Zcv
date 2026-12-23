@@ -1727,7 +1727,7 @@ fn render_frame(
         .child(
             top_bar
                 .map(|view| view.clone().into_any_element())
-                .unwrap_or_else(|| div().into_any_element()),
+                .unwrap_or_else(|| gpui::Empty.into_any_element()),
         )
         // Toast 只覆盖主工作区，以主工作区底边为基准，始终位于状态栏上方。
         .child(

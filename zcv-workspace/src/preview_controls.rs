@@ -83,7 +83,7 @@ impl PaneToolbarItemView for PreviewControls {
 impl Render for PreviewControls {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some((item_id, action)) = self.action(cx) else {
-            return div();
+            return gpui::Empty.into_any_element();
         };
         let (button, preview) = match action {
             PreviewAction::Source(preview) => (
@@ -130,6 +130,7 @@ impl Render for PreviewControls {
                 });
             }))
             .children(sync_button)
+            .into_any_element()
     }
 }
 

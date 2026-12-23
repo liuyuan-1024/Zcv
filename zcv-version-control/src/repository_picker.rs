@@ -254,7 +254,7 @@ fn repository_choices(
 impl Render for RepositoryPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(display_name) = self.display_name(cx) else {
-            return div();
+            return gpui::Empty.into_any_element();
         };
         let button = Button::icon_text(
             "version-control.repository",
@@ -274,5 +274,6 @@ impl Render for RepositoryPicker {
             .track_focus(&self.popover.focus_handle())
             .key_context("GitRepositorySelector")
             .child(self.popover.render_anchored(button, window, cx))
+            .into_any_element()
     }
 }

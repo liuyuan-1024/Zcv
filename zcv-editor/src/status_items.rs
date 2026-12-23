@@ -6,8 +6,8 @@
 use std::num::NonZeroUsize;
 
 use gpui::{
-    AnyElement, App, Context, DismissEvent, Div, Entity, EventEmitter, FocusHandle, IntoElement,
-    Render, SharedString, Subscription, WeakEntity, Window, div, prelude::*,
+    AnyElement, App, Context, DismissEvent, Div, Empty, Entity, EventEmitter, FocusHandle,
+    IntoElement, Render, SharedString, Subscription, WeakEntity, Window, div, prelude::*,
 };
 use zcv_actions::{FocusLineColumn, PickerConfirm, PickerSecondaryConfirm};
 use zcv_keymap::display_shortcut;
@@ -71,7 +71,7 @@ impl Render for CursorPosition {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 无活动编辑器时隐藏（终端、空工作区等场景不显示空按钮）。
         if self.cursor_text.is_empty() {
-            return div().into_any_element();
+            return Empty.into_any_element();
         }
         if !self.can_navigate {
             return div().child(self.cursor_text.clone()).into_any_element();
@@ -132,7 +132,7 @@ impl Render for ActiveBufferLanguage {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         // 无活动编辑器或无语言时隐藏（终端、预览、空工作区等场景不显示空按钮）。
         if self.language.is_empty() {
-            return div().into_any_element();
+            return Empty.into_any_element();
         }
         Button::text("status-bar.language", self.language.clone())
             .label("当前语言")
@@ -321,7 +321,7 @@ impl StatusItemView for BufferSettings {
 impl Render for BufferSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some((buffer, editable)) = self.active_buffer(cx) else {
-            return div().into_any_element();
+            return Empty.into_any_element();
         };
         let source = buffer.read(cx);
         let tab = source.snapshot().settings.tab;
@@ -441,7 +441,7 @@ impl IndentationSettings {
 impl Render for IndentationSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(source) = self.source.upgrade() else {
-            return div().into_any_element();
+            return Empty.into_any_element();
         };
         let buffer = source.read(cx);
         let tab = buffer.snapshot().settings.tab;

@@ -172,7 +172,7 @@ impl PaneToolbarItemView for GitGraphFindControls {
 impl Render for GitGraphFindControls {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(find_bar) = self.binding.active_bar().cloned() else {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         };
         find_bar
             .update(cx, |bar, cx| bar.render(window, cx))

@@ -109,10 +109,10 @@ impl PaneToolbarItemView for ProjectFindControls {
 impl Render for ProjectFindControls {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(view) = self.active_view.clone() else {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         };
         let Some(find_bar) = self.binding.active_bar().cloned() else {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         };
         let folding = zcv_editor::file_folding_button(
             "project-find-expansion",

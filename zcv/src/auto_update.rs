@@ -14,7 +14,7 @@ use std::{
 use anyhow::{Context as _, Result, ensure};
 use gpui::{
     App, AppContext as _, BackgroundExecutor, Context, Entity, Global, Render, Subscription, Task,
-    WeakEntity, Window, div,
+    WeakEntity, Window,
     http_client::{AsyncBody, HttpClient},
     prelude::*,
 };
@@ -678,7 +678,7 @@ impl Render for UpdateButton {
             UpdateStatus::Disabled
             | UpdateStatus::Idle
             | UpdateStatus::Checking
-            | UpdateStatus::Failed { .. } => div().into_any_element(),
+            | UpdateStatus::Failed { .. } => gpui::Empty.into_any_element(),
         }
     }
 }

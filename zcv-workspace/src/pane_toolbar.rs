@@ -144,7 +144,7 @@ impl Default for PaneToolbar {
 impl Render for PaneToolbar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.hidden || !self.has_any_visible_items() {
-            return div();
+            return gpui::Empty.into_any_element();
         }
 
         let mut left = self
@@ -206,6 +206,7 @@ impl Render for PaneToolbar {
             .children(secondary)
             .child(Divider::bottom_overlay_subtle(cx))
             .child(Divider::bottom_fade(cx))
+            .into_any_element()
     }
 }
 

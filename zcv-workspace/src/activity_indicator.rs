@@ -2,10 +2,10 @@
 
 use std::rc::Rc;
 
-use gpui::{MouseButton, Render, Subscription, Window, div, prelude::*};
+use gpui::{Empty, Render, Subscription, Window, div, prelude::*};
 use zcv_activity::{ActivityChanged, ActivityPhase, ActivitySource, BackgroundActivity};
-use zcv_theme::{color, scale};
-use zcv_ui::{ProgressIndicator, ProgressMode, TooltipSpec};
+use zcv_theme::color;
+use zcv_ui::{Bar, Clickable, ProgressIndicator, ProgressMode, TooltipSpec};
 
 use crate::{ItemHandle, StatusItemView};
 
@@ -44,7 +44,7 @@ impl Render for ActivityIndicator {
         }
         let mut activities = activities.into_iter();
         let Some(primary) = activities.next() else {
-            return div().into_any_element();
+            return Empty.into_any_element();
         };
         let label = activity_label(&primary);
         let mut lines = vec![label.clone()];
@@ -63,31 +63,50 @@ impl Render for ActivityIndicator {
 
         let mut message = label;
         if let Some(progress) = progress.and_then(|read| read()) {
+            lines.push(progress.clone());
             message.push_str(" · ");
-            message.extend(progress.chars().take(72));
+            message.push_str(&progress);
         }
-        if remaining > 0 {
-            message.push_str(&format!("（另有 {remaining} 项）"));
-        }
-        let mut indicator = div()
-            .id("activity-indicator")
-            .debug_selector(|| "workspace-background-task".into())
+        let mut content = div()
+            .min_w_0()
             .flex()
             .items_center()
-            .gap(scale::S6)
-            .text_color(color::current(cx).text_muted)
-            .child(ProgressIndicator::new(
-                "activity-progress",
-                ProgressMode::Indeterminate,
-            ))
-            .child(message);
-        if let Some(tooltip) = TooltipSpec::from_lines(lines).build() {
-            indicator = indicator.tooltip(tooltip);
+            .child(div().min_w_0().truncate().child(message));
+        if remaining > 0 {
+            content = content.child(
+                div()
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .child(format!("（另有 {remaining} 项）")),
+            );
         }
+        let mut indicator = Clickable::new("activity-indicator")
+            .flex_shrink()
+            .tooltip(TooltipSpec::from_lines(lines))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(Bar::ACTION_GAP)
+                    .text_color(color::current(cx).text_muted)
+                    .child(ProgressIndicator::new(
+                        "activity-progress",
+                        ProgressMode::Indeterminate,
+                    ))
+                    .child(content),
+            );
         if let Some(cancel) = cancel {
-            indicator = indicator.on_mouse_up(MouseButton::Right, move |_, _, cx| cancel(cx));
+            indicator = indicator.on_right_click(move |_, _, cx| cancel(cx));
         }
-        indicator.into_any_element()
+        div()
+            .debug_selector(|| "workspace-background-task".into())
+            .min_w_0()
+            .max_w_full()
+            .flex()
+            .items_center()
+            .child(indicator)
+            .into_any_element()
     }
 }
 

@@ -280,7 +280,7 @@ impl BranchPicker {
 impl Render for BranchPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(display_name) = self.display_name(cx) else {
-            return div();
+            return gpui::Empty.into_any_element();
         };
 
         // 空仓库没有当前分支或 HEAD，直接不渲染选择器。
@@ -305,6 +305,7 @@ impl Render for BranchPicker {
             .key_context("GitBranchSelector")
             .on_action(cx.listener(Self::handle_delete_branch))
             .child(self.popover.render_anchored(button, window, cx))
+            .into_any_element()
     }
 }
 

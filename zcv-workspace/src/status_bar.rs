@@ -17,6 +17,7 @@ use crate::{ItemHandle, pane::Pane};
 /// StatusItemView trait —— 底栏中一个可渲染的状态项。
 ///
 /// 实现者收到 `set_active_pane_item` 通知后，应自行订阅 Item 变化并更新内部状态。
+/// 无内容需要显示时应返回 [`gpui::Empty`]，避免空盒在底栏 `gap` 中占用间距。
 pub trait StatusItemView: Render + 'static {
     /// 当活跃标签项变化时回调。
     fn set_active_pane_item(&mut self, item: Option<&dyn ItemHandle>, cx: &mut Context<Self>);
@@ -119,29 +120,21 @@ impl StatusBar {
 
 impl Render for StatusBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
-        let left: Vec<&dyn StatusItemViewHandle> = self
-            .left_items
-            .iter()
-            .map(|handle| handle.as_ref())
-            .collect();
-        let right: Vec<&dyn StatusItemViewHandle> = self
-            .right_items
-            .iter()
-            .map(|handle| handle.as_ref())
-            .collect();
         bar_frame(window, cx)
             .id("status-bar")
             .relative()
             .child(Divider::top_fade(cx))
-            .child(region(left, true))
-            .child(region(right, false))
+            .child(left_region(&self.left_items))
+            .child(right_region(&self.right_items))
     }
 }
 
 fn bar_frame(window: &Window, cx: &App) -> Div {
     let (font_size, line_height) = TextSize::Sm.resolve(window.rem_size(), cx);
     Bar::header(window, cx)
-        .gap(scale::S6)
+        .justify_between()
+        .gap(Bar::ACTION_GAP)
+        .overflow_hidden()
         .bg(color::current(cx).status_bar_background)
         .text_size(font_size)
         .line_height(line_height)
@@ -150,19 +143,27 @@ fn bar_frame(window: &Window, cx: &App) -> Div {
         .border_color(Divider::color(DividerTone::Structural, cx))
 }
 
-/// 渲染一侧的 item 序列；无内容时 item 自己渲染空元素，分隔线由 item 自己绘制。
-fn region(items: Vec<&dyn StatusItemViewHandle>, justify_start: bool) -> Div {
-    let wrapper = div()
+/// 左侧弹性区域：占据除右侧自然宽度以外的全部剩余空间，供后台任务等长提示自由延展。
+fn left_region(items: &[Box<dyn StatusItemViewHandle>]) -> Div {
+    div()
         .flex_1()
         .min_w_0()
         .overflow_hidden()
         .flex()
         .items_center()
-        .gap(scale::S6);
-    let wrapper = if justify_start {
-        wrapper.justify_start()
-    } else {
-        wrapper.justify_end()
-    };
-    wrapper.children(items.iter().map(|handle| handle.element()))
+        .justify_start()
+        .gap(Bar::ACTION_GAP)
+        .children(items.iter().map(|handle| handle.element()))
 }
+
+/// 右侧固定区域：按实际可见控件自然宽度贴右排布，不与左侧平分底栏宽度。
+fn right_region(items: &[Box<dyn StatusItemViewHandle>]) -> Div {
+    Bar::actions()
+        .flex_none()
+        .justify_end()
+        .children(items.iter().map(|handle| handle.element()))
+}
+
+#[cfg(test)]
+#[path = "tests/status_bar_tests.rs"]
+mod tests;

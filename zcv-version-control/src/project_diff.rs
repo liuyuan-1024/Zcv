@@ -184,20 +184,20 @@ impl ProjectDiffHunkDelegate {
         cx: &mut App,
     ) -> AnyElement {
         let Some(view) = self.view.upgrade() else {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         };
         let (kind, is_created_file) = {
             let view = view.read(cx);
             let Some(subscription) = view.document.diff_for_buffer(hunk_source.buffer_id, cx)
             else {
-                return div().into_any_element();
+                return gpui::Empty.into_any_element();
             };
             (view.kind, subscription.diff.read(cx).is_created())
         };
         let controls = inline_action_bar(cx);
 
         match kind {
-            ProjectDiffKind::Conflict => div().into_any_element(),
+            ProjectDiffKind::Conflict => gpui::Empty.into_any_element(),
             ProjectDiffKind::Unstaged => {
                 let stage_view = self.view.clone();
                 let stage_hunk = hunk_source.clone();
@@ -388,7 +388,7 @@ impl PaneToolbarItemView for ProjectDiffControls {
 impl Render for ProjectDiffControls {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(view) = self.active_view.clone() else {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         };
         let folding =
             zcv_editor::file_folding_button("project-diff-expansion", &view.read(cx).editor, cx);

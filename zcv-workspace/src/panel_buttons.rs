@@ -3,11 +3,10 @@
 //! 每个 DockPosition 一个按钮组，持有对应的 Dock Entity 来查询面板激活状态，激活时高亮显示。
 
 use gpui::{
-    App, ClickEvent, Context, ElementId, Entity, Render, Subscription, WeakEntity, Window, div,
+    App, ClickEvent, Context, ElementId, Empty, Entity, Render, Subscription, WeakEntity, Window,
     prelude::*,
 };
-use zcv_theme::scale;
-use zcv_ui::{Button, Divider};
+use zcv_ui::{Bar, Button, Divider};
 
 use zcv_actions::FocusOrHidePanel;
 
@@ -50,7 +49,7 @@ impl Render for PanelButtons {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let dock = self.dock.read(cx);
         if dock.panel_count() == 0 {
-            return div();
+            return Empty.into_any_element();
         }
 
         let active_index = dock.active_panel_index();
@@ -93,21 +92,19 @@ impl Render for PanelButtons {
         // 右侧面板按钮组的分隔线画在按钮组之前，承担与底栏按钮组之间的分隔；
         // 底栏按钮组不画线——它在右侧区域中部，画前导线时一旦左侧状态项隐藏（如未打开文件）就会悬空。
         let divider = Divider::vertical_subtle(cx);
-        let content = div().flex().items_center().gap(scale::S6).children(buttons);
+        let content = Bar::actions().flex_none().children(buttons);
         match area {
-            DockPosition::Left => div()
-                .flex()
-                .items_center()
-                .gap(scale::S6)
+            DockPosition::Left => Bar::actions()
+                .flex_none()
                 .child(content)
-                .child(divider),
-            DockPosition::Right => div()
-                .flex()
-                .items_center()
-                .gap(scale::S6)
                 .child(divider)
-                .child(content),
-            DockPosition::Bottom => content,
+                .into_any_element(),
+            DockPosition::Right => Bar::actions()
+                .flex_none()
+                .child(divider)
+                .child(content)
+                .into_any_element(),
+            DockPosition::Bottom => content.into_any_element(),
         }
     }
 }

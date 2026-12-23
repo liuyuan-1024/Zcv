@@ -402,7 +402,7 @@ impl FindBar {
     /// 渲染搜索控件；文件操作由宿主工具栏独立组合。
     pub fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if !self.visible {
-            return div().into_any_element();
+            return gpui::Empty.into_any_element();
         }
         let colors = color::current(cx);
         if !self

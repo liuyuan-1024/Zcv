@@ -81,7 +81,7 @@ pub trait PickerDelegate: 'static + Sized {
         _window: &mut Window,
         _cx: &mut Context<Picker<Self>>,
     ) -> AnyElement {
-        div().into_any_element()
+        gpui::Empty.into_any_element()
     }
 
     /// 触发第 `ix` 条底栏动作行（鼠标点击或键盘在底栏按 Enter）。

@@ -200,8 +200,17 @@ fn javascript_family_compiles_declared_query_layers() {
     assert!(tsx.injections().is_some());
 }
 
+fn has_registered_grammar(registry: &LanguageRegistry, name: &str) -> bool {
+    registry
+        .grammars
+        .read()
+        .expect("grammar 注册表读锁不应中毒")
+        .contains_key(name)
+}
+
 #[test]
 fn outline_queries_are_optional_and_use_the_declared_capture_contract() {
+    let registry = LanguageRegistry::new();
     for (path, expected) in [
         ("main.rs", true),
         ("main.py", true),
@@ -213,13 +222,11 @@ fn outline_queries_are_optional_and_use_the_declared_capture_contract() {
         ("main.c", false),
         ("main.cpp", false),
         ("README.md", true),
-        ("main.tex", true),
-        ("index.html", true),
+        ("main.tex", has_registered_grammar(&registry, "latex")),
+        ("index.html", has_registered_grammar(&registry, "html")),
         ("notes.txt", false),
     ] {
-        let language = LanguageRegistry::new()
-            .language_for_file(Path::new(path), None)
-            .unwrap();
+        let language = registry.language_for_file(Path::new(path), None).unwrap();
         assert_eq!(
             language.outline().is_some(),
             expected,
@@ -269,34 +276,45 @@ fn builtin_language_specs_are_complete_unique_and_reachable() {
                 assert!(language.grammar().is_none());
                 assert!(language.highlights().is_none());
             }
-            LanguageSupportSpec::TreeSitter { .. } => {
-                assert!(
-                    language.grammar().is_some(),
-                    "{} 必须加载 grammar",
-                    spec.name
-                );
-                assert!(
-                    language.highlights().is_some(),
-                    "{} 必须加载高亮查询",
-                    spec.name
-                );
-                assert!(
-                    !language.capture_names().is_empty(),
-                    "{} 的高亮查询必须声明 capture",
-                    spec.name
-                );
-                if !spec.matcher.suffixes.is_empty() || spec.matcher.first_line_pattern.is_some() {
+            LanguageSupportSpec::TreeSitter { grammar_name, .. } => {
+                if has_registered_grammar(&registry, grammar_name) {
                     assert!(
-                        language.brackets().is_some(),
-                        "{} 必须提供括号查询",
+                        language.grammar().is_some(),
+                        "{} 必须加载 grammar",
                         spec.name
                     );
                     assert!(
-                        language.indents().is_some(),
-                        "{} 必须提供缩进查询",
+                        language.highlights().is_some(),
+                        "{} 必须加载高亮查询",
                         spec.name
                     );
-                    assert!(language.folds().is_some(), "{} 必须提供折叠查询", spec.name);
+                    assert!(
+                        !language.capture_names().is_empty(),
+                        "{} 的高亮查询必须声明 capture",
+                        spec.name
+                    );
+                    if !spec.matcher.suffixes.is_empty()
+                        || spec.matcher.first_line_pattern.is_some()
+                    {
+                        assert!(
+                            language.brackets().is_some(),
+                            "{} 必须提供括号查询",
+                            spec.name
+                        );
+                        assert!(
+                            language.indents().is_some(),
+                            "{} 必须提供缩进查询",
+                            spec.name
+                        );
+                        assert!(language.folds().is_some(), "{} 必须提供折叠查询", spec.name);
+                    }
+                } else {
+                    assert!(
+                        language.grammar().is_none(),
+                        "未注册 grammar `{grammar_name}` 时 {} 不应构造语法树",
+                        spec.name
+                    );
+                    assert!(language.highlights().is_none());
                 }
             }
         }
@@ -329,4 +347,44 @@ fn languages_declare_their_extra_word_characters() {
         rust.word_boundary().is_identifier_continue('_'),
         "下划线始终是词字符"
     );
+}
+
+#[test]
+fn word_boundary_for_file_does_not_load_grammar_or_compile_queries() {
+    let registry = LanguageRegistry::new();
+    let js_boundary = registry.word_boundary_for_file(Path::new("main.js"), None);
+    assert!(js_boundary.is_identifier_continue('$'));
+    assert!(js_boundary.is_identifier_continue('#'));
+
+    let rust_boundary = registry.word_boundary_for_file(Path::new("main.rs"), None);
+    assert!(!rust_boundary.is_identifier_continue('$'));
+
+    assert!(
+        registry
+            .loaded_languages
+            .lock()
+            .expect("语言缓存锁不应中毒")
+            .is_empty(),
+        "纯元信息词边界查询不应触发语言装配或查询编译"
+    );
+}
+
+#[test]
+fn empty_registry_retains_metadata_and_reloads_when_grammar_registered() {
+    let registry = LanguageRegistry::empty();
+    let rust_without_grammar = registry
+        .language_for_file(Path::new("main.rs"), None)
+        .unwrap();
+    assert_eq!(rust_without_grammar.name(), "Rust");
+    assert!(rust_without_grammar.grammar().is_none());
+    assert!(rust_without_grammar.highlights().is_none());
+
+    registry.register_static_grammar("rust", || tree_sitter_rust::LANGUAGE.into());
+    let rust_with_grammar = registry
+        .language_for_file(Path::new("main.rs"), None)
+        .unwrap();
+    assert_eq!(rust_with_grammar.name(), "Rust");
+    assert!(rust_with_grammar.grammar().is_some());
+    assert!(rust_with_grammar.highlights().is_some());
+    assert!(!Arc::ptr_eq(&rust_without_grammar, &rust_with_grammar));
 }

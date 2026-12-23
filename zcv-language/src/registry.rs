@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, RwLock},
 };
 
 use tree_sitter::Query;
@@ -16,6 +16,7 @@ use crate::{
         LanguageQuerySources, LanguageSpec, LanguageSupport as LanguageSupportSpec,
         builtin_languages,
     },
+    builtin_grammars::register_builtin_grammars,
 };
 
 /// 一门已加载语言。
@@ -40,7 +41,8 @@ struct CompiledOrderedList {
 
 #[derive(Debug)]
 enum LanguageSyntax {
-    PlainText,
+    /// 纯文本或当前未加载 grammar 的语言：保留语言元信息与输入政策，不创建语法树。
+    NoGrammar,
     TreeSitter {
         grammar: tree_sitter::Language,
         queries: CompiledLanguageQueries,
@@ -232,56 +234,56 @@ impl Language {
 
     pub(crate) fn grammar(&self) -> Option<&tree_sitter::Language> {
         match &self.syntax {
-            LanguageSyntax::PlainText => None,
+            LanguageSyntax::NoGrammar => None,
             LanguageSyntax::TreeSitter { grammar, .. } => Some(grammar),
         }
     }
 
     pub(crate) fn highlights(&self) -> Option<&Arc<Query>> {
         match &self.syntax {
-            LanguageSyntax::PlainText => None,
+            LanguageSyntax::NoGrammar => None,
             LanguageSyntax::TreeSitter { queries, .. } => Some(&queries.highlights),
         }
     }
 
     pub(crate) fn injections(&self) -> Option<&Arc<Query>> {
         match &self.syntax {
-            LanguageSyntax::PlainText => None,
+            LanguageSyntax::NoGrammar => None,
             LanguageSyntax::TreeSitter { queries, .. } => queries.injections.as_ref(),
         }
     }
 
     pub(crate) fn brackets(&self) -> Option<&Arc<Query>> {
         match &self.syntax {
-            LanguageSyntax::PlainText => None,
+            LanguageSyntax::NoGrammar => None,
             LanguageSyntax::TreeSitter { queries, .. } => queries.brackets.as_ref(),
         }
     }
 
     pub(crate) fn indents(&self) -> Option<&Arc<Query>> {
         match &self.syntax {
-            LanguageSyntax::PlainText => None,
+            LanguageSyntax::NoGrammar => None,
             LanguageSyntax::TreeSitter { queries, .. } => queries.indents.as_ref(),
         }
     }
 
     pub(crate) fn folds(&self) -> Option<&Arc<Query>> {
         match &self.syntax {
-            LanguageSyntax::PlainText => None,
+            LanguageSyntax::NoGrammar => None,
             LanguageSyntax::TreeSitter { queries, .. } => queries.folds.as_ref(),
         }
     }
 
     pub(crate) fn outline(&self) -> Option<&Arc<Query>> {
         match &self.syntax {
-            LanguageSyntax::PlainText => None,
+            LanguageSyntax::NoGrammar => None,
             LanguageSyntax::TreeSitter { queries, .. } => queries.outline.as_ref(),
         }
     }
 
     pub(crate) fn overrides(&self) -> Option<&Arc<Query>> {
         match &self.syntax {
-            LanguageSyntax::PlainText => None,
+            LanguageSyntax::NoGrammar => None,
             LanguageSyntax::TreeSitter { queries, .. } => queries.overrides.as_ref(),
         }
     }
@@ -301,18 +303,18 @@ impl Language {
     /// capture 名字表（capture index -> 名字），供跨语言全局表构建与渲染查表使用。
     pub(crate) fn capture_names(&self) -> &[Arc<str>] {
         match &self.syntax {
-            LanguageSyntax::PlainText => &[],
+            LanguageSyntax::NoGrammar => &[],
             LanguageSyntax::TreeSitter { capture_names, .. } => capture_names,
         }
     }
 }
 
 impl LanguageSpec {
-    fn load(&self) -> Language {
-        let syntax = match &self.support {
-            LanguageSupportSpec::PlainText => LanguageSyntax::PlainText,
-            LanguageSupportSpec::TreeSitter { grammar, queries } => {
-                let grammar = grammar();
+    fn load(&self, grammar: Option<tree_sitter::Language>) -> Language {
+        let syntax = match (&self.support, grammar) {
+            (LanguageSupportSpec::PlainText, _)
+            | (LanguageSupportSpec::TreeSitter { .. }, None) => LanguageSyntax::NoGrammar,
+            (LanguageSupportSpec::TreeSitter { queries, .. }, Some(grammar)) => {
                 let queries = compile_queries(self.name, &grammar, *queries);
                 for pair in self.auto_close_pairs {
                     for scope in pair.not_in {
@@ -421,29 +423,111 @@ fn compile_query(
     )
 }
 
-/// 语言注册表：持有内置规格，负责文件识别与惰性加载。
+/// 静态编译期 grammar 构造器。
+pub(crate) type StaticGrammarLoader = fn() -> tree_sitter::Language;
+
+/// 注册表中单个 grammar 的惰性状态。
+enum AvailableGrammar {
+    /// 编译期静态绑定的 grammar，尚未实例化。
+    Static(StaticGrammarLoader),
+    /// 已实例化并可复用的 grammar。
+    Loaded(tree_sitter::Language),
+}
+
+/// 语言注册表：持有语言元信息规格、grammar 注册表与已装配语言缓存。
 ///
 /// 由应用装配层创建一次并以 `Arc` 显式注入 `LanguageBuffer`/`SyntaxMap`，不提供全局单例。
 pub struct LanguageRegistry {
     languages: Vec<LanguageSpec>,
+    grammars: RwLock<HashMap<Arc<str>, AvailableGrammar>>,
     loaded_languages: Mutex<HashMap<&'static str, Arc<Language>>>,
 }
 
 impl LanguageRegistry {
+    /// 创建包含内置语言元信息与当前构建已启用 grammar 的注册表。
     pub fn new() -> Self {
+        let this = Self::empty();
+        register_builtin_grammars(&this);
+        this
+    }
+
+    /// 创建仅包含语言元信息与 `.scm` 查询源、尚未注册任何 grammar 的注册表。
+    pub(crate) fn empty() -> Self {
         Self {
             languages: builtin_languages(),
+            grammars: RwLock::new(HashMap::new()),
             loaded_languages: Mutex::new(HashMap::new()),
         }
     }
 
-    fn load(&self, entry: &LanguageSpec) -> Arc<Language> {
+    /// 注册一个静态 grammar 构造器，并失效依赖该 grammar 的已缓存语言。
+    pub(crate) fn register_static_grammar(
+        &self,
+        name: impl Into<Arc<str>>,
+        loader: StaticGrammarLoader,
+    ) {
+        let name = name.into();
+        self.grammars
+            .write()
+            .expect("grammar 注册表写锁不应中毒")
+            .insert(Arc::clone(&name), AvailableGrammar::Static(loader));
         let mut loaded = self.loaded_languages.lock().expect("语言缓存锁不应中毒");
-        Arc::clone(
-            loaded
-                .entry(entry.name)
-                .or_insert_with(|| Arc::new(entry.load())),
-        )
+        for spec in &self.languages {
+            if matches!(
+                spec.support,
+                LanguageSupportSpec::TreeSitter { grammar_name, .. } if grammar_name == name.as_ref()
+            ) {
+                loaded.remove(spec.name);
+            }
+        }
+    }
+
+    fn get_or_load_grammar(&self, name: &str) -> Option<tree_sitter::Language> {
+        {
+            let grammars = self.grammars.read().expect("grammar 注册表读锁不应中毒");
+            match grammars.get(name)? {
+                AvailableGrammar::Loaded(grammar) => return Some(grammar.clone()),
+                AvailableGrammar::Static(_) => {}
+            }
+        }
+        let mut grammars = self.grammars.write().expect("grammar 注册表写锁不应中毒");
+        let entry = grammars.get_mut(name)?;
+        match *entry {
+            AvailableGrammar::Loaded(ref grammar) => Some(grammar.clone()),
+            AvailableGrammar::Static(loader) => {
+                let grammar = loader();
+                *entry = AvailableGrammar::Loaded(grammar.clone());
+                Some(grammar)
+            }
+        }
+    }
+
+    fn load(&self, entry: &LanguageSpec) -> Arc<Language> {
+        {
+            let loaded = self.loaded_languages.lock().expect("语言缓存锁不应中毒");
+            if let Some(language) = loaded.get(entry.name) {
+                return Arc::clone(language);
+            }
+        }
+        let grammar = match entry.support {
+            LanguageSupportSpec::PlainText => None,
+            LanguageSupportSpec::TreeSitter { grammar_name, .. } => {
+                self.get_or_load_grammar(grammar_name)
+            }
+        };
+        let compiled = Arc::new(entry.load(grammar));
+        let mut loaded = self.loaded_languages.lock().expect("语言缓存锁不应中毒");
+        Arc::clone(loaded.entry(entry.name).or_insert(compiled))
+    }
+
+    /// 按文件名和首行内容读取语言词边界策略，不触发 grammar 加载或查询编译。
+    pub fn word_boundary_for_file(
+        &self,
+        path: &Path,
+        first_line: Option<&str>,
+    ) -> WordBoundaryPolicy {
+        self.matched_language(path, first_line)
+            .map_or_else(WordBoundaryPolicy::default, LanguageSpec::word_boundary)
     }
 
     /// 按注入名查语言（语法树注入层使用）。

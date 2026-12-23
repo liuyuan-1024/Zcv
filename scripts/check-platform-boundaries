@@ -83,8 +83,8 @@ while IFS= read -r line; do
     if [[ "$current_path" == "zcv/src/main.rs" && "$added" == *"windows_subsystem"* ]]; then
         continue
     fi
-    # 测试模块声明不承载平台差异；原生测试本体仍必须放在 tests 目录。
-    if rg -q '^[[:space:]]*#\[cfg\(test\)\][[:space:]]*$' <<<"$added"; then
+    # 测试模块声明与纯 Cargo feature 条件编译不承载平台差异；原生测试本体仍必须放在 tests 目录。
+    if rg -q '^[[:space:]]*#\[cfg\((test|(not\()?feature[[:space:]]*=[[:space:]]*"[^"]+"\))?\)\][[:space:]]*$' <<<"$added"; then
         continue
     fi
     is_backend_path "$current_path" && continue

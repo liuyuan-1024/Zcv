@@ -183,11 +183,7 @@ fn search_file(
     } else {
         load_buffer(path.as_path()).ok()?.snapshot()
     };
-    let word_boundary = language_registry
-        .language_for_file(path.as_path(), None)
-        .map_or_else(WordBoundaryPolicy::default, |language| {
-            language.word_boundary()
-        });
+    let word_boundary = language_registry.word_boundary_for_file(path.as_path(), None);
     let matches = search_snapshot(&snapshot, query, word_boundary).ok()?;
     if matches.is_empty() {
         return None;

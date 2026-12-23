@@ -28,16 +28,16 @@ LaTeX 高亮分别标记标题参数、文献引用键、交叉引用与标签�
 
 高亮缓存由语言源快照共享，是按文本／语法版本失效的派生数据。高亮按 50 行组成一个缓存块，以行起点作为块边界，保证输出范围落在 UTF-8 字符边界；超过 64 KiB 的块只查询所需范围，不写入缓存。缓存采用 LRU，命中和提升顺序为常数时间；10 MiB 字节预算计入 span 和估算的条目、链表开销，空结果也占用预算，替换与淘汰同步扣减。该预算约束缓存成本，不代表整个进程的实际内存占用。
 
-每门内置语言在 `src/available_languages.rs` 中只有一个 `LanguageSpec`。支持类型只能是：
+每门内置语言在 `src/available_languages.rs` 中只有一个 `LanguageSpec`，只声明语言元信息、`grammar_name` 与 `.scm` 查询资产，不直接绑定 `tree-sitter-*` crate。静态 grammar 注册集中在 `src/builtin_grammars.rs`；按需层语言通过 Cargo feature 控制编译期开关，开发期可使用 `--no-default-features` 仅编译核心 7 个 grammar crate（`json`、`toml`、`yaml`、`markdown`、`rust`、`typescript`、`python`）。支持类型只能是：
 
 - `PlainText`：真正的纯文本兜底，不创建语法树；
-- `TreeSitter`：必须同时提供 grammar 与高亮查询；可直接识别文件的语言还必须提供括号、缩进和折叠查询。
+- `TreeSitter`：通过 `grammar_name` 引用注册表中的语法，并携带高亮查询；可直接识别文件的语言还必须提供括号、缩进和折叠查询。当对应 grammar 未注册时，语言仍保留名称、词边界和输入配置，仅不创建语法树。
 
 规格可通过 `with_word_characters` 声明语言默认的额外词字符，例如 JavaScript/TypeScript 的 `$`、`#`。`with_word_character_overrides` 为 `overrides.scm` 的已验证捕获声明完整替换值；当前 JavaScript/JSX 的字符串使用 `.`，注释使用 `-`。这是阶段 3 语境差异验收指定的 Zcv 输入语义；本机参考配置目前没有词字符覆盖值，不能将这两个值称为逐项一致。`SyntaxSnapshot::word_scope_at` 在当前文本／语法快照和源位置按注入层与捕获选择政策，文尾按词操作回看前一个字形；普通输入继续用 `input_scope_at` 的文尾边界语义。作用域结果由 `InputScope::word_boundary()` 提供，不保存按源语言复制的长期策略。没有位置的全局搜索读取宿主 `SyntaxSnapshot::global_word_boundary()`。
 
 不要登记只有文件名、没有 grammar 的占位语言。尚未完整支持的文件统一按纯文本打开。
 
-grammar crate 已公开且与 grammar 同版本发布的基础高亮查询，可以直接由语言规格引用；其余语法能力由每门语言在 `queries/<language>/` 下独立提供：
+全部语法查询由每门语言在 `queries/<language>/` 下独立提供，不再从 grammar crate 常量中引用：
 
 ```text
 highlights.scm          必需，语法高亮
@@ -65,12 +65,11 @@ BibTeX 的上游 grammar 会把字段值内嵌套的花括号放在同一语法�
 
 ## 新增语言
 
-1. 在工作区和 `zcv-language` 中加入与当前 Tree-sitter 版本兼容的 grammar 依赖。
-2. 引用 grammar crate 自带的高亮查询；crate 未提供或 Zcv 需要定制时，建立 `queries/<language>/highlights.scm`。
-3. 在语言目录中提供 `brackets.scm`、`indents.scm` 和 `folds.scm`；存在嵌套语言时再提供 `injections.scm`。
-4. 在 `builtin_languages` 中通过 `LanguageSpec::tree_sitter` 登记识别规则、grammar、查询、输入配对与 `autoclose_before`；配对使用 `not_in` 时提供对应 `overrides.scm` 捕获。
-5. 高亮 capture 优先复用主题已有名称；新增根 capture 时同步更新深色、浅色主题。
-6. 增加文件识别、代表性 capture 和新增结构能力的行为测试。
+1. 在工作区和 `zcv-language` 中加入与当前 Tree-sitter 版本兼容的 grammar 依赖，并在 `src/builtin_grammars.rs` 注册对应 `grammar_name`。
+2. 在 `queries/<language>/` 下独立提供 `highlights.scm`、`brackets.scm`、`indents.scm` 和 `folds.scm`；存在嵌套语言时再提供 `injections.scm`。
+3. 在 `builtin_languages` 中通过 `LanguageSpec::tree_sitter` 登记识别规则、`grammar_name`、查询、输入配对与 `autoclose_before`；配对使用 `not_in` 时提供对应 `overrides.scm` 捕获。
+4. 高亮 capture 优先复用主题已有名称；新增根 capture 时同步更新深色、浅色主题。
+5. 增加文件识别、代表性 capture 和新增结构能力的行为测试。
 
 注册表测试会加载全部内置规格，检查名称和后缀唯一性、规格可达性，并确保每门文件语言同时具有 grammar、高亮、括号、缩进和折叠查询。
 

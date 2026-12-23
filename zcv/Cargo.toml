@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 description = "Zcv —— 新一代 GPUI 桌面编辑器（Zed的忠实粉丝）"
 
+[features]
+default = ["all-grammars"]
+all-grammars = ["zcv-language/all-grammars"]
+
 [dependencies]
 log.workspace = true
 zcv-log.workspace = true
@@ -21,7 +25,7 @@ zcv-assets.workspace = true
 zcv-editor.workspace = true
 zcv-fs-watch.workspace = true
 zcv-keymap.workspace = true
-zcv-language.workspace = true
+zcv-language = { workspace = true, default-features = false }
 zcv-outline.workspace = true
 zcv-preview-markdown.workspace = true
 zcv-preview-image.workspace = true

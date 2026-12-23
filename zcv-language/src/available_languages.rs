@@ -95,12 +95,12 @@ macro_rules! file_language_queries {
 
 /// 语言的语法支持类型。
 ///
-/// 只有真正的纯文本可以没有 grammar；
-/// Tree-sitter 语言必须携带 grammar 和完整查询规格。
+/// 只有真正的纯文本没有 grammar 引用；
+/// Tree-sitter 语言通过 `grammar_name` 引用注册表中的语法，与具体加载方式解耦。
 pub(crate) enum LanguageSupport {
     PlainText,
     TreeSitter {
-        grammar: fn() -> tree_sitter::Language,
+        grammar_name: &'static str,
         queries: LanguageQuerySources,
     },
 }
@@ -127,7 +127,7 @@ impl LanguageSpec {
     fn tree_sitter(
         name: &'static str,
         matcher: LanguageMatcher,
-        grammar: fn() -> tree_sitter::Language,
+        grammar_name: &'static str,
         queries: LanguageQuerySources,
         injection_alias: Option<&'static str>,
         auto_close_pairs: &'static [AutoClosePair],
@@ -136,7 +136,10 @@ impl LanguageSpec {
         Self {
             name,
             matcher,
-            support: LanguageSupport::TreeSitter { grammar, queries },
+            support: LanguageSupport::TreeSitter {
+                grammar_name,
+                queries,
+            },
             injection_alias,
             auto_close_pairs,
             autoclose_before,
@@ -199,6 +202,13 @@ impl LanguageSpec {
                 .suffixes
                 .iter()
                 .any(|suffix| suffix.eq_ignore_ascii_case(name))
+    }
+
+    /// 仅依赖语言元信息的词边界策略，无需加载 grammar 或编译查询。
+    pub(crate) fn word_boundary(&self) -> zcv_text::WordBoundaryPolicy {
+        zcv_text::WordBoundaryPolicy {
+            word_characters: self.word_characters,
+        }
     }
 }
 
@@ -1395,7 +1405,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["rs", "rlib"],
                 first_line_pattern: None,
             },
-            || tree_sitter_rust::LANGUAGE.into(),
+            "rust",
             file_language_queries!("rust")
                 .with_injections(include_str!("../queries/rust/injections.scm"))
                 .with_outline(include_str!("../queries/rust/outline.scm"))
@@ -1411,8 +1421,8 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["c"],
                 first_line_pattern: None,
             },
-            || tree_sitter_c::LANGUAGE.into(),
-            file_language_queries!("c", tree_sitter_c::HIGHLIGHT_QUERY)
+            "c",
+            file_language_queries!("c")
                 .with_injections(include_str!("../queries/c/injections.scm"))
                 .with_overrides(include_str!("../queries/c/overrides.scm")),
             None,
@@ -1429,7 +1439,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 ],
                 first_line_pattern: first_line(r"^//.*-\*-\s*C\+\+\s*-\*-"),
             },
-            || tree_sitter_cpp::LANGUAGE.into(),
+            "cpp",
             file_language_queries!("cpp")
                 .with_injections(include_str!("../queries/cpp/injections.scm"))
                 .with_overrides(include_str!("../queries/cpp/overrides.scm")),
@@ -1444,7 +1454,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["go"],
                 first_line_pattern: first_line(r"^//.*\bgo run\b"),
             },
-            || tree_sitter_go::LANGUAGE.into(),
+            "go",
             file_language_queries!("go")
                 .with_injections(include_str!("../queries/go/injections.scm"))
                 .with_overrides(include_str!("../queries/go/overrides.scm")),
@@ -1461,7 +1471,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                     r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?python[\d.]*",
                 ),
             },
-            || tree_sitter_python::LANGUAGE.into(),
+            "python",
             file_language_queries!("python")
                 .with_injections(include_str!("../queries/python/injections.scm"))
                 .with_outline(include_str!("../queries/python/outline.scm"))
@@ -1479,7 +1489,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                     r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?(?:node|bun|deno)",
                 ),
             },
-            || tree_sitter_typescript::LANGUAGE_TSX.into(),
+            "tsx",
             file_language_queries!("javascript")
                 .with_injections(include_str!("../queries/javascript/injections.scm"))
                 .with_outline(include_str!("../queries/javascript/outline.scm"))
@@ -1498,7 +1508,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["jsx"],
                 first_line_pattern: None,
             },
-            || tree_sitter_typescript::LANGUAGE_TSX.into(),
+            "tsx",
             file_language_queries!("jsx", include_str!("../queries/javascript/highlights.scm"))
                 .with_injections(include_str!("../queries/jsx/injections.scm"))
                 .with_outline(include_str!("../queries/jsx/outline.scm"))
@@ -1517,7 +1527,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["ts", "mts", "cts"],
                 first_line_pattern: None,
             },
-            || tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+            "typescript",
             file_language_queries!("typescript")
                 .with_injections(include_str!("../queries/typescript/injections.scm"))
                 .with_outline(include_str!("../queries/typescript/outline.scm"))
@@ -1534,7 +1544,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["tsx"],
                 first_line_pattern: None,
             },
-            || tree_sitter_typescript::LANGUAGE_TSX.into(),
+            "tsx",
             file_language_queries!("tsx")
                 .with_injections(include_str!("../queries/tsx/injections.scm"))
                 .with_outline(include_str!("../queries/tsx/outline.scm"))
@@ -1552,7 +1562,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["java"],
                 first_line_pattern: None,
             },
-            || tree_sitter_java::LANGUAGE.into(),
+            "java",
             file_language_queries!("java"),
             None,
             COMMON_PAIRS,
@@ -1566,7 +1576,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                     r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?(?:bash|sh|zsh|ksh|dash)",
                 ),
             },
-            || tree_sitter_bash::LANGUAGE.into(),
+            "bash",
             file_language_queries!("bash")
                 .with_overrides(include_str!("../queries/bash/overrides.scm")),
             None,
@@ -1580,8 +1590,8 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["ps1", "psm1", "psd1"],
                 first_line_pattern: first_line(r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?pwsh(?:\s|$)"),
             },
-            || tree_sitter_powershell::LANGUAGE.into(),
-            file_language_queries!("powershell", tree_sitter_powershell::HIGHLIGHTS_QUERY)
+            "powershell",
+            file_language_queries!("powershell")
                 .with_overrides(include_str!("../queries/powershell/overrides.scm")),
             Some("pwsh"),
             POWERSHELL_PAIRS,
@@ -1595,8 +1605,8 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["bat", "cmd"],
                 first_line_pattern: None,
             },
-            || tree_sitter_batch::LANGUAGE.into(),
-            file_language_queries!("batch", tree_sitter_batch::HIGHLIGHTS_QUERY)
+            "batch",
+            file_language_queries!("batch")
                 .with_overrides(include_str!("../queries/batch/overrides.scm")),
             None,
             BATCH_PAIRS,
@@ -1612,8 +1622,8 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                     r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?lua[\d.]*",
                 ),
             },
-            || tree_sitter_lua::LANGUAGE.into(),
-            file_language_queries!("lua", tree_sitter_lua::HIGHLIGHTS_QUERY)
+            "lua",
+            file_language_queries!("lua")
                 .with_injections(include_str!("../queries/lua/injections.scm")),
             None,
             COMMON_PAIRS,
@@ -1625,7 +1635,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["sql"],
                 first_line_pattern: None,
             },
-            || tree_sitter_sequel::LANGUAGE.into(),
+            "sql",
             file_language_queries!("sql"),
             None,
             COMMON_PAIRS,
@@ -1637,7 +1647,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["toml"],
                 first_line_pattern: None,
             },
-            || tree_sitter_toml_ng::LANGUAGE.into(),
+            "toml",
             file_language_queries!("toml"),
             None,
             COMMON_PAIRS,
@@ -1650,7 +1660,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["json", "jsonc"],
                 first_line_pattern: None,
             },
-            || tree_sitter_json::LANGUAGE.into(),
+            "json",
             file_language_queries!("json")
                 .with_overrides(include_str!("../queries/json/overrides.scm")),
             None,
@@ -1665,7 +1675,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["yaml", "yml"],
                 first_line_pattern: None,
             },
-            || tree_sitter_yaml::LANGUAGE.into(),
+            "yaml",
             file_language_queries!("yaml")
                 .with_injections(include_str!("../queries/yaml/injections.scm"))
                 .with_overrides(include_str!("../queries/yaml/overrides.scm")),
@@ -1680,7 +1690,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["tex"],
                 first_line_pattern: None,
             },
-            || tree_sitter_latex::LANGUAGE.into(),
+            "latex",
             file_language_queries!("latex")
                 .with_outline(include_str!("../queries/latex/outline.scm")),
             None,
@@ -1697,7 +1707,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["bib"],
                 first_line_pattern: None,
             },
-            || tree_sitter_bibtex::LANGUAGE.into(),
+            "bibtex",
             file_language_queries!("bibtex")
                 .with_overrides(include_str!("../queries/bibtex/overrides.scm")),
             None,
@@ -1710,7 +1720,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["md", "markdown"],
                 first_line_pattern: None,
             },
-            || tree_sitter_md::LANGUAGE.into(),
+            "markdown",
             file_language_queries!("markdown")
                 .with_injections(include_str!("../queries/markdown/injections.scm"))
                 .with_outline(include_str!("../queries/markdown/outline.scm")),
@@ -1725,7 +1735,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &[],
                 first_line_pattern: None,
             },
-            || tree_sitter_md::INLINE_LANGUAGE.into(),
+            "markdown_inline",
             LanguageQuerySources::embedded(include_str!(
                 "../queries/markdown_inline/highlights.scm"
             ))
@@ -1740,7 +1750,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["html", "htm", "xhtml"],
                 first_line_pattern: None,
             },
-            || tree_sitter_html::LANGUAGE.into(),
+            "html",
             file_language_queries!("html")
                 .with_injections(include_str!("../queries/html/injections.scm"))
                 .with_outline(include_str!("../queries/html/outline.scm"))
@@ -1756,7 +1766,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
                 suffixes: &["css", "scss", "less", "sass"],
                 first_line_pattern: None,
             },
-            || tree_sitter_css::LANGUAGE.into(),
+            "css",
             file_language_queries!("css")
                 .with_overrides(include_str!("../queries/css/overrides.scm")),
             None,

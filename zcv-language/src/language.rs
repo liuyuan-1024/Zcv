@@ -2,6 +2,7 @@
 //! 此文件是 `zcv-language` crate 的公共入口。
 
 mod available_languages;
+mod builtin_grammars;
 mod file;
 mod highlighting;
 mod registry;

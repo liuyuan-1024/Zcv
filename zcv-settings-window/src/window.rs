@@ -18,11 +18,12 @@ use zcv_settings::{
     SettingsStore, SoftWrapMode, TerminalCursorShape, ThemeMode, UserSettingsContent,
     update_user_settings,
 };
-use zcv_theme::{color, fixed, radius, scale, typography};
+use zcv_theme::{color, fixed, scale, typography};
 use zcv_title_bar::TitleBar;
 use zcv_ui::{
-    Button, ContextMenuEntry, Divider, DividerTone, DropdownMenu, PopoverLayer, Stepper, SvgIcon,
-    Switch, Text, TextSize, TextTone, ToastKind, ToastLayer, content_inset,
+    Button, ContextMenuEntry, Divider, DividerTone, DropdownMenu, ListItem, MouseInteraction,
+    PopoverLayer, Stepper, SvgIcon, Switch, Text, TextSize, TextTone, ToastKind, ToastLayer,
+    content_inset,
 };
 
 const DEFAULT_SIZE: Size<Pixels> = size(px(900.0), px(680.0));
@@ -181,38 +182,21 @@ impl SettingsWindow {
         let rows = SettingsPage::ALL.map(|page| {
             let id = format!("settings-nav-{}", page.key());
             let selected = self.active_page == page;
-            div()
-                .id(id.clone())
+            ListItem::interactive(id.clone(), selected, cx)
                 .debug_selector(move || id)
-                .flex()
-                .items_center()
                 .gap(scale::S6)
                 .px(scale::S6)
                 .py(scale::S4)
-                .rounded(radius::R4)
-                .cursor_pointer()
-                .text_color(if selected {
-                    colors.text
-                } else {
-                    colors.text_muted
-                })
-                .when_else(
-                    selected,
-                    |row| row.bg(colors.element_selected),
-                    |row| {
-                        row.hover(move |row| row.bg(colors.element_hover).text_color(colors.text))
-                            .active(move |row| {
-                                row.bg(colors.element_active).text_color(colors.text)
-                            })
-                    },
-                )
+                .rounded(ListItem::CORNER_RADIUS)
                 .child(
                     SvgIcon::new(page.icon())
                         .size(window.rem_size())
                         .when(selected, |icon| icon.color(colors.icon_accent)),
                 )
                 .child(page.label())
-                .on_click(cx.listener(move |settings, _, _, cx| settings.set_active_page(page, cx)))
+                .on_action_click(
+                    cx.listener(move |settings, _, _, cx| settings.set_active_page(page, cx)),
+                )
         });
 
         div()

@@ -122,11 +122,13 @@ impl Divider {
 
     /// 完整的可拖拽分隔线热区原语（`6px` 居中热区 + 对应缩放光标 + `1px` 高亮指示线）。
     ///
+    /// 仅在手柄内完成双击时复位，拖拽与内容尺寸由容器管理。
     /// 常态指示线透明以透出容器自身的 `1px` 边界线；hover 或 `active` 为 true 时亮起 `colors.accent`。
     pub fn resize_handle(
         id: impl Into<ElementId>,
         axis: Axis,
         active: bool,
+        on_reset: impl Fn(&mut App) + 'static,
         cx: &App,
     ) -> Stateful<Div> {
         let id = id.into();
@@ -151,6 +153,13 @@ impl Divider {
             ),
         };
         handle
+            .occlude()
+            .on_click(move |event, _, cx| {
+                cx.stop_propagation();
+                if event.click_count() >= 2 {
+                    on_reset(cx);
+                }
+            })
             .group(group.clone())
             .absolute()
             .flex()
@@ -162,3 +171,7 @@ impl Divider {
             )
     }
 }
+
+#[cfg(test)]
+#[path = "tests/divider_tests.rs"]
+mod tests;

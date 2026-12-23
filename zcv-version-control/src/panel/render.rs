@@ -3,8 +3,8 @@
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, MouseButton, Render,
-    SharedString, UniformListScrollHandle, WeakEntity, Window, div, prelude::*, uniform_list,
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Render, SharedString,
+    UniformListScrollHandle, WeakEntity, Window, div, prelude::*, uniform_list,
 };
 use zcv_actions::{Commit, ToggleStaged, Uncommit};
 use zcv_activity::ActivityPhase;
@@ -16,8 +16,9 @@ use zcv_project::{GitOperationKind, GitScanState, RemoteOperationState};
 use zcv_theme::{color, radius, scale};
 use zcv_ui::{
     Bar, Button, ButtonSize, ButtonStyle, Checkbox, Clickable, Divider, DividerTone, IconFrame,
-    Scrollbar, Surface, SvgIcon, Text, TooltipSpec, TreeDisclosure, TreeNodeRow, TreeRowFrame,
-    TreeState, content_inset, control_inset, selection_border, tree_row_label, tree_vertical_inset,
+    MouseInteraction, Scrollbar, Surface, SvgIcon, Text, TooltipSpec, TreeDisclosure, TreeNodeRow,
+    TreeRowFrame, TreeState, content_inset, control_inset, selection_border, tree_row_label,
+    tree_vertical_inset,
 };
 use zcv_workspace::OpenOptions;
 
@@ -376,14 +377,13 @@ fn render_list(
                     div()
                         .id(("version-control-context-row", index))
                         .debug_selector(move || format!("version-control-list-row-{index}"))
-                        .on_mouse_down(MouseButton::Right, {
+                        .on_context_press({
                             let weak = render_context.weak.clone();
                             let target = row.clone();
                             move |event, window, cx| {
                                 let _ = weak.update(cx, |panel, cx| {
                                     panel.deploy_context_menu(&target, event.position, window, cx)
                                 });
-                                cx.stop_propagation();
                             }
                         })
                         .child(render_row(
@@ -468,14 +468,13 @@ fn render_row(
                 );
             }
             frame
-                .render(window, cx)
-                .id(ElementId::Name(
-                    format!("version-control-header-row-{section:?}").into(),
-                ))
-                .cursor_pointer()
-                .hover(|style| style.bg(color::current(cx).element_hover))
+                .interactive(
+                    format!("version-control-header-row-{section:?}"),
+                    window,
+                    cx,
+                )
                 // 整行点击折叠/展开。
-                .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
+                .on_primary_press(move |_event, _window, cx| {
                     if let Some(panel) = weak.upgrade() {
                         panel.update(cx, |panel, cx| {
                             panel.toggle_section_collapsed(section, cx);
@@ -590,7 +589,7 @@ fn render_row(
                             .debug_selector(|| "version-control-selection-border".into()),
                     )
                 })
-                .on_mouse_down(MouseButton::Left, {
+                .on_primary_press({
                     let focus = render_context.focus.clone();
                     let weak = render_context.weak.clone();
                     move |event, window, cx| {
@@ -605,7 +604,6 @@ fn render_row(
                                 panel.activate_selected(focus, window, cx);
                             });
                         }
-                        cx.stop_propagation();
                     }
                 })
                 .into_any_element()
@@ -641,9 +639,8 @@ fn render_commit_footer(
                 .cursor_text()
                 .flex()
                 .flex_col()
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                .on_primary_press(move |_, window, cx| {
                     window.focus(&editor_focus, cx);
-                    cx.stop_propagation();
                 })
                 .child(div().pt(content_pad).px(content_pad).child(editor.clone()))
                 // 容器内底部 commit-footer：提交按钮（空消息时淡显，点击由 handler 兜底聚焦回编辑器）。

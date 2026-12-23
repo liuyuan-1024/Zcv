@@ -2,13 +2,13 @@
 
 use gpui::{
     AnyElement, App, AvailableSpace, Context, ElementId, Entity, InteractiveElement, IntoElement,
-    MouseButton, Pixels, Point, Window, div, point, prelude::*, size,
+    Pixels, Point, Window, div, point, prelude::*, size,
 };
 
 use zcv_actions::OpenExcerpts;
 use zcv_keymap::display_shortcut;
 use zcv_theme::{color, scale};
-use zcv_ui::{Button, ButtonStyle, Divider, FileHeader};
+use zcv_ui::{Button, ButtonStyle, Divider, FileHeader, MouseInteraction};
 
 use super::EditorLayout;
 use crate::{
@@ -138,16 +138,15 @@ fn buffer_header_element(
         .when(sticky, |header| {
             header.bg(colors.editor_background).occlude()
         })
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            if let Some(id) = file_id {
-                editor.update(cx, |editor, cx| {
-                    editor.activate_file_block(id, cx);
-                    window.focus(&editor.focus_handle(), cx);
-                });
-            }
-            if sticky || file_id.is_some() {
-                cx.stop_propagation();
-            }
+        .when(sticky || file_id.is_some(), |header| {
+            header.on_primary_press(move |_, window, cx| {
+                if let Some(id) = file_id {
+                    editor.update(cx, |editor, cx| {
+                        editor.activate_file_block(id, cx);
+                        window.focus(&editor.focus_handle(), cx);
+                    });
+                }
+            })
         })
         .child(header)
         .into_any_element()
@@ -195,12 +194,11 @@ pub(super) fn build_block_elements(
                 let editor = editor.clone();
                 div()
                     .size_full()
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    .on_primary_press(move |_, window, cx| {
                         editor.update(cx, |editor, cx| {
                             editor.activate_file_block(file.id, cx);
                             window.focus(&editor.focus_handle(), cx);
                         });
-                        cx.stop_propagation();
                     })
                     .child(body)
                     .into_any_element()

@@ -8,9 +8,10 @@ use gpui::{
 };
 use zcv_actions::{DeployProjectFind, FocusQuickAccess, OpenSettings};
 use zcv_keymap::display_shortcut;
-use zcv_theme::{color, radius, scale, typography};
+use zcv_theme::{color, scale, typography};
 use zcv_ui::{
-    Button, ButtonSize, ButtonStyle, Divider, Shortcut, SvgIcon, Text, TextSize, TextTone,
+    Button, ButtonSize, ButtonStyle, Divider, ListItem, MouseInteraction, Shortcut, SvgIcon, Text,
+    TextSize, TextTone,
 };
 
 use crate::{
@@ -247,21 +248,14 @@ fn home_row(
     trailing: Option<AnyElement>,
     cx: &App,
 ) -> Stateful<Div> {
-    let colors = *color::current(cx);
-    div()
-        .id(id)
+    ListItem::interactive(id, false, cx)
         .debug_selector(move || selector.clone())
         .w_full()
-        .flex()
-        .items_center()
         .justify_between()
         .gap(scale::S8)
         .px(scale::S8)
         .py(scale::S4)
-        .rounded(radius::R4)
-        .cursor_pointer()
-        .hover(move |style| style.bg(colors.element_hover).text_color(colors.text))
-        .active(move |style| style.bg(colors.element_active).text_color(colors.text))
+        .rounded(ListItem::CORNER_RADIUS)
         .child(
             div()
                 .flex()
@@ -296,7 +290,7 @@ fn recent_project_row(
         Some(trailing),
         cx,
     )
-    .on_click(move |_, window, cx| {
+    .on_action_click(move |_, window, cx| {
         Workspace::open_project_paths(&workspace, paths.clone(), window, cx);
     })
 }
@@ -317,7 +311,7 @@ fn local_action_row(action: LocalAction, cx: &App) -> impl IntoElement {
         trailing,
         cx,
     )
-    .on_click(move |_, window, cx| action.dispatch(window, cx))
+    .on_action_click(move |_, window, cx| action.dispatch(window, cx))
 }
 
 fn action_row(
@@ -340,7 +334,7 @@ fn action_row(
         trailing,
         cx,
     )
-    .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+    .on_action_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
 }
 
 #[cfg(test)]

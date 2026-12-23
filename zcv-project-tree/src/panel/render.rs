@@ -4,15 +4,15 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     App, ClickEvent, Div, ElementId, Entity, ExternalPaths, Fill, FocusHandle, ListSizingBehavior,
-    MouseButton, StyleRefinement, UniformListScrollHandle, WeakEntity, Window, div, prelude::*,
-    uniform_list,
+    StyleRefinement, UniformListScrollHandle, WeakEntity, Window, div, prelude::*, uniform_list,
 };
 use zcv_editor::Editor;
 use zcv_git::{FileStatus, FileStatusTone};
 use zcv_path::AbsolutePathBuf;
 use zcv_theme::color;
 use zcv_ui::{
-    Scrollbar, TreeNodeRow, TreeState, selection_border, tree_row_label, tree_vertical_inset,
+    MouseInteraction, Scrollbar, TreeNodeRow, TreeState, selection_border, tree_row_label,
+    tree_vertical_inset,
 };
 use zcv_workspace::OpenOptions;
 
@@ -152,7 +152,7 @@ pub(super) fn render_blank_area(
         .id("project-tree-blank-area")
         .flex_1()
         // 左键清空选中（游标、多选集合与锚点）并聚焦面板。
-        .on_mouse_down(MouseButton::Left, {
+        .on_primary_press({
             let weak = weak.clone();
             let focus = focus.clone();
             move |_event, window, cx| {
@@ -160,11 +160,10 @@ pub(super) fn render_blank_area(
                 if let Some(tree) = weak.upgrade() {
                     tree.update(cx, |tree, cx| tree.clear_selection(cx));
                 }
-                cx.stop_propagation();
             }
         })
         // 右键以根为目标部署菜单：与右键根行共用同一入口与选中收拢语义。
-        .on_mouse_down(MouseButton::Right, {
+        .on_context_press({
             let weak = weak.clone();
             let focus = focus.clone();
             let root = root.clone();
@@ -175,7 +174,6 @@ pub(super) fn render_blank_area(
                         tree.deploy_context_menu(&root, event.position, window, cx);
                     });
                 }
-                cx.stop_propagation();
             }
         })
         // 落点高亮（主题悬停色）：仅对存在可移动项时提示，与行落点一致。
@@ -434,7 +432,7 @@ pub(super) fn render_row(
             // 预先克隆路径：下方两个 mouse_down 与 on_click 各自消费一份。
             let click_path = path.clone();
             // 右键部署上下文菜单：右键行不在选中集时收拢为单选，集合操作语义见 deploy_context_menu。
-            row.on_mouse_down(MouseButton::Right, {
+            row.on_context_press({
                 let focus = render_context.focus.clone();
                 let weak = render_context.weak.clone();
                 let menu_path = path.clone();
@@ -445,10 +443,9 @@ pub(super) fn render_row(
                             tree.deploy_context_menu(&menu_path, event.position, window, cx);
                         });
                     }
-                    cx.stop_propagation();
                 }
             })
-            .on_mouse_down(MouseButton::Left, {
+            .on_primary_press({
                 // 焦点句柄与 weak 引用先取出，避免 move 整个 render_context。
                 let focus = render_context.focus.clone();
                 let weak = render_context.weak.clone();
@@ -470,7 +467,6 @@ pub(super) fn render_row(
                             cx.notify();
                         });
                     }
-                    cx.stop_propagation();
                 }
             })
             .on_click({

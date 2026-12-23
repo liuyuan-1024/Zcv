@@ -318,7 +318,7 @@ impl Render for MarkdownPreviewView {
                     move |event: &MouseDownEvent, phase, window, cx| {
                         if phase != DispatchPhase::Bubble
                             || event.button != MouseButton::Left
-                            || !hitbox.is_hovered(window)
+                            || !hitbox.is_hovered_at(event.position, window)
                         {
                             return;
                         }

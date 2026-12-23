@@ -23,7 +23,9 @@ use gpui::{
 use zcv_actions::{CloseTab, NextTab, PrevTab, ReopenClosedTab};
 use zcv_project::Project;
 use zcv_theme::{FileIcons, color};
-use zcv_ui::{Button, ContextMenu, ContextMenuEntry, ContextMenuHost, SvgIcon, Tab, TabBar};
+use zcv_ui::{
+    Button, ContextMenu, ContextMenuEntry, ContextMenuHost, MouseInteraction, SvgIcon, Tab, TabBar,
+};
 
 use crate::{
     DefaultPage, ItemEvent, ItemHandle, PaneToolbar, ResolvedFilePath, SplitDirection, Workspace,
@@ -1135,7 +1137,7 @@ impl Render for Pane {
             .overflow_hidden()
             .size_full()
             .bg(surface_bg)
-            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+            .on_primary_press(move |_, window, cx| {
                 if !pane_focus.contains_focused(window, cx) {
                     window.focus(&pane_focus, cx);
                 }
@@ -1295,7 +1297,7 @@ fn render_tab(
         ))
         .child(item.tab_content_text(cx))
         .group(TAB_HOVER_GROUP)
-        .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
+        .on_primary_press(move |event, window, cx| {
             let focus = activate_entity.update(cx, |pane, cx| {
                 pane.activate_tab(item_id, window, cx);
                 if event.click_count >= 2 {
@@ -1307,13 +1309,11 @@ fn render_tab(
                 window.focus(&focus, cx);
             }
             window.refresh();
-            cx.stop_propagation();
         })
-        .on_mouse_down(gpui::MouseButton::Right, move |event, window, cx| {
+        .on_context_press(move |event, window, cx| {
             context_menu_entity.update(cx, |pane, cx| {
                 pane.deploy_tab_context_menu(item_id, event.position, window, cx);
             });
-            cx.stop_propagation();
         })
         .on_drag(
             DraggedTab {

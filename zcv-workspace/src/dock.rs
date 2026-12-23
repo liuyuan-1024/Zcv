@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, Axis, Context, Div, EventEmitter, FocusHandle, Focusable, MouseButton, Pixels, Render,
-    Subscription, Window, deferred, div, prelude::*, px,
+    App, Axis, Context, Div, EventEmitter, FocusHandle, Focusable, Pixels, Render, Subscription,
+    Window, deferred, div, prelude::*, px,
 };
 use serde::{Deserialize, Serialize};
 use zcv_theme::{color, scale};
@@ -367,20 +367,19 @@ impl Render for Dock {
             DockPosition::Left | DockPosition::Right => Axis::Vertical,
             DockPosition::Bottom => Axis::Horizontal,
         };
-        let handle = Divider::resize_handle("resize-handle", line_axis, false, cx)
-            .on_drag(DraggedDock(area), move |_, _, _, cx| {
-                cx.stop_propagation();
-                cx.new(|_| DraggedDock(area))
-            })
-            // 按住手柄时阻断事件穿透，编辑区内容不响应落在手柄外伸区域的点击。
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_up(MouseButton::Left, move |event, _window, cx| {
-                if event.click_count >= 2 {
-                    dock_entity.update(cx, |_, cx| cx.emit(DockEvent::ResetSizeRequested));
-                }
-                cx.stop_propagation();
-            })
-            .occlude();
+        let handle = Divider::resize_handle(
+            "resize-handle",
+            line_axis,
+            false,
+            move |cx| {
+                dock_entity.update(cx, |_, cx| cx.emit(DockEvent::ResetSizeRequested));
+            },
+            cx,
+        )
+        .on_drag(DraggedDock(area), move |_, _, _, cx| {
+            cx.stop_propagation();
+            cx.new(|_| DraggedDock(area))
+        });
 
         let half = Divider::RESIZE_HITBOX * -0.5;
         let handle = match area {

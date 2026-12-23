@@ -4,7 +4,7 @@ use zcv_actions::DeployDocumentFind;
 
 use super::*;
 use crate::test_support::{test_project, test_project_roots};
-use gpui::TestAppContext;
+use gpui::{Modifiers, TestAppContext};
 use tempfile::TempDir;
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
@@ -248,36 +248,17 @@ fn git_graph_view_and_find_bar_release_together(cx: &mut TestAppContext) {
 #[gpui::test]
 fn commit_context_menu_copies_oid_short_sha_subject_and_author(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let project = test_project(directory.path().to_path_buf(), cx);
-    let (view, visual) = cx.add_window_view(|_, cx| {
-        let mut view = GitGraphView::new(project, cx);
-        let commit = GraphCommit {
-            oid: "1234567890abcdef".to_owned(),
-            parents: Vec::new(),
-            subject: "feat: unify context menu".to_owned(),
-            author_name: "Alice".to_owned(),
-            timestamp: 1_700_000_000,
-            refs: Vec::new(),
-        };
-        let layout = view.layout.push(&commit);
-        view.rows.push(GraphRow { commit, layout });
-        view
-    });
+    let (root, _directory) = git_repo("菜单操作");
+    let project = test_project(root, cx);
+    let (view, visual) = cx.add_window_view(|_, cx| GitGraphView::new(project, cx));
     visual.run_until_parked();
-
-    let expected = [
-        "feat: unify context menu",
-        "Alice",
-        "1234567890abcdef",
-        "1234567",
-    ];
+    visual.refresh().unwrap();
+    let oid = view.read_with(visual, |view, _| view.rows[0].commit.oid.clone());
+    let expected = ["菜单操作", "Test User", oid.as_str(), &oid[..7]];
     for (entry_index, want) in expected.iter().enumerate() {
-        visual.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.deploy_commit_context_menu(0, gpui::point(px(24.0), px(24.0)), window, cx);
-            });
-        });
+        let position = visual.debug_bounds("git-graph-row-0").unwrap().center();
+        visual.simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(position, MouseButton::Right, Modifiers::default());
         visual.run_until_parked();
         assert_eq!(view.read_with(visual, |view, _| view.selected), Some(0));
         assert!(view.read_with(visual, |view, _| view.context_menu.is_open()));
@@ -294,4 +275,25 @@ fn commit_context_menu_copies_oid_short_sha_subject_and_author(cx: &mut TestAppC
             Some((*want).to_owned())
         );
     }
+}
+
+#[gpui::test]
+fn column_resize_ends_when_released_outside_graph(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (root, _directory) = git_repo("调整列宽");
+    let project = test_project(root, cx);
+    let (view, visual) = cx.add_window_view(|_, cx| GitGraphView::new(project, cx));
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    let handle = visual.debug_bounds("git-graph-column-resize-0").unwrap();
+    visual.simulate_mouse_down(handle.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(view.read_with(visual, |view, _| view.column_resize.is_some()));
+    visual.simulate_mouse_up(
+        point(px(-10.), px(-10.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    assert!(view.read_with(visual, |view, _| view.column_resize.is_none()));
 }

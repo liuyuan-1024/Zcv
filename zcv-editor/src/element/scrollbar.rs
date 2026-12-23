@@ -1,8 +1,7 @@
 //! 滚动轴布局与鼠标交互。
 
 use gpui::{
-    App, Bounds, DispatchPhase, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Window,
+    App, Bounds, DispatchPhase, Entity, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Window,
 };
 
 use super::EditorElement;
@@ -12,7 +11,7 @@ impl EditorElement {
     /// 注册滚动轴鼠标交互：悬停三态、拖动滚动、点击轨道跳页。
     ///
     /// 三个 handler 都在文本 MouseDown / ScrollWheel handler 之后注册，gpui 的 Bubble 阶段逆序分发保证滚动轴优先处理并 stop_propagation；
-    /// 点击轨道时用 hitbox.is_hovered 门控，文本区点击不会被误判为跳页。
+    /// 点击轨道时用 事件位置的命中结果门控，文本区点击不会被误判为跳页。
     /// 按下/松开按上一帧状态条件注册：未拖动时注册 MouseDown，拖动中注册 MouseUp，松开后的兜底由无按键 MouseMove 复位。
     pub(super) fn register_scrollbar_handlers(
         &self,
@@ -60,16 +59,10 @@ impl EditorElement {
             self.editor.read(cx).scrollbar_thumb_state() == ScrollbarThumbState::Dragging;
         if !dragging {
             // 按下：点击轨道（thumb 外）以点击处为中心跳页，点中 thumb 则进入拖动态。
-            window.on_mouse_event({
+            zcv_ui::on_hitbox_press(scrollbar_layout.hitbox.clone(), window, {
                 let editor = self.editor.clone();
                 let scrollbar_layout = scrollbar_layout.clone();
-                move |event: &MouseDownEvent, phase, _window, cx| {
-                    if phase != DispatchPhase::Bubble
-                        || event.button != MouseButton::Left
-                        || !scrollbar_layout.hitbox.is_hovered(_window)
-                    {
-                        return;
-                    }
+                move |event, _, cx| {
                     editor.update(cx, |editor, cx| {
                         editor.set_scrollbar_thumb_dragged(cx);
                         if let Some(thumb_bounds) = scrollbar_layout.thumb_bounds
@@ -82,7 +75,6 @@ impl EditorElement {
                                 - scrollbar_layout.hitbox.bounds.size.height * 0.5;
                             editor.scroll_to(target.max(Pixels::ZERO), cx);
                         }
-                        cx.stop_propagation();
                     });
                 }
             });
@@ -91,8 +83,8 @@ impl EditorElement {
             window.on_mouse_event({
                 let editor = self.editor.clone();
                 let scrollbar_layout = scrollbar_layout.clone();
-                move |_: &MouseUpEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Bubble {
+                move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
                         return;
                     }
                     editor.update(cx, |editor, cx| {

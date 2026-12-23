@@ -10,8 +10,7 @@ use std::{
 
 use gpui::{
     AnyElement, App, Bounds, Context, DismissEvent, Entity, EntityId, FontWeight, HighlightStyle,
-    MouseButton, Pixels, Render, StyledText, Subscription, Task, WeakEntity, Window, canvas, div,
-    prelude::*,
+    Pixels, Render, StyledText, Subscription, Task, WeakEntity, Window, canvas, div, prelude::*,
 };
 use zcv_actions::{CommandMetadata, FocusQuickAccess, commands};
 use zcv_fuzzy::{MatchScore, Matcher};
@@ -22,8 +21,8 @@ use zcv_text::BufferVersion;
 use zcv_theme::{FileIcons, color, fixed, radius, scale, syntax, typography};
 use zcv_title_bar::TitleBar;
 use zcv_ui::{
-    Divider, ListItem, OverlayAnchor, PopoverHost, PopoverLayer, Shortcut, Surface, SvgIcon, Text,
-    TextSize, TextTone, overlay,
+    Divider, ListItem, MouseInteraction, OverlayAnchor, PopoverHost, PopoverLayer, Shortcut,
+    Surface, SvgIcon, Text, TextSize, TextTone, overlay,
 };
 
 use crate::{OpenOptions, Pane, Workspace};
@@ -1211,20 +1210,14 @@ impl QuickAccess {
                     .w(width)
                     .flex()
                     .flex_col()
-                    .occlude()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|search, _, window, cx| {
-                            let input_focus =
-                                search.picker.read(cx).search_input().focus_handle(cx);
-                            if input_focus.is_focused(window) {
-                                window.focus(&input_focus, cx);
-                            } else {
-                                search.focus(window, cx);
-                            }
-                            cx.stop_propagation();
-                        }),
-                    )
+                    .on_primary_press(cx.listener(|search, _, window, cx| {
+                        let input_focus = search.picker.read(cx).search_input().focus_handle(cx);
+                        if input_focus.is_focused(window) {
+                            window.focus(&input_focus, cx);
+                        } else {
+                            search.focus(window, cx);
+                        }
+                    }))
                     .child(
                         div()
                             .h(header_height)
@@ -1266,15 +1259,11 @@ impl Render for QuickAccess {
             .px(scale::S10)
             .gap(scale::S6)
             .cursor_pointer()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|search, _, window, cx| {
-                    if !search.host.is_open() {
-                        search.focus(window, cx);
-                    }
-                    cx.stop_propagation();
-                }),
-            )
+            .on_primary_press(cx.listener(|search, _, window, cx| {
+                if !search.host.is_open() {
+                    search.focus(window, cx);
+                }
+            }))
             .when(!is_open, |el| {
                 el.hover(move |style| style.bg(colors.element_active).border_color(colors.border))
             })

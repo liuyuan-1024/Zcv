@@ -12,11 +12,11 @@ use std::{
 
 use gpui::{
     Along, AnyElement, App, Axis, Bounds, CursorStyle, Element, ElementId, Entity, GlobalElementId,
-    Hitbox, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Size, Style, WeakEntity, Window, div, fill, prelude::*, px, relative, size,
+    Hitbox, HitboxBehavior, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    Size, Style, WeakEntity, Window, div, fill, prelude::*, px, relative, size,
 };
 use zcv_theme::fixed;
-use zcv_ui::Divider;
+use zcv_ui::{Divider, on_hitbox_press};
 
 use crate::{Pane, Workspace};
 
@@ -733,13 +733,7 @@ impl Element for PaneAxisElement {
             let dragged_handle = layout.dragged_handle.clone();
             let flexes_for_down = self.flexes.clone();
             let workspace_for_down = self.workspace.clone();
-            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                if phase != gpui::DispatchPhase::Bubble || event.button != MouseButton::Left {
-                    return;
-                }
-                if !hitbox.is_hovered(window) {
-                    return;
-                }
+            on_hitbox_press(hitbox, window, move |event, window, cx| {
                 if event.click_count >= 2 {
                     let mut flexes = flexes_for_down.lock().expect("PaneAxis flexes 锁中毒");
                     let len = flexes.len();
@@ -752,7 +746,6 @@ impl Element for PaneAxisElement {
                 } else {
                     *dragged_handle.borrow_mut() = Some(ix);
                 }
-                cx.stop_propagation();
             });
 
             // 鼠标移动时调整比例。

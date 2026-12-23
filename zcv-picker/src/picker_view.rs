@@ -15,7 +15,10 @@ use zcv_actions::{
     PickerSelectNext, PickerSelectPrev,
 };
 use zcv_theme::{color, scale};
-use zcv_ui::{Divider, EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, Scrollbar, search_box};
+use zcv_ui::{
+    Divider, EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, MouseInteraction, Scrollbar,
+    search_box,
+};
 
 use super::{PICKER_LIST_PADDING, PICKER_MAX_HEIGHT};
 
@@ -377,11 +380,10 @@ impl<D: PickerDelegate> Picker<D> {
                             cx.notify();
                         }
                     }))
-                    .on_click(cx.listener(move |picker, _, window, cx| {
+                    .on_action_click(cx.listener(move |picker, _, window, cx| {
                         picker.active_section = PickerSection::Footer(index);
                         picker.delegate.confirm_footer_item(index, window, cx);
                         cx.notify();
-                        cx.stop_propagation();
                     }))
                     .child(self.delegate.render_footer_item(
                         index,
@@ -457,10 +459,9 @@ impl<D: PickerDelegate> Picker<D> {
                     .on_mouse_move(cx.listener(move |picker, _, _, cx| {
                         picker.select_match(index, false, cx);
                     }))
-                    .on_click(cx.listener(move |picker, _, window, cx| {
+                    .on_action_click(cx.listener(move |picker, _, window, cx| {
                         picker.select_match(index, false, cx);
                         picker.confirm_selection(window, cx);
-                        cx.stop_propagation();
                     }))
                     .child(picker.delegate.render_match(
                         index,

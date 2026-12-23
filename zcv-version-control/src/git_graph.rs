@@ -28,8 +28,8 @@ use zcv_theme::{
     fixed, radius, scale, typography,
 };
 use zcv_ui::{
-    Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, DividerTone, Scrollbar,
-    TextSize, TooltipSpec,
+    Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, DividerTone, ListItem,
+    MouseInteraction, Scrollbar, TextSize, TooltipSpec,
 };
 use zcv_workspace::{
     Direction, Item, ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation,
@@ -534,7 +534,10 @@ impl Render for GitGraphView {
             .copied()
             .fold(px(0.0), |total, width| total + width);
         let resize_weak = weak.clone();
-        let mouse_up_weak = weak.clone();
+        let finish_resize =
+            |view: &mut Self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>| {
+                view.finish_column_resize(cx)
+            };
         let root = root
             .on_drag_move::<DraggedGitGraphColumn>(move |event, window, cx| {
                 let boundary = event.drag(cx).0;
@@ -557,10 +560,9 @@ impl Render for GitGraphView {
                     cx.stop_propagation();
                 }
             })
-            .on_mouse_up(MouseButton::Left, move |_, _window, cx| {
-                if let Some(view) = mouse_up_weak.upgrade() {
-                    view.update(cx, |view, cx| view.finish_column_resize(cx));
-                }
+            .when(self.column_resize.is_some(), |root| {
+                root.on_mouse_up(MouseButton::Left, cx.listener(finish_resize))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(finish_resize))
             });
         let list_weak = weak.clone();
         let row_context = GitGraphRowRenderContext {
@@ -601,7 +603,8 @@ impl Render for GitGraphView {
             visible
                 .into_iter()
                 .map(|(index, row, selected)| {
-                    render_graph_row(&row, index, selected, row_context.clone()).into_any_element()
+                    render_graph_row(&row, index, selected, row_context.clone(), cx)
+                        .into_any_element()
                 })
                 .collect()
         })
@@ -1011,6 +1014,7 @@ fn render_graph_row(
     index: usize,
     selected: bool,
     context: GitGraphRowRenderContext,
+    cx: &App,
 ) -> impl IntoElement {
     let GitGraphRowRenderContext {
         colors,
@@ -1026,19 +1030,11 @@ fn render_graph_row(
     let layout = row.layout.clone();
     let click_weak = weak.clone();
     let context_weak = weak.clone();
-    div()
-        .id(("git-graph-row", index))
+    ListItem::interactive(("git-graph-row", index), selected, cx)
+        .debug_selector(move || format!("git-graph-row-{index}"))
         .h(row_height)
         .w_full()
-        .flex()
-        .items_center()
-        .cursor_pointer()
-        .when(selected, |row| row.bg(colors.element_selected))
-        .when(!selected, |row| {
-            row.hover(move |style| style.bg(colors.element_hover))
-                .active(move |style| style.bg(colors.element_active))
-        })
-        .on_click(move |_event, _window, cx| {
+        .on_action_click(move |_event, _window, cx| {
             if let Some(view) = click_weak.upgrade() {
                 view.update(cx, |view, cx| {
                     view.selected = Some(index);
@@ -1046,13 +1042,12 @@ fn render_graph_row(
                 });
             }
         })
-        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+        .on_context_press(move |event, window, cx| {
             if let Some(view) = context_weak.upgrade() {
                 view.update(cx, |view, cx| {
                     view.deploy_commit_context_menu(index, event.position, window, cx);
                 });
             }
-            cx.stop_propagation();
         })
         .child(
             graph_column(column_widths[0], &colors, true)
@@ -1253,27 +1248,24 @@ fn render_graph_header(
                 ("git-graph-column-resize", index),
                 gpui::Axis::Vertical,
                 is_resizing,
+                {
+                    let reset_weak = weak.clone();
+                    move |cx| {
+                        if let Some(view) = reset_weak.upgrade() {
+                            view.update(cx, |view, cx| view.reset_column(index, cx));
+                        }
+                    }
+                },
                 cx,
             )
+            .debug_selector(move || format!("git-graph-column-resize-{index}"))
             .top_0()
             .right(Divider::RESIZE_HITBOX * -0.5)
-            .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
+            .on_primary_press(move |event, _window, cx| {
                 if let Some(view) = resize_weak.upgrade() {
                     view.update(cx, |view, cx| {
                         view.begin_column_resize(index, event.position.x, cx);
                     });
-                }
-                cx.stop_propagation();
-            })
-            .on_click({
-                let reset_weak = weak.clone();
-                move |event, _window, cx| {
-                    if event.click_count() >= 2
-                        && let Some(view) = reset_weak.upgrade()
-                    {
-                        view.update(cx, |view, cx| view.reset_column(index, cx));
-                    }
-                    cx.stop_propagation();
                 }
             })
             .on_drag(DraggedGitGraphColumn(index), move |_, _, _, cx| {

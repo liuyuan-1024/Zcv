@@ -7,14 +7,12 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{
-    AnyElement, App, HighlightStyle, IntoElement, MouseButton, StyledText, Window, prelude::*,
-};
+use gpui::{AnyElement, App, HighlightStyle, IntoElement, StyledText, Window};
 use zcv_editor::OutlineEntry;
 use zcv_language::OutlineItem;
 use zcv_multi_buffer::MultiBufferAnchor;
 use zcv_theme::FileIcons;
-use zcv_ui::{SvgIcon, TreeDisclosure, TreeRowFrame, tree_row_label};
+use zcv_ui::{MouseInteraction, SvgIcon, TreeDisclosure, TreeRowFrame, tree_row_label};
 
 use crate::outline_tree::{OutlineRow, OutlineRowKey, OutlineRowKind};
 
@@ -116,9 +114,8 @@ fn render_symbol(
         ));
     }
     row.interactive(row_element_id(&key, "row"), context.window, context.cx)
-        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+        .on_primary_press(move |event, window, cx| {
             on_navigate(entry.clone(), event.click_count, window, cx);
-            cx.stop_propagation();
         })
         .into_any_element()
 }
@@ -149,9 +146,8 @@ fn render_node(
         .content(tree_row_label(StyledText::new(name.to_owned())));
     let click_key = key.clone();
     row.interactive(row_element_id(&key, "row"), context.window, context.cx)
-        .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
+        .on_primary_press(move |_event, _window, cx| {
             on_toggle(click_key.clone(), cx);
-            cx.stop_propagation();
         })
         .into_any_element()
 }

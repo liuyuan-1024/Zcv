@@ -76,7 +76,10 @@ fi
 # 固定链接器使用的 SDK，避免产物链接到旧 SDK 后采用旧版窗口外观。
 export SDKROOT="$SDK_PATH"
 
-if ! xcrun --sdk macosx metal -v >/dev/null || ! xcrun --sdk macosx --find metallib >/dev/null; then
+# 沙箱进程或挂载前触发的 xcrun 查询可能把占位 stub 写入 xcrun_db；
+# 首次失败时清空缓存重试一次，避免脚本和后续 cargo build 继续命中失效条目。
+if ! { xcrun --sdk macosx metal -v >/dev/null 2>&1 || xcrun --kill-cache --sdk macosx metal -v >/dev/null; } \
+    || ! xcrun --sdk macosx --find metallib >/dev/null; then
     echo "无法使用 GPUI 编译着色器所需的 Metal 工具" >&2
     echo "开发者目录：${DEVELOPER_DIR:-$(xcode-select -p)}" >&2
     echo "macOS SDK：${SDKROOT}（${ACTIVE_SDK}）" >&2

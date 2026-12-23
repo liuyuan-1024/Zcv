@@ -1,6 +1,6 @@
 use std::{collections::HashSet, sync::Mutex};
 
-use zcv_fs_watch::{FsEventStream, FsWatcher};
+use zcv_fs_watch::FsEventStream;
 
 use super::super::*;
 use crate::git_store::StatusEntry;
@@ -9,9 +9,7 @@ pub(super) fn git_status_for_path(project: &Project, path: &Path, cx: &App) -> O
     project.git_store.read(cx).status_for_path(path).cloned()
 }
 
-pub(super) struct FailingWatcher {
-    pub(super) watcher: FsWatcher,
-}
+pub(super) struct FailingWatcher;
 
 #[derive(Default)]
 pub(super) struct TrackingWatcher {
@@ -40,9 +38,7 @@ impl Watcher for TrackingWatcher {
 
 impl FailingWatcher {
     pub(super) fn new() -> Self {
-        Self {
-            watcher: FsWatcher::new(),
-        }
+        Self
     }
 }
 
@@ -55,7 +51,7 @@ impl Watcher for FailingWatcher {
         Err(anyhow::anyhow!("测试停止监听失败"))
     }
 
-    fn watch(&self, latency: std::time::Duration) -> FsEventStream {
-        self.watcher.watch(latency)
+    fn watch(&self, _latency: std::time::Duration) -> FsEventStream {
+        Box::pin(futures::stream::pending())
     }
 }

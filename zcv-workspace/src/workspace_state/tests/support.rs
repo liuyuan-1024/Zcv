@@ -4,7 +4,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use gpui::{App, AppContext as _, Context, Entity, Window};
 
-use zcv_fs_watch::{FsEventStream, FsWatcher, Watcher};
+use zcv_fs_watch::{FsEventStream, Watcher};
 use zcv_language::LanguageRegistry;
 use zcv_project::Project;
 
@@ -60,7 +60,7 @@ pub(crate) fn empty_workspace(
 }
 
 pub(crate) fn empty_project(languages: Arc<LanguageRegistry>, cx: &mut App) -> Entity<Project> {
-    cx.new(|cx| Project::empty_with_watcher(languages, Arc::new(FsWatcher::new()), cx))
+    cx.new(|cx| Project::empty_with_watcher(languages, Arc::new(QuietWatcher), cx))
 }
 
 struct TestStorage {

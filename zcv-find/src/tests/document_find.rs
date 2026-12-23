@@ -165,7 +165,15 @@ fn hidden_document_find_does_not_search_a_composite_editor(cx: &mut TestAppConte
 fn project_find_view_acts_as_editor_and_owns_its_controls(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let root = AbsolutePathBuf::canonicalize(Path::new(".")).expect("测试项目目录应可规范化");
-    let project = cx.new(|cx| Project::new(vec![root], Arc::new(LanguageRegistry::new()), cx));
+    let project = cx.new(|cx| {
+        Project::new_with_watcher(
+            vec![root.into_path_buf()],
+            Arc::new(TestWatcher),
+            Arc::new(LanguageRegistry::new()),
+            cx,
+        )
+        .expect("测试项目目录应可规范化")
+    });
     let view = cx.new(|cx| crate::project_find::ProjectFindView::new(project, cx));
     let bar = document_find_button(cx);
     cx.add_window_view(|window, cx| {

@@ -8,7 +8,6 @@ use std::{
 
 use gpui::{AppContext, Modifiers, Task, TestAppContext, px, size};
 use zcv_actions::{AddDirectoryToProject, OpenLocalDirectory, OpenLocalFile};
-use zcv_fs_watch::FsWatcher;
 use zcv_language::LanguageRegistry;
 use zcv_settings::{SettingsStore, UserSettings};
 
@@ -63,7 +62,7 @@ fn confirm_invokes_on_selected(cx: &mut TestAppContext) {
             cx.new(|cx| {
                 Project::empty_with_watcher(
                     Arc::new(LanguageRegistry::new()),
-                    Arc::new(FsWatcher::new()),
+                    Arc::new(QuietWatcher),
                     cx,
                 )
             }),
@@ -134,7 +133,7 @@ fn multi_root_entry_renders_each_path_on_its_own_line(cx: &mut TestAppContext) {
                 cx.new(|cx| {
                     Project::empty_with_watcher(
                         Arc::new(LanguageRegistry::new()),
-                        Arc::new(FsWatcher::new()),
+                        Arc::new(QuietWatcher),
                         cx,
                     )
                 }),
@@ -166,7 +165,7 @@ fn test_delegate(cx: &mut App) -> RecentProjectsDelegate {
         cx.new(|cx| {
             Project::empty_with_watcher(
                 Arc::new(LanguageRegistry::new()),
-                Arc::new(FsWatcher::new()),
+                Arc::new(QuietWatcher),
                 cx,
             )
         }),
@@ -211,7 +210,7 @@ fn project_query_matches_noncontiguous_name_characters(cx: &mut TestAppContext) 
             cx.new(|cx| {
                 Project::empty_with_watcher(
                     Arc::new(LanguageRegistry::new()),
-                    Arc::new(FsWatcher::new()),
+                    Arc::new(QuietWatcher),
                     cx,
                 )
             }),

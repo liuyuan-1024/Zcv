@@ -1,15 +1,9 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use std::{fs, path::PathBuf, sync::Arc};
 
 use gpui::{App, Context, Entity, TestAppContext, VisualTestContext, Window};
 
 use zcv_actions::DeployProjectFind;
 use zcv_editor::init;
-use zcv_fs_watch::{FsEventStream, FsWatcher, Watcher};
 use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::ExcerptRange;
 use zcv_path::AbsolutePathBuf;
@@ -19,32 +13,7 @@ use zcv_text::{Buffer, BufferConfig, ByteOffset, TextRange};
 use zcv_workspace::{WindowZoom, WorkspaceStorage};
 
 use super::*;
-
-struct PassiveWatcher {
-    watcher: FsWatcher,
-}
-
-impl PassiveWatcher {
-    fn new() -> Self {
-        Self {
-            watcher: FsWatcher::new(),
-        }
-    }
-}
-
-impl Watcher for PassiveWatcher {
-    fn add(&self, _path: &Path) -> anyhow::Result<()> {
-        Ok(())
-    }
-
-    fn remove(&self, _path: &Path) -> anyhow::Result<()> {
-        Ok(())
-    }
-
-    fn watch(&self, latency: Duration) -> FsEventStream {
-        self.watcher.watch(latency)
-    }
-}
+use crate::tests::support::TestWatcher;
 
 fn test_workspace(root: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) -> Workspace {
     test_workspace_with_roots(vec![root], window, cx)
@@ -58,7 +27,7 @@ fn test_workspace_with_roots(
     let project = cx.new(|cx| {
         Project::new_with_watcher(
             roots,
-            Arc::new(PassiveWatcher::new()),
+            Arc::new(TestWatcher),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
@@ -106,7 +75,7 @@ fn project_find_folds_all_files_in_one_display_update(cx: &mut TestAppContext) {
     let project = cx.new(|cx| {
         Project::new_with_watcher(
             vec![directory.path().to_path_buf()],
-            Arc::new(PassiveWatcher::new()),
+            Arc::new(TestWatcher),
             registry.clone(),
             cx,
         )
@@ -416,7 +385,7 @@ fn project_find_view_and_find_bar_release_together(cx: &mut TestAppContext) {
     let project = cx.new(|cx| {
         Project::new_with_watcher(
             vec![directory.path().to_path_buf()],
-            Arc::new(PassiveWatcher::new()),
+            Arc::new(TestWatcher),
             Arc::new(LanguageRegistry::new()),
             cx,
         )

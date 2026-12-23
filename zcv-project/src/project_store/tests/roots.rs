@@ -2,17 +2,17 @@ use std::{fs, sync::Arc};
 
 use gpui::{AppContext, TestAppContext};
 
-use zcv_fs_watch::FsWatcher;
 use zcv_settings::{SettingsStore, UserSettings};
 
 use super::super::*;
+use super::support::FailingWatcher;
 use crate::test_support::{TestWatcher, test_languages, test_project};
 
 #[gpui::test]
 fn empty_project_has_no_worktree_or_project_services(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let project = cx.update(|cx| {
-        cx.new(|cx| Project::empty_with_watcher(test_languages(), Arc::new(FsWatcher::new()), cx))
+        cx.new(|cx| Project::empty_with_watcher(test_languages(), Arc::new(TestWatcher::new()), cx))
     });
     cx.read_entity(&project, |project, _| {
         assert!(!project.has_worktrees());
@@ -28,7 +28,14 @@ fn project_construction_survives_root_removed_after_validation(cx: &mut TestAppC
     let root = AbsolutePathBuf::canonicalize(directory.path()).expect("项目根目录应可规范化");
     fs::remove_dir(directory.path()).expect("应移除已校验的项目根目录");
 
-    let project = cx.new(|cx| Project::new(vec![root.clone()], test_languages(), cx));
+    let project = cx.new(|cx| {
+        Project::new_with_normalized_roots(
+            vec![root.clone()],
+            Arc::new(FailingWatcher::new()),
+            test_languages(),
+            cx,
+        )
+    });
     cx.read_entity(&project, |project, _| {
         assert_eq!(project.main_root(), Some(root.as_path()));
     });
@@ -42,11 +49,16 @@ fn multi_root_project_preserves_order_and_answers_root_queries(cx: &mut TestAppC
     let first_root = AbsolutePathBuf::canonicalize(first.path()).expect("应可规范化");
     let second_root = AbsolutePathBuf::canonicalize(second.path()).expect("应可规范化");
     let project = cx.new(|cx| {
-        Project::new(
-            vec![first_root.clone(), second_root.clone()],
+        Project::new_with_watcher(
+            vec![
+                first_root.as_path().to_path_buf(),
+                second_root.as_path().to_path_buf(),
+            ],
+            Arc::new(TestWatcher::new()),
             test_languages(),
             cx,
         )
+        .expect("测试项目根目录应可规范化")
     });
     cx.read_entity(&project, |project, _| {
         assert!(project.has_worktrees());
@@ -106,11 +118,16 @@ fn project_paths_are_root_scoped_and_display_labels_disambiguate(cx: &mut TestAp
         .into_path_buf();
 
     let project = cx.new(|cx| {
-        Project::new(
-            vec![first_root.clone(), second_root.clone()],
+        Project::new_with_watcher(
+            vec![
+                first_root.as_path().to_path_buf(),
+                second_root.as_path().to_path_buf(),
+            ],
+            Arc::new(TestWatcher::new()),
             test_languages(),
             cx,
         )
+        .expect("测试项目根目录应可规范化")
     });
     cx.read_entity(&project, |project, _| {
         assert!(project.has_multiple_roots());

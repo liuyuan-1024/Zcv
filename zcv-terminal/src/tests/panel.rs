@@ -4,7 +4,7 @@ use std::{cell::Cell, path::Path, rc::Rc, sync::Arc};
 
 use gpui::{AppContext as _, Modifiers, TestAppContext};
 use zcv_actions::{CloseTab, NewTerminal};
-use zcv_fs_watch::{FsEventStream, FsWatcher, Watcher};
+use zcv_fs_watch::{FsEventStream, Watcher};
 use zcv_language::LanguageRegistry;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
@@ -15,11 +15,11 @@ use super::{TerminalPanel, project_terminal_cwd};
 use crate::{TerminalBuilder, TerminalView, tests::support::display_only_terminal};
 
 /// 测试项目不注册真实文件系统监听，避免 OS 监听线程向 GPUI 测试调度器投递事件。
-struct PassiveWatcher(FsWatcher);
+struct PassiveWatcher;
 
 impl PassiveWatcher {
     fn new() -> Self {
-        Self(FsWatcher::new())
+        Self
     }
 }
 
@@ -32,8 +32,8 @@ impl Watcher for PassiveWatcher {
         Ok(())
     }
 
-    fn watch(&self, latency: std::time::Duration) -> FsEventStream {
-        self.0.watch(latency)
+    fn watch(&self, _latency: std::time::Duration) -> FsEventStream {
+        Box::pin(futures::stream::pending())
     }
 }
 
@@ -86,15 +86,22 @@ fn terminal_creation_failure_keeps_panel_empty_and_controls_available(cx: &mut T
     std::fs::remove_dir(temporary_directory.path()).expect("应移除已创建的项目目录");
 
     cx.update(|window, cx| {
-        assert!(!panel.update(cx, |panel, cx| panel.new_terminal(window, cx)));
-        assert!(panel.read(cx).pane.read(cx).is_empty());
         workspace.update(cx, |workspace, cx| {
             workspace.register_panel(panel.clone(), DockPosition::Bottom, window, cx);
             workspace.open_panel("terminal", window, cx);
         });
+        assert!(panel.read(cx).pane.read(cx).is_empty());
     });
     cx.run_until_parked();
     cx.refresh().unwrap();
+    assert!(
+        cx.debug_bounds("toast-0").is_some(),
+        "创建失败应展示一条错误 Toast"
+    );
+    assert!(
+        cx.debug_bounds("toast-1").is_none(),
+        "单次打开失败不得重复弹出错误 Toast"
+    );
     let maximize = cx
         .debug_bounds("panel-maximize-terminal")
         .expect("空面板仍应提供布局控件");

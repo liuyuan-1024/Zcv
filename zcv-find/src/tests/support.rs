@@ -1,4 +1,8 @@
-use std::{any::TypeId, path::PathBuf};
+use std::{
+    any::TypeId,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Render, SharedString, Window, div,
@@ -6,10 +10,28 @@ use gpui::{
 };
 
 use zcv_editor::Editor;
+use zcv_fs_watch::{FsEventStream, Watcher};
 use zcv_text::SearchQuery;
 use zcv_workspace::{Direction, Item, SearchEvent, SearchableItem, SearchableItemHandle};
 
 use crate::FindBarBinding;
+
+/// 无事件监听器：避免真实 OS 监听线程跨线程唤醒 GPUI 测试调度器。
+pub(crate) struct TestWatcher;
+
+impl Watcher for TestWatcher {
+    fn add(&self, _path: &Path) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn remove(&self, _path: &Path) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn watch(&self, _latency: Duration) -> FsEventStream {
+        Box::pin(futures::stream::pending())
+    }
+}
 
 pub(super) struct TestView;
 

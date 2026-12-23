@@ -6,7 +6,6 @@ use gpui::{
 };
 
 use zcv_actions::{TreePaste, TreeSelectNextExtend};
-use zcv_fs_watch::FsWatcher;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
 use zcv_settings::{SettingsStore, UserSettings};
@@ -115,7 +114,7 @@ fn first_click_on_unfocused_tree_focuses_and_opens(cx: &mut TestAppContext) {
 fn empty_project_has_no_root_and_empty_rows(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let project = cx.update(|cx| {
-        cx.new(|cx| Project::empty_with_watcher(test_languages(), Arc::new(FsWatcher::new()), cx))
+        cx.new(|cx| Project::empty_with_watcher(test_languages(), Arc::new(TestWatcher::new()), cx))
     });
     let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project, cx));
 

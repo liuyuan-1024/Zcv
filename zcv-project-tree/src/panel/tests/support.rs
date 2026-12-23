@@ -11,7 +11,7 @@ use gpui::{
     WeakEntity, Window, div,
 };
 
-use zcv_fs_watch::{FsEventStream, FsWatcher, Watcher};
+use zcv_fs_watch::{FsEventStream, Watcher};
 use zcv_language::LanguageRegistry;
 use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
 use zcv_project::Project;
@@ -20,15 +20,11 @@ use zcv_workspace::{WindowZoom, WorkspaceStorage};
 use super::super::*;
 
 /// 项目树测试使用的无事件监听器，避免真实 OS 事件从后台线程唤醒 GPUI 测试调度器。
-pub(super) struct TestWatcher {
-    pub(super) watcher: FsWatcher,
-}
+pub(super) struct TestWatcher;
 
 impl TestWatcher {
     pub(super) fn new() -> Self {
-        Self {
-            watcher: FsWatcher::new(),
-        }
+        Self
     }
 }
 
@@ -41,8 +37,8 @@ impl Watcher for TestWatcher {
         Ok(())
     }
 
-    fn watch(&self, latency: Duration) -> FsEventStream {
-        self.watcher.watch(latency)
+    fn watch(&self, _latency: Duration) -> FsEventStream {
+        Box::pin(futures::stream::pending())
     }
 }
 

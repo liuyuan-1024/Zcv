@@ -8,7 +8,7 @@ use zcv_text::{Edit, TransactionId, TransactionMetadata};
 
 use super::test_support::{buffer_text, focus_editor, inject_file_diff, test_buffer, test_file};
 use super::*;
-use crate::test_support::test_registry;
+use crate::test_support::{TestWatcher, test_registry};
 use crate::{
     display_map::{DisplayPoint, DisplayRow},
     scroll::ScrollViewport,
@@ -457,8 +457,13 @@ fn breadcrumb_symbols_follow_cursor_and_navigate_after_unicode_edit(cx: &mut Tes
         editor.select_byte_range(body..body, cx);
     });
 
-    let project =
-        cx.new(|cx| zcv_project::Project::new(vec![], Arc::new(LanguageRegistry::new()), cx));
+    let project = cx.new(|cx| {
+        zcv_project::Project::empty_with_watcher(
+            Arc::new(LanguageRegistry::new()),
+            Arc::new(TestWatcher),
+            cx,
+        )
+    });
     let (breadcrumbs, visual) =
         cx.add_window_view(|_, cx| zcv_workspace::Breadcrumbs::new(project, cx));
     breadcrumbs.update_in(visual, |view, window, cx| {

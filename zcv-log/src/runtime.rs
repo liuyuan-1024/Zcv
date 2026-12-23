@@ -1,7 +1,6 @@
 //! 同步文件输出的生命周期、过滤门面、事件合并和轮转。
-use crate::{Policy, PreparedSession, SessionLease, create_file};
+use crate::{Policy, PreparedSession, SessionLease, create_file, time};
 use anyhow::Result;
-use chrono::Utc;
 use log::{Level, LevelFilter, Log, Metadata, Record};
 use std::{
     collections::VecDeque,
@@ -76,7 +75,7 @@ impl Backend {
             writer.sequence += 1;
             let line = format!(
                 "{} #{} INFO zcv_log event=重复合并 count={}\n",
-                Utc::now().to_rfc3339(),
+                time::utc_now_rfc3339(),
                 writer.sequence,
                 skipped
             );
@@ -116,7 +115,7 @@ impl Backend {
         let _ = write!(
             line,
             "{} #{} {} {} {:?} {} ",
-            Utc::now().to_rfc3339(),
+            time::utc_now_rfc3339(),
             writer.sequence,
             record.level(),
             record.target(),

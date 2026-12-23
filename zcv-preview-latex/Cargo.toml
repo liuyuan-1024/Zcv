@@ -12,7 +12,6 @@ log.workspace = true
 zcv-activity.workspace = true
 anyhow.workspace = true
 gpui.workspace = true
-smol.workspace = true
 tempfile.workspace = true
 zcv-editor.workspace = true
 zcv-project.workspace = true

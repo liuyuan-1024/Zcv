@@ -344,11 +344,8 @@ fn child_watcher_receives_changes_after_parent_watcher_closes() {
 
     let file = child.join("changed.txt");
     fs::write(&file, "外部写入").unwrap();
-    let batch = smol::block_on(smol::future::or(events.next(), async {
-        smol::Timer::after(Duration::from_secs(5)).await;
-        None
-    }))
-    .expect("父项目关闭后子项目仍应收到系统事件");
+    let batch = block_on_with_timeout(events.next(), Duration::from_secs(5))
+        .expect("父项目关闭后子项目仍应收到系统事件");
     assert!(batch.iter().any(|event| event.path.as_path() == file));
 }
 
@@ -367,11 +364,8 @@ fn real_file_change_reaches_registered_watcher() {
 
     let file = nested.join("changed.txt");
     fs::write(&file, "外部写入").unwrap();
-    let batch = smol::block_on(smol::future::or(events.next(), async {
-        smol::Timer::after(Duration::from_secs(5)).await;
-        None
-    }))
-    .expect("文件变化应触发系统事件");
+    let batch = block_on_with_timeout(events.next(), Duration::from_secs(5))
+        .expect("文件变化应触发系统事件");
     assert!(batch.iter().any(|event| event.path.starts_with(&nested)));
 }
 
@@ -386,7 +380,7 @@ fn pending_directory_receives_native_changes_after_creation() {
     watcher.add(&root).unwrap();
     fs::create_dir(&root).unwrap();
 
-    smol::block_on(smol::future::or(
+    block_on_with_timeout(
         async {
             let batch = events.next().await.expect("路径出现后应通知重新扫描");
             assert!(batch.iter().any(|event| {
@@ -396,16 +390,14 @@ fn pending_directory_receives_native_changes_after_creation() {
             fs::write(&file, "外部写入").unwrap();
             while let Some(batch) = events.next().await {
                 if batch.iter().any(|event| event.path.as_path() == file) {
-                    return;
+                    return Some(());
                 }
             }
             panic!("收到新文件事件前监听流已结束");
         },
-        async {
-            smol::Timer::after(Duration::from_secs(8)).await;
-            panic!("等待路径出现或后续原生文件事件超时");
-        },
-    ));
+        Duration::from_secs(8),
+    )
+    .expect("等待路径出现或后续原生文件事件超时");
 }
 
 #[test]
@@ -428,7 +420,21 @@ fn test_fs_watcher_closes_event_stream_on_drop() {
 
     drop(watcher);
 
-    assert!(smol::block_on(events.next()).is_none());
+    assert!(futures::executor::block_on(events.next()).is_none());
+}
+
+fn block_on_with_timeout<T>(
+    future: impl std::future::Future<Output = Option<T>>,
+    timeout: Duration,
+) -> Option<T> {
+    futures::executor::block_on(async {
+        let future = std::pin::pin!(future);
+        let timer = std::pin::pin!(sleep_async(timeout));
+        match futures::future::select(future, timer).await {
+            futures::future::Either::Left((value, _)) => value,
+            futures::future::Either::Right(((), _)) => None,
+        }
+    })
 }
 
 /// latency 窗口内到达的事件因缓冲非空不再发信号，应合并为同一批次。
@@ -449,7 +455,7 @@ fn watch_stream_coalesces_events_within_latency() {
     );
 
     assert_eq!(
-        smol::block_on(events.next()),
+        futures::executor::block_on(events.next()),
         Some(vec![changed("/root/a.json"), changed("/root/b.json")])
     );
 }
@@ -467,7 +473,7 @@ fn watch_stream_delivers_enqueued_batch() {
     );
 
     assert_eq!(
-        smol::block_on(events.next()),
+        futures::executor::block_on(events.next()),
         Some(vec![changed("/root/settings.json")])
     );
 }

@@ -41,7 +41,7 @@ fn follows_redirects_and_streams_response() {
     .unwrap();
     assert_eq!(response.status().as_u16(), 200, "必须跟随重定向");
     let mut body = String::new();
-    futures::executor::block_on(smol::io::AsyncReadExt::read_to_string(
+    futures::executor::block_on(futures::AsyncReadExt::read_to_string(
         response.body_mut(),
         &mut body,
     ))

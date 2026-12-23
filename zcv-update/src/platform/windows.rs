@@ -7,8 +7,6 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, ensure};
-use async_zip::base::read::mem::ZipFileReader;
-use futures::io::AsyncWriteExt as _;
 use semver::Version;
 use windows_sys::Win32::{
     Foundation::{
@@ -194,29 +192,18 @@ pub fn verify_app(app: &Path, expected_version: &Version) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn extract_archive(
-    _archive: &Path,
-    destination: &Path,
-    bytes: Vec<u8>,
-) -> Result<()> {
-    let reader = ZipFileReader::new(bytes).await?;
-    for index in 0..reader.file().entries().len() {
-        let entry = &reader.file().entries()[index];
-        let name = entry
-            .filename()
-            .as_str()
-            .context("更新压缩包包含非 UTF-8 路径")?;
-        let path = destination.join(name);
-        if entry.dir().context("无法读取更新压缩包目录项")? {
-            smol::fs::create_dir_all(&path).await?;
+pub(crate) fn extract_archive(_archive: &Path, destination: &Path, bytes: &[u8]) -> Result<()> {
+    let reader = crate::zip_archive::ZipArchive::parse(bytes)?;
+    for entry in reader.entries() {
+        let path = destination.join(entry.name());
+        if entry.is_dir() {
+            fs::create_dir_all(&path)?;
             continue;
         }
         let parent = path.parent().context("更新压缩包文件没有父目录")?;
-        smol::fs::create_dir_all(parent).await?;
-        let mut entry_reader = reader.reader_without_entry(index).await?;
-        let mut output = smol::fs::File::create(&path).await?;
-        futures::io::copy(&mut entry_reader, &mut output).await?;
-        output.flush().await?;
+        fs::create_dir_all(parent)?;
+        let content = reader.read_entry(entry)?;
+        fs::write(&path, content)?;
     }
     Ok(())
 }

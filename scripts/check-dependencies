@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""
+检查 workspace 依赖是否满足轻量化依赖治理约束。
+
+用法：
+  scripts/check-dependencies
+  scripts/check-dependencies --target <triple>
+
+检查内容：
+  1. 根 Cargo.toml 与成员 Cargo.toml 中未使用或错放至生产段的依赖；
+  2. 已收敛淘汰的平行/重型依赖是否回归生产树；
+  3. Zcv 可控的核心依赖是否出现多版本重复（resvg / sha2 / digest）；
+  4. 生产树中含原生构建链（cc/cmake/bindgen 等）的 crate 是否超出白名单；
+  5. 输出当前生产依赖树的量化基线摘要。
+"""
+
+import glob
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+from collections import defaultdict
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+FORBIDDEN_PROD_CRATES = {
+    "async_zip": "已由 zcv-update 轻量同步 ZIP 解析器替代",
+    "chrono": "已由 zcv-log 标准库 UTC 时间格式化替代",
+    "ring": "已由纯 Rust 的 sha2 + ed25519-dalek 替代",
+    "smol": "已收敛至 gpui 执行器 + futures + async-channel",
+    "windows": "Windows API 绑定已统一收敛至 windows-sys",
+    "windows-registry": "Windows 注册表访问已统一收敛至 windows-sys",
+}
+
+SINGLE_VERSION_CRATES = ("resvg", "usvg", "tiny-skia", "sha2", "digest")
+
+NATIVE_BUILD_TOOLS = {"cc", "cmake", "bindgen", "cbindgen", "cxx-build", "nasm-rs"}
+
+
+def is_allowed_native_crate(name: str) -> bool:
+    return (
+        name == "tree-sitter"
+        or name.startswith("tree-sitter-")
+        or name.startswith("codebook-tree-sitter-")
+        or name in {"gpui_platform_apple", "alloca"}
+    )
+
+
+def default_target_triple() -> str:
+    system = platform.system()
+    machine = platform.machine().lower()
+    if system == "Darwin":
+        return "aarch64-apple-darwin" if machine in ("arm64", "aarch64") else "x86_64-apple-darwin"
+    if system == "Windows":
+        return "aarch64-pc-windows-msvc" if machine in ("arm64", "aarch64") else "x86_64-pc-windows-msvc"
+    return "aarch64-unknown-linux-gnu" if machine in ("arm64", "aarch64") else "x86_64-unknown-linux-gnu"
+
+
+def parse_args(argv: list[str]) -> str:
+    target = default_target_triple()
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("-h", "--help"):
+            print(__doc__.strip())
+            sys.exit(0)
+        if arg == "--target":
+            if index + 1 >= len(argv):
+                print("--target 需要提供目标三元组", file=sys.stderr)
+                sys.exit(2)
+            target = argv[index + 1]
+            index += 2
+            continue
+        print(f"未知参数：{arg}", file=sys.stderr)
+        sys.exit(2)
+    return target
+
+
+def check_unused_and_misplaced() -> list[str]:
+    violations: list[str] = []
+
+    with open(os.path.join(ROOT, "Cargo.toml"), encoding="utf-8") as handle:
+        root_lines = handle.read().splitlines()
+
+    ws_deps: set[str] = set()
+    in_ws_deps = False
+    for line in root_lines:
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_ws_deps = stripped == "[workspace.dependencies]"
+            continue
+        if in_ws_deps and "=" in stripped and not stripped.startswith("#"):
+            ws_deps.add(stripped.split("=")[0].strip())
+
+    ws_used: set[str] = set()
+    for manifest_path in sorted(glob.glob(os.path.join(ROOT, "*", "Cargo.toml"))):
+        member = os.path.basename(os.path.dirname(manifest_path))
+        deps: list[tuple[str, str]] = []
+        with open(manifest_path, encoding="utf-8") as handle:
+            section = ""
+            for line in handle:
+                stripped = line.strip()
+                if stripped.startswith("["):
+                    section = stripped
+                    continue
+                if "dependencies" in section and "=" in stripped and not stripped.startswith("#"):
+                    lhs = stripped.split("=")[0].strip()
+                    name = lhs[:-10] if lhs.endswith(".workspace") else lhs
+                    deps.append((section, name))
+                    if ".workspace" in lhs or "workspace = true" in stripped:
+                        ws_used.add(name)
+
+        src_text = []
+        build_text = []
+        all_text = []
+        member_dir = os.path.dirname(manifest_path)
+        for rs_file in glob.glob(os.path.join(member_dir, "**", "*.rs"), recursive=True):
+            with open(rs_file, encoding="utf-8", errors="ignore") as handle:
+                content = handle.read()
+            all_text.append(content)
+            rel = os.path.relpath(rs_file, member_dir).replace(os.sep, "/")
+            if rel == "build.rs":
+                build_text.append(content)
+            elif (
+                rel.startswith("src/")
+                and "/tests/" not in rel
+                and not rel.endswith("_tests.rs")
+                and not rel.startswith("src/tests/")
+            ):
+                src_text.append(content)
+
+        all_joined = "\n".join(all_text)
+        src_joined = "\n".join(src_text)
+        build_joined = "\n".join(build_text)
+
+        for section, name in deps:
+            ident = name.replace("-", "_")
+            pattern = r"\b" + re.escape(ident) + r"\b"
+            if "build-dependencies" in section:
+                if not re.search(pattern, build_joined):
+                    violations.append(f"未使用的构建依赖：{member} {section} -> {name}")
+            elif "dev-dependencies" in section:
+                if not re.search(pattern, all_joined):
+                    violations.append(f"未使用的测试/基准依赖：{member} {section} -> {name}")
+            else:
+                if not re.search(pattern, all_joined):
+                    violations.append(f"未使用的生产依赖：{member} {section} -> {name}")
+                elif not re.search(pattern, src_joined):
+                    violations.append(f"疑似仅测试使用但放在生产段：{member} {section} -> {name}")
+
+    for unused in sorted(ws_deps - ws_used):
+        violations.append(f"根 Cargo.toml 声明但未被任何成员引用：{unused}")
+
+    return violations
+
+
+def check_dependency_graph(target: str) -> tuple[list[str], str]:
+    output = subprocess.check_output(
+        ["cargo", "metadata", "--offline", "--filter-platform", target, "--format-version=1"],
+        cwd=ROOT,
+    )
+    meta = json.loads(output)
+    pkgs = {pkg["id"]: pkg for pkg in meta["packages"]}
+    ws_ids = set(meta["workspace_members"])
+    nodes = {node["id"]: node for node in meta["resolve"]["nodes"]}
+    zcv_id = next(pid for pid in ws_ids if pkgs[pid]["name"] == "Zcv")
+
+    def collect(include_build: bool) -> set[str]:
+        seen: set[str] = set()
+        stack = [zcv_id]
+        while stack:
+            current = stack.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            for dep in nodes[current]["deps"]:
+                kinds = {kind["kind"] for kind in dep["dep_kinds"]}
+                if None in kinds or (include_build and "build" in kinds):
+                    stack.append(dep["pkg"])
+        return {pid for pid in seen if pid not in ws_ids}
+
+    prod_norm = collect(include_build=False)
+    prod_all = collect(include_build=True)
+
+    violations: list[str] = []
+    by_name: dict[str, list[str]] = defaultdict(list)
+    native_crates: list[str] = []
+
+    for pid in prod_all:
+        name = pkgs[pid]["name"]
+        version = pkgs[pid]["version"]
+        by_name[name].append(version)
+
+        if name in FORBIDDEN_PROD_CRATES:
+            violations.append(
+                f"禁止回归的生产依赖：{name}@{version}（{FORBIDDEN_PROD_CRATES[name]}）"
+            )
+
+        build_deps = {
+            pkgs[dep["pkg"]]["name"]
+            for dep in nodes[pid]["deps"]
+            if "build" in {kind["kind"] for kind in dep["dep_kinds"]}
+        }
+        if build_deps & NATIVE_BUILD_TOOLS:
+            native_crates.append(f"{name}@{version}")
+            if not is_allowed_native_crate(name):
+                violations.append(
+                    f"未在白名单中的原生构建链依赖：{name}@{version}（build deps: {sorted(build_deps & NATIVE_BUILD_TOOLS)}）"
+                )
+
+    for crate_name in SINGLE_VERSION_CRATES:
+        versions = sorted(set(by_name.get(crate_name, [])))
+        if len(versions) > 1:
+            violations.append(f"可控核心依赖出现多版本：{crate_name} -> {versions}")
+
+    duplicates = sum(1 for versions in by_name.values() if len(versions) > 1)
+    summary = (
+        f"依赖基线（{target}）：生产外部 crate normal={len(prod_norm)} / normal+build={len(prod_all)}，"
+        f"重复版本={duplicates}，原生构建链={len(native_crates)}"
+    )
+    return violations, summary
+
+
+def main() -> None:
+    target = parse_args(sys.argv[1:])
+    violations = check_unused_and_misplaced()
+    graph_violations, summary = check_dependency_graph(target)
+    violations.extend(graph_violations)
+
+    print(summary)
+    if violations:
+        print("发现依赖轻量化治理违规项：", file=sys.stderr)
+        for item in violations:
+            print(f"  - {item}", file=sys.stderr)
+        sys.exit(1)
+
+    print("依赖轻量化检查通过。")
+
+
+if __name__ == "__main__":
+    main()

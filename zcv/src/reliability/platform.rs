@@ -10,15 +10,14 @@ pub(super) fn show_error(message: &str) {
 }
 #[cfg(target_os = "windows")]
 pub(super) fn show_error(message: &str) {
-    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
-    use windows::core::PCWSTR;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
     let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
     let title: Vec<u16> = "Zcv 诊断错误".encode_utf16().chain(Some(0)).collect();
     unsafe {
         MessageBoxW(
-            None,
-            PCWSTR(text.as_ptr()),
-            PCWSTR(title.as_ptr()),
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
             MB_OK | MB_ICONERROR,
         );
     }

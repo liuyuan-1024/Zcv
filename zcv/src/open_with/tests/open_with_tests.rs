@@ -33,9 +33,15 @@ fn invalid_extension_lines_are_rejected() {
 
 #[cfg(target_os = "windows")]
 mod windows_registration {
-    use std::path::Path;
+    use std::{path::Path, ptr};
 
-    use windows_registry::CURRENT_USER;
+    use windows_sys::Win32::{
+        Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS},
+        System::Registry::{
+            HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, RRF_RT_REG_SZ, RegCloseKey,
+            RegDeleteTreeW, RegDeleteValueW, RegGetValueW, RegOpenKeyExW,
+        },
+    };
 
     use crate::open_with::platform::windows::{RegistrationNames, write_registration};
 
@@ -47,16 +53,85 @@ mod windows_registration {
         registered_name: "ZcvTest",
     };
 
+    fn to_wide_null(value: &str) -> Vec<u16> {
+        value.encode_utf16().chain(Some(0)).collect()
+    }
+
+    fn read_string(subkey: &str, name: &str) -> String {
+        let wide_subkey = to_wide_null(subkey);
+        let wide_name = to_wide_null(name);
+        let mut size_bytes = 0_u32;
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                wide_subkey.as_ptr(),
+                wide_name.as_ptr(),
+                RRF_RT_REG_SZ,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                &mut size_bytes,
+            )
+        };
+        assert_eq!(
+            status, ERROR_SUCCESS,
+            "读取注册表 {subkey}\\{name} 大小失败"
+        );
+        let mut buffer = vec![0_u16; (size_bytes as usize) / std::mem::size_of::<u16>()];
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                wide_subkey.as_ptr(),
+                wide_name.as_ptr(),
+                RRF_RT_REG_SZ,
+                ptr::null_mut(),
+                buffer.as_mut_ptr().cast(),
+                &mut size_bytes,
+            )
+        };
+        assert_eq!(status, ERROR_SUCCESS, "读取注册表 {subkey}\\{name} 值失败");
+        let len = buffer
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(buffer.len());
+        String::from_utf16(&buffer[..len]).unwrap()
+    }
+
+    fn remove_tree(subkey: &str) {
+        let wide_subkey = to_wide_null(subkey);
+        unsafe {
+            RegDeleteTreeW(HKEY_CURRENT_USER, wide_subkey.as_ptr());
+        }
+    }
+
+    fn remove_value(subkey: &str, name: &str) {
+        let wide_subkey = to_wide_null(subkey);
+        let mut key: HKEY = ptr::null_mut();
+        let status = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                wide_subkey.as_ptr(),
+                0,
+                KEY_READ | KEY_SET_VALUE,
+                &mut key,
+            )
+        };
+        if status == ERROR_SUCCESS {
+            let wide_name = to_wide_null(name);
+            unsafe {
+                RegDeleteValueW(key, wide_name.as_ptr());
+                RegCloseKey(key);
+            }
+        }
+    }
+
     fn cleanup() {
-        let _ = CURRENT_USER.remove_tree("Software\\Classes\\Zcv.TestDocument");
-        let _ = CURRENT_USER.remove_tree("Software\\Classes\\Applications\\ZcvTest.exe");
-        let _ = CURRENT_USER.remove_tree("Software\\Classes\\.zcvtestmd");
-        let _ = CURRENT_USER.remove_tree("Software\\Classes\\.zcvtestrs");
-        let _ = CURRENT_USER.remove_tree("Software\\ZcvTest");
+        remove_tree("Software\\Classes\\Zcv.TestDocument");
+        remove_tree("Software\\Classes\\Applications\\ZcvTest.exe");
+        remove_tree("Software\\Classes\\.zcvtestmd");
+        remove_tree("Software\\Classes\\.zcvtestrs");
+        remove_tree("Software\\ZcvTest");
         // RegisteredApplications 被系统和其他应用共用，只能移除自己的值。
-        let _ = CURRENT_USER
-            .open("Software\\RegisteredApplications")
-            .and_then(|registered| registered.remove_value("ZcvTest"));
+        remove_value("Software\\RegisteredApplications", "ZcvTest");
     }
 
     #[test]
@@ -66,71 +141,58 @@ mod windows_registration {
         let old_location = Path::new(r"C:\解压位置\Zcv\Zcv.exe");
         if let Err(error) = write_registration(&TEST_NAMES, old_location, &extensions) {
             // 受限环境（如沙箱）会拒绝写 HKEY_CURRENT_USER；此时无法验证注册表契约。
-            if error.to_string().contains("0x80070005") {
+            if error
+                .to_string()
+                .contains(&format!("Windows 错误码 {ERROR_ACCESS_DENIED}"))
+            {
                 eprintln!("跳过注册表写入测试：当前环境拒绝访问 HKEY_CURRENT_USER");
                 return;
             }
             panic!("写入注册失败：{error:#}");
         }
 
-        let prog_id = CURRENT_USER
-            .open("Software\\Classes\\Zcv.TestDocument")
-            .unwrap();
-        assert_eq!(prog_id.get_string("").unwrap(), "Zcv 文档");
         assert_eq!(
-            prog_id
-                .open("shell\\open")
-                .unwrap()
-                .get_string("Icon")
-                .unwrap(),
+            read_string("Software\\Classes\\Zcv.TestDocument", ""),
+            "Zcv 文档"
+        );
+        assert_eq!(
+            read_string("Software\\Classes\\Zcv.TestDocument\\shell\\open", "Icon"),
             format!("\"{}\"", old_location.display())
         );
         assert_eq!(
-            CURRENT_USER
-                .open("Software\\Classes\\Zcv.TestDocument\\shell\\open\\command")
-                .unwrap()
-                .get_string("")
-                .unwrap(),
+            read_string(
+                "Software\\Classes\\Zcv.TestDocument\\shell\\open\\command",
+                ""
+            ),
             format!("\"{}\" \"%1\"", old_location.display())
         );
         assert_eq!(
-            CURRENT_USER
-                .open("Software\\Classes\\Applications\\ZcvTest.exe\\shell\\open\\command")
-                .unwrap()
-                .get_string("")
-                .unwrap(),
+            read_string(
+                "Software\\Classes\\Applications\\ZcvTest.exe\\shell\\open\\command",
+                ""
+            ),
             format!("\"{}\" \"%1\"", old_location.display())
         );
-
-        let capabilities = CURRENT_USER
-            .open("Software\\ZcvTest\\Capabilities")
-            .unwrap();
         assert_eq!(
-            capabilities.get_string("ApplicationName").unwrap(),
+            read_string("Software\\ZcvTest\\Capabilities", "ApplicationName"),
             "ZcvTest"
         );
         assert_eq!(
-            CURRENT_USER
-                .open("Software\\ZcvTest\\Capabilities\\FileAssociations")
-                .unwrap()
-                .get_string(".zcvtestmd")
-                .unwrap(),
+            read_string(
+                "Software\\ZcvTest\\Capabilities\\FileAssociations",
+                ".zcvtestmd"
+            ),
             "Zcv.TestDocument"
         );
         assert_eq!(
-            CURRENT_USER
-                .open("Software\\Classes\\.zcvtestmd\\OpenWithProgids")
-                .unwrap()
-                .get_string("Zcv.TestDocument")
-                .unwrap(),
+            read_string(
+                "Software\\Classes\\.zcvtestmd\\OpenWithProgids",
+                "Zcv.TestDocument"
+            ),
             ""
         );
         assert_eq!(
-            CURRENT_USER
-                .open("Software\\RegisteredApplications")
-                .unwrap()
-                .get_string("ZcvTest")
-                .unwrap(),
+            read_string("Software\\RegisteredApplications", "ZcvTest"),
             "Software\\ZcvTest\\Capabilities"
         );
 
@@ -138,19 +200,17 @@ mod windows_registration {
         let new_location = Path::new(r"D:\新位置\release\Zcv.exe");
         write_registration(&TEST_NAMES, new_location, &extensions).unwrap();
         assert_eq!(
-            CURRENT_USER
-                .open("Software\\Classes\\Zcv.TestDocument\\shell\\open\\command")
-                .unwrap()
-                .get_string("")
-                .unwrap(),
+            read_string(
+                "Software\\Classes\\Zcv.TestDocument\\shell\\open\\command",
+                ""
+            ),
             format!("\"{}\" \"%1\"", new_location.display())
         );
         assert_eq!(
-            CURRENT_USER
-                .open("Software\\Classes\\Applications\\ZcvTest.exe\\shell\\open\\command")
-                .unwrap()
-                .get_string("")
-                .unwrap(),
+            read_string(
+                "Software\\Classes\\Applications\\ZcvTest.exe\\shell\\open\\command",
+                ""
+            ),
             format!("\"{}\" \"%1\"", new_location.display())
         );
         cleanup();

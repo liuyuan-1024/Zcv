@@ -8,11 +8,10 @@ description = "本地日志运行时：过滤、同步写入、轮转、保留�
 path = "src/log.rs"
 
 [dependencies]
-log.workspace = true
+log = { workspace = true, features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [dev-dependencies]
 tempfile.workspace = true

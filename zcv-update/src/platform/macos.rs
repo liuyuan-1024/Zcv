@@ -11,7 +11,6 @@ use std::{
 
 use anyhow::{Context as _, Result, ensure};
 use semver::Version;
-use smol::process::Command;
 
 use super::UpdateInstallation;
 use crate::{
@@ -107,18 +106,13 @@ pub fn verify_app(app: &Path, expected_version: &Version) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn extract_archive(
-    archive: &Path,
-    destination: &Path,
-    _bytes: Vec<u8>,
-) -> Result<()> {
-    let output = Command::new("/usr/bin/ditto")
+pub(crate) fn extract_archive(archive: &Path, destination: &Path, _bytes: &[u8]) -> Result<()> {
+    let output = process::Command::new("/usr/bin/ditto")
         .args([OsStr::new("-x"), OsStr::new("-k")])
         .arg(archive)
         .arg(destination)
         .stdout(Stdio::null())
         .output()
-        .await
         .context("无法启动 ditto 解压更新")?;
     ensure!(
         output.status.success(),

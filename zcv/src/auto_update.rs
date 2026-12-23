@@ -3,7 +3,9 @@
 mod network_client;
 
 use std::{
-    env, fs, mem,
+    env, fs,
+    io::Write as _,
+    mem,
     path::{Path, PathBuf},
     process::Stdio,
     result,
@@ -12,6 +14,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, ensure};
+use futures::AsyncReadExt as _;
 use gpui::{
     App, AppContext as _, BackgroundExecutor, Context, Entity, Global, Render, Subscription, Task,
     WeakEntity, Window,
@@ -19,7 +22,6 @@ use gpui::{
     prelude::*,
 };
 use gpui_util::new_std_command;
-use smol::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use zcv_actions::{CheckForUpdates, RestartToUpdate};
 use zcv_settings::config_dir;
 use zcv_ui::{Button, ToastKind};
@@ -464,7 +466,10 @@ async fn check_and_stage(
     let archive_path = release_dir.join("Zcv.zip");
     download_release(&client, &release, &archive_path, &mut on_progress).await?;
     let staged_dir = release_dir.join("staged");
-    let staged_app_path = extract_verified_archive(&archive_path, &staged_dir)
+    let archive_for_extract = archive_path.clone();
+    let staged_for_extract = staged_dir.clone();
+    let staged_app_path = executor
+        .spawn(async move { extract_verified_archive(&archive_for_extract, &staged_for_extract) })
         .await
         .map_err(CheckFailure::Permanent)?;
 
@@ -532,13 +537,10 @@ async fn download_release(
         fs::remove_file(archive_path).map_err(|error| CheckFailure::Permanent(error.into()))?;
     }
     let parent = archive_path.parent().expect("更新压缩包路径应有父目录");
-    smol::fs::create_dir_all(parent)
-        .await
-        .map_err(|error| CheckFailure::Permanent(error.into()))?;
+    fs::create_dir_all(parent).map_err(|error| CheckFailure::Permanent(error.into()))?;
     let partial = archive_path.with_extension("zip.part");
-    let mut file = smol::fs::File::create(&partial)
-        .await
-        .map_err(|error| CheckFailure::Permanent(error.into()))?;
+    let mut file =
+        fs::File::create(&partial).map_err(|error| CheckFailure::Permanent(error.into()))?;
     let mut response = client
         .get(&release.asset.url, AsyncBody::empty(), true)
         .await
@@ -566,7 +568,6 @@ async fn download_release(
             .update(&buffer[..read])
             .map_err(CheckFailure::Permanent)?;
         file.write_all(&buffer[..read])
-            .await
             .map_err(|error| CheckFailure::Permanent(error.into()))?;
         let percent = ((downloaded * 100) / release.asset.size).min(100) as u8;
         if last_percent != Some(percent) {
@@ -575,12 +576,9 @@ async fn download_release(
         }
     }
     file.flush()
-        .await
         .map_err(|error| CheckFailure::Permanent(error.into()))?;
     verifier.finish().map_err(CheckFailure::Permanent)?;
-    smol::fs::rename(&partial, archive_path)
-        .await
-        .map_err(|error| CheckFailure::Permanent(error.into()))?;
+    fs::rename(&partial, archive_path).map_err(|error| CheckFailure::Permanent(error.into()))?;
     on_progress(release.version.clone(), 100);
     Ok(())
 }

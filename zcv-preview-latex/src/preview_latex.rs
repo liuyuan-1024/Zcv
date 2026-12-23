@@ -134,7 +134,8 @@ fn compile_preview(
         let result = match save.await.context("保存源文件失败") {
             Ok(()) => {
                 let source = path.clone();
-                smol::unblock(move || build::compile(&source)).await
+                cx.background_spawn(async move { build::compile(&source) })
+                    .await
             }
             Err(error) => Err(error),
         };

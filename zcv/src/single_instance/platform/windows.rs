@@ -5,30 +5,25 @@ use std::{
     io,
     os::windows::ffi::{OsStrExt as _, OsStringExt as _},
     path::PathBuf,
+    ptr,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result, anyhow, ensure};
 use futures::channel::mpsc::UnboundedSender;
-use windows::{
-    Win32::{
-        Foundation::{
-            CloseHandle, ERROR_ALREADY_EXISTS, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE,
-            GetLastError, HANDLE,
-        },
-        Storage::FileSystem::{
-            CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, OPEN_EXISTING,
-            PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
-        },
-        System::{
-            Pipes::{
-                ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-                PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
-            },
-            Threading::CreateMutexW,
-        },
+use windows_sys::Win32::{
+    Foundation::{
+        CloseHandle, ERROR_ALREADY_EXISTS, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE,
+        GetLastError, HANDLE, INVALID_HANDLE_VALUE,
     },
-    core::HSTRING,
+    Storage::FileSystem::{CreateFileW, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile},
+    System::{
+        Pipes::{
+            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+            PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
+        },
+        Threading::CreateMutexW,
+    },
 };
 
 use crate::InitialOpen;
@@ -36,23 +31,32 @@ use crate::InitialOpen;
 const MUTEX_NAME: &str = "Local\\Zcv-Instance";
 const PIPE_NAME: &str = "\\\\.\\pipe\\Zcv-Open-Request";
 
+fn to_wide_null(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(Some(0)).collect()
+}
+
 pub(crate) struct PrimaryInstance(HANDLE);
 
 impl Drop for PrimaryInstance {
     fn drop(&mut self) {
         unsafe {
-            CloseHandle(self.0).ok();
+            CloseHandle(self.0);
         }
     }
 }
 
 /// 首个进程继续启动；后续进程等待首个进程接收请求后退出。
 pub(crate) fn start(request: &InitialOpen) -> Result<Option<PrimaryInstance>> {
-    let mutex = unsafe { CreateMutexW(None, false, &HSTRING::from(MUTEX_NAME)) }
-        .context("无法建立 Zcv 实例互斥体")?;
+    let name = to_wide_null(MUTEX_NAME);
+    let mutex = unsafe { CreateMutexW(ptr::null(), 0, name.as_ptr()) };
+    ensure!(
+        !mutex.is_null(),
+        "无法建立 Zcv 实例互斥体：{}",
+        io::Error::last_os_error()
+    );
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         unsafe {
-            CloseHandle(mutex).ok();
+            CloseHandle(mutex);
         }
         send_request(request)?;
         Ok(None)
@@ -75,29 +79,29 @@ impl PrimaryInstance {
 }
 
 fn listen(sender: UnboundedSender<InitialOpen>) -> Result<()> {
-    let name = HSTRING::from(PIPE_NAME);
+    let name = to_wide_null(PIPE_NAME);
     let pipe = unsafe {
         CreateNamedPipeW(
-            &name,
+            name.as_ptr(),
             PIPE_ACCESS_DUPLEX,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
             1,
             65536,
             65536,
             0,
-            None,
+            ptr::null(),
         )
     };
     ensure!(
-        !pipe.is_invalid(),
+        pipe != INVALID_HANDLE_VALUE,
         "无法创建文件打开请求管道：{}",
         io::Error::last_os_error()
     );
     loop {
-        let connected = unsafe { ConnectNamedPipe(pipe, None) };
-        if connected.is_err() && unsafe { GetLastError() } != ERROR_PIPE_CONNECTED {
+        let connected = unsafe { ConnectNamedPipe(pipe, ptr::null_mut()) };
+        if connected == 0 && unsafe { GetLastError() } != ERROR_PIPE_CONNECTED {
             unsafe {
-                CloseHandle(pipe).ok();
+                CloseHandle(pipe);
             }
             return Err(io::Error::last_os_error()).context("无法连接文件打开请求管道");
         }
@@ -108,7 +112,7 @@ fn listen(sender: UnboundedSender<InitialOpen>) -> Result<()> {
             write_all(pipe, &[1])
         });
         unsafe {
-            DisconnectNamedPipe(pipe).ok();
+            DisconnectNamedPipe(pipe);
         }
         if let Err(error) = result {
             eprintln!("处理文件打开请求失败：{error:#}");
@@ -117,23 +121,24 @@ fn listen(sender: UnboundedSender<InitialOpen>) -> Result<()> {
 }
 
 fn send_request(request: &InitialOpen) -> Result<()> {
-    let name = HSTRING::from(PIPE_NAME);
+    let name = to_wide_null(PIPE_NAME);
     let started = Instant::now();
     let pipe = loop {
-        if unsafe { WaitNamedPipeW(&name, 100) }.as_bool()
-            && let Ok(pipe) = unsafe {
+        if unsafe { WaitNamedPipeW(name.as_ptr(), 100) } != 0 {
+            let pipe = unsafe {
                 CreateFileW(
-                    &name,
-                    GENERIC_READ.0 | GENERIC_WRITE.0,
-                    FILE_SHARE_MODE(0),
-                    None,
+                    name.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    0,
+                    ptr::null(),
                     OPEN_EXISTING,
-                    FILE_FLAGS_AND_ATTRIBUTES(0),
-                    None,
+                    0,
+                    ptr::null_mut(),
                 )
+            };
+            if pipe != INVALID_HANDLE_VALUE {
+                break pipe;
             }
-        {
-            break pipe;
         }
         ensure!(
             started.elapsed() < Duration::from_secs(30),
@@ -150,7 +155,7 @@ fn send_request(request: &InitialOpen) -> Result<()> {
         Ok(())
     })();
     unsafe {
-        CloseHandle(pipe).ok();
+        CloseHandle(pipe);
     }
     result
 }
@@ -226,8 +231,20 @@ fn read_exact(pipe: HANDLE, buffer: &mut [u8]) -> Result<()> {
     let mut offset = 0;
     while offset < buffer.len() {
         let mut count = 0;
-        unsafe { ReadFile(pipe, Some(&mut buffer[offset..]), Some(&mut count), None) }
-            .context("读取文件打开请求失败")?;
+        let ok = unsafe {
+            ReadFile(
+                pipe,
+                buffer[offset..].as_mut_ptr(),
+                (buffer.len() - offset) as u32,
+                &mut count,
+                ptr::null_mut(),
+            )
+        };
+        ensure!(
+            ok != 0,
+            "读取文件打开请求失败：{}",
+            io::Error::last_os_error()
+        );
         ensure!(count > 0, "文件打开请求提前结束");
         offset += count as usize;
     }
@@ -238,8 +255,20 @@ fn write_all(pipe: HANDLE, buffer: &[u8]) -> Result<()> {
     let mut offset = 0;
     while offset < buffer.len() {
         let mut count = 0;
-        unsafe { WriteFile(pipe, Some(&buffer[offset..]), Some(&mut count), None) }
-            .context("发送文件打开请求失败")?;
+        let ok = unsafe {
+            WriteFile(
+                pipe,
+                buffer[offset..].as_ptr(),
+                (buffer.len() - offset) as u32,
+                &mut count,
+                ptr::null_mut(),
+            )
+        };
+        ensure!(
+            ok != 0,
+            "发送文件打开请求失败：{}",
+            io::Error::last_os_error()
+        );
         ensure!(count > 0, "文件打开请求未发送");
         offset += count as usize;
     }

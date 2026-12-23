@@ -5,7 +5,7 @@ mod platform;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
-use gpui::{App, Context, Window};
+use gpui::{App, AppContext as _, Context, Window};
 use zcv_editor::Editor;
 use zcv_project::FileSaveConflictPolicy;
 use zcv_ui::ToastKind;
@@ -76,7 +76,10 @@ fn open_preview(
             None => Ok(()),
         };
         let result = match save_result {
-            Ok(()) => smol::unblock(move || platform::open_in_default_browser(&path)).await,
+            Ok(()) => {
+                cx.background_spawn(async move { platform::open_in_default_browser(&path) })
+                    .await
+            }
             Err(error) => Err(error),
         };
         if let Err(error) = result

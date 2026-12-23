@@ -34,6 +34,6 @@ pub fn verify_app(_: &Path, _: &Version) -> Result<()> {
     bail!("当前平台尚不支持应用自动更新")
 }
 
-pub(crate) async fn extract_archive(_: &Path, _: &Path, _: Vec<u8>) -> Result<()> {
+pub(crate) fn extract_archive(_: &Path, _: &Path, _: &[u8]) -> Result<()> {
     bail!("当前平台尚不支持应用自动更新")
 }

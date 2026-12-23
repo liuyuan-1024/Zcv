@@ -80,8 +80,9 @@ impl HttpClient for UpdateHttpClient {
                 })
                 .collect::<Result<Vec<_>>>()?;
 
-            smol::unblock(move || {
-                execute_curl(
+            let (tx, rx) = futures::channel::oneshot::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(execute_curl(
                     &method,
                     &uri,
                     &user_agent_text,
@@ -89,9 +90,9 @@ impl HttpClient for UpdateHttpClient {
                     redirect_policy,
                     no_proxy,
                     body_bytes,
-                )
-            })
-            .await
+                ));
+            });
+            rx.await.context("curl 请求线程异常退出")?
         }
         .boxed()
     }
@@ -188,7 +189,7 @@ fn execute_curl(
         builder = builder.header(name, value);
     }
 
-    let (tx, rx) = smol::channel::bounded::<io::Result<Vec<u8>>>(4);
+    let (tx, rx) = async_channel::bounded::<io::Result<Vec<u8>>>(4);
     std::thread::spawn(move || stream_curl_body(reader, stderr, child, tx));
 
     Ok(builder.body(AsyncBody::from_reader(rx.into_async_read()))?)
@@ -198,7 +199,7 @@ fn stream_curl_body(
     mut reader: BufReader<ChildStdout>,
     mut stderr: ChildStderr,
     mut child: Child,
-    tx: smol::channel::Sender<io::Result<Vec<u8>>>,
+    tx: async_channel::Sender<io::Result<Vec<u8>>>,
 ) {
     let mut buffer = vec![0_u8; 64 * 1024];
     loop {

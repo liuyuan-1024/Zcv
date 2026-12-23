@@ -4,6 +4,7 @@ mod platform;
 mod policy;
 mod runtime;
 mod session;
+mod time;
 
 pub use maintenance::cleanup;
 pub use platform::create_file;

@@ -44,7 +44,7 @@ members = [
 ]
 resolver = "3"
 [workspace.package]
-version = "0.12.88"
+version = "0.12.89"
 edition = "2024"
 
 [workspace.lints.rust]
@@ -90,7 +90,7 @@ zcv-workspace = { path = "zcv-workspace" }
 
 zcv-log = { path = "zcv-log" }
 zcv-crash = { path = "zcv-crash" }
-log = { version = "0.4", features = ["std", "serde"] }
+log = { version = "0.4", features = ["std"] }
 
 # ---- 文本内核（zcv-text） ----
 sum-tree = { package = "sum_tree", git = "https://github.com/zed-industries/zed", rev = "f73feed9de36c5e3eb82aa89baa8eaef5ffc9c98" }
@@ -100,13 +100,13 @@ lru = "0.16"
 thiserror = "2.0.18"
 unicode-segmentation = "1.13.2"
 unicode-width = "0.2"
-imara-diff = "0.2.0"
+imara-diff = { version = "0.2.0", default-features = false }
 
 # ---- 工作区层（zcv-workspace） ----
 anyhow = "1.0"
 dunce = "1.0"
 globset = "0.4"
-trash = { git = "https://github.com/zed-industries/trash-rs", rev = "41c6c800d884a89351f3b8856d12894cccee261d" }
+trash = { git = "https://github.com/zed-industries/trash-rs", rev = "41c6c800d884a89351f3b8856d12894cccee261d", default-features = false, features = ["coinit_apartmentthreaded"] }
 
 # ---- 语法高亮（tree-sitter 系） ----
 tree-sitter = "0.26.9"
@@ -136,22 +136,24 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.140"
 serde_json_lenient = "0.2.4"
 schemars = "1.0"
-toml = "0.8.23"
-base64 = "0.22.1"
+toml = { version = "1.1", default-features = false, features = ["parse", "serde"] }
+base64 = "0.23"
 semver = { version = "1.0.28", features = ["serde"] }
-sha2 = "0.11"
-ring = "0.17.14"
+sha2 = { version = "0.11", default-features = false }
+ed25519-dalek = { version = "3.0", default-features = false, features = ["fast"] }
+getrandom = "0.4"
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 
 # ---- 桌面 UI ----
 futures = "0.3.34"
 url = "2.5.8"
-gpui = "0.3.0"
+gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
 gpui_util = "0.3.0"
 gpui-platform = { package = "gpui_platform", version = "0.3.0", features = ["font-kit"] }
 rust-embed = { version = "8.11", features = ["include-exclude"] }
 
 # ---- 终端 ----
-alacritty_terminal = { git = "https://github.com/zed-industries/alacritty", rev = "4c129667ce56611becdc82de6e28218c80e2e88f" }
+alacritty_terminal = { git = "https://github.com/zed-industries/alacritty", rev = "4c129667ce56611becdc82de6e28218c80e2e88f", default-features = false }
 parking_lot = "0.12.1"
 sysinfo = "0.37.0"
 
@@ -167,12 +169,6 @@ merman = { version = "=0.8.0", default-features = false, features = [
     "diagram-class",
     "diagram-state",
     "diagram-er",
-    "diagram-gantt",
-    "diagram-pie",
-    "diagram-git-graph",
-    "diagram-mindmap",
-    "diagram-timeline",
-    "diagram-xychart",
     "svg",
 ] }
 
@@ -183,7 +179,7 @@ ratex-svg = { version = "0.1.12", features = ["standalone", "embed-fonts"] }
 ratex-types = "0.1.12"
 
 # ---- SVG 预览 ----
-resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts"] }
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts"] }
 
 # ---- 平台特定 ----
 libc = "0.2"
@@ -191,13 +187,12 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
     "Win32_System_RestartManager",
     "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
 ] }
-
-# ---- 自动更新 ----
-async_zip = { version = "0.0.17", features = ["deflate"] }
-smol = "2.0.2"
 
 # ---- 开发工具（dev-dependencies 引用） ----
 criterion = "0.5"

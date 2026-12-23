@@ -1,7 +1,6 @@
 //! 会话先取得保护再发布身份；历史维护不参与会话创建和加入。
-use crate::{create_file, platform};
+use crate::{create_file, platform, time};
 use anyhow::{Context as _, Result, ensure};
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -155,15 +154,11 @@ pub struct Session {
 }
 impl Session {
     pub fn new(version: &str, commit: &str, build: &str) -> Self {
-        let now = Utc::now();
+        let (stamp, nanos) = time::utc_now_session_stamp();
         let process_id = std::process::id();
         Self {
             process_id,
-            id: format!(
-                "{}-{process_id}-{}",
-                now.format("%Y%m%dT%H%M%S"),
-                now.timestamp_subsec_nanos()
-            ),
+            id: format!("{stamp}-{process_id}-{nanos}"),
             version: version.into(),
             commit: commit.into(),
             build: build.into(),

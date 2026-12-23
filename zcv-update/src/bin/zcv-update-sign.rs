@@ -1,10 +1,10 @@
-//! 使用 CI 中的 Ed25519 PKCS#8 私钥签署更新清单。
+//! 使用 CI 中的 Ed25519 私钥签署更新清单。
 
 use std::{fs, path::PathBuf};
 
 use anyhow::{Context as _, Result, ensure};
 use base64::Engine as _;
-use ring::signature::{Ed25519KeyPair, KeyPair as _};
+use ed25519_dalek::{Signer as _, SigningKey};
 
 fn main() {
     if let Err(error) = run() {
@@ -22,21 +22,22 @@ fn run() -> Result<()> {
 
     let encoded_key = fs::read_to_string(&key_path)
         .with_context(|| format!("无法读取私钥文件 {}", key_path.display()))?;
-    let key = base64::engine::general_purpose::STANDARD
+    let key_bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
         .decode(encoded_key.trim())
-        .context("私钥不是合法 Base64 PKCS#8")?;
-    let key_pair = Ed25519KeyPair::from_pkcs8(&key)
-        .map_err(|error| anyhow::anyhow!("无法解析 Ed25519 PKCS#8 私钥：{error}"))?;
+        .context("私钥不是合法 Base64")?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("Ed25519 私钥长度必须为 32 字节"))?;
+    let signing_key = SigningKey::from_bytes(&key_bytes);
     let manifest = fs::read(&manifest_path)
         .with_context(|| format!("无法读取更新清单 {}", manifest_path.display()))?;
     let signature =
-        base64::engine::general_purpose::STANDARD.encode(key_pair.sign(&manifest).as_ref());
+        base64::engine::general_purpose::STANDARD.encode(signing_key.sign(&manifest).to_bytes());
     fs::write(&signature_path, format!("{signature}\n"))
         .with_context(|| format!("无法写入签名文件 {}", signature_path.display()))?;
 
     println!(
         "{}",
-        base64::engine::general_purpose::STANDARD.encode(key_pair.public_key().as_ref())
+        base64::engine::general_purpose::STANDARD.encode(signing_key.verifying_key().as_bytes())
     );
     Ok(())
 }

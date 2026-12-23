@@ -1,8 +1,5 @@
 use super::super::*;
-use ring::{
-    rand::SystemRandom,
-    signature::{Ed25519KeyPair, KeyPair as _},
-};
+use ed25519_dalek::{Signer as _, SigningKey};
 
 fn manifest(version: &str) -> ReleaseManifest {
     ReleaseManifest {
@@ -35,13 +32,14 @@ fn manifest(version: &str) -> ReleaseManifest {
 
 #[test]
 fn signed_manifest_is_verified_before_parsing() {
-    let key = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
-    let key_pair = Ed25519KeyPair::from_pkcs8(key.as_ref()).unwrap();
+    let mut seed = [0_u8; 32];
+    getrandom::fill(&mut seed).unwrap();
+    let signing_key = SigningKey::from_bytes(&seed);
     let bytes = serde_json::to_vec(&manifest("1.0.1")).unwrap();
     let signature =
-        base64::engine::general_purpose::STANDARD.encode(key_pair.sign(&bytes).as_ref());
+        base64::engine::general_purpose::STANDARD.encode(signing_key.sign(&bytes).to_bytes());
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(key_pair.public_key().as_ref());
+        base64::engine::general_purpose::STANDARD.encode(signing_key.verifying_key().as_bytes());
 
     assert_eq!(
         verify_and_parse_manifest(&bytes, signature.as_bytes(), &public_key).unwrap(),
@@ -177,13 +175,22 @@ fn translocated_paths_are_detected_by_component() {
 }
 
 /// macOS 发布 zip 由 ditto 生成，大文件条目使用 deflate 压缩。
-/// async_zip 0.0.17 没有默认 feature，若构建时缺少 `deflate`，解析会在运行时以 `CompressionNotSupported` 失败而编译照常通过，因此用真实 deflate 样本做回归测试，防止特性再次被静默丢弃。
+/// 使用真实 deflate 样本回归验证中央目录解析、Deflate 解压与 CRC-32 校验。
 #[test]
 #[cfg(target_os = "macos")]
 fn deflated_release_archive_is_valid() {
     let bytes = include_bytes!("fixtures/deflated.zip");
-    let result = smol::block_on(async { validate_archive(bytes).await });
+    let result = validate_archive(bytes);
     assert!(result.is_ok(), "deflate 条目解析失败：{result:?}");
+
+    let archive = zip_archive::ZipArchive::parse(bytes).unwrap();
+    for entry in archive.entries() {
+        if !entry.is_dir() {
+            archive
+                .read_entry(entry)
+                .expect("deflate 条目应能正确解压并通过 CRC-32 校验");
+        }
+    }
 }
 
 #[test]

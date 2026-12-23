@@ -538,7 +538,7 @@ impl FsWatcher {
             let pending = pending.clone();
             async move {
                 if !latency.is_zero() {
-                    smol::Timer::after(latency).await;
+                    sleep_async(latency).await;
                 }
                 let events = mem::take(&mut *pending.lock().unwrap());
                 (!events.is_empty()).then_some(events)
@@ -976,6 +976,15 @@ fn merge_event_kinds(
         (Some(Rescan), _) | (_, Some(Rescan)) | (None, _) | (_, None) => Some(Rescan),
         (Some(Created), Some(Removed)) | (Some(Removed), Some(Created)) => Some(Rescan),
     }
+}
+
+async fn sleep_async(duration: Duration) {
+    let (tx, rx) = async_channel::bounded::<()>(1);
+    thread::spawn(move || {
+        thread::sleep(duration);
+        let _ = tx.send_blocking(());
+    });
+    let _ = rx.recv().await;
 }
 
 // ═══════════════════════════════════════════════════════════════════

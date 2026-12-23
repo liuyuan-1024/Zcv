@@ -4,10 +4,7 @@ use std::{fs::OpenOptions, io::Write as _, path::PathBuf};
 
 use anyhow::{Context as _, Result, ensure};
 use base64::Engine as _;
-use ring::{
-    rand::SystemRandom,
-    signature::{Ed25519KeyPair, KeyPair as _},
-};
+use ed25519_dalek::SigningKey;
 
 fn main() {
     if let Err(error) = run() {
@@ -21,11 +18,10 @@ fn run() -> Result<()> {
     let private_key_path = args.next().context("缺少私钥输出路径")?;
     ensure!(args.next().is_none(), "参数过多");
 
-    let document = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
-        .map_err(|_| anyhow::anyhow!("系统随机数生成失败"))?;
-    let key_pair = Ed25519KeyPair::from_pkcs8(document.as_ref())
-        .map_err(|error| anyhow::anyhow!("无法读取新生成的 Ed25519 私钥：{error}"))?;
-    let encoded_private_key = base64::engine::general_purpose::STANDARD.encode(document.as_ref());
+    let mut seed = [0_u8; 32];
+    getrandom::fill(&mut seed).map_err(|error| anyhow::anyhow!("系统随机数生成失败：{error}"))?;
+    let signing_key = SigningKey::from_bytes(&seed);
+    let encoded_private_key = base64::engine::general_purpose::STANDARD.encode(seed);
 
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -45,7 +41,7 @@ fn run() -> Result<()> {
 
     println!(
         "{}",
-        base64::engine::general_purpose::STANDARD.encode(key_pair.public_key().as_ref())
+        base64::engine::general_purpose::STANDARD.encode(signing_key.verifying_key().as_bytes())
     );
     Ok(())
 }

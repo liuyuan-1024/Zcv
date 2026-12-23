@@ -9,6 +9,7 @@
 | [release-update](release-update) | `scripts/release-update <私钥路径> [--no-build]` 生成并签署更新清单，核对源码内置公钥；不自动上传或发布 | Bash、Cargo、Git、`curl`；Windows 自动打包需 `pwsh` |
 | [generate-app-icons](generate-app-icons) | `scripts/generate-app-icons` 从 SVG 生成 ICNS 和 ICO，两种格式均生成后再覆盖现有图标 | macOS、`rsvg-convert`、`iconutil`、`sips`、Python 3 |
 | [check-platform-boundaries](check-platform-boundaries) | `scripts/check-platform-boundaries [--base <提交>]` 检查变更中新增的平台实现；默认与 `HEAD` 比较，CI 传入变更基准 | Bash、Git、`rg` |
+| [check-dependencies](check-dependencies) | `scripts/check-dependencies [--target <三元组>]` 检查未使用/错放依赖、禁止回归的冗余轮子、可控核心依赖重复版本与原生构建链白名单 | Python 3、Cargo |
 | [verify-debug-symbols](verify-debug-symbols) | `python3 scripts/verify-debug-symbols <二进制> <符号路径> <清单路径>` 校验符号身份并生成归档清单，由打包脚本调用 | Python 3、Git；macOS 另需 Xcode 命令行工具 |
 
 macOS 产物位于 `target/aarch64-apple-darwin/release/`，Windows 产物位于 `target/x86_64-pc-windows-msvc/release/`。更新包命名为 `Zcv_<版本>_darwin_arm64.zip` 和 `Zcv_<版本>_windows_x86_64.zip`。macOS 使用 ad-hoc 签名，未提供 Developer ID 或 Apple 公证。

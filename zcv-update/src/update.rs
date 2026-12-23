@@ -13,13 +13,14 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, ensure};
-use async_zip::base::read::mem::ZipFileReader;
 use base64::Engine as _;
-use ring::{digest, signature};
+use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
 pub use semver::Version;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 mod helper;
 mod platform;
+mod zip_archive;
 
 pub use helper::run_helper;
 pub use platform::{UpdateInstallation, prepare_helper, verify_app};
@@ -102,35 +103,37 @@ pub fn verify_and_parse_manifest(
     signature_base64: &[u8],
     public_key_base64: &str,
 ) -> Result<ReleaseManifest> {
-    let public_key = base64::engine::general_purpose::STANDARD
+    let public_key_bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
         .decode(public_key_base64.trim())
-        .context("更新公钥不是合法 Base64")?;
-    ensure!(public_key.len() == 32, "更新公钥长度无效");
-    let signature = base64::engine::general_purpose::STANDARD
+        .context("更新公钥不是合法 Base64")?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("更新公钥长度无效"))?;
+    let verifying_key =
+        VerifyingKey::from_bytes(&public_key_bytes).map_err(|_| anyhow::anyhow!("更新公钥无效"))?;
+    let signature_bytes: [u8; 64] = base64::engine::general_purpose::STANDARD
         .decode(
             std::str::from_utf8(signature_base64)
                 .context("更新清单签名不是 UTF-8")?
                 .trim(),
         )
-        .context("更新清单签名不是合法 Base64")?;
-    signature::UnparsedPublicKey::new(&signature::ED25519, public_key)
+        .context("更新清单签名不是合法 Base64")?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("更新清单签名长度无效"))?;
+    let signature = Signature::from_bytes(&signature_bytes);
+    verifying_key
         .verify(manifest_bytes, &signature)
         .map_err(|_| anyhow::anyhow!("更新清单签名验证失败"))?;
     serde_json::from_slice(manifest_bytes).context("更新清单不是合法 JSON")
 }
 
-fn digest_hex(digest: digest::Digest) -> String {
-    digest
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+fn digest_hex(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut file =
         fs::File::open(path).with_context(|| format!("无法打开更新产物 {}", path.display()))?;
-    let mut context = digest::Context::new(&digest::SHA256);
+    let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
     loop {
         let read = file
@@ -139,15 +142,15 @@ pub fn sha256_file(path: &Path) -> Result<String> {
         if read == 0 {
             break;
         }
-        context.update(&buffer[..read]);
+        hasher.update(&buffer[..read]);
     }
-    Ok(digest_hex(context.finish()))
+    Ok(digest_hex(&hasher.finalize()))
 }
 
 /// 流式下载的完整性校验器：边接收边约束大小上限，结束时校验精确大小与 SHA-256。
 pub struct DownloadVerifier<'a> {
     asset: &'a ReleaseAsset,
-    context: digest::Context,
+    hasher: Sha256,
     downloaded: u64,
 }
 
@@ -155,7 +158,7 @@ impl<'a> DownloadVerifier<'a> {
     pub fn new(asset: &'a ReleaseAsset) -> Self {
         Self {
             asset,
-            context: digest::Context::new(&digest::SHA256),
+            hasher: Sha256::new(),
             downloaded: 0,
         }
     }
@@ -170,13 +173,13 @@ impl<'a> DownloadVerifier<'a> {
             self.downloaded <= self.asset.size,
             "更新下载超过清单声明大小"
         );
-        self.context.update(chunk);
+        self.hasher.update(chunk);
         Ok(self.downloaded)
     }
 
     /// 结束流式下载并校验最终大小与 SHA-256。
     pub fn finish(self) -> Result<()> {
-        let actual = digest_hex(self.context.finish());
+        let actual = digest_hex(&self.hasher.finalize());
         verify_downloaded(self.downloaded, &actual, self.asset)
     }
 }
@@ -202,41 +205,32 @@ pub fn verify_downloaded(size: u64, sha256: &str, asset: &ReleaseAsset) -> Resul
     Ok(())
 }
 
-pub async fn extract_verified_archive(archive: &Path, destination: &Path) -> Result<PathBuf> {
-    let bytes = smol::fs::read(archive)
-        .await
-        .with_context(|| format!("无法读取更新压缩包 {}", archive.display()))?;
-    validate_archive(&bytes).await?;
+pub fn extract_verified_archive(archive: &Path, destination: &Path) -> Result<PathBuf> {
+    let bytes =
+        fs::read(archive).with_context(|| format!("无法读取更新压缩包 {}", archive.display()))?;
+    validate_archive(&bytes)?;
 
-    if smol::fs::metadata(destination).await.is_ok() {
-        smol::fs::remove_dir_all(destination)
-            .await
+    if fs::metadata(destination).is_ok() {
+        fs::remove_dir_all(destination)
             .with_context(|| format!("无法清理旧暂存目录 {}", destination.display()))?;
     }
-    smol::fs::create_dir_all(destination)
-        .await
+    fs::create_dir_all(destination)
         .with_context(|| format!("无法创建暂存目录 {}", destination.display()))?;
 
-    platform::extract_archive(archive, destination, bytes).await?;
+    platform::extract_archive(archive, destination, &bytes)?;
 
     let app_path = destination.join(platform::APP_DIRECTORY_NAME);
     platform::validate_extracted_app(&app_path)?;
     Ok(app_path)
 }
 
-async fn validate_archive(bytes: &[u8]) -> Result<()> {
-    let reader = ZipFileReader::new(bytes.to_vec())
-        .await
-        .context("更新产物不是合法 ZIP")?;
-    ensure!(!reader.file().entries().is_empty(), "更新压缩包为空");
+fn validate_archive(bytes: &[u8]) -> Result<()> {
+    let reader = zip_archive::ZipArchive::parse(bytes)?;
+    ensure!(!reader.entries().is_empty(), "更新压缩包为空");
     let mut has_app = false;
     let mut total_uncompressed = 0_u64;
-    for stored in reader.file().entries() {
-        let entry = stored;
-        let name = entry
-            .filename()
-            .as_str()
-            .context("更新压缩包包含非 UTF-8 路径")?;
+    for entry in reader.entries() {
+        let name = entry.name();
         validate_archive_entry_path(name)?;
         let app_name = platform::APP_DIRECTORY_NAME;
         has_app |= name == app_name || name.starts_with(&format!("{app_name}/"));

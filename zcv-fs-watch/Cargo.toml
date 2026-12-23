@@ -13,7 +13,6 @@ anyhow.workspace = true
 async-channel.workspace = true
 futures.workspace = true
 notify.workspace = true
-smol.workspace = true
 zcv-path.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -11,7 +11,8 @@ fn embeds_each_resource_category() {
         "fonts/SarasaMonoSC-Bold.ttf",
         "icons/settings.svg",
         "icons/file_icons/file_icons.json",
-        "keymaps/default-linux.json",
+        "keymaps/default-macos.json",
+        "keymaps/default-windows.json",
         "settings/initial_user_settings.jsonc",
         "themes/dark.toml",
     ] {

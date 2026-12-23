@@ -11,19 +11,8 @@ pub(super) fn display_keystrokes(keystrokes: &[KeybindingKeystroke]) -> String {
         .join(" ")
 }
 
-fn display_keystroke(modifiers: &Modifiers, key: &str) -> String {
-    #[cfg(target_os = "macos")]
-    {
-        macos_display(modifiers, key)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        text_display(modifiers, key)
-    }
-}
-
 #[cfg(target_os = "macos")]
-fn macos_display(modifiers: &Modifiers, key: &str) -> String {
+fn display_keystroke(modifiers: &Modifiers, key: &str) -> String {
     fn key_symbol(key: &str) -> Option<&'static str> {
         match key {
             "backspace" => Some("⌫"),
@@ -68,8 +57,8 @@ fn macos_display(modifiers: &Modifiers, key: &str) -> String {
     out
 }
 
-#[cfg(not(target_os = "macos"))]
-fn text_display(modifiers: &Modifiers, key: &str) -> String {
+#[cfg(target_os = "windows")]
+fn display_keystroke(modifiers: &Modifiers, key: &str) -> String {
     let mut parts: Vec<Cow<'_, str>> = Vec::new();
     if modifiers.control {
         parts.push(Cow::Borrowed("Ctrl"));
@@ -78,10 +67,7 @@ fn text_display(modifiers: &Modifiers, key: &str) -> String {
         parts.push(Cow::Borrowed("Alt"));
     }
     if modifiers.platform {
-        #[cfg(target_os = "windows")]
         parts.push(Cow::Borrowed("Win"));
-        #[cfg(not(target_os = "windows"))]
-        parts.push(Cow::Borrowed("Super"));
     }
     if modifiers.shift {
         parts.push(Cow::Borrowed("Shift"));
@@ -99,8 +85,6 @@ pub(super) fn keymap() -> Result<(&'static str, Cow<'static, str>)> {
     let source = "default-macos.json";
     #[cfg(target_os = "windows")]
     let source = "default-windows.json";
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let source = "default-linux.json";
 
     let json = zcv_assets::text(&format!("keymaps/{source}"))
         .with_context(|| format!("缺少内置快捷键 {source}"))?;

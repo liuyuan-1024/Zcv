@@ -202,7 +202,7 @@ fn coalescing_preserves_structural_and_rescan_hints() {
 }
 
 #[test]
-fn test_path_semantics_can_be_queried_for_existing_path() {
+fn path_case_sensitivity_matches_existing_directory() {
     let temp = tempfile::tempdir().unwrap();
     let first = temp.path().join("ZcvCaseProbe");
     fs::create_dir(&first).unwrap();
@@ -217,8 +217,8 @@ fn test_path_semantics_can_be_queried_for_existing_path() {
     };
     fs::remove_dir(&first).unwrap();
 
-    let semantics = platform::path_semantics(temp.path()).unwrap();
-    assert_eq!(semantics.case_sensitive, expected_case_sensitive);
+    let case_sensitive = platform::path_case_sensitive(temp.path()).unwrap();
+    assert_eq!(case_sensitive, expected_case_sensitive);
 }
 
 #[test]
@@ -245,17 +245,12 @@ fn child_registration_survives_removal_of_parent_in_same_watcher() {
     assert_eq!(watcher.registrations.lock().unwrap().len(), 1);
 
     let canonical_parent = canonical_watch_path(temp.path());
-    let semantics = platform::path_semantics(&canonical_parent).unwrap();
-    let owner_key = WatchKey::for_path(&canonical_parent, !semantics.case_sensitive);
-    let mut state = global_watcher().state.lock().unwrap();
-    let mode = if semantics.requires_poll_watcher {
-        WatcherMode::Poll
-    } else {
-        WatcherMode::Native
-    };
+    let case_sensitive = platform::path_case_sensitive(&canonical_parent).unwrap();
+    let owner_key = WatchKey::for_path(&canonical_parent, !case_sensitive);
+    let state = global_watcher().state.lock().unwrap();
     assert_eq!(
         state
-            .path_registrations(mode)
+            .path_registrations
             .0
             .get(&owner_key)
             .map(|registration| registration.os_watch_users),
@@ -312,17 +307,12 @@ fn overlapping_watchers_keep_parent_os_watch_until_last_child_closes() {
     child_watcher.add(&child).unwrap();
 
     let canonical_parent = canonical_watch_path(temp.path());
-    let semantics = platform::path_semantics(&canonical_parent).unwrap();
-    let owner_key = WatchKey::for_path(&canonical_parent, !semantics.case_sensitive);
-    let mode = if semantics.requires_poll_watcher {
-        WatcherMode::Poll
-    } else {
-        WatcherMode::Native
-    };
+    let case_sensitive = platform::path_case_sensitive(&canonical_parent).unwrap();
+    let owner_key = WatchKey::for_path(&canonical_parent, !case_sensitive);
     let users = || {
-        let mut state = global_watcher().state.lock().unwrap();
+        let state = global_watcher().state.lock().unwrap();
         state
-            .path_registrations(mode)
+            .path_registrations
             .0
             .get(&owner_key)
             .map(|registration| registration.os_watch_users)
@@ -383,6 +373,39 @@ fn real_file_change_reaches_registered_watcher() {
     }))
     .expect("文件变化应触发系统事件");
     assert!(batch.iter().any(|event| event.path.starts_with(&nested)));
+}
+
+// 需要等待路径探测周期和真实系统事件，单独验证从待注册到原生监听的交接。
+#[test]
+#[ignore]
+fn pending_directory_receives_native_changes_after_creation() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap().join("pending");
+    let watcher = FsWatcher::new();
+    let mut events = watcher.watch(Duration::ZERO);
+    watcher.add(&root).unwrap();
+    fs::create_dir(&root).unwrap();
+
+    smol::block_on(smol::future::or(
+        async {
+            let batch = events.next().await.expect("路径出现后应通知重新扫描");
+            assert!(batch.iter().any(|event| {
+                event.path.as_path() == root && event.kind == Some(PathEventKind::Rescan)
+            }));
+            let file = root.join("changed.txt");
+            fs::write(&file, "外部写入").unwrap();
+            while let Some(batch) = events.next().await {
+                if batch.iter().any(|event| event.path.as_path() == file) {
+                    return;
+                }
+            }
+            panic!("收到新文件事件前监听流已结束");
+        },
+        async {
+            smol::Timer::after(Duration::from_secs(8)).await;
+            panic!("等待路径出现或后续原生文件事件超时");
+        },
+    ));
 }
 
 #[test]

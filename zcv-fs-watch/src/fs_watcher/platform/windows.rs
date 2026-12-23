@@ -1,7 +1,7 @@
 use anyhow::Result;
 use std::{io, mem, path::Path, ptr};
 
-pub(super) fn path_case_sensitive(path: &Path) -> Result<bool> {
+pub(in crate::fs_watcher) fn path_case_sensitive(path: &Path) -> Result<bool> {
     use std::os::windows::ffi::OsStrExt as _;
     use windows_sys::Win32::{
         Foundation::{CloseHandle, INVALID_HANDLE_VALUE},

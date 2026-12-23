@@ -108,7 +108,7 @@ pnpm-debug.log*
 Thumbs.db
 Desktop.ini
 
-# Linux
+# NFS 临时文件
 .nfs*
 
 # ============================================================

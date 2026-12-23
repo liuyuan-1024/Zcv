@@ -1,7 +1,7 @@
 use anyhow::{Context as _, Result};
 use std::path::Path;
 
-pub(super) fn path_case_sensitive(path: &Path) -> Result<bool> {
+pub(in crate::fs_watcher) fn path_case_sensitive(path: &Path) -> Result<bool> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt as _};
 
     let c_path = CString::new(path.as_os_str().as_bytes())

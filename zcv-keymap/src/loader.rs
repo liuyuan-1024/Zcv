@@ -26,7 +26,7 @@ impl KeyBindings {
     /// 根据完整 action（包括参数）查询当前平台的快捷键显示字符串。
     ///
     /// - macOS：修饰键显示为符号（`cmd-shift-e` → `⌘⇧E`）
-    /// - Linux / Windows：修饰键显示为文本（`ctrl-shift-e` → `Ctrl+Shift+E`）
+    /// - Windows：修饰键显示为文本（`ctrl-shift-e` → `Ctrl+Shift+E`）
     pub fn display_shortcut(&self, action: &dyn Action) -> Option<String> {
         self.bindings
             .iter()

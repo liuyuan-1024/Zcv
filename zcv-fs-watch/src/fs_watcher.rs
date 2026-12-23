@@ -2,8 +2,8 @@
 //!
 //! 架构分层（自底向上）：
 //!
-//! 1. `notify` crate —— 底层 OS 文件系统事件（FSEvents / inotify / ReadDirectoryChanges）
-//! 2. `GlobalWatcher` 单例 —— 管理原生和轮询两个后端，专用线程批量调度事件
+//! 1. `notify` crate —— 底层 OS 文件系统事件（FSEvents / ReadDirectoryChangesW）
+//! 2. `GlobalWatcher` 单例 —— 管理原生递归监听，专用线程批量调度事件
 //! 3. `FsWatcher` 实例 —— 每个 Project 一个实例，包装 GlobalWatcher，提供 `Watcher` trait
 //! 4. Watcher::watch 返回按 latency 合并的事件批次流，调用方 await 并触发界面刷新
 
@@ -20,7 +20,7 @@ use std::{
 
 use async_channel::Sender as DispatchSender;
 use futures::{StreamExt as _, stream::Stream};
-use notify::{Event, EventKind, RecursiveMode, Watcher as NotifyWatcher};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as NotifyWatcher};
 use zcv_path::AbsolutePathBuf;
 
 mod platform;
@@ -82,14 +82,6 @@ pub trait Watcher: Send + Sync {
 // ═══════════════════════════════════════════════════════════════════
 // 内部类型
 // ═══════════════════════════════════════════════════════════════════
-
-/// 监听模式：原生 OS 监听 或 轮询。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-enum WatcherMode {
-    #[default]
-    Native,
-    Poll,
-}
 
 /// 路径查找键。
 ///
@@ -170,30 +162,12 @@ impl WatchKey {
 #[derive(Default, Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct WatcherRegistrationId(u32);
 
-/// 对 `notify::Watcher` 的抽象，使原生和轮询两种后端可统一存储。
-trait WatchBackend: Send {
-    fn watch(&mut self, path: &Path, mode: RecursiveMode) -> notify::Result<()>;
-    fn unwatch(&mut self, path: &Path) -> notify::Result<()>;
-}
-
-impl<T: NotifyWatcher + Send> WatchBackend for T {
-    fn watch(&mut self, path: &Path, mode: RecursiveMode) -> notify::Result<()> {
-        NotifyWatcher::watch(self, path, mode)
-    }
-
-    fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
-        NotifyWatcher::unwatch(self, path)
-    }
-}
-
-/// 调度线程上传递的事件：携带模式，用于区分来自哪个后端。
-type DispatchEvent = (WatcherMode, notify::Result<notify::Event>);
+type DispatchEvent = notify::Result<Event>;
 
 /// 一次注册的状态。
 struct WatcherRegistrationState {
     callback: Arc<dyn Fn(&notify::Event) + Send + Sync>,
     key: WatchKey,
-    mode: WatcherMode,
 }
 
 /// 同一路径上的多个注册（多个 `FsWatcher` 实例可监听同一路径）。
@@ -259,26 +233,16 @@ impl WatchPaths {
 /// `GlobalWatcher` 的内部状态。
 struct WatcherState {
     watchers: HashMap<WatcherRegistrationId, WatcherRegistrationState>,
-    native_path_registrations: WatchPaths,
-    poll_path_registrations: WatchPaths,
+    path_registrations: WatchPaths,
+    backend: Option<RecommendedWatcher>,
     last_registration: WatcherRegistrationId,
 }
 
 impl WatcherState {
-    fn path_registrations(&mut self, mode: WatcherMode) -> &mut WatchPaths {
-        match mode {
-            WatcherMode::Native => &mut self.native_path_registrations,
-            WatcherMode::Poll => &mut self.poll_path_registrations,
-        }
-    }
-
     /// 移除一次注册；最后一个借用者退出时才撤销实际 OS 监听。
-    fn remove_registration(
-        &mut self,
-        id: WatcherRegistrationId,
-    ) -> Option<(Arc<Path>, WatcherMode)> {
+    fn remove_registration(&mut self, id: WatcherRegistrationId) -> Option<Arc<Path>> {
         let registration = self.watchers.remove(&id)?;
-        let path_registrations = self.path_registrations(registration.mode);
+        let path_registrations = &mut self.path_registrations;
         let path_state = path_registrations
             .get_mut(&registration.key)
             .expect("活跃监听注册必须有路径状态");
@@ -294,7 +258,7 @@ impl WatcherState {
         if owner_state.os_watch_users == 0 {
             let path = owner_state.path.clone();
             path_registrations.remove(&owner);
-            Some((path, registration.mode))
+            Some(path)
         } else {
             None
         }
@@ -307,13 +271,11 @@ impl WatcherState {
 
 /// 全局文件系统监听器单例。
 ///
-/// - 管理原生 `notify::RecommendedWatcher` 和轮询 `notify::PollWatcher` 两个后端
+/// - 共享一个原生递归监听后端
 /// - 提供专用调度线程，批量处理事件并对同类 Rescan 去重
 /// - 所有 `FsWatcher` 实例共享此单例
 pub(crate) struct GlobalWatcher {
     state: Mutex<WatcherState>,
-    native_watcher: Mutex<Option<Box<dyn WatchBackend>>>,
-    poll_watcher: Mutex<Option<Box<dyn WatchBackend>>>,
     event_tx: DispatchSender<DispatchEvent>,
 }
 
@@ -322,7 +284,6 @@ impl GlobalWatcher {
     fn add(
         &self,
         path: Arc<Path>,
-        mode: WatcherMode,
         case_insensitive: bool,
         cb: impl Fn(&notify::Event) + Send + Sync + 'static,
     ) -> anyhow::Result<WatcherRegistrationId> {
@@ -330,7 +291,7 @@ impl GlobalWatcher {
         let mut state = self.state.lock().unwrap();
 
         let (os_watch_owner, path_already_registered) = {
-            let regs = state.path_registrations(mode);
+            let regs = &state.path_registrations;
             (
                 regs.0
                     .get(&key)
@@ -344,7 +305,13 @@ impl GlobalWatcher {
         if os_watch_owner == key && !path_already_registered {
             // 注册表与后端监听必须在同一临界区提交；并发项目不能同时
             // 为同一路径创建两个 OS 监听，再让后一个覆盖前一个。
-            self.watch_inner(&path, mode)?;
+            let backend = match &mut state.backend {
+                Some(backend) => backend,
+                slot @ None => slot.insert(notify::recommended_watcher(|event| {
+                    global_watcher().enqueue(event);
+                })?),
+            };
+            backend.watch(&path, RecursiveMode::Recursive)?;
         }
 
         let id = state.last_registration;
@@ -355,11 +322,10 @@ impl GlobalWatcher {
             WatcherRegistrationState {
                 callback: Arc::new(cb),
                 key: key.clone(),
-                mode,
             },
         );
 
-        let registrations = state.path_registrations(mode);
+        let registrations = &mut state.path_registrations;
         registrations
             .entry(key)
             .or_insert_with(|| PathRegistrationState {
@@ -381,15 +347,22 @@ impl GlobalWatcher {
     /// 移除一条监听注册。
     pub(crate) fn remove(&self, id: WatcherRegistrationId) {
         let mut state = self.state.lock().unwrap();
-        if let Some((path, mode)) = state.remove_registration(id) {
-            // 与 add 的 OS 注册共用临界区，避免移除旧监听时撤销刚注册的新监听。
-            self.unwatch_inner(&path, mode).ok();
+        if let Some(path) = state.remove_registration(id) {
+            // 与 add 共用临界区，避免移除旧监听时撤销刚注册的新监听。
+            let backend = state
+                .backend
+                .as_mut()
+                .expect("活跃注册必须持有原生监听后端");
+            if let Err(error) = backend.unwatch(&path)
+                && !matches!(error.kind, notify::ErrorKind::WatchNotFound)
+            {
+                log::warn!("event=撤销文件监听失败");
+            }
         }
     }
 
     /// 从 notify 回调调用：将事件入队到调度线程。
-    fn enqueue(&self, mode: WatcherMode, event: notify::Result<notify::Event>) {
-        // 过滤 Access 事件：避免 inotify 队列溢出
+    fn enqueue(&self, event: DispatchEvent) {
         if matches!(
             &event,
             Ok(Event {
@@ -400,38 +373,31 @@ impl GlobalWatcher {
             return;
         }
         // 调度线程持有的 recv 端若已关闭则忽略
-        self.event_tx.try_send((mode, event)).ok();
+        self.event_tx.try_send(event).ok();
     }
 
     /// 批量调度一批事件。
     fn dispatch_batch(&self, first: DispatchEvent, rx: &async_channel::Receiver<DispatchEvent>) {
-        // 同一后端的无路径 Rescan 覆盖全部注册，批次内只需调度一次；
+        // 无路径 Rescan 覆盖全部注册，批次内只需调度一次；
         // 指向具体子树的 Rescan 各自保留。
-        let mut native_rescan = false;
-        let mut poll_rescan = false;
-
-        for (mode, event) in iter::once(first).chain(iter::from_fn(|| rx.try_recv().ok())) {
-            let rescan_flag = match mode {
-                WatcherMode::Native => &mut native_rescan,
-                WatcherMode::Poll => &mut poll_rescan,
-            };
-
+        let mut rescanned = false;
+        for event in iter::once(first).chain(iter::from_fn(|| rx.try_recv().ok())) {
             let is_rescan = event
                 .as_ref()
                 .is_ok_and(|e| e.need_rescan() && e.paths.is_empty());
             if is_rescan {
-                if *rescan_flag {
+                if rescanned {
                     continue;
                 }
-                *rescan_flag = true;
+                rescanned = true;
             }
 
-            self.dispatch(mode, event);
+            self.dispatch(event);
         }
     }
 
     /// 将一条事件分发给匹配的所有注册回调。
-    fn dispatch(&self, mode: WatcherMode, event: notify::Result<notify::Event>) {
+    fn dispatch(&self, event: DispatchEvent) {
         let event = match event {
             Ok(e) => e,
             Err(_) => {
@@ -444,18 +410,14 @@ impl GlobalWatcher {
             let state = self.state.lock().unwrap();
 
             if event.need_rescan() {
-                // Rescan 事件：向该模式下的所有注册广播
+                // Rescan 事件：向所有注册广播
                 state
                     .watchers
                     .values()
-                    .filter(|r| r.mode == mode)
                     .map(|r| r.callback.clone())
                     .collect::<Vec<_>>()
             } else {
-                let registrations = match mode {
-                    WatcherMode::Native => &state.native_path_registrations,
-                    WatcherMode::Poll => &state.poll_path_registrations,
-                };
+                let registrations = &state.path_registrations;
                 let mut ids = Vec::new();
                 for p in &event.paths {
                     registrations.watcher_ids_covering(p, &mut ids);
@@ -473,84 +435,6 @@ impl GlobalWatcher {
             cb(&event);
         }
     }
-
-    /// 向指定后端注册一条 OS 级别监听。
-    fn watch_inner(&self, path: &Path, mode: WatcherMode) -> anyhow::Result<()> {
-        match mode {
-            WatcherMode::Native => {
-                ensure_native_watcher(&self.native_watcher)?;
-                self.native_watcher
-                    .lock()
-                    .unwrap()
-                    .as_mut()
-                    .expect("native watcher 已初始化")
-                    .watch(path, RecursiveMode::Recursive)?;
-            }
-            WatcherMode::Poll => {
-                ensure_poll_watcher(&self.poll_watcher)?;
-                self.poll_watcher
-                    .lock()
-                    .unwrap()
-                    .as_mut()
-                    .expect("poll watcher 已初始化")
-                    .watch(path, RecursiveMode::Recursive)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// 从指定后端移除一条 OS 级别监听。
-    fn unwatch_inner(&self, path: &Path, mode: WatcherMode) -> anyhow::Result<()> {
-        let result = match mode {
-            WatcherMode::Native => self
-                .native_watcher
-                .lock()
-                .unwrap()
-                .as_mut()
-                .map(|w| w.unwatch(path)),
-            WatcherMode::Poll => self
-                .poll_watcher
-                .lock()
-                .unwrap()
-                .as_mut()
-                .map(|w| w.unwatch(path)),
-        };
-        match result {
-            // inotify 在目录被删除时自动移除监听，后续 unwatch 返回 WatchNotFound 是良性的
-            Some(Err(e)) if !matches!(e.kind, notify::ErrorKind::WatchNotFound) => Err(e.into()),
-            _ => Ok(()),
-        }
-    }
-}
-
-// 初始化原生和轮询后端的工厂函数（在 GlobalWatcher 外部以解决循环引用）。
-
-fn ensure_native_watcher(lock: &Mutex<Option<Box<dyn WatchBackend>>>) -> anyhow::Result<()> {
-    let mut guard = lock.lock().unwrap();
-    if guard.is_none() {
-        // recommended_watcher 按平台选择后端；
-        // Access 事件不在此处过滤，统一在 enqueue() 中按事件类型过滤。
-        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            global_watcher().enqueue(WatcherMode::Native, event);
-        })?;
-        *guard = Some(Box::new(watcher));
-    }
-    Ok(())
-}
-
-fn ensure_poll_watcher(lock: &Mutex<Option<Box<dyn WatchBackend>>>) -> anyhow::Result<()> {
-    let mut guard = lock.lock().unwrap();
-    if guard.is_none() {
-        let config = notify::Config::default().with_poll_interval(Duration::from_millis(2000));
-        let watcher = notify::PollWatcher::new(
-            move |event: notify::Result<notify::Event>| {
-                global_watcher().enqueue(WatcherMode::Poll, event);
-            },
-            config,
-        )?;
-        *guard = Some(Box::new(watcher));
-    }
-    Ok(())
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -576,12 +460,10 @@ fn global_watcher() -> &'static GlobalWatcher {
         GlobalWatcher {
             state: Mutex::new(WatcherState {
                 watchers: HashMap::new(),
-                native_path_registrations: WatchPaths::default(),
-                poll_path_registrations: WatchPaths::default(),
+                path_registrations: WatchPaths::default(),
+                backend: None,
                 last_registration: WatcherRegistrationId::default(),
             }),
-            native_watcher: Mutex::new(None),
-            poll_watcher: Mutex::new(None),
             event_tx,
         }
     })
@@ -696,8 +578,8 @@ impl FsWatcher {
                             continue;
                         }
 
-                        let semantics = match platform::path_semantics(&poll_path) {
-                            Ok(semantics) => semantics,
+                        let case_sensitive = match platform::path_case_sensitive(&poll_path) {
+                            Ok(case_sensitive) => case_sensitive,
                             Err(_) => {
                                 let should_notify = {
                                     let mut pending = pending_regs.lock().unwrap();
@@ -724,7 +606,7 @@ impl FsWatcher {
                                 continue;
                             }
                         };
-                        let key = WatchKey::for_path(&poll_path, !semantics.case_sensitive);
+                        let key = WatchKey::for_path(&poll_path, !case_sensitive);
 
                         let mut regs = registrations.lock().unwrap();
                         if regs.contains_key(&key) {
@@ -735,7 +617,7 @@ impl FsWatcher {
                         // 与前台 add 共用注册表锁，避免两边同时注册后遗失其中一份句柄。
                         if let Ok(reg) = register_existing_path(
                             poll_path.clone(),
-                            semantics,
+                            case_sensitive,
                             signal_tx.clone(),
                             pending_events.clone(),
                         ) {
@@ -786,8 +668,8 @@ impl Watcher for FsWatcher {
             return Ok(());
         }
 
-        let semantics = platform::path_semantics(&path)?;
-        let key = WatchKey::for_path(&path, !semantics.case_sensitive);
+        let case_sensitive = platform::path_case_sensitive(&path)?;
+        let key = WatchKey::for_path(&path, !case_sensitive);
 
         let mut regs = self.registrations.lock().unwrap();
         if regs.contains_key(&key) {
@@ -796,7 +678,7 @@ impl Watcher for FsWatcher {
 
         let reg = register_existing_path(
             path,
-            semantics,
+            case_sensitive,
             self.signal_tx.clone(),
             self.pending_path_events.clone(),
         )?;
@@ -872,32 +754,21 @@ fn canonical_watch_path(path: &Path) -> PathBuf {
 /// 向 GlobalWatcher 注册一条已存在的路径。
 fn register_existing_path(
     path: Arc<Path>,
-    semantics: platform::FileSystemSemantics,
+    case_sensitive: bool,
     signal_tx: async_channel::Sender<()>,
     pending_events: Arc<Mutex<Vec<PathEvent>>>,
 ) -> anyhow::Result<FsWatcherRegistration> {
-    let mode = if semantics.requires_poll_watcher {
-        WatcherMode::Poll
-    } else {
-        WatcherMode::Native
-    };
-
     let path_for_cb = path.clone();
 
-    let id = global_watcher().add(
-        path,
-        mode,
-        !semantics.case_sensitive,
-        move |event: &notify::Event| {
-            push_notify_event(
-                &signal_tx,
-                &pending_events,
-                &path_for_cb,
-                !semantics.case_sensitive,
-                event,
-            );
-        },
-    )?;
+    let id = global_watcher().add(path, !case_sensitive, move |event: &notify::Event| {
+        push_notify_event(
+            &signal_tx,
+            &pending_events,
+            &path_for_cb,
+            !case_sensitive,
+            event,
+        );
+    })?;
 
     Ok(FsWatcherRegistration { id })
 }

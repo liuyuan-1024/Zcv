@@ -3,7 +3,7 @@ use zcv_actions::FocusOrHidePanel;
 
 use super::*;
 
-/// 三个平台的内置 keymap 都必须能构建，且引用的 action 已注册（集成校验：注册来自 zcv-actions）。
+/// Windows 和 macOS 的内置键位 都必须能构建，且引用的 action 已注册（集成校验：注册来自 zcv-actions）。
 #[gpui::test]
 fn every_platform_keymap_builds_every_registered_action(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -11,10 +11,6 @@ fn every_platform_keymap_builds_every_registered_action(cx: &mut TestAppContext)
             (
                 "default-macos.json",
                 zcv_assets::text("keymaps/default-macos.json").expect("内置 macOS 快捷键应存在"),
-            ),
-            (
-                "default-linux.json",
-                zcv_assets::text("keymaps/default-linux.json").expect("内置 Linux 快捷键应存在"),
             ),
             (
                 "default-windows.json",
@@ -75,7 +71,6 @@ fn parameterized_actions_have_distinct_shortcuts(cx: &mut TestAppContext) {
 fn quick_access_shortcut_is_bound_without_commands_shortcut() {
     for (source, search_keys, removed_command_keys) in [
         ("default-macos.json", "cmd-p", "cmd-shift-p"),
-        ("default-linux.json", "ctrl-p", "ctrl-shift-p"),
         ("default-windows.json", "ctrl-p", "ctrl-shift-p"),
     ] {
         let groups = parse_builtin_keymap(source);
@@ -130,7 +125,6 @@ fn jsonc_comments_and_trailing_comma_parse() {
 fn all_builtin_keymap_keystrokes_parse() {
     for (source, os) in [
         ("default-macos.json", OperatingSystem::Mac),
-        ("default-linux.json", OperatingSystem::Linux),
         ("default-windows.json", OperatingSystem::Windows),
     ] {
         let groups = parse_builtin_keymap(source);
@@ -153,8 +147,6 @@ fn default_keymap_resolves_to_platform_asset() {
     assert_eq!(default_source, "default-macos.json");
     #[cfg(target_os = "windows")]
     assert_eq!(default_source, "default-windows.json");
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    assert_eq!(default_source, "default-linux.json");
 }
 
 #[gpui::test]
@@ -167,10 +159,15 @@ fn init_registers_bindings_and_shortcut_queries(cx: &mut TestAppContext) {
             keybindings.display_shortcut(&zcv_actions::Save),
             Some("⌘S".to_string())
         );
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
         assert_eq!(
             keybindings.display_shortcut(&zcv_actions::Save),
             Some("Ctrl+S".to_string())
+        );
+        #[cfg(target_os = "windows")]
+        assert_eq!(
+            keybindings.display_shortcut(&zcv_actions::MinimizeWindow),
+            Some("Ctrl+M".to_string())
         );
     });
 }
@@ -180,7 +177,6 @@ fn init_registers_bindings_and_shortcut_queries(cx: &mut TestAppContext) {
 fn version_control_keymap_binds_commit_on_every_platform() {
     for (source, keys) in [
         ("default-macos.json", "cmd-enter"),
-        ("default-linux.json", "ctrl-enter"),
         ("default-windows.json", "ctrl-enter"),
     ] {
         let groups = parse_builtin_keymap(source);
@@ -251,11 +247,7 @@ fn macos_editor_keymap_binds_structured_selection_pair() {
 /// 替换框的 Enter 语义由 in_replace 标签分组声明，不得缺失或退化。
 #[test]
 fn search_replace_input_enter_is_declared_by_in_replace_on_every_platform() {
-    for source in [
-        "default-macos.json",
-        "default-linux.json",
-        "default-windows.json",
-    ] {
+    for source in ["default-macos.json", "default-windows.json"] {
         let groups = parse_builtin_keymap(source);
         let in_replace = groups
             .iter()
@@ -277,11 +269,7 @@ fn search_replace_input_enter_is_declared_by_in_replace_on_every_platform() {
 /// 变更树快捷键不得泄漏到同一面板内的提交信息编辑器。
 #[test]
 fn version_control_tree_keymap_is_scoped_on_every_platform() {
-    for source in [
-        "default-macos.json",
-        "default-linux.json",
-        "default-windows.json",
-    ] {
+    for source in ["default-macos.json", "default-windows.json"] {
         let groups = parse_builtin_keymap(source);
         let changes_tree = groups
             .iter()
@@ -327,11 +315,7 @@ fn macos_display_uses_key_cap_symbols() {
 #[gpui::test]
 fn editor_keymap_covers_line_selection_extensions(cx: &mut TestAppContext) {
     cx.update(|_cx| {
-        for source in [
-            "default-macos.json",
-            "default-linux.json",
-            "default-windows.json",
-        ] {
+        for source in ["default-macos.json", "default-windows.json"] {
             let groups = parse_builtin_keymap(source);
             let editor = groups
                 .iter()
@@ -354,11 +338,7 @@ fn editor_keymap_covers_line_selection_extensions(cx: &mut TestAppContext) {
 /// 无选区时终端的 Ctrl-C 必须发送中断字符；有选区时的复制由 `Terminal && selection` 上下文单独声明（见下方优先级测试）。
 #[test]
 fn terminal_keymap_binds_ctrl_c_to_interrupt_on_every_platform() {
-    for source in [
-        "default-macos.json",
-        "default-linux.json",
-        "default-windows.json",
-    ] {
+    for source in ["default-macos.json", "default-windows.json"] {
         let groups = parse_builtin_keymap(source);
         let terminal = groups
             .iter()
@@ -372,75 +352,68 @@ fn terminal_keymap_binds_ctrl_c_to_interrupt_on_every_platform() {
     }
 }
 
-/// 终端粘贴键位在 Windows 与 Linux 保持一致：ctrl-v 与 ctrl-shift-v 都是粘贴。
-/// 有意偏离 Zed 的 Linux 惯例（把 ctrl-v 留给 shell 的 literal-next）：
-/// Zcv 的终端键位跨平台统一，极少使用的 literal-next 可由用户自定义 keymap 找回。
 #[test]
-fn terminal_paste_shortcuts_are_uniform_across_platforms() {
-    for source in ["default-linux.json", "default-windows.json"] {
-        let groups = parse_builtin_keymap(source);
-        let terminal = groups
-            .iter()
-            .find(|group| group.context.as_deref() == Some("Terminal"))
-            .unwrap_or_else(|| panic!("{source} 缺少 Terminal 上下文"));
-        assert_eq!(
-            terminal.bindings.get("ctrl-v").map(RawAction::name),
-            Some("editor::Paste"),
-            "{source} 终端的 ctrl-v 应为粘贴"
-        );
-        assert_eq!(
-            terminal.bindings.get("ctrl-shift-v").map(RawAction::name),
-            Some("editor::Paste"),
-            "{source} 终端的 ctrl-shift-v 应保持粘贴"
-        );
-    }
+fn windows_terminal_binds_both_paste_shortcuts() {
+    let source = "default-windows.json";
+    let groups = parse_builtin_keymap(source);
+    let terminal = groups
+        .iter()
+        .find(|group| group.context.as_deref() == Some("Terminal"))
+        .unwrap_or_else(|| panic!("{source} 缺少 Terminal 上下文"));
+    assert_eq!(
+        terminal.bindings.get("ctrl-v").map(RawAction::name),
+        Some("editor::Paste"),
+        "{source} 终端的 ctrl-v 应为粘贴"
+    );
+    assert_eq!(
+        terminal.bindings.get("ctrl-shift-v").map(RawAction::name),
+        Some("editor::Paste"),
+        "{source} 终端的 ctrl-shift-v 应保持粘贴"
+    );
 }
 
-/// 有选区时终端的 ctrl-c 优先解析为复制，无选区时保持中断；
-/// 两个平台共用同一组绑定，行为不得分叉。
 #[gpui::test]
-fn terminal_ctrl_c_prefers_copy_when_selection_exists(cx: &mut TestAppContext) {
+fn windows_terminal_ctrl_c_prefers_copy_when_selection_exists(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        for source in ["default-linux.json", "default-windows.json"] {
-            let json = zcv_assets::text(&format!("keymaps/{source}"))
-                .unwrap_or_else(|_| panic!("缺少内置快捷键 {source}"));
-            let keybindings = load_json(source, &json, cx)
-                .unwrap_or_else(|error| panic!("{source} 应能加载：{error}"));
-            let keymap = Keymap::new(keybindings.bindings);
-            let keystroke = [Keystroke::parse("ctrl-c").expect("ctrl-c 应合法")];
+        let source = "default-windows.json";
+        let json = zcv_assets::text(&format!("keymaps/{source}"))
+            .unwrap_or_else(|_| panic!("缺少内置快捷键 {source}"));
+        let keybindings = load_json(source, &json, cx)
+            .unwrap_or_else(|error| panic!("{source} 应能加载：{error}"));
+        let keymap = Keymap::new(keybindings.bindings);
+        let keystroke = [Keystroke::parse("ctrl-c").expect("ctrl-c 应合法")];
 
-            let with_selection = keymap.bindings_for_input(
-                &keystroke,
-                &[
-                    KeyContext::parse("Workspace").expect("工作区上下文应合法"),
-                    KeyContext::parse("Terminal selection").expect("选区上下文应合法"),
-                ],
-            );
-            assert_eq!(
-                with_selection
-                    .0
-                    .first()
-                    .map(|binding| binding.action().name()),
-                Some("editor::Copy"),
-                "{source} 有选区时 ctrl-c 应优先复制"
-            );
+        let with_selection = keymap.bindings_for_input(
+            &keystroke,
+            &[
+                KeyContext::parse("Workspace").expect("工作区上下文应合法"),
+                KeyContext::parse("Terminal selection").expect("选区上下文应合法"),
+            ],
+        );
+        assert_eq!(
+            with_selection
+                .0
+                .first()
+                .map(|binding| binding.action().name()),
+            Some("editor::Copy"),
+            "{source} 有选区时 ctrl-c 应优先复制"
+        );
 
-            let without_selection = keymap.bindings_for_input(
-                &keystroke,
-                &[
-                    KeyContext::parse("Workspace").expect("工作区上下文应合法"),
-                    KeyContext::parse("Terminal").expect("终端上下文应合法"),
-                ],
-            );
-            assert_eq!(
-                without_selection
-                    .0
-                    .first()
-                    .map(|binding| binding.action().name()),
-                Some("terminal::Interrupt"),
-                "{source} 无选区时 ctrl-c 应保持中断"
-            );
-        }
+        let without_selection = keymap.bindings_for_input(
+            &keystroke,
+            &[
+                KeyContext::parse("Workspace").expect("工作区上下文应合法"),
+                KeyContext::parse("Terminal").expect("终端上下文应合法"),
+            ],
+        );
+        assert_eq!(
+            without_selection
+                .0
+                .first()
+                .map(|binding| binding.action().name()),
+            Some("terminal::Interrupt"),
+            "{source} 无选区时 ctrl-c 应保持中断"
+        );
     });
 }
 
@@ -449,7 +422,6 @@ fn terminal_ctrl_c_prefers_copy_when_selection_exists(cx: &mut TestAppContext) {
 fn zoom_keymaps_keep_content_ui_and_terminal_scopes_distinct() {
     for (source, content_keys, ui_keys, terminal_keys) in [
         ("default-macos.json", "cmd-=", "alt-cmd-=", "cmd-="),
-        ("default-linux.json", "ctrl-=", "ctrl-alt-=", "ctrl-="),
         ("default-windows.json", "ctrl-=", "ctrl-alt-=", "ctrl-="),
     ] {
         let groups = parse_builtin_keymap(source);
@@ -487,7 +459,6 @@ fn terminal_font_size_binding_overrides_global_binding(cx: &mut TestAppContext) 
     cx.update(|cx| {
         for (source, keys) in [
             ("default-macos.json", "cmd-="),
-            ("default-linux.json", "ctrl-="),
             ("default-windows.json", "ctrl-="),
         ] {
             let json = zcv_assets::text(&format!("keymaps/{source}"))
@@ -554,7 +525,6 @@ fn macos_discard_changes_keymap_is_scoped_to_changes_tree() {
 fn project_tree_and_open_directory_shortcuts_are_consistent_across_platforms() {
     for (source, open_keys, replace_all_keys) in [
         ("default-macos.json", "cmd-o", "cmd-enter"),
-        ("default-linux.json", "ctrl-o", "ctrl-enter"),
         ("default-windows.json", "ctrl-o", "ctrl-enter"),
     ] {
         let groups = parse_builtin_keymap(source);
@@ -605,11 +575,7 @@ fn project_tree_and_open_directory_shortcuts_are_consistent_across_platforms() {
 fn escape_bindings_layer_by_context_without_capturing_terminal(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let escape = [Keystroke::parse("escape").expect("escape 应合法")];
-        for source in [
-            "default-macos.json",
-            "default-linux.json",
-            "default-windows.json",
-        ] {
+        for source in ["default-macos.json", "default-windows.json"] {
             let json = zcv_assets::text(&format!("keymaps/{source}"))
                 .unwrap_or_else(|_| panic!("缺少内置快捷键 {source}"));
             let keybindings = load_json(source, &json, cx)

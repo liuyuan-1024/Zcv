@@ -2,8 +2,7 @@ use super::*;
 use crate::{Session, cleanup};
 use log::Level;
 use std::collections::BTreeMap;
-#[cfg(target_os = "linux")]
-use std::fs::OpenOptions;
+
 fn policy() -> Policy {
     Policy {
         level: LevelFilter::Info,
@@ -332,17 +331,17 @@ fn non_directory_root_fails_explicitly() {
     let temp = tempfile::NamedTempFile::new().unwrap();
     assert!(PreparedSession::new(temp.path(), &Session::new("1", "c", "b")).is_err());
 }
-#[cfg(target_os = "linux")]
+
 #[test]
-fn device_write_failure_is_a_health_error() {
+fn write_failure_is_a_health_error() {
     let temp = tempfile::tempdir().unwrap();
     let runtime = Runtime::start(
         PreparedSession::new(temp.path(), &Session::new("1", "c", "b")).unwrap(),
         policy(),
     )
     .unwrap();
-    let full = OpenOptions::new().write(true).open("/dev/full").unwrap();
-    runtime.backend.writer.lock().unwrap().file = full;
+    let file = tempfile::NamedTempFile::new_in(temp.path()).unwrap();
+    runtime.backend.writer.lock().unwrap().file = fs::File::open(file.path()).unwrap();
     Facade(runtime.backend.clone()).log(
         &Record::builder()
             .args(format_args!("事件"))

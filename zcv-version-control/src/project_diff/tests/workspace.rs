@@ -1,14 +1,15 @@
-use std::fs;
+use std::{cell::Cell, fs, rc::Rc};
 
-use gpui::TestAppContext;
+use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px};
+use serde_json::json;
 
 use zcv_actions::DeployDocumentFind;
 use zcv_editor::DiffHunkDelegate;
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_workspace::{PaneToolbarItemLocation, PaneToolbarItemView};
+use zcv_workspace::{PaneToolbarItemLocation, PaneToolbarItemView, Panel, PanelEvent};
 
 use super::{super::*, support::*};
-use crate::test_support::test_project;
+use crate::{VersionControlPanel, test_support::test_project};
 
 fn assert_project_diff_find_seeds_query_from_editor_selection(
     kind: ProjectDiffKind,
@@ -65,31 +66,46 @@ fn assert_project_diff_find_seeds_query_from_editor_selection(
     assert_eq!(query, "alpha");
 }
 
-/// 活动 Item 是本差异视图时工具栏显示在右侧；其他 Item 时隐藏。
+/// 活动 Item 是非空差异视图时工具栏显示在右侧；空差异视图或其他 Item 时隐藏。
 #[gpui::test]
 fn project_diff_controls_follow_active_item(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let project = test_project(directory.path().to_path_buf(), cx);
+    let empty_dir = tempfile::tempdir().expect("应创建临时项目目录");
+    let empty_project = test_project(empty_dir.path().to_path_buf(), cx);
     let controls = cx.new(ProjectDiffControls::new);
-    let (view, cx) =
-        cx.add_window_view(move |_, cx| DiffView::new(ProjectDiffKind::Staged, project, cx));
+    let (empty_view, cx) =
+        cx.add_window_view(move |_, cx| DiffView::new(ProjectDiffKind::Staged, empty_project, cx));
+    cx.update(|window, cx| {
+        let location = controls.update(cx, |controls, cx| {
+            controls.set_active_pane_item(Some(&empty_view as &dyn ItemHandle), window, cx)
+        });
+        assert_eq!(location, PaneToolbarItemLocation::Hidden);
+        assert!(controls.read(cx).binding.active_bar().is_none());
+        let target = empty_view
+            .read(cx)
+            .as_searchable(&empty_view, cx)
+            .expect("空集合保留搜索入口");
+        assert!(!target.supports_search(cx), "无文本来源时搜索能力不可用");
+
+        let handle: &dyn ItemHandle = &empty_view;
+        assert!(
+            handle.act_as::<Editor>(cx).is_none(),
+            "空视图不暴露隐藏编辑器"
+        );
+    });
+
+    let (_dir, root) = repository_with_files(&[("a.rs", b"old\n")]);
+    fs::write(root.join("a.rs"), "new\n").unwrap();
+    run_in(&root, &["git", "add", "."]);
+    let project = test_project(root, cx);
+    let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Staged, project, cx));
+    cx.run_until_parked();
     cx.update(|window, cx| {
         let location = controls.update(cx, |controls, cx| {
             controls.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
         });
         assert_eq!(location, PaneToolbarItemLocation::PrimaryRight);
-        let target = view
-            .read(cx)
-            .as_searchable(&view, cx)
-            .expect("空集合保留搜索入口");
-        assert!(!target.supports_search(cx), "无文本来源时搜索能力不可用");
-
-        let handle: &dyn ItemHandle = &view;
-        assert!(
-            handle.act_as::<Editor>(cx).is_none(),
-            "空视图不暴露隐藏编辑器"
-        );
+        assert!(controls.read(cx).binding.active_bar().is_some());
 
         let hidden = controls.update(cx, |controls, cx| {
             controls.set_active_pane_item(None, window, cx)
@@ -113,8 +129,6 @@ fn staged_project_diff_find_seeds_query_from_editor_selection(cx: &mut TestAppCo
 #[gpui::test]
 fn diff_view_scroll_keeps_host_quiet_and_folding_notifies(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    use gpui::{ScrollDelta, ScrollEvent, point, px};
-    use std::{cell::Cell, rc::Rc};
 
     let base = "old\n".repeat(100);
     let (_directory, root) =
@@ -276,11 +290,6 @@ fn notice_controls_keep_collection_find_session_and_focus(cx: &mut TestAppContex
 
 #[gpui::test]
 fn panel_layout_restores_shared_grouping_before_opening_diff(cx: &mut TestAppContext) {
-    use crate::VersionControlPanel;
-    use gpui::VisualTestContext;
-    use std::{cell::Cell, rc::Rc};
-    use zcv_workspace::{Panel, PanelEvent};
-
     cx.set_global(SettingsStore::new(UserSettings::default()));
     cx.update(|cx| zcv_editor::init(cx, Arc::new(zcv_language::LanguageRegistry::new())));
     let (_dir, root) = repository_with_files(&[("a.md", b"old\n"), ("z.rs", b"old\n")]);
@@ -306,11 +315,11 @@ fn panel_layout_restores_shared_grouping_before_opening_diff(cx: &mut TestAppCon
         let button = visual
             .debug_bounds("version-control-grouping-button")
             .unwrap();
-        visual.simulate_click(button.center(), gpui::Modifiers::default());
+        visual.simulate_click(button.center(), Modifiers::default());
         visual.run_until_parked();
         assert!(changed.get(), "切换分组应通知工作区保存布局");
         let role = panel.read_with(visual, |panel, cx| panel.serialized_state(cx).unwrap());
-        assert_eq!(role, serde_json::json!({"grouping":"role"}));
+        assert_eq!(role, json!({"grouping":"role"}));
         (tree, role)
     };
     let project = test_project(root.clone(), cx);
@@ -335,7 +344,7 @@ fn panel_layout_restores_shared_grouping_before_opening_diff(cx: &mut TestAppCon
         })
     };
     assert_eq!(paths(visual), [root.join("z.rs"), root.join("a.md")]);
-    assert!(restore(serde_json::json!({"grouping":"invalid"}), visual).is_err());
+    assert!(restore(json!({"grouping":"invalid"}), visual).is_err());
     assert_eq!(paths(visual), [root.join("z.rs"), root.join("a.md")]);
     restore(tree, visual).unwrap();
     assert_eq!(paths(visual), [root.join("a.md"), root.join("z.rs")]);

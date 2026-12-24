@@ -9,7 +9,10 @@ use zcv_path::{AbsolutePathBuf, RelativePathBuf, compare_tree_entries};
 use zcv_project::{AutoFoldDir, ProjectDiffKind, RepositorySnapshot, auto_fold_dirs};
 use zcv_ui::TreeRow;
 
-use crate::project_diff::classify::{Role, role};
+use crate::project_diff::{
+    self,
+    classify::{Role, role},
+};
 
 /// 按用户界面顺序持有三类 Git 变更数据，字段顺序就是展示顺序。
 ///
@@ -365,18 +368,14 @@ pub(super) enum GitSection {
 
 impl GitSection {
     pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Staged => "已暂存",
-            Self::Unstaged => "未暂存",
-            Self::Conflict => "冲突",
-        }
+        project_diff::diff_title(self.into())
     }
 
     pub(super) fn empty_message(self) -> &'static str {
         match self {
-            Self::Staged => "没有已暂存的更改",
-            Self::Unstaged => "没有未暂存的更改",
-            Self::Conflict => "没有未解决的冲突",
+            Self::Staged => "暂存区没有更改",
+            Self::Unstaged => "工作区没有更改",
+            Self::Conflict => "冲突区没有未解决的冲突",
         }
     }
 }

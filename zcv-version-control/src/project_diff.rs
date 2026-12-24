@@ -14,6 +14,7 @@ use gpui::{
     AnyEntity, App, Context, Entity, EventEmitter, FocusHandle, Focusable, ParentElement, Render,
     SharedString, Styled, Subscription, Task, Window, div, prelude::*,
 };
+use serde_json::{Value, json};
 use zcv_actions::{
     DeployDocumentFind, DeployDocumentReplace, ExpandExcerpts, ExpandExcerptsDown,
     ExpandExcerptsUp, NextHunk, NextUnreviewedHunk, PrevHunk, PrevUnreviewedHunk,
@@ -60,11 +61,11 @@ fn resolved_hunk_visual_lines(resolved: &ResolvedDiffHunk) -> Range<usize> {
     }
 }
 
-fn diff_title(kind: ProjectDiffKind) -> &'static str {
+pub(crate) fn diff_title(kind: ProjectDiffKind) -> &'static str {
     match kind {
-        ProjectDiffKind::Staged => "已暂存更改",
-        ProjectDiffKind::Unstaged => "未暂存更改",
-        ProjectDiffKind::Conflict => "冲突解决",
+        ProjectDiffKind::Staged => "暂存区",
+        ProjectDiffKind::Unstaged => "工作区",
+        ProjectDiffKind::Conflict => "冲突区",
     }
 }
 
@@ -750,7 +751,7 @@ impl Item for DiffView {
     fn serialized_pane_item(&self, cx: &App) -> Option<SerializedPaneItem> {
         Some(SerializedPaneItem::Custom {
             kind: PROJECT_DIFF_SERIALIZED_KIND.into(),
-            state: serde_json::json!({
+            state: json!({
                 "kind": serialized_diff_kind(self.kind),
                 "active_path": self.active_path(cx),
             }),
@@ -854,7 +855,7 @@ impl SerializedItemProvider for ProjectDiffSerializedItemProvider {
 
     fn restore(
         &self,
-        state: serde_json::Value,
+        state: Value,
         project: Entity<Project>,
         window: &mut Window,
         cx: &mut Context<Workspace>,
@@ -871,17 +872,15 @@ impl SerializedItemProvider for ProjectDiffSerializedItemProvider {
     }
 }
 
-fn project_diff_state(
-    state: &serde_json::Value,
-) -> anyhow::Result<(ProjectDiffKind, Option<PathBuf>)> {
+fn project_diff_state(state: &Value) -> anyhow::Result<(ProjectDiffKind, Option<PathBuf>)> {
     let kind = state
         .get("kind")
-        .and_then(serde_json::Value::as_str)
+        .and_then(Value::as_str)
         .and_then(deserialize_diff_kind)
         .ok_or_else(|| anyhow::anyhow!("项目差异标签缺少有效分组"))?;
     let active_path = state
         .get("active_path")
-        .and_then(serde_json::Value::as_str)
+        .and_then(Value::as_str)
         .map(PathBuf::from);
     Ok((kind, active_path))
 }

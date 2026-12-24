@@ -1,11 +1,17 @@
-use std::fs;
+use std::{cell::Cell, fs, rc::Rc};
 
 use gpui::TestAppContext;
 use zcv_editor::ExcerptGap;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{Edit, TextRange, TransactionMetadata};
 
-use super::{super::*, support::*};
+use super::{
+    super::{
+        classify::{Role::*, noise, role},
+        *,
+    },
+    support::*,
+};
 use crate::test_support::test_project;
 
 fn wait_for_diff_ready(view: &Entity<DiffView>, cx: &mut TestAppContext) {
@@ -292,7 +298,6 @@ fn unreviewed_navigation_skips_reviewed_and_unfolds_target_file(cx: &mut TestApp
 #[gpui::test]
 fn diff_calculation_notifies_observers_for_review_controls(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    use std::{cell::Cell, rc::Rc};
 
     let (_dir, root, _file_path) = two_hunk_repository(10);
     let project = test_project(root, cx);
@@ -464,7 +469,6 @@ fn eleven_line_gap_offers_a_ten_line_step(cx: &mut TestAppContext) {
 
 #[test]
 fn review_classification_uses_explicit_components_and_precedence() {
-    use classify::{Role::*, noise, role};
     for (path, reason) in [
         ("Cargo.lock", "锁文件"),
         ("p/package-lock.json", "锁文件"),

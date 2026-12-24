@@ -33,7 +33,7 @@ fn headers_always_appear_and_partially_staged_entries_duplicate_across_sections(
             GitRow::Empty(_) | GitRow::Entry(_) => None,
         })
         .collect();
-    assert_eq!(headers, vec!["冲突", "已暂存", "未暂存"]);
+    assert_eq!(headers, vec!["冲突区", "暂存区", "工作区"]);
 
     // 条目位于 src/ 下，折叠时两组各出现一个 src 目录行。
     let entries = entry_keys(&rows);
@@ -74,8 +74,8 @@ fn expanded_empty_sections_show_unselectable_prompt_rows() {
     let trees = GitSections::default();
     let rows = flatten_rows(&trees, &HashSet::new(), &HashSet::new(), None);
 
-    assert_eq!(GitSection::Staged.empty_message(), "没有已暂存的更改");
-    assert_eq!(GitSection::Unstaged.empty_message(), "没有未暂存的更改");
+    assert_eq!(GitSection::Staged.empty_message(), "暂存区没有更改");
+    assert_eq!(GitSection::Unstaged.empty_message(), "工作区没有更改");
     assert_eq!(rows.len(), 6);
     assert!(matches!(
         rows[0],

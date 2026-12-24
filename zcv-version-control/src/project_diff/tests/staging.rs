@@ -1,6 +1,6 @@
 use std::{fs, process::Command};
 
-use gpui::{TestAppContext, px};
+use gpui::{ScrollDelta, ScrollEvent, TestAppContext, point, px};
 
 use zcv_buffer_diff::{DiffHunkKind, DiffHunkStaging};
 use zcv_multi_buffer::MultiBufferOffset;
@@ -241,7 +241,7 @@ fn partially_staged_file_has_distinct_staged_and_unstaged_views(cx: &mut TestApp
             !view.editor.read(cx).supports_replace(cx),
             "只读的已暂存差异不应支持替换"
         );
-        assert_eq!(view.tab_content_text(cx), "已暂存更改");
+        assert_eq!(view.tab_content_text(cx), "暂存区");
         assert_eq!(
             view.tab_icon(cx).map(|icon| icon.to_string()),
             Some("icons/lock.svg".into())
@@ -253,7 +253,7 @@ fn partially_staged_file_has_distinct_staged_and_unstaged_views(cx: &mut TestApp
             view.editor.read(cx).supports_replace(cx),
             "可编辑的未暂存差异应支持替换"
         );
-        assert_eq!(view.tab_content_text(cx), "未暂存更改");
+        assert_eq!(view.tab_content_text(cx), "工作区");
         assert_eq!(
             view.tab_icon(cx).map(|icon| icon.to_string()),
             Some("icons/diff.svg".into())
@@ -637,7 +637,6 @@ fn head_change_updates_staged_projection_without_rebuilding_file_list(cx: &mut T
 
 #[gpui::test]
 fn staging_the_visible_middle_file_preserves_the_scroll_boundary(cx: &mut TestAppContext) {
-    use gpui::{ScrollDelta, ScrollEvent, point};
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_directory, root) = notice_repository();
     let text = |prefix: &str, lines| {

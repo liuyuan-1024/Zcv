@@ -1,6 +1,6 @@
 use gpui::{
-    App, Context, Entity, EventEmitter, ParentElement, Render, Styled, Subscription, Window, div,
-    prelude::*,
+    App, Context, Empty, Entity, EventEmitter, ParentElement, Render, Styled, Subscription, Window,
+    div, prelude::*,
 };
 use zcv_actions::{NextUnreviewedHunk, PrevUnreviewedHunk};
 use zcv_find::FindBarBinding;
@@ -16,7 +16,7 @@ use super::DiffView;
 
 /// 项目差异的工具栏视图。
 ///
-/// 作为 Pane 工具项存在：活动 Item 是本差异视图时显示文件折叠和集合搜索，否则隐藏；
+/// 作为 Pane 工具项存在：活动 Item 是非空差异视图时显示文件折叠和集合搜索，无变更文件或其他 Item 时隐藏；
 /// 搜索目标解析为差异视图暴露的内层编辑器。
 pub(crate) struct ProjectDiffControls {
     active_view: Option<Entity<DiffView>>,
@@ -35,17 +35,25 @@ impl ProjectDiffControls {
         }
     }
 
+    fn non_empty_view(&self, cx: &App) -> Option<&Entity<DiffView>> {
+        self.active_view
+            .as_ref()
+            .filter(|view| !view.read(cx).document.file_list().files.is_empty())
+    }
+
     fn sync_binding(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PaneToolbarItemLocation {
-        let active = self.active_view.as_ref().and_then(|view| {
+        let non_empty_view = self.non_empty_view(cx);
+        let visible = non_empty_view.is_some();
+        let active = non_empty_view.and_then(|view| {
             let target = view.read(cx).as_searchable(view, cx)?.downgrade();
             Some((view.read(cx).find_bar.clone(), target))
         });
         self.binding.set_active(active, window, cx);
-        if self.active_view.is_some() {
+        if visible {
             PaneToolbarItemLocation::PrimaryRight
         } else {
             PaneToolbarItemLocation::Hidden
@@ -76,8 +84,8 @@ impl PaneToolbarItemView for ProjectDiffControls {
 
 impl Render for ProjectDiffControls {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(view) = self.active_view.clone() else {
-            return gpui::Empty.into_any_element();
+        let Some(view) = self.non_empty_view(cx).cloned() else {
+            return Empty.into_any_element();
         };
         let (folding, find_bar, kind, summary) = {
             let view = view.read(cx);

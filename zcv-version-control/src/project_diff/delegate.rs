@@ -4,8 +4,8 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
-    WeakEntity, Window, div, px,
+    AnyElement, App, Div, Empty, Entity, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Styled, WeakEntity, Window, div, px,
 };
 use zcv_actions::{ExpandExcerpts, ExpandExcerptsDown, ExpandExcerptsUp};
 use zcv_editor::{DiffHunkDelegate, Editor, EditorHunk, ExcerptGap, HunkControlTarget};
@@ -25,7 +25,7 @@ pub(super) struct ProjectDiffHunkDelegate {
 }
 
 /// 差异块操作条与代码行共享高度，外框不再叠加纵向内边距。
-fn inline_action_bar(height: Pixels, cx: &App) -> (gpui::Div, Pixels) {
+fn inline_action_bar(height: Pixels, cx: &App) -> (Div, Pixels) {
     let colors = *color::current(cx);
     let bar = Surface::inline(cx)
         .bg(colors.editor_background)
@@ -391,13 +391,13 @@ impl ProjectDiffHunkDelegate {
         cx: &mut App,
     ) -> AnyElement {
         let Some(view) = self.view.upgrade() else {
-            return gpui::Empty.into_any_element();
+            return Empty.into_any_element();
         };
         let (kind, is_created_file, review_state) = {
             let view = view.read(cx);
             let Some(subscription) = view.document.diff_for_buffer(hunk_source.buffer_id, cx)
             else {
-                return gpui::Empty.into_any_element();
+                return Empty.into_any_element();
             };
             let review_state = view.review.hunk_state(hunk_source, &view.document, cx);
             (
@@ -426,7 +426,7 @@ impl ProjectDiffHunkDelegate {
         };
 
         match kind {
-            ProjectDiffKind::Conflict => gpui::Empty.into_any_element(),
+            ProjectDiffKind::Conflict => Empty.into_any_element(),
             ProjectDiffKind::Unstaged => controls
                 .child(review_button)
                 .child(action_button(

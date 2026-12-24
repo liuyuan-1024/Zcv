@@ -229,7 +229,7 @@ fn open_diff_views_follow_active_repository(cx: &mut TestAppContext) {
         );
         assert_eq!(
             view.tab_content_text(cx),
-            format!("已暂存更改 · {second_name}")
+            format!("暂存区 · {second_name}")
         );
     });
 }

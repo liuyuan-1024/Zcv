@@ -462,6 +462,6 @@ fn empty_state_initializes_repository_and_builds_section_tree(cx: &mut TestAppCo
                 GitRow::Empty(_) | GitRow::Entry(_) => None,
             })
             .collect();
-        assert_eq!(headers, vec!["冲突", "已暂存", "未暂存"]);
+        assert_eq!(headers, vec!["冲突区", "暂存区", "工作区"]);
     });
 }

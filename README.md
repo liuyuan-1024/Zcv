@@ -1,6 +1,8 @@
 # Zcv
 
-Zcv 是一个以本地编辑体验为核心的代码编辑器，使用 Rust 与 GPUI 构建。
+Zcv 是一个面向 AI 时代的独立、高速本地代码阅读、审查与编辑工作台，使用 Rust 与 GPUI 构建。
+
+在 AI 大量生成与修改代码的时代，Zcv 以「看清改了什么 → 理解上下文与影响面 → 接受、局部手改或批注反馈给 AI → 验证结果」为核心工作流，同时保留零切换成本的顺手本地编辑体验。产品设计总纲见 [产品定位与设计](docs/产品定位与设计.md)。
 
 在 macOS 上关闭最后一个窗口后，应用仍会运行；再次点击 Dock 中的图标会重新打开最近项目，若没有有效的最近项目则打开空工作区。使用“退出”命令才会结束应用进程。
 
@@ -14,9 +16,9 @@ Windows 版启动时自动把当前 Zcv.exe 注册为本地文件的候选打开
 
 ## 当前范围
 
-- 本地项目、文本编辑、文件搜索、Git 变更、终端与预览。
+- 本地项目、多文件代码审查、文本编辑、文件搜索、Git 变更、终端与多模态预览（Markdown/Mermaid/公式、SVG、图片、HTML、LaTeX）。
 - 语法能力基于 Tree-sitter 与 `.scm` 查询文件。
-- 当前不引入实时协作、远程开发或 LSP 基础设施。
+- 当前不引入实时协作、远程开发、LSP 或内置绑定单一厂商的 AI 对话系统；面向所有外部 AI Agent 保持开放。
 - 打包版自动更新支持 macOS Apple Silicon 与 Windows x86_64，更新清单和产物分别经过签名与完整性校验。
 
 自动更新要求完整的应用安装目录与更新辅助程序；通过 Cargo 直接运行源码时不启用自动更新。打包、发布与更新协议见 [`zcv-update`](zcv-update/README.md)。
@@ -100,7 +102,7 @@ Buffer → LanguageBuffer → MultiBuffer → DisplayMap → Editor → EditorEl
 | [`zcv-multi-buffer`](zcv-multi-buffer/README.md) | 组织源文档片段，管理组合坐标、源映射与差异投影。 |
 | [`zcv-editor`](zcv-editor/README.md) | 显示投影、选择、滚动、输入与事务编排，以及布局、渲染和命中测试。 |
 | [`zcv-project`](zcv-project/README.md) | 本地项目、文件文档生命周期、Git 状态与项目级搜索。 |
-| [`zcv-activity`](zcv-activity/src/lib.rs) | 定义后台活动的状态和读取协议。 |
+| [`zcv-activity`](zcv-activity/README.md) | 定义后台活动的状态和读取协议。 |
 | [`zcv-workspace`](zcv-workspace/README.md) | `Item`、`Pane`、`Dock`、窗口状态与工作区装配。 |
 | [`zcv-ui`](zcv-ui/README.md) | 设计系统与可复用视觉组件。 |
 | [`zcv-update`](zcv-update/README.md) | 更新清单、产物校验与跨进程替换事务。 |
@@ -110,13 +112,13 @@ Buffer → LanguageBuffer → MultiBuffer → DisplayMap → Editor → EditorEl
 
 ## 项目级规范
 
-`docs/` 保存跨 crate 且需要统一遵守的架构与规范：
+`docs/` 保存跨 crate 且需要统一遵守的产品设计、架构与工程规范：
 
-- [交互架构](docs/交互架构.md)
-- [重导出规范](docs/重导出规范.md)
-- [数据目录规范](docs/数据目录规范.md)
-- [代码组织规范](docs/代码组织规范.md)
-- [架构决策记录](docs/架构决策记录.md)
+- [产品定位与设计](docs/产品定位与设计.md)
+- [编辑器架构](docs/编辑器架构.md)
+- [交互与视觉规范](docs/交互与视觉规范.md)
+- [代码与模块规范](docs/代码与模块规范.md)
+- [本地数据与诊断](docs/本地数据与诊断.md)
 - [跨平台能力边界](docs/跨平台能力边界.md)
 
 协作与修改原则以 [`AGENTS.md`](AGENTS.md) 为准。

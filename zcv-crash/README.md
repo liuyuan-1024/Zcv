@@ -26,4 +26,4 @@ cargo test -p zcv-crash --test collector -- panic-without-collector stalled-star
 cargo test -p zcv-crash --test collector
 ```
 
-测试替身、故意 panic 和原生异常只存在于测试目标，不提供产品菜单、生产测试 API 或 Cargo feature。真实转储需要允许本地 IPC 的原生执行环境；macOS 结果不能代替 Windows，开发构建不能代替发布包的采集与源码定位。详细材料、隐私和验证缺口见 [日志系统使用说明](../docs/日志系统使用说明.md)。
+测试替身、故意 panic 和原生异常只存在于测试目标，不提供产品菜单、生产测试 API 或 Cargo feature。真实转储需要允许本地 IPC 的原生执行环境；macOS 结果不能代替 Windows，开发构建不能代替发布包的采集与源码定位。详细材料、隐私和验证缺口见 [本地数据与诊断](../docs/本地数据与诊断.md)。

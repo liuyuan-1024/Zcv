@@ -1,6 +1,6 @@
 # zcv-keymap
 
-`zcv-keymap` 加载平台内置 keymap，经 GPUI action registry 解析为 `KeyBindings`，供应用注册与界面反向查询。
+`zcv-keymap` 加载平台内置 keymap，将解析完成的绑定直接交给 GPUI 的 `Keymap`。
 
 公共入口是 [`src/keymap.rs`](src/keymap.rs)。
 
@@ -14,12 +14,11 @@
 
 ## 所有权
 
-- `KeyBindings` 是 App 级 global，只能由 `init(cx)` 创建并写入。
-- 绑定列表字段私有，外部只能经 `display_shortcut` / `display_shortcut_named` 查询。
+- GPUI 的 `App` 持有唯一的键位表。加载器完成全部解析后一次性注册，不保存绑定副本。
+- `display_shortcut(action, cx)` 按完整动作（含参数）查询当前键位表，取最后注册的有效绑定并按平台格式显示。该查询提供应用级提示，不判断当前焦点能否执行动作。
 
 ## 不变量
 
-- 注册行为与界面提示同源：两者由同一次 keymap 加载产生，不维护第二份快捷键表。
 - 未知或非法 action 必须使加载失败，不能静默跳过。
 - 设计系统组件不直接依赖本 crate；调用方用 `display_shortcut(action, cx)` 解析文本后注入组件。
 

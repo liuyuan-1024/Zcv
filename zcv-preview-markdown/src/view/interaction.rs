@@ -160,9 +160,7 @@ impl SelectionController {
         self.pause_cursor_blinking(cx);
         self.drag_autoscroll
             .update(position, viewport, autoscroll_line_height);
-        if self.drag_autoscroll.is_active() {
-            self.schedule_drag_autoscroll(cx);
-        }
+        self.schedule_drag_autoscroll(cx);
         cx.notify();
     }
 
@@ -213,7 +211,7 @@ impl SelectionController {
 
     /// 调度下一次拖拽自动滚动 tick；已有 tick 在途时不重复调度，实体销毁时自动取消。
     fn schedule_drag_autoscroll(&mut self, cx: &mut Context<MarkdownPreviewView>) {
-        if self.drag_autoscroll_task.is_some() || !self.drag_autoscroll.is_active() {
+        if self.drag_autoscroll_task.is_some() || self.drag_autoscroll.delta().y == Pixels::ZERO {
             return;
         }
         self.drag_autoscroll_task = Some(cx.spawn(async move |this, cx| {
@@ -236,26 +234,16 @@ impl SelectionController {
             self.drag_autoscroll.clear();
             return;
         }
-        let delta = self.drag_autoscroll.delta();
-        if delta == point(Pixels::ZERO, Pixels::ZERO) {
-            return;
-        }
-        let max = scroll_handle.max_offset();
-        let current = scroll_handle.offset();
-        let target = point(
-            (current.x + delta.x).clamp(Pixels::ZERO, max.x),
-            (current.y + delta.y).clamp(-max.y, Pixels::ZERO),
-        );
-        if target == current {
-            // 已到内容边界：停止自动滚动，避免定时器空转。
+        let Some((target, hit_position)) = drag_scroll(
+            scroll_handle.offset(),
+            scroll_handle.max_offset(),
+            self.drag_autoscroll.position(),
+            self.drag_autoscroll.delta(),
+        ) else {
             self.drag_autoscroll.clear();
             return;
-        }
+        };
         scroll_handle.set_offset(target);
-        // 本帧几何尚未随滚动更新：把指针换算到滚动前的坐标系再命中，
-        // 等效于内容滚动后指针相对内容继续移动。
-        let position = self.drag_autoscroll.position();
-        let hit_position = point(position.x - delta.x, position.y - delta.y);
         let offset = self.layout.borrow().index_for_position(hit_position);
         if let Some(offset) = offset {
             self.selection.update_selection(&self.selectable, offset);
@@ -265,3 +253,22 @@ impl SelectionController {
         self.schedule_drag_autoscroll(cx);
     }
 }
+
+/// 外层预览只纵向滚动。命中几何仍属于上一帧，指针只需抵消边界内实际发生的位移。
+fn drag_scroll(
+    current: Point<Pixels>,
+    max: Point<Pixels>,
+    position: Point<Pixels>,
+    delta: Point<Pixels>,
+) -> Option<(Point<Pixels>, Point<Pixels>)> {
+    let target_y = (current.y + delta.y).clamp(-max.y, Pixels::ZERO);
+    let moved = target_y - current.y;
+    (moved != Pixels::ZERO).then_some((
+        point(current.x, target_y),
+        point(position.x, position.y - moved),
+    ))
+}
+
+#[cfg(test)]
+#[path = "tests/interaction_tests.rs"]
+mod tests;

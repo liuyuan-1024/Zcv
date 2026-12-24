@@ -1,6 +1,6 @@
 //! 快捷键加载与解析。
 //!
-//! 内置平台快捷键经 GPUI action registry 解析为 [`KeyBindings`]，供应用注册和 UI 反向查询。
+//! 内置平台快捷键解析后直接注册到 GPUI 的键位表。
 //! keymap 文件按 JSONC 解析。
 
 use std::{
@@ -15,57 +15,24 @@ use serde_json::Value;
 
 mod platform;
 
-// ── 公开类型 ─────────────────────────────────────────────────────────
-
-/// 快捷键绑定集合：GPUI 注册与 UI 反向查询共用同一数据源。
-pub struct KeyBindings {
-    bindings: Vec<KeyBinding>,
-}
-
-impl KeyBindings {
-    /// 根据完整 action（包括参数）查询当前平台的快捷键显示字符串。
-    ///
-    /// - macOS：修饰键显示为符号（`cmd-shift-e` → `⌘⇧E`）
-    /// - Windows：修饰键显示为文本（`ctrl-shift-e` → `Ctrl+Shift+E`）
-    pub fn display_shortcut(&self, action: &dyn Action) -> Option<String> {
-        self.bindings
-            .iter()
-            .find(|binding| binding.action().partial_eq(action))
-            .map(|binding| platform::display_keystrokes(binding.keystrokes()))
-    }
-}
-
-/// 从 App 的 [`KeyBindings`] 全局解析 action 的显示快捷键文本。
-///
-/// 供 UI 装配层在构造按钮/图标提示前解析；
-/// 设计系统组件只消费已解析文本，不依赖快捷键注册表。
+/// 查询完整动作（含参数）的应用级提示。按 GPUI 的显示优先级取最后注册的有效绑定。
 pub fn display_shortcut(action: &dyn Action, cx: &App) -> Option<String> {
-    cx.try_global::<KeyBindings>()
-        .and_then(|bindings| bindings.display_shortcut(action))
+    cx.key_bindings()
+        .borrow()
+        .bindings_for_action(action)
+        .next_back()
+        .map(|binding| platform::display_keystrokes(binding.keystrokes()))
 }
-
-impl gpui::Global for KeyBindings {}
-
-// ── 公开函数 ─────────────────────────────────────────────────────────
 
 /// 在应用启动阶段加载并注册当前平台的内置快捷键。
-///
-/// GPUI 负责命令分发，`KeyBindings` 全局值负责向按钮和菜单提供快捷键提示；
-/// 两者必须来自同一次加载，避免注册行为与界面提示使用不同数据源。
 pub fn init(cx: &mut App) -> Result<()> {
-    let keybindings = load(cx)?;
-    cx.bind_keys(keybindings.bindings.clone());
-    cx.set_global(keybindings);
+    let (source, json) = platform::keymap()?;
+    let bindings = load_json(source, &json, cx)?;
+    cx.bind_keys(bindings);
     Ok(())
 }
 
-/// 加载当前平台的内置 keymap。
-fn load(cx: &App) -> Result<KeyBindings> {
-    let (source, json) = platform::keymap()?;
-    load_json(source, &json, cx)
-}
-
-pub(crate) fn load_json(source: &str, json: &str, cx: &App) -> Result<KeyBindings> {
+fn load_json(source: &str, json: &str, cx: &App) -> Result<Vec<KeyBinding>> {
     let groups: Vec<RawBindingGroup> = serde_json_lenient::from_str(json)
         .with_context(|| format!("{source} 不是合法的 keymap JSONC"))?;
 
@@ -100,7 +67,7 @@ pub(crate) fn load_json(source: &str, json: &str, cx: &App) -> Result<KeyBinding
         }
     }
 
-    Ok(KeyBindings { bindings })
+    Ok(bindings)
 }
 
 // ── 私有辅助函数 ─────────────────────────────────────────────────────

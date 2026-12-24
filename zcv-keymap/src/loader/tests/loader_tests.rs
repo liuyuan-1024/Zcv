@@ -20,7 +20,7 @@ fn every_platform_keymap_builds_every_registered_action(cx: &mut TestAppContext)
         ] {
             let keybindings =
                 load_json(source, &json, cx).expect("每个平台的全部内置绑定都应能构建");
-            assert!(!keybindings.bindings.is_empty());
+            assert!(!keybindings.is_empty());
             assert!(
                 cx.build_action("workspace::Save", None).is_ok(),
                 "workspace::Save 应已注册且 keymap 可引用"
@@ -45,8 +45,8 @@ fn built_in_keymap_rejects_unknown_actions(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn parameterized_actions_have_distinct_shortcuts(cx: &mut TestAppContext) {
-    let keybindings = cx.update(|cx| {
-        load_json(
+    cx.update(|cx| {
+        let bindings = load_json(
             "parameterized.json",
             r#"[{"bindings":{
                 "cmd-shift-e":["dock::FocusOrHidePanel",{"panel":"project-tree"}],
@@ -54,17 +54,18 @@ fn parameterized_actions_have_distinct_shortcuts(cx: &mut TestAppContext) {
             }}]"#,
             cx,
         )
-        .unwrap()
-    });
+        .unwrap();
+        cx.bind_keys(bindings);
 
-    assert_eq!(
-        keybindings.display_shortcut(&FocusOrHidePanel::new("project-tree")),
-        Some(display_for_test("cmd-shift-e"))
-    );
-    assert_eq!(
-        keybindings.display_shortcut(&FocusOrHidePanel::new("version-control")),
-        Some(display_for_test("cmd-shift-g"))
-    );
+        assert_eq!(
+            display_shortcut(&FocusOrHidePanel::new("project-tree"), cx),
+            Some(display_for_test("cmd-shift-e"))
+        );
+        assert_eq!(
+            display_shortcut(&FocusOrHidePanel::new("version-control"), cx),
+            Some(display_for_test("cmd-shift-g"))
+        );
+    });
 }
 
 #[test]
@@ -150,23 +151,44 @@ fn default_keymap_resolves_to_platform_asset() {
 }
 
 #[gpui::test]
+fn shortcut_tracks_gpui_registration_removal_and_disabled_bindings(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        init(cx).unwrap();
+        cx.clear_key_bindings();
+        assert_eq!(display_shortcut(&zcv_actions::Save, cx), None);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-j", zcv_actions::Save, None),
+            KeyBinding::new("ctrl-k", zcv_actions::Save, None),
+        ]);
+        assert_eq!(
+            display_shortcut(&zcv_actions::Save, cx),
+            Some(display_for_test("ctrl-k"))
+        );
+        cx.bind_keys([KeyBinding::new("ctrl-k", gpui::NoAction {}, None)]);
+        assert_eq!(
+            display_shortcut(&zcv_actions::Save, cx),
+            Some(display_for_test("ctrl-j"))
+        );
+    });
+}
+
+#[gpui::test]
 fn init_registers_bindings_and_shortcut_queries(cx: &mut TestAppContext) {
     cx.update(|cx| {
         init(cx).unwrap();
-        let keybindings = cx.global::<KeyBindings>();
         #[cfg(target_os = "macos")]
         assert_eq!(
-            keybindings.display_shortcut(&zcv_actions::Save),
+            display_shortcut(&zcv_actions::Save, cx),
             Some("⌘S".to_string())
         );
         #[cfg(target_os = "windows")]
         assert_eq!(
-            keybindings.display_shortcut(&zcv_actions::Save),
+            display_shortcut(&zcv_actions::Save, cx),
             Some("Ctrl+S".to_string())
         );
         #[cfg(target_os = "windows")]
         assert_eq!(
-            keybindings.display_shortcut(&zcv_actions::MinimizeWindow),
+            display_shortcut(&zcv_actions::MinimizeWindow, cx),
             Some("Ctrl+M".to_string())
         );
     });
@@ -380,7 +402,7 @@ fn windows_terminal_ctrl_c_prefers_copy_when_selection_exists(cx: &mut TestAppCo
             .unwrap_or_else(|_| panic!("缺少内置快捷键 {source}"));
         let keybindings = load_json(source, &json, cx)
             .unwrap_or_else(|error| panic!("{source} 应能加载：{error}"));
-        let keymap = Keymap::new(keybindings.bindings);
+        let keymap = Keymap::new(keybindings);
         let keystroke = [Keystroke::parse("ctrl-c").expect("ctrl-c 应合法")];
 
         let with_selection = keymap.bindings_for_input(
@@ -465,7 +487,7 @@ fn terminal_font_size_binding_overrides_global_binding(cx: &mut TestAppContext) 
                 .unwrap_or_else(|_| panic!("缺少内置快捷键 {source}"));
             let keybindings = load_json(source, &json, cx)
                 .unwrap_or_else(|error| panic!("{source} 应能加载：{error}"));
-            let keymap = Keymap::new(keybindings.bindings);
+            let keymap = Keymap::new(keybindings);
             let (bindings, _) = keymap.bindings_for_input(
                 &[Keystroke::parse(keys).expect("字号快捷键应合法")],
                 &[
@@ -580,7 +602,7 @@ fn escape_bindings_layer_by_context_without_capturing_terminal(cx: &mut TestAppC
                 .unwrap_or_else(|_| panic!("缺少内置快捷键 {source}"));
             let keybindings = load_json(source, &json, cx)
                 .unwrap_or_else(|error| panic!("{source} 应能加载：{error}"));
-            let keymap = Keymap::new(keybindings.bindings);
+            let keymap = Keymap::new(keybindings);
 
             let resolve = |contexts: &[&str]| {
                 let parsed: Vec<_> = contexts

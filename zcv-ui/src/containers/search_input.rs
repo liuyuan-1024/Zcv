@@ -7,8 +7,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    Action, AnyElement, App, Div, IntoElement, ParentElement, SharedString, ViewElement, Window,
-    div, prelude::*,
+    Action, AnyElement, App, Div, IntoElement, ParentElement, SharedString, Window, div, prelude::*,
 };
 use zcv_actions::{FindNext, FindPrevious, ToggleCaseSensitive, ToggleRegex, ToggleWholeWord};
 use zcv_theme::scale;
@@ -110,6 +109,7 @@ type ToggleHandler = Rc<dyn Fn(MatchOption, &mut Window, &mut App)>;
 type ActionHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// 搜索输入框。
+#[derive(IntoElement)]
 pub struct SearchInput {
     id_prefix: SharedString,
     input: AnyElement,
@@ -184,14 +184,6 @@ impl SearchInput {
     pub fn external(mut self, element: impl IntoElement) -> Self {
         self.external.push(element.into_any_element());
         self
-    }
-}
-
-impl IntoElement for SearchInput {
-    type Element = ViewElement<Self>;
-
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }
 

@@ -4,9 +4,9 @@ use core::panic::Location;
 use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Corners, CursorStyle, DefiniteLength, DispatchPhase, Div, Element,
-    ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    ListState, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
+    Along, AnyElement, App, Axis, Bounds, Corners, CursorStyle, DefiniteLength, DispatchPhase, Div,
+    Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
+    LayoutId, ListState, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
     ScrollEvent, ScrollHandle, Style, Styled, UniformListDecoration, UniformListScrollHandle,
     Window, div, fill, point, px, relative, size,
 };
@@ -27,35 +27,6 @@ pub trait ScrollableHandle: 'static + Clone {
     fn offset(&self) -> Point<Pixels>;
     fn drag_started(&self) {}
     fn drag_ended(&self) {}
-}
-
-#[derive(Clone, Copy)]
-enum ScrollbarAxis {
-    Vertical,
-    Horizontal,
-}
-
-impl ScrollbarAxis {
-    fn max_offset(self, offset: Point<Pixels>) -> Pixels {
-        match self {
-            Self::Vertical => offset.y,
-            Self::Horizontal => offset.x,
-        }
-    }
-
-    fn coordinate(self, point: Point<Pixels>) -> Pixels {
-        match self {
-            Self::Vertical => point.y,
-            Self::Horizontal => point.x,
-        }
-    }
-
-    fn set_offset(self, point: &mut Point<Pixels>, value: Pixels) {
-        match self {
-            Self::Vertical => point.y = value,
-            Self::Horizontal => point.x = value,
-        }
-    }
 }
 
 impl ScrollableHandle for UniformListScrollHandle {
@@ -112,7 +83,7 @@ impl ScrollableHandle for ScrollHandle {
 #[derive(Clone)]
 pub struct Scrollbar<T: ScrollableHandle> {
     handle: T,
-    axis: ScrollbarAxis,
+    axis: Axis,
     interaction: Rc<ScrollbarInteraction>,
 }
 
@@ -120,7 +91,7 @@ impl<T: ScrollableHandle> Scrollbar<T> {
     pub fn vertical(handle: T) -> Self {
         Self {
             handle,
-            axis: ScrollbarAxis::Vertical,
+            axis: Axis::Vertical,
             interaction: Rc::new(ScrollbarInteraction::default()),
         }
     }
@@ -128,7 +99,7 @@ impl<T: ScrollableHandle> Scrollbar<T> {
     pub fn horizontal(handle: T) -> Self {
         Self {
             handle,
-            axis: ScrollbarAxis::Horizontal,
+            axis: Axis::Horizontal,
             interaction: Rc::new(ScrollbarInteraction::default()),
         }
     }
@@ -267,7 +238,7 @@ pub fn thumb_geometry(
 /// 滚动条的可渲染元素；通常通过 [`Scrollbar`] 构造。
 pub struct ScrollbarElement<T: ScrollableHandle> {
     handle: T,
-    axis: ScrollbarAxis,
+    axis: Axis,
     interaction: Rc<ScrollbarInteraction>,
     origin: Point<Pixels>,
 }
@@ -313,31 +284,26 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
         window: &mut Window,
         _cx: &mut App,
     ) -> Self::PrepaintState {
-        let viewport_bounds = Bounds::new(bounds.origin + self.origin, bounds.size);
-        let max_scroll = self.axis.max_offset(self.handle.max_offset());
+        let viewport_bounds = bounds + self.origin;
+        let max_scroll = self.handle.max_offset().along(self.axis);
         let width = scale::to_pixels(WIDTH, window);
         let inset = scale::to_pixels(INSET, window);
-        let track_length = match self.axis {
-            ScrollbarAxis::Vertical => (viewport_bounds.size.height - inset * 2.).max(Pixels::ZERO),
-            ScrollbarAxis::Horizontal => {
-                (viewport_bounds.size.width - inset * 2.).max(Pixels::ZERO)
-            }
-        };
+        let track_length = (viewport_bounds.size.along(self.axis) - inset * 2.).max(Pixels::ZERO);
         let (thumb_length, thumb_position, scroll_per_pixel) = thumb_geometry(
             track_length,
             max_scroll,
-            -self.axis.max_offset(self.handle.offset()),
+            -self.handle.offset().along(self.axis),
         )?;
         let thumb_position = inset + thumb_position;
         let thumb_bounds = match self.axis {
-            ScrollbarAxis::Vertical => Bounds::new(
+            Axis::Vertical => Bounds::new(
                 point(
                     viewport_bounds.right() - width - inset,
                     viewport_bounds.top() + thumb_position,
                 ),
                 size(width, thumb_length),
             ),
-            ScrollbarAxis::Horizontal => Bounds::new(
+            Axis::Horizontal => Bounds::new(
                 point(
                     viewport_bounds.left() + thumb_position,
                     viewport_bounds.bottom() - width - inset,
@@ -347,14 +313,14 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
         };
         // 可见滑块保持紧凑；交互区域扩展到右侧边缘，避免细滑块难以命中。
         let interaction_bounds = match self.axis {
-            ScrollbarAxis::Vertical => Bounds::new(
+            Axis::Vertical => Bounds::new(
                 point(thumb_bounds.left() - inset, thumb_bounds.top()),
                 size(
                     thumb_bounds.size.width + inset * 2.,
                     thumb_bounds.size.height,
                 ),
             ),
-            ScrollbarAxis::Horizontal => Bounds::new(
+            Axis::Horizontal => Bounds::new(
                 point(thumb_bounds.left(), thumb_bounds.top() - inset),
                 size(
                     thumb_bounds.size.width,
@@ -424,17 +390,16 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
                     last_mouse_position,
                     drag_scroll_position,
                 } if event.dragging() => {
-                    let position = axis.coordinate(event.position);
+                    let position = event.position.along(axis);
                     let delta = position - last_mouse_position;
-                    let max_scroll = axis.max_offset(handle.max_offset());
+                    let max_scroll = handle.max_offset().along(axis);
                     let scroll_position = (drag_scroll_position + delta * scroll_per_pixel)
                         .clamp(Pixels::ZERO, max_scroll);
                     interaction.0.set(ThumbState::Dragging {
                         last_mouse_position: position,
                         drag_scroll_position: scroll_position,
                     });
-                    let mut offset = handle.offset();
-                    axis.set_offset(&mut offset, -scroll_position);
+                    let offset = handle.offset().apply_along(axis, |_| -scroll_position);
                     handle.set_offset(offset);
                     window.refresh();
                     cx.stop_propagation();
@@ -461,11 +426,11 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
         let interaction = Rc::clone(&self.interaction);
         let handle = self.handle.clone();
         crate::on_hitbox_press(hitbox.clone(), window, move |event, window, _| {
-            let drag_scroll_position = (-axis.max_offset(handle.offset()))
-                .clamp(Pixels::ZERO, axis.max_offset(handle.max_offset()));
+            let drag_scroll_position =
+                (-handle.offset().along(axis)).clamp(Pixels::ZERO, handle.max_offset().along(axis));
             interaction.set_state(
                 ThumbState::Dragging {
-                    last_mouse_position: axis.coordinate(event.position),
+                    last_mouse_position: event.position.along(axis),
                     drag_scroll_position,
                 },
                 window,

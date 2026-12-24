@@ -182,9 +182,9 @@ impl CursorAnimation {
     fn translate(&mut self, delta: Point<Pixels>) -> Option<Bounds<Pixels>> {
         let target = self.target?;
         let current = self.current?;
-        let shifted_target = Bounds::new(target.origin + delta, target.size);
+        let shifted_target = target + delta;
         self.target = Some(shifted_target);
-        self.current = Some(Bounds::new(current.origin + delta, current.size));
+        self.current = Some(current + delta);
         Some(shifted_target)
     }
 

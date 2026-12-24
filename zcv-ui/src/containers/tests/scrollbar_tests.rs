@@ -2,24 +2,24 @@ use super::*;
 
 use gpui::{Context, InteractiveElement, Modifiers, Render, TestAppContext};
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct TestScrollHandle {
-    requested_offset: Rc<Cell<Pixels>>,
+    requested_offset: Rc<Cell<Point<Pixels>>>,
     drag_started: Rc<Cell<bool>>,
 }
 
 impl ScrollableHandle for TestScrollHandle {
     fn max_offset(&self) -> Point<Pixels> {
-        point(Pixels::ZERO, px(1000.))
+        point(px(1000.), px(1000.))
     }
 
     fn set_offset(&self, point: Point<Pixels>) {
-        self.requested_offset.set(point.y);
+        self.requested_offset.set(point);
     }
 
     fn offset(&self) -> Point<Pixels> {
         // 模拟异步容器：拖拽事件之间，已呈现的偏移还没有更新。
-        point(Pixels::ZERO, Pixels::ZERO)
+        point(Pixels::ZERO, px(-8.))
     }
 
     fn drag_started(&self) {
@@ -46,10 +46,7 @@ impl Render for ScrollbarTestView {
 
 #[gpui::test]
 fn dragging_the_scrollbar_thumb_updates_its_handle(cx: &mut TestAppContext) {
-    let handle = TestScrollHandle {
-        requested_offset: Rc::new(Cell::new(Pixels::ZERO)),
-        drag_started: Rc::new(Cell::new(false)),
-    };
+    let handle = TestScrollHandle::default();
     let scrollbar = Scrollbar::vertical(handle.clone());
     let render_count = Rc::new(Cell::new(0));
     let (_, cx) = cx.add_window_view(move |_window, _cx| ScrollbarTestView {
@@ -77,17 +74,42 @@ fn dragging_the_scrollbar_thumb_updates_its_handle(cx: &mut TestAppContext) {
     );
 
     assert!(
-        handle.requested_offset.get() < first_offset,
+        handle.requested_offset.get().y < first_offset.y,
         "异步偏移尚未刷新时，连续拖动仍应累积"
     );
 }
 
 #[gpui::test]
+fn horizontal_drag_preserves_vertical_offset(cx: &mut TestAppContext) {
+    let handle = TestScrollHandle::default();
+    let scrollbar = Scrollbar::horizontal(handle.clone());
+    let (_, cx) = cx.add_window_view(move |_, _| ScrollbarTestView {
+        covered: false,
+        scrollbar,
+        render_count: Rc::default(),
+    });
+    cx.refresh().expect("测试窗口应完成首次绘制");
+    let thumb = cx.update(|window, _| {
+        point(
+            window.bounds().left() + px(10.),
+            window.bounds().bottom() - px(4.),
+        )
+    });
+    cx.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::default());
+    cx.refresh().expect("按下滑块后应刷新");
+    cx.simulate_mouse_move(
+        thumb + point(px(120.), px(-20.)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    let offset = handle.requested_offset.get();
+    assert!(offset.x < Pixels::ZERO);
+    assert_eq!(offset.y, handle.offset().y);
+}
+
+#[gpui::test]
 fn hovering_scrollbar_thumb_transitions_state_and_refreshes_immediately(cx: &mut TestAppContext) {
-    let handle = TestScrollHandle {
-        requested_offset: Rc::new(Cell::new(Pixels::ZERO)),
-        drag_started: Rc::new(Cell::new(false)),
-    };
+    let handle = TestScrollHandle::default();
     let scrollbar = Scrollbar::vertical(handle);
     let interaction = Rc::clone(&scrollbar.interaction);
     let render_count = Rc::new(Cell::new(0));
@@ -143,10 +165,7 @@ fn hovering_scrollbar_thumb_transitions_state_and_refreshes_immediately(cx: &mut
 
 #[gpui::test]
 fn covered_scrollbar_cannot_start_dragging(cx: &mut TestAppContext) {
-    let handle = TestScrollHandle {
-        requested_offset: Rc::new(Cell::new(Pixels::ZERO)),
-        drag_started: Rc::new(Cell::new(false)),
-    };
+    let handle = TestScrollHandle::default();
     let (_, cx) = cx.add_window_view(|_, _| ScrollbarTestView {
         covered: true,
         scrollbar: Scrollbar::vertical(handle.clone()),

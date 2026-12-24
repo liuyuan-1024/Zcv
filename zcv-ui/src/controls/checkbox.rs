@@ -2,7 +2,7 @@
 //!
 //! 构建在 [`Clickable`] 交互底座之上：外层使用统一的紧凑正方形热区承载点击与悬停反馈，内层视觉方框保持 `window.rem_size()`，使视觉尺寸与图标体系一致而交互热区易于命中。
 
-use gpui::{App, ElementId, IntoElement, RenderOnce, ViewElement, Window, div, prelude::*};
+use gpui::{App, ElementId, IntoElement, RenderOnce, Window, div, prelude::*};
 use zcv_theme::{color, radius};
 
 use crate::{Clickable, SvgIcon, TooltipSpec};
@@ -13,6 +13,7 @@ const CHECKBOX_HIT_GROUP: &str = "checkbox-hit-target";
 /// 未勾选边框使用弱化前景色的半透明值，使空心框在深浅主题与选中行上均保持一致对比度。
 const BORDER_OPACITY: f32 = 0.45;
 
+#[derive(IntoElement)]
 pub struct Checkbox {
     id: ElementId,
     base: Clickable,
@@ -54,14 +55,6 @@ impl Checkbox {
     pub fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.base = self.base.on_click(move |_, window, cx| handler(window, cx));
         self
-    }
-}
-
-impl IntoElement for Checkbox {
-    type Element = ViewElement<Self>;
-
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }
 

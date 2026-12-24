@@ -922,8 +922,8 @@ fn paint_graph(
     window: &mut Window,
 ) {
     let top = bounds.origin.y;
-    let bottom = bounds.origin.y + bounds.size.height;
-    let center_y = bounds.origin.y + bounds.size.height / 2.0;
+    let bottom = bounds.bottom();
+    let center_y = bounds.center().y;
     let lane_x = |lane: usize| bounds.origin.x + lane as f32 * LANE_WIDTH + LANE_WIDTH / 2.0;
     let dot_x = lane_x(layout.dot_lane);
 

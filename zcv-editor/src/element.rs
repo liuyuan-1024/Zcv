@@ -997,8 +997,7 @@ impl Element for EditorElement {
             // 内容原点 = text_left - scroll_offset.x：滚动增大时内容向左平移。
             let delta = point(scroll_offset.x - new_scroll_offset.x, Pixels::ZERO);
             layout.translate(delta);
-            ime_caret_bounds =
-                ime_caret_bounds.map(|bounds| Bounds::new(bounds.origin + delta, bounds.size));
+            ime_caret_bounds = ime_caret_bounds.map(|bounds| bounds + delta);
         }
         // 占位符元素按最终行原点 prepaint，随后由 paint 阶段绘制。
         layout.prepaint_line_elements(window, cx);

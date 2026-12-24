@@ -3,12 +3,13 @@
 //! 统一菜单、列表项和 Tooltip 等位置的快捷键视觉样式；
 //! 组件只消费调用方已解析的快捷键文本，不依赖快捷键注册表。
 
-use gpui::{App, IntoElement, RenderOnce, SharedString, ViewElement, Window, div, prelude::*, px};
+use gpui::{App, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px};
 use zcv_theme::{color, radius, scale, typography};
 
 use crate::TextTone;
 
 /// 快捷键展示文本。
+#[derive(IntoElement)]
 pub struct Shortcut {
     text: SharedString,
     disabled: bool,
@@ -32,14 +33,6 @@ impl Shortcut {
     pub fn debug_selector(mut self, selector: impl Into<String>) -> Self {
         self.debug_selector = Some(selector.into());
         self
-    }
-}
-
-impl IntoElement for Shortcut {
-    type Element = ViewElement<Self>;
-
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }
 

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     Action, AnyElement, App, Div, ElementId, Entity, IntoElement, RenderOnce, SharedString,
-    Stateful, ViewElement, Window, div, prelude::*,
+    Stateful, Window, div, prelude::*,
 };
 use zcv_actions::{DeployProjectFind, FocusQuickAccess, OpenSettings};
 use zcv_keymap::display_shortcut;
@@ -31,7 +31,7 @@ enum DefaultPageKind {
 }
 
 /// 只描述默认页面，不创建 Item、Editor 或 Buffer；宿主决定所在标签和文件条目。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, IntoElement)]
 pub struct DefaultPage {
     kind: DefaultPageKind,
 }
@@ -61,13 +61,6 @@ impl DefaultPage {
         Self {
             kind: DefaultPageKind::Message(message.into()),
         }
-    }
-}
-
-impl IntoElement for DefaultPage {
-    type Element = ViewElement<Self>;
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }
 

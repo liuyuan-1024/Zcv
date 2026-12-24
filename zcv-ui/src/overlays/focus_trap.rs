@@ -9,8 +9,7 @@ use std::{cell::RefCell, rc::Rc};
 use core::panic::Location;
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, FocusHandle, GlobalElementId, InspectorElementId,
-    IntoElement, KeyDownEvent, LayoutId, Modifiers, Pixels, RenderOnce, ViewElement, Window, div,
-    prelude::*,
+    IntoElement, KeyDownEvent, LayoutId, Modifiers, Pixels, RenderOnce, Window, div, prelude::*,
 };
 
 type FocusStopList = Rc<RefCell<Vec<FocusHandle>>>;
@@ -39,6 +38,7 @@ impl Drop for ActiveTrapGuard {
 }
 
 /// 封闭键盘焦点作用域容器。
+#[derive(IntoElement)]
 pub struct FocusTrap {
     id: ElementId,
     focus: FocusHandle,
@@ -68,14 +68,6 @@ impl FocusTrap {
     pub fn auto_focus_first(mut self, enabled: bool) -> Self {
         self.auto_focus_first = enabled;
         self
-    }
-}
-
-impl IntoElement for FocusTrap {
-    type Element = ViewElement<Self>;
-
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }
 

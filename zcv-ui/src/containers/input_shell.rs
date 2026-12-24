@@ -2,7 +2,7 @@
 
 use gpui::{
     AbsoluteLength, AnyElement, App, DefiniteLength, IntoElement, ParentElement, Pixels,
-    RenderOnce, ViewElement, Window, div, prelude::*,
+    RenderOnce, Window, div, prelude::*,
 };
 use zcv_theme::{fixed, radius, scale, typography};
 
@@ -11,6 +11,7 @@ use crate::Surface;
 /// 一行 = 一个带边框的输入容器 + 若干个外部插槽(输入容器右侧按钮区);
 /// 输入容器内提供文本输入位 + 若干个内部插槽(边框内右缘)。
 /// 组件本身不含搜索/替换语义:输入、内部插槽与外部插槽的内容全部由插入方给定。
+#[derive(IntoElement)]
 pub(crate) struct InputShell {
     input: AnyElement,
     internal: Vec<AnyElement>,
@@ -51,14 +52,6 @@ impl InputShell {
     pub(crate) fn external(mut self, element: impl IntoElement) -> Self {
         self.external.push(element.into_any_element());
         self
-    }
-}
-
-impl IntoElement for InputShell {
-    type Element = ViewElement<Self>;
-
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }
 

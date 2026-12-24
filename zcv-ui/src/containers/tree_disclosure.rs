@@ -2,10 +2,11 @@
 //!
 //! 构建在 [`Clickable`] 之上：外层使用紧凑热区扩大可点击范围并保留父行悬停，内层折叠图标保持 `window.rem_size()`，与树形图标体系对齐。
 
-use gpui::{App, ElementId, IntoElement, RenderOnce, Role, ViewElement, Window, prelude::*};
+use gpui::{App, ElementId, IntoElement, RenderOnce, Role, Window, prelude::*};
 
 use crate::{Clickable, SvgIcon, TooltipSpec};
 
+#[derive(IntoElement)]
 pub struct TreeDisclosure {
     base: Clickable,
     expanded: bool,
@@ -21,14 +22,6 @@ impl TreeDisclosure {
             base: Clickable::new(id).on_click(move |_, _, cx| on_toggle(cx)),
             expanded,
         }
-    }
-}
-
-impl IntoElement for TreeDisclosure {
-    type Element = ViewElement<Self>;
-
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }
 

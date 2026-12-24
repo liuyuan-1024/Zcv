@@ -344,7 +344,7 @@ impl EntityInputHandler for TerminalView {
     ) -> Option<Bounds<Pixels>> {
         // 光标格元素相对位置 + 元素窗口偏移 = 候选窗屏幕位置。
         self.last_cursor_bounds
-            .map(|bounds| Bounds::new(bounds.origin + element_bounds.origin, bounds.size))
+            .map(|bounds| bounds + element_bounds.origin)
     }
 
     fn character_index_for_point(

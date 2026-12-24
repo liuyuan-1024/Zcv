@@ -3,13 +3,12 @@
 //! 当展示图标或状态指示器需要与 [`Button::icon`]、[`Checkbox`]、[`TreeDisclosure`] 同栏并排或同列对齐时，用本组件包裹展示内容，使其共享 [`ButtonSize`] 正方形尺寸与居中圆心；
 //! 紧贴文字的行内图标仍直接使用 [`SvgIcon`]。
 
-use gpui::{
-    AnyElement, App, ElementId, IntoElement, RenderOnce, ViewElement, Window, div, prelude::*,
-};
+use gpui::{AnyElement, App, ElementId, IntoElement, RenderOnce, Window, div, prelude::*};
 
 use crate::{ButtonSize, TooltipSpec};
 
 /// 与 [`ButtonSize::Compact`] 图标按钮严格等宽等高的纯展示图标框。
+#[derive(IntoElement)]
 pub struct IconFrame {
     id: Option<ElementId>,
     tooltip: TooltipSpec,
@@ -36,14 +35,6 @@ impl IconFrame {
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.tooltip = TooltipSpec::from_lines([label]);
         self
-    }
-}
-
-impl IntoElement for IconFrame {
-    type Element = ViewElement<Self>;
-
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }
 

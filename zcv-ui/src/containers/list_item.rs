@@ -4,7 +4,7 @@
 
 use gpui::{
     AbsoluteLength, AnyElement, App, CursorStyle, Div, ElementId, IntoElement, RenderOnce,
-    Stateful, ViewElement, Window, div, prelude::*,
+    Stateful, Window, div, prelude::*,
 };
 use zcv_theme::{color, radius, scale};
 
@@ -20,6 +20,7 @@ fn cursor_for_state(disabled: bool) -> CursorStyle {
 }
 
 /// 通用列表项。
+#[derive(IntoElement)]
 pub struct ListItem {
     id: ElementId,
     disabled: bool,
@@ -109,14 +110,6 @@ impl ListItem {
     pub fn end_slot(mut self, slot: impl IntoElement) -> Self {
         self.end_slot = Some(slot.into_any_element());
         self
-    }
-}
-
-impl IntoElement for ListItem {
-    type Element = ViewElement<Self>;
-
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }
 

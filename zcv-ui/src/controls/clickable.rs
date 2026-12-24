@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui::{
     AbsoluteLength, AnyElement, App, BoxShadow, ClickEvent, CursorStyle, DefiniteLength, Div,
     ElementId, IntoElement, MouseButton, MouseUpEvent, ParentElement, Pixels, RenderOnce, Rgba,
-    Stateful, ViewElement, Window, div, prelude::*, px,
+    Stateful, Window, div, prelude::*, px,
 };
 use zcv_theme::{color, radius, scale, typography};
 
@@ -121,6 +121,7 @@ enum FlexSizing {
 }
 
 /// 自定义内容的鼠标交互容器。
+#[derive(IntoElement)]
 pub struct Clickable {
     id: ElementId,
     flex_sizing: FlexSizing,
@@ -237,14 +238,6 @@ impl Clickable {
 impl ParentElement for Clickable {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
         self.children.extend(elements);
-    }
-}
-
-impl IntoElement for Clickable {
-    type Element = ViewElement<Self>;
-
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }
 

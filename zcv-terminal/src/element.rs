@@ -440,7 +440,7 @@ impl Element for TerminalElement {
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             window.paint_quad(fill(bounds, layout.background));
             for rect in &layout.rects {
-                window.paint_quad(fill(shifted(rect.bounds, offset), rect.color));
+                window.paint_quad(fill(rect.bounds + offset, rect.color));
             }
             for run in &layout.text_runs {
                 // 滚动等重绘帧行内容不变，shape 结果直接命中缓存。
@@ -504,7 +504,7 @@ impl Element for TerminalElement {
                 );
                 if shaped
                     .paint(
-                        shifted(*cursor_bounds, offset).origin,
+                        cursor_bounds.origin + offset,
                         layout.line_height,
                         TextAlign::Left,
                         None,
@@ -519,7 +519,7 @@ impl Element for TerminalElement {
                 && let Some(cursor) = &layout.cursor
             {
                 let mut quad = cursor.quad.clone();
-                quad.bounds = shifted(quad.bounds, offset);
+                quad.bounds = quad.bounds + offset;
                 window.paint_quad(quad);
                 if let Some((text, color)) = &cursor.text {
                     let run = TextRun {
@@ -976,11 +976,6 @@ fn cell_highlight_style(cell: &Cell, cx: &mut App) -> HighlightStyle {
         }),
         ..Default::default()
     }
-}
-
-/// 平移矩形（Bounds 无 translate 方法，手动构造）。
-fn shifted(bounds: Bounds<Pixels>, offset: Point<Pixels>) -> Bounds<Pixels> {
-    Bounds::new(bounds.origin + offset, bounds.size)
 }
 
 /// 收束背景块为矩形（同色连续列）。

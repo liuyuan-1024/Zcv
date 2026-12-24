@@ -4,14 +4,15 @@
 //! 需要悬停提示时设置 id 与 label，其余场景无需 id。
 
 use gpui::{
-    App, ElementId, IntoElement, Pixels, RenderOnce, Rgba, SharedString, ViewElement, Window, div,
-    prelude::*, svg,
+    App, ElementId, IntoElement, Pixels, RenderOnce, Rgba, SharedString, Window, div, prelude::*,
+    svg,
 };
 use zcv_theme::color;
 
 use crate::TooltipSpec;
 
 /// 图标，自带统一默认样式（主题色 + UI 字型尺寸）。
+#[derive(IntoElement)]
 pub struct SvgIcon {
     id: Option<ElementId>,
     path: SharedString,
@@ -58,14 +59,6 @@ impl SvgIcon {
     pub fn shortcut(mut self, shortcut: Option<impl Into<String>>) -> Self {
         self.tooltip = self.tooltip.with_shortcut(shortcut);
         self
-    }
-}
-
-impl IntoElement for SvgIcon {
-    type Element = ViewElement<Self>;
-
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }
 

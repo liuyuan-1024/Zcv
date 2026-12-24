@@ -5,13 +5,14 @@
 
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    Rgba, Stateful, StatefulInteractiveElement, ViewElement, Window, div, prelude::*,
+    Rgba, Stateful, StatefulInteractiveElement, Window, div, prelude::*,
 };
 use zcv_theme::{color, scale};
 
 use crate::{bar_height, content_inset, control_inset};
 
 /// 标签页组件。
+#[derive(IntoElement)]
 pub struct Tab {
     div: Stateful<Div>,
     selected: bool,
@@ -63,13 +64,6 @@ impl Tab {
     pub fn end_slot(mut self, element: impl IntoElement) -> Self {
         self.end_slot = Some(element.into_any_element());
         self
-    }
-}
-
-impl IntoElement for Tab {
-    type Element = ViewElement<Self>;
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }
 

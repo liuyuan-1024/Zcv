@@ -264,11 +264,7 @@ impl Element for TriggerOverlay {
             }
             TriggerMode::Side { on_layout } => {
                 let clip = window.content_mask().bounds;
-                if trigger.bottom() <= clip.top()
-                    || trigger.top() >= clip.bottom()
-                    || trigger.right() <= clip.left()
-                    || trigger.left() >= clip.right()
-                {
+                if !trigger.intersects(&clip) {
                     if let Some(on_layout) = on_layout.take() {
                         on_layout(
                             OverlayPlacement {

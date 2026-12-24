@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, SharedString, ViewElement, Window, prelude::*};
+use gpui::{AnyElement, App, SharedString, Window, prelude::*};
 use zcv_actions::{ReplaceAll, ReplaceNext};
 
 use crate::{Button, ShortcutResolver};
@@ -15,6 +15,7 @@ use super::input_shell::InputShell;
 type ActionHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// 替换输入框。
+#[derive(IntoElement)]
 pub struct ReplaceInput {
     id_prefix: SharedString,
     input: AnyElement,
@@ -52,14 +53,6 @@ impl ReplaceInput {
     pub fn on_replace_all(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.replace_all = Some(Rc::new(handler));
         self
-    }
-}
-
-impl IntoElement for ReplaceInput {
-    type Element = ViewElement<Self>;
-
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }
 

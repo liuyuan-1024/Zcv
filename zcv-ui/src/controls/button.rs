@@ -4,8 +4,8 @@
 //! 图标部分委托 `SvgIcon` 渲染。
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, ClickEvent, ElementId, IntoElement, RenderOnce, Rgba,
-    ViewElement, Window, div, prelude::*,
+    AbsoluteLength, AnyElement, App, ClickEvent, ElementId, IntoElement, RenderOnce, Rgba, Window,
+    div, prelude::*,
 };
 use zcv_theme::{color, scale, typography};
 
@@ -21,6 +21,7 @@ enum ButtonContent {
 }
 
 /// 可交互的 UI 原语。
+#[derive(IntoElement)]
 pub struct Button {
     base: Clickable,
     content: ButtonContent,
@@ -140,14 +141,6 @@ impl Button {
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.base = self.base.disabled(disabled);
         self
-    }
-}
-
-impl IntoElement for Button {
-    type Element = ViewElement<Self>;
-
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }
 

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, DefiniteLength, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce, SharedString,
-    ViewElement, Window, div, prelude::*,
+    Window, div, prelude::*,
 };
 use zcv_theme::{color, scale};
 
@@ -32,6 +32,7 @@ const CARD_MAX_WIDTH: DefiniteLength = scale::structural(360.0);
 ///
 /// 按钮点击为数据型交互：直接回调 `on_answer`，不依赖焦点链分发；
 /// 默认文案为 确认/跳过/取消，可按场景覆盖（如 覆盖/跳过/取消）。
+#[derive(IntoElement)]
 pub struct ConfirmOverlay {
     id: ElementId,
     message: SharedString,
@@ -99,14 +100,6 @@ impl ConfirmOverlay {
     pub fn on_answer(mut self, handler: AnswerHandler) -> Self {
         self.on_answer = handler;
         self
-    }
-}
-
-impl IntoElement for ConfirmOverlay {
-    type Element = ViewElement<Self>;
-
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }
 

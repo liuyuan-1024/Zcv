@@ -13,7 +13,7 @@ mod overlays;
 mod primitives;
 
 pub use containers::{
-    EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, FileHeader, ListItem, MatchOption,
+    EditorFactory, ErasedEditor, ErasedEditorEvent, FileHeader, ListItem, MatchOption,
     MatchOptions, ReplaceInput, ScrollableHandle, Scrollbar, SearchInput, Tab, TabBar,
     TreeDisclosure, TreeNodeRow, TreeRow, TreeRowFrame, TreeState, search_box, selection_border,
     thumb_geometry, tree_row_label,

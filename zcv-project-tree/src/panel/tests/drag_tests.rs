@@ -22,7 +22,7 @@ fn abs(path: impl Into<PathBuf>) -> AbsolutePathBuf {
 fn drag_preview_cards_follow_window_zoom(cx: &mut gpui::TestAppContext) {
     let active = abs("active.rs");
     let (_, visual) = cx.add_window_view(|_, _| {
-        DraggedEntryView::new(TreeDrag {
+        DraggedEntryView::new(&TreeDrag {
             active_selection: active.clone(),
             marked_selections: Rc::from([active, abs("another.rs")]),
             preview_name: "active.rs".into(),

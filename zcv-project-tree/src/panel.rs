@@ -69,6 +69,11 @@ fn drag_scroll_step(position: Point<Pixels>, bounds: Bounds<Pixels>) -> Pixels {
     }
 }
 
+fn can_scroll(y: Pixels, max: Pixels, step: Pixels) -> bool {
+    // 列表布局会把偏移量限制在实际内容高度，可能与滚动句柄的上限相差不足一像素。
+    (step < Pixels::ZERO && y + max >= px(1.)) || (step > Pixels::ZERO && y < Pixels::ZERO)
+}
+
 enum RevealTarget {
     Path(AbsolutePathBuf),
     NewEntry,
@@ -637,37 +642,47 @@ impl ProjectTreePanel {
             return;
         }
         self.drag_scroll_step = step;
-        if self.drag_scroll_task.is_none() {
-            self.drag_scroll_task = Some(cx.spawn_in(window, async move |this, cx| {
-                loop {
-                    let active = this
-                        .update(cx, |tree, cx| {
-                            tree.drag_scroll_task.as_ref()?;
-                            let base_handle = tree.scroll_handle.0.borrow().base_handle.clone();
-                            let offset = base_handle.offset();
-                            let max_offset = base_handle.max_offset();
-                            let next_y = (offset.y + tree.drag_scroll_step)
-                                .min(px(0.))
-                                .max(-max_offset.y);
-                            if next_y != offset.y {
-                                base_handle.set_offset(point(offset.x, next_y));
-                                cx.notify();
-                            }
-                            Some(())
-                        })
-                        .ok()
-                        .flatten()
-                        .is_some();
-                    if !active {
-                        return;
-                    }
-                    cx.background_executor().timer(DRAG_SCROLL_INTERVAL).await;
-                }
-            }));
-        }
+        self.start_drag_scroll(window, cx);
 
         // 容器先于行处理拖拽移动；命中的行随后重新建立悬停展开计时。
         self.reset_drag_hover();
+    }
+
+    fn start_drag_scroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag_scroll_task.is_some() || self.drag_scroll_step == Pixels::ZERO {
+            return;
+        }
+        let handle = self.scroll_handle.0.borrow().base_handle.clone();
+        if !can_scroll(
+            handle.offset().y,
+            handle.max_offset().y,
+            self.drag_scroll_step,
+        ) {
+            return;
+        }
+        self.drag_scroll_task = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let running = this.update(cx, |tree, cx| {
+                    let step = tree.drag_scroll_step;
+                    let offset = handle.offset();
+                    let max = handle.max_offset().y;
+                    let y = (offset.y + step).clamp(-max, Pixels::ZERO);
+                    if y != offset.y {
+                        handle.set_offset(point(offset.x, y));
+                        cx.notify();
+                    }
+                    if !can_scroll(y, max, step) {
+                        tree.drag_scroll_task = None;
+                        return false;
+                    }
+                    true
+                });
+                if !matches!(running, Ok(true)) {
+                    break;
+                }
+                cx.background_executor().timer(DRAG_SCROLL_INTERVAL).await;
+            }
+        }));
     }
 }
 
@@ -675,7 +690,6 @@ impl gpui::Render for ProjectTreePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         if !cx.has_active_drag() {
             self.finish_drag_session(cx);
-            self.stop_drag_scroll();
         }
         if self.name_edit_focus_subscription.is_none() {
             let entry_name_editor_focus = self.entry_name_editor.read(cx).focus_handle();
@@ -726,6 +740,17 @@ impl gpui::Render for ProjectTreePanel {
                         window,
                         cx,
                     ))
+                    // 列表预绘制后才有最新滚动范围。目录展开或视口缩小时，静止的边缘拖拽也可恢复。
+                    .when(
+                        self.drag_scroll_step != Pixels::ZERO && self.drag_scroll_task.is_none(),
+                        |container| {
+                            let tree = cx.weak_entity();
+                            container.on_children_prepainted(move |_, window, cx| {
+                                let _ =
+                                    tree.update(cx, |tree, cx| tree.start_drag_scroll(window, cx));
+                            })
+                        },
+                    )
                     .child(render_blank_area(
                         root,
                         self.roots.clone().into(),

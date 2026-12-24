@@ -6,7 +6,7 @@ use gpui::{
 };
 use zcv_theme::{color, scale, typography};
 
-use crate::{Button, ButtonSize, EDITOR_FACTORY, ErasedEditor, Surface};
+use crate::{Button, ButtonSize, EditorFactory, ErasedEditor, Surface};
 
 type SubmitAction = Rc<dyn Fn(&str, &mut Window, &mut App) -> Result<(), SharedString>>;
 
@@ -167,9 +167,7 @@ struct StepperInput {
 
 impl StepperInput {
     fn begin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let editor = EDITOR_FACTORY
-            .get()
-            .expect("使用可输入步进器前必须初始化编辑器工厂")(cx);
+        let editor = EditorFactory::create(cx);
         editor.set_text(&self.value, cx);
         editor.select_all(window, cx);
         let focus = editor.focus_handle(cx);

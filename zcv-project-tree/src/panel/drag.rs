@@ -5,7 +5,7 @@
 
 use std::{collections::HashSet, path::Path, rc::Rc, time::Duration};
 
-use gpui::{App, Context, Div, FontWeight, Task, Window, div, prelude::*, px};
+use gpui::{App, Context, Div, DragMoveEvent, FontWeight, Task, Window, div, prelude::*, px};
 use zcv_path::AbsolutePathBuf;
 use zcv_theme::{FileIcons, color, radius, scale, typography};
 use zcv_ui::{Surface, SvgIcon, TextSize};
@@ -21,7 +21,6 @@ pub(super) const HOVER_EXPAND_DELAY: Duration = Duration::from_millis(500);
 /// 树内拖拽载荷：被拖行与渲染期冻结的多选标记快照，跟随预览显示的名称。
 ///
 /// 载荷在渲染期随元素构造冻结，拖拽发起与放下都信任这份快照（gpui 的 on_drag 取的是最后一次渲染写入元素状态的值），因此拖拽内容恒等于用户发起拖拽时所见选区，不受拖拽期间任何状态变化影响。
-#[derive(Clone)]
 pub(crate) struct TreeDrag {
     /// 被拖行路径。
     pub(crate) active_selection: AbsolutePathBuf,
@@ -33,33 +32,24 @@ pub(crate) struct TreeDrag {
 
 impl TreeDrag {
     /// 参与本次拖拽的源路径：被拖行在多选标记集内 → 整个标记集；否则仅被拖行。
-    pub(crate) fn items(&self) -> Vec<AbsolutePathBuf> {
+    pub(crate) fn items(&self) -> &[AbsolutePathBuf] {
         if self.marked_selections.contains(&self.active_selection) {
-            self.marked_selections.to_vec()
+            &self.marked_selections
         } else {
-            vec![self.active_selection.clone()]
+            std::slice::from_ref(&self.active_selection)
         }
     }
 }
 
 /// 一次树内拖拽拥有的导航状态；临时展开不写入用户的目录展开意图。
+#[derive(Default)]
 pub(crate) struct DragSession {
-    pub(crate) dragged: TreeDrag,
     pub(crate) hovered_directory: Option<AbsolutePathBuf>,
     pub(crate) hover_expand_task: Option<Task<()>>,
     pub(crate) temporary_expanded: HashSet<AbsolutePathBuf>,
 }
 
 impl DragSession {
-    pub(crate) fn new(dragged: TreeDrag) -> Self {
-        Self {
-            dragged,
-            hovered_directory: None,
-            hover_expand_task: None,
-            temporary_expanded: HashSet::new(),
-        }
-    }
-
     fn clear_hover(&mut self) {
         self.hovered_directory = None;
         self.hover_expand_task = None;
@@ -88,6 +78,7 @@ impl ProjectTreePanel {
 
     pub(super) fn handle_drag_hover(
         &mut self,
+        event: &DragMoveEvent<TreeDrag>,
         path: AbsolutePathBuf,
         is_dir: bool,
         expanded: bool,
@@ -96,9 +87,10 @@ impl ProjectTreePanel {
         let Some(session) = self.drag_session.as_mut() else {
             return;
         };
-        let droppable =
-            resolve_internal_drop(&session.dragged, &path, is_dir, &self.roots).is_some();
-        if is_dir && !expanded && droppable {
+        if is_dir
+            && !expanded
+            && resolve_internal_drop(event.drag(cx), &path, is_dir, &self.roots).is_some()
+        {
             if session.hovered_directory.as_ref() == Some(&path) {
                 return;
             }
@@ -130,49 +122,55 @@ impl ProjectTreePanel {
 }
 
 /// 拖拽跟随预览视图（拖拽幽灵）：单项为单行（图标 + 名称）；
-/// 多选为堆叠卡片——顶层被拖行附醒目数量徽标，其后最多两层后景卡片（真实选中项，逐层右下偏移），使选区拖影与单项拖影一眼可辨。
+/// 多选为堆叠卡片——顶层被拖行附醒目数量徽标，其后是数量受限的后景卡片（真实选中项，逐层右下偏移），使选区拖影与单项拖影一眼可辨。
 ///
 /// 由行元素 `on_drag` 构造为 Entity 注册，拖拽进行时由 gpui 拖拽系统跟随光标渲染。
 pub(crate) struct DraggedEntryView {
-    drag: TreeDrag,
+    icon: String,
+    name: String,
+    count: usize,
+    back_layers: Vec<(String, String)>,
 }
 
-/// 顶层之外的后景卡片层数：堆叠共 3 层，精确数量由徽标传达。
+/// 顶层之外的后景卡片上限，精确数量由徽标传达。
 const STACK_BACK_LAYERS: usize = 6;
 /// 后景卡片逐层向右下偏移的步长（px）：步长要足够露出堆叠轮廓，与单项拖影一眼可辨。
 const LAYER_OFFSET_X: f32 = 6.;
 const LAYER_OFFSET_Y: f32 = 8.;
 
 impl DraggedEntryView {
-    pub(crate) fn new(drag: TreeDrag) -> Self {
-        Self { drag }
+    pub(crate) fn new(drag: &TreeDrag) -> Self {
+        let items = drag.items();
+        Self {
+            icon: entry_icon(&drag.active_selection),
+            name: drag.preview_name.clone(),
+            count: items.len(),
+            back_layers: items
+                .iter()
+                .filter(|path| *path != &drag.active_selection)
+                .take(STACK_BACK_LAYERS)
+                .map(|path| (entry_icon(path), entry_name(path)))
+                .collect(),
+        }
     }
 }
 
 impl Render for DraggedEntryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *color::current(cx);
-        let items = self.drag.items();
-        let count = items.len();
+        let count = self.count;
         if count == 1 {
             // 单项拖影：单行图标 + 名称，无徽标，保持简洁。
             return entry_card(true, window, cx)
-                .child(SvgIcon::new(entry_icon(&self.drag.active_selection)))
-                .child(self.drag.preview_name.clone());
+                .child(SvgIcon::new(self.icon.clone()))
+                .child(self.name.clone());
         }
         // 多选堆叠卡片：后景层绝对定位逐层右下偏移、先挂载（越远越先），顶层卡片常流最后挂载；
         // gpui 子元素按序绘制，保证顶层在最上且撑起容器尺寸；
         // 后景层越界溢出容器是预期效果（拖拽幽灵不裁剪）。
-        let active = &self.drag.active_selection;
         let mut stack = div().relative();
-        // 后景层取选区内除被拖行外的前几项（被拖行在快照中的位置不一定居首）。
-        let back_layers: Vec<_> = items
-            .iter()
-            .filter(|path| *path != active)
-            .take(STACK_BACK_LAYERS)
-            .collect();
-        let layer_total = back_layers.len();
-        for (i, path) in back_layers.into_iter().rev().enumerate() {
+        let layer_total = self.back_layers.len();
+        for (i, (icon, name)) in self.back_layers.iter().rev().enumerate() {
             let depth = (layer_total - i) as f32;
             stack = stack.child(
                 entry_card(false, window, cx)
@@ -180,15 +178,15 @@ impl Render for DraggedEntryView {
                     .top(px(LAYER_OFFSET_Y * depth))
                     .left(px(LAYER_OFFSET_X * depth))
                     .text_color(theme.text_muted)
-                    .child(SvgIcon::new(entry_icon(path)))
-                    .child(entry_name(path)),
+                    .child(SvgIcon::new(icon.clone()))
+                    .child(name.clone()),
             );
         }
         let (badge_size, badge_line) = TextSize::Xs.resolve(window.rem_size(), cx);
         stack.child(
             entry_card(true, window, cx)
-                .child(SvgIcon::new(entry_icon(active)))
-                .child(self.drag.preview_name.clone())
+                .child(SvgIcon::new(self.icon.clone()))
+                .child(self.name.clone())
                 // 数量徽标：反色实心圆角胶囊（正文色底 + 底色字），任何主题下都高对比醒目。
                 .child(
                     div()
@@ -275,7 +273,10 @@ pub(crate) fn resolve_internal_drop(
         return None;
     }
     let target_dir = drop_target_dir(row_path, row_is_dir)?;
-    let sources = filter_movable_sources(&sanitize_selection(items, roots), &target_dir);
+    let sources = filter_movable_sources(
+        &sanitize_selection(items.iter().cloned(), roots),
+        &target_dir,
+    );
     (!sources.is_empty()).then_some(DropCandidate {
         target_dir,
         sources,

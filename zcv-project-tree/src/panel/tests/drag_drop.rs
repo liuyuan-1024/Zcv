@@ -148,6 +148,62 @@ fn dragging_external_file_into_directory_copies_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn edge_scroll_sleeps_at_boundary_and_resumes_when_directory_expands(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("folder");
+    fs::create_dir(&folder).unwrap();
+    for index in 0..100 {
+        fs::write(folder.join(format!("{index}.txt")), "").unwrap();
+    }
+    let project = test_project(directory.path().to_path_buf(), cx);
+    let (tree, cx) = cx.add_window_view(move |_, cx| test_tree(project, cx));
+    cx.run_until_parked();
+    let bounds = cx.update(|window, _| window.bounds());
+    let bottom = point(px(10.), bounds.bottom() - px(3.));
+    cx.simulate_event(FileDropEvent::Entered {
+        position: bottom,
+        paths: ExternalPaths([folder.join("0.txt")].into_iter().collect()),
+    });
+    cx.run_until_parked();
+    cx.read_entity(&tree, |tree, _| assert!(tree.drag_scroll_task.is_none()));
+    tree.update(cx, |tree, cx| {
+        tree.state.borrow_mut().expand(abs(folder));
+        tree.rebuild_rows(cx);
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(DRAG_SCROLL_INTERVAL);
+    cx.run_until_parked();
+    let handle = cx.read_entity(&tree, |tree, _| {
+        tree.scroll_handle.0.borrow().base_handle.clone()
+    });
+    assert!(
+        handle.offset().y < Pixels::ZERO,
+        "指针不动时新增可滚动内容应恢复滚动"
+    );
+    handle.set_offset(point(px(0.), -handle.max_offset().y + px(2.)));
+    cx.executor().advance_clock(DRAG_SCROLL_INTERVAL);
+    cx.run_until_parked();
+    assert!((handle.offset().y + handle.max_offset().y).abs() < px(1.));
+    cx.read_entity(&tree, |tree, _| assert!(tree.drag_scroll_task.is_none()));
+    cx.simulate_event(FileDropEvent::Pending {
+        position: point(px(10.), bounds.top() + px(3.)),
+    });
+    cx.run_until_parked();
+    assert!(
+        handle.offset().y > -handle.max_offset().y,
+        "反向拖动应立即恢复滚动"
+    );
+    handle.set_offset(point(px(0.), px(-2.)));
+    cx.executor().advance_clock(DRAG_SCROLL_INTERVAL);
+    cx.run_until_parked();
+    assert_eq!(handle.offset().y, Pixels::ZERO);
+    cx.read_entity(&tree, |tree, _| assert!(tree.drag_scroll_task.is_none()));
+    cx.simulate_event(FileDropEvent::Exited);
+    cx.run_until_parked();
+}
+
+#[gpui::test]
 fn external_drag_keeps_scrolling_at_edge_and_stops_on_exit(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建项目目录");

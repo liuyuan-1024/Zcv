@@ -15,7 +15,7 @@
 ## 所有权
 
 - `Picker<D>` 拥有 delegate、唯一搜索输入、输入订阅与列表滚动状态。候选结果、选中索引及业务任务由 delegate 持有，宿主读取同一份结果。
-- 搜索输入由 `zcv_editor::init` 注入的 `EDITOR_FACTORY` 创建，是查询输入的权威。
+- 搜索输入由 `zcv_editor::init` 注入的 `EditorFactory` 创建，是查询输入的权威。
 - `PopoverHost` 拥有浮层开合状态；宿主（如工作区）拥有 host 的生命周期。
 
 ## 呈现与业务更新

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::{AnyElement, App, AppContext, Entity, IntoElement, Subscription, Window};
 use zcv_language::LanguageRegistry;
-use zcv_ui::{EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent};
+use zcv_ui::{EditorFactory, ErasedEditor, ErasedEditorEvent};
 
 mod cursor_animation;
 mod display_map;
@@ -31,13 +31,10 @@ pub use view::{
 
 /// 应用启动时由装配层注入唯一的语言注册表，编辑器的内嵌输入控件共享同一份。
 pub fn init(cx: &mut App, language_registry: Arc<LanguageRegistry>) {
-    EDITOR_FACTORY.get_or_init(|| {
-        Box::new(move |cx: &mut App| {
-            let language_registry = Arc::clone(&language_registry);
-            Arc::new(ErasedEditorHandle(
-                cx.new(|cx| Editor::single_line(language_registry, cx)),
-            ))
-        })
+    EditorFactory::register(cx, move |cx| {
+        Arc::new(ErasedEditorHandle(cx.new(|cx| {
+            Editor::single_line(Arc::clone(&language_registry), cx)
+        })))
     });
     item_provider::init(cx);
 }

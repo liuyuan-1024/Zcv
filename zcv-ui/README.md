@@ -49,10 +49,10 @@
 
 ## 编辑器输入反转
 
-设计系统中的输入能力通过 `EDITOR_FACTORY` 获取类型擦除的编辑器接口。工厂由 `zcv-editor::init` 填充，因此依赖方向保持为：
+设计系统中的输入能力通过 `EditorFactory` 获取类型擦除的编辑器接口。`zcv_editor::init` 将工厂注册到当前 GPUI 应用。每个应用独立持有并释放工厂，输入控件使用所属应用的语言注册表。依赖方向如下。
 
 ```text
-zcv-editor ──提供实现──> zcv-ui::EDITOR_FACTORY
+zcv-editor ──提供实现──> zcv-ui::EditorFactory
 zcv-ui      不依赖      zcv-editor
 ```
 

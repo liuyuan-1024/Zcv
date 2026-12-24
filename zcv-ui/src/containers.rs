@@ -14,7 +14,7 @@ mod tree_disclosure;
 mod tree_state;
 
 pub use file_header::FileHeader;
-pub use input::{EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent};
+pub use input::{EditorFactory, ErasedEditor, ErasedEditorEvent};
 pub use list_item::ListItem;
 pub use replace_input::ReplaceInput;
 pub use scrollbar::{ScrollableHandle, Scrollbar, thumb_geometry};

@@ -16,7 +16,7 @@ use zcv_actions::{
 };
 use zcv_theme::{color, scale};
 use zcv_ui::{
-    Divider, EDITOR_FACTORY, ErasedEditor, ErasedEditorEvent, MouseInteraction, Scrollbar,
+    Divider, EditorFactory, ErasedEditor, ErasedEditorEvent, MouseInteraction, Scrollbar,
     search_box,
 };
 
@@ -99,7 +99,7 @@ pub trait PickerDelegate: 'static + Sized {
 
 pub struct Picker<D: PickerDelegate> {
     delegate: D,
-    /// 单行输入控件；由 zcv_editor::init 注入的 EDITOR_FACTORY 创建。
+    /// 单行输入控件；由 zcv_editor::init 注入的 EditorFactory 创建。
     search_input: Arc<dyn ErasedEditor>,
     focus_handle: FocusHandle,
     width: Pixels,
@@ -118,11 +118,7 @@ impl<D: PickerDelegate> Picker<D> {
         let focus = cx.focus_handle();
         let placeholder = delegate.placeholder_text().to_owned();
         let match_count = delegate.match_count();
-        // 编辑器工厂是搜索框的前提；缺失说明 zcv_editor::init 先于窗口/选择器装配被跳过，必须显式失败。
-        let factory = EDITOR_FACTORY
-            .get()
-            .expect("Picker 需要 zcv_editor::init 注入编辑器工厂");
-        let search_input = factory(cx);
+        let search_input = EditorFactory::create(cx);
         search_input.set_placeholder_text(&placeholder, cx);
         let list_state = ListState::new(match_count, ListAlignment::Top, px(100.0));
         let scrollbar = Scrollbar::vertical(list_state.clone());

@@ -1,4 +1,4 @@
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use crate::{PICKER_WIDTH, PickerPopover};
 use gpui::{
@@ -13,8 +13,29 @@ use zcv_settings::{SettingsStore, UserSettings};
 use zcv_ui::{Button, ListItem, PopoverHost, PopoverLayer};
 
 fn init(cx: &mut TestAppContext) {
-    let languages = std::sync::Arc::new(LanguageRegistry::new());
+    let languages = Arc::new(LanguageRegistry::new());
     cx.update(move |cx| zcv_editor::init(cx, languages));
+}
+
+#[gpui::test]
+fn input_factory_is_scoped_to_each_app(cx: &mut TestAppContext) {
+    let mut other = cx.new_app();
+    let register = |app: &mut TestAppContext| {
+        let languages = Arc::new(LanguageRegistry::new());
+        let registry = Arc::downgrade(&languages);
+        app.update(move |cx| zcv_editor::init(cx, languages));
+        registry
+    };
+    let first = register(cx);
+    let second = register(&mut other);
+    assert!(first.upgrade().is_some() && second.upgrade().is_some());
+    other.quit();
+    drop(other);
+    assert!(
+        second.upgrade().is_none(),
+        "应用销毁后应释放自己的语言注册表"
+    );
+    assert!(first.upgrade().is_some(), "另一个应用仍能创建输入框");
 }
 
 /// 行内含超长文本（换行后行高很大），用于验证列表高度受容器约束。

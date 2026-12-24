@@ -345,15 +345,12 @@ pub(super) fn render_row(
         .when_some(drag_payload, |element, drag| {
             let weak = render_context.weak.clone();
             element.on_drag(drag, move |drag, _, _, cx| {
-                // 拖拽正式开始：由会话持有载荷与临时导航状态。
-                // 载荷即渲染期冻结的选区快照（见 drag_payload 处源码结论），与用户按下时所见选区一致；
-                // 堆叠预览与数量徽标都以载荷 items 为准。
                 if let Some(tree) = weak.upgrade() {
                     tree.update(cx, |tree, _| {
-                        tree.drag_session = Some(DragSession::new(drag.clone()));
+                        tree.drag_session = Some(DragSession::default());
                     });
                 }
-                cx.new(|_| DraggedEntryView::new(drag.clone()))
+                cx.new(|_| DraggedEntryView::new(drag))
             })
         })
         // 落点候选行高亮（主题悬停色）：仅对存在可移动项的落点提示，移入自身子树、落回原目录等非法落点不亮。
@@ -388,7 +385,7 @@ pub(super) fn render_row(
                 }
                 if let Some(tree) = weak.upgrade() {
                     tree.update(cx, |tree, cx| {
-                        tree.handle_drag_hover(path.clone(), is_dir, expanded, cx);
+                        tree.handle_drag_hover(drag_event, path.clone(), is_dir, expanded, cx);
                     });
                 }
                 // 行互不重叠：命中行处理后阻断，避免其余行的清理逻辑覆盖刚调度的计时。

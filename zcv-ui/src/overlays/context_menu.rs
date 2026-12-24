@@ -7,9 +7,9 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Action, AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
-    MouseMoveEvent, Pixels, Point, ScrollHandle, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    Action, AnyElement, App, Context, DismissEvent, Entity, EntityId, EventEmitter, FocusHandle,
+    Focusable, MouseMoveEvent, Pixels, Point, ScrollHandle, SharedString, Subscription, Window,
+    div, prelude::*, px,
 };
 use zcv_actions::menu::{
     Cancel, CloseSubmenu, Confirm, OpenSubmenu, SelectFirst, SelectLast, SelectNext, SelectPrevious,
@@ -195,11 +195,11 @@ struct PanelState {
 }
 
 impl PanelState {
-    fn new() -> Self {
+    fn new(owner: EntityId) -> Self {
         let scroll_handle = ScrollHandle::new();
         Self {
             selected_index: None,
-            scrollbar: Scrollbar::vertical(scroll_handle.clone()),
+            scrollbar: Scrollbar::vertical(scroll_handle.clone(), owner),
             scroll_handle,
         }
     }
@@ -216,10 +216,10 @@ struct RootMenuPanel {
 }
 
 impl RootMenuPanel {
-    fn new() -> Self {
+    fn new(owner: EntityId) -> Self {
         Self {
             items: Vec::new(),
-            state: PanelState::new(),
+            state: PanelState::new(owner),
         }
     }
 }
@@ -291,11 +291,12 @@ impl SubmenuPanel {
         trigger_index: usize,
         items: Rc<[SubmenuItem]>,
         pointer_position: Option<Point<Pixels>>,
+        owner: EntityId,
     ) -> Self {
         let mut submenu = Self {
             trigger_index,
             items,
-            state: PanelState::new(),
+            state: PanelState::new(owner),
             placement: Rc::default(),
             pointer_guard: SubmenuPointerGuard {
                 last_position: pointer_position,
@@ -341,9 +342,10 @@ impl ContextMenu {
         let _on_blur_subscription = cx.on_blur(&focus_handle, window, |this, window, cx| {
             this.cancel(&Cancel, window, cx);
         });
+        let owner = cx.entity_id();
         build(
             Self {
-                root: RootMenuPanel::new(),
+                root: RootMenuPanel::new(owner),
                 submenu: None,
                 focus_handle,
                 action_context: None,
@@ -431,6 +433,7 @@ impl ContextMenu {
                 ix,
                 Rc::clone(&submenu.items),
                 pointer_position,
+                cx.entity_id(),
             ));
             cx.notify();
         }

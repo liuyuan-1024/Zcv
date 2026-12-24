@@ -200,7 +200,7 @@ impl ProjectTreePanel {
         })
         .detach();
         let scroll_handle = UniformListScrollHandle::default();
-        let scrollbar = Scrollbar::vertical(scroll_handle.clone());
+        let scrollbar = Scrollbar::vertical(scroll_handle.clone(), cx.entity_id());
         let undo_manager = UndoManager::new(cx.weak_entity(), project.downgrade(), cx);
         let mut this = Self {
             focus,

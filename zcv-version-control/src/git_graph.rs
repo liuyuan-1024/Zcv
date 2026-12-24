@@ -59,7 +59,6 @@ const PRELOAD_ROWS: usize = 10;
 const GIT_GRAPH_SERIALIZED_KIND: &str = "git-graph";
 
 /// 一行 = 一条提交数据 + 其逐行布局指令。
-#[derive(Clone)]
 struct GraphRow {
     commit: GraphCommit,
     layout: GraphRowLayout,
@@ -98,6 +97,8 @@ pub(crate) struct GitGraphView {
     rows: Vec<GraphRow>,
     /// 跨批次承载 lane 占用状态，分批追加时复用同一实例。
     layout: GraphLayoutState,
+    /// 已加载行的最大 lane 数，随追加增量更新。
+    max_lanes: usize,
     /// 下一批加载的偏移量：已加载的提交数量（`None` 表示从历史开头开始）。
     offset: Option<usize>,
     /// 使仓库或分支更新时已经在途的旧加载结果失效。
@@ -184,7 +185,8 @@ impl GitGraphView {
     fn new(project: Entity<Project>, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         let scroll_handle = UniformListScrollHandle::default();
-        let scrollbar = Scrollbar::vertical(scroll_handle.clone());
+        let owner = cx.entity_id();
+        let scrollbar = Scrollbar::vertical(scroll_handle.clone(), owner);
         let git_store = project.read(cx).git_store();
         let language_registry = project.read(cx).language_registry();
         let find_bar = cx.new(move |cx| {
@@ -217,6 +219,7 @@ impl GitGraphView {
             project,
             rows: Vec::new(),
             layout: GraphLayoutState::new(),
+            max_lanes: 0,
             offset: None,
             load_generation: 0,
             loading: false,
@@ -227,7 +230,7 @@ impl GitGraphView {
             scroll_handle,
             scrollbar,
             horizontal_scroll_handle: horizontal_scroll_handle.clone(),
-            horizontal_scrollbar: Scrollbar::horizontal(horizontal_scroll_handle),
+            horizontal_scrollbar: Scrollbar::horizontal(horizontal_scroll_handle, owner),
             column_widths: [COLUMN_MIN_WIDTH; COLUMN_COUNT],
             content_fit_widths: [COLUMN_MIN_WIDTH; COLUMN_COUNT],
             content_fit_row_count: 0,
@@ -332,6 +335,7 @@ impl GitGraphView {
         self.load_generation = self.load_generation.wrapping_add(1);
         self.rows.clear();
         self.layout = GraphLayoutState::new();
+        self.max_lanes = 0;
         self.content_fit_row_count = 0;
         self.offset = None;
         self.loading = false;
@@ -386,6 +390,7 @@ impl GitGraphView {
         let batch_len = commits.len();
         for commit in commits {
             let layout = self.layout.push(&commit);
+            self.max_lanes = self.max_lanes.max(layout.max_lanes);
             self.rows.push(GraphRow { commit, layout });
         }
         self.offset = Some(self.rows.len());
@@ -528,7 +533,7 @@ impl Render for GitGraphView {
         self.update_content_fit_widths(window, cx);
         let weak = cx.weak_entity();
         let column_widths = self.column_widths;
-        let graph_content_width = graph_column_width(&self.rows);
+        let graph_content_width = self.max_lanes as f32 * LANE_WIDTH;
         let content_width = column_widths
             .iter()
             .copied()
@@ -563,7 +568,6 @@ impl Render for GitGraphView {
                 root.on_mouse_up(MouseButton::Left, cx.listener(finish_resize))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(finish_resize))
             });
-        let list_weak = weak.clone();
         let row_context = GitGraphRowRenderContext {
             colors,
             palette,
@@ -571,42 +575,38 @@ impl Render for GitGraphView {
             ref_chip_typography: TextSize::Xs.resolve(window.rem_size(), cx),
             column_widths,
             graph_content_width,
-            weak: list_weak.clone(),
+            weak: weak.clone(),
         };
-        let mut list = uniform_list("git-graph-list", len, move |range, _window, cx| {
-            let Some(view) = list_weak.upgrade() else {
-                return Vec::new();
-            };
-            // 仅克隆可见行，避免整表逐帧复制；
-            // 克隆后释放借用，便于随后触发加载。
-            let visible: Vec<(usize, GraphRow, bool)> = {
-                let read = view.read(cx);
+        let mut list = uniform_list(
+            "git-graph-list",
+            len,
+            cx.processor(move |view, range: std::ops::Range<usize>, _window, cx| {
+                // 渲染到接近末尾时预加载下一批（load_more 内部对 loading/reached_end 幂等）。
+                if range.end >= len.saturating_sub(PRELOAD_ROWS) {
+                    view.load_more(cx);
+                }
                 range
-                    .clone()
                     .filter_map(|display_index| {
                         let index = if !has_query {
                             display_index
                         } else {
-                            *read.search_matches.get(display_index)?
+                            *view.search_matches.get(display_index)?
                         };
-                        read.rows
-                            .get(index)
-                            .map(|row| (index, row.clone(), read.selected == Some(index)))
+                        let row = view.rows.get(index)?;
+                        Some(
+                            render_graph_row(
+                                row,
+                                index,
+                                view.selected == Some(index),
+                                row_context.clone(),
+                                cx,
+                            )
+                            .into_any_element(),
+                        )
                     })
                     .collect()
-            };
-            // 渲染到接近末尾时预加载下一批（load_more 内部对 loading/reached_end 幂等）。
-            if range.end >= len.saturating_sub(PRELOAD_ROWS) {
-                view.update(cx, |view, cx| view.load_more(cx));
-            }
-            visible
-                .into_iter()
-                .map(|(index, row, selected)| {
-                    render_graph_row(&row, index, selected, row_context.clone(), cx)
-                        .into_any_element()
-                })
-                .collect()
-        })
+            }),
+        )
         .flex_1()
         .min_h_0()
         .track_scroll(&self.scroll_handle);
@@ -650,14 +650,30 @@ impl Render for GitGraphView {
 }
 
 impl GitGraphView {
-    /// 根据已加载提交的实际字宽更新尚未手动调整的列。
+    /// 根据已加载提交的实际字宽增量更新尚未手动调整的列。
     fn update_content_fit_widths(&mut self, window: &Window, cx: &App) {
         let font_size = typography_for_window(window, cx).content_size();
-        if self.content_fit_row_count != self.rows.len() || self.content_fit_font_size != font_size
+        if self.content_fit_font_size != font_size
+            || self.content_fit_row_count == 0
+            || self.content_fit_row_count > self.rows.len()
         {
-            self.content_fit_widths = content_fit_column_widths(&self.rows, window, cx);
+            self.content_fit_widths =
+                content_fit_column_widths(&self.rows, self.max_lanes, window, cx);
             self.content_fit_row_count = self.rows.len();
             self.content_fit_font_size = font_size;
+        } else if self.content_fit_row_count < self.rows.len() {
+            let new_widths = measure_rows_widths(
+                &self.rows[self.content_fit_row_count..],
+                self.max_lanes,
+                window,
+                cx,
+            );
+            for index in 0..COLUMN_COUNT {
+                self.content_fit_widths[index] = self.content_fit_widths[index]
+                    .max(new_widths[index])
+                    .min(COLUMN_CONTENT_MAX_WIDTHS[index]);
+            }
+            self.content_fit_row_count = self.rows.len();
         }
 
         let pending_reset = self.pending_column_reset.take();
@@ -1090,19 +1106,33 @@ fn render_graph_row(
         ))
 }
 
-/// 计算所有行共用的 lane 列宽，避免不同提交的 lane 数量改变其他列的起始位置。
-fn graph_column_width(rows: &[GraphRow]) -> Pixels {
-    let max_lanes = rows
-        .iter()
-        .map(|row| row.layout.max_lanes)
-        .max()
-        .unwrap_or_default();
-    max_lanes as f32 * LANE_WIDTH
-}
-
 /// 根据已加载内容计算默认列宽；默认值只受内容最大宽度限制。
 fn content_fit_column_widths(
     rows: &[GraphRow],
+    max_lanes: usize,
+    window: &Window,
+    cx: &App,
+) -> [Pixels; COLUMN_COUNT] {
+    let ui_font = typography::ui_font();
+    let font_size = typography_for_window(window, cx).content_size();
+    let header_padding = scale::to_pixels(scale::S6, window) * 2.0 + fixed::HAIRLINE;
+    let labels = ["图形", "提交信息", "作者", "时间", "哈希"];
+    let widths = labels.map(|label| {
+        measure_text_width(window, label, ui_font.clone(), font_size) + header_padding
+    });
+
+    let batch_widths = measure_rows_widths(rows, max_lanes, window, cx);
+    std::array::from_fn(|index| {
+        widths[index]
+            .max(batch_widths[index])
+            .min(COLUMN_CONTENT_MAX_WIDTHS[index])
+    })
+}
+
+/// 测量一批提交行所需的各列宽度。
+fn measure_rows_widths(
+    rows: &[GraphRow],
+    max_lanes: usize,
     window: &Window,
     cx: &App,
 ) -> [Pixels; COLUMN_COUNT] {
@@ -1110,13 +1140,9 @@ fn content_fit_column_widths(
     let content_font = typography::content_font();
     let font_size = typography_for_window(window, cx).content_size();
     let cell_padding = scale::to_pixels(scale::S2, window) * 2.0 + fixed::HAIRLINE;
-    let header_padding = scale::to_pixels(scale::S6, window) * 2.0 + fixed::HAIRLINE;
-    let labels = ["图形", "提交信息", "作者", "时间", "哈希"];
-    let mut widths = labels.map(|label| {
-        measure_text_width(window, label, ui_font.clone(), font_size) + header_padding
-    });
+    let mut widths = [px(0.0); COLUMN_COUNT];
 
-    widths[0] = widths[0].max(graph_column_width(rows));
+    widths[0] = max_lanes as f32 * LANE_WIDTH;
     for row in rows {
         let refs = parse_refs(&row.commit.refs);
         let refs_width: Pixels = refs
@@ -1147,7 +1173,7 @@ fn content_fit_column_widths(
         );
     }
 
-    std::array::from_fn(|index| widths[index].min(COLUMN_CONTENT_MAX_WIDTHS[index]))
+    widths
 }
 
 /// 使用与提交列表相同的字体和字号测量单行文本，显式换行时取最长一行。
@@ -1168,7 +1194,7 @@ fn measure_text_width(window: &Window, text: &str, font: Font, font_size: Pixels
             };
             window
                 .text_system()
-                .shape_line(line.to_owned().into(), font_size, &[run], None)
+                .layout_line(line, font_size, &[run], None)
                 .width
         })
         .max()

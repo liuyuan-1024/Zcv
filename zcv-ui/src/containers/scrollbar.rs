@@ -5,10 +5,10 @@ use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui::{
     Along, AnyElement, App, Axis, Bounds, Corners, CursorStyle, DefiniteLength, DispatchPhase, Div,
-    Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
-    LayoutId, ListState, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
-    ScrollEvent, ScrollHandle, Style, Styled, UniformListDecoration, UniformListScrollHandle,
-    Window, div, fill, point, px, relative, size,
+    Element, ElementId, EntityId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
+    IntoElement, LayoutId, ListState, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement,
+    Pixels, Point, ScrollEvent, ScrollHandle, Style, Styled, UniformListDecoration,
+    UniformListScrollHandle, Window, div, fill, point, px, relative, size,
 };
 use zcv_theme::{color, scale};
 
@@ -84,22 +84,25 @@ impl ScrollableHandle for ScrollHandle {
 pub struct Scrollbar<T: ScrollableHandle> {
     handle: T,
     axis: Axis,
+    owner: EntityId,
     interaction: Rc<ScrollbarInteraction>,
 }
 
 impl<T: ScrollableHandle> Scrollbar<T> {
-    pub fn vertical(handle: T) -> Self {
+    pub fn vertical(handle: T, owner: EntityId) -> Self {
         Self {
             handle,
             axis: Axis::Vertical,
+            owner,
             interaction: Rc::new(ScrollbarInteraction::default()),
         }
     }
 
-    pub fn horizontal(handle: T) -> Self {
+    pub fn horizontal(handle: T, owner: EntityId) -> Self {
         Self {
             handle,
             axis: Axis::Horizontal,
+            owner,
             interaction: Rc::new(ScrollbarInteraction::default()),
         }
     }
@@ -117,6 +120,7 @@ impl<T: ScrollableHandle> IntoElement for Scrollbar<T> {
         ScrollbarElement {
             handle: self.handle,
             axis: self.axis,
+            owner: self.owner,
             interaction: self.interaction,
             origin: point(Pixels::ZERO, Pixels::ZERO),
         }
@@ -137,6 +141,7 @@ impl<T: ScrollableHandle> UniformListDecoration for Scrollbar<T> {
         ScrollbarElement {
             handle: self.handle.clone(),
             axis: self.axis,
+            owner: self.owner,
             interaction: Rc::clone(&self.interaction),
             origin: point(-scroll_offset.x, -scroll_offset.y),
         }
@@ -174,33 +179,34 @@ impl ScrollbarInteraction {
         self.0.get()
     }
 
-    fn set_state(&self, next: ThumbState, window: &mut Window) {
+    fn set_state(&self, next: ThumbState, owner: EntityId, cx: &mut App) {
         if self.0.get() != next {
             self.0.set(next);
-            window.refresh();
+            cx.notify(owner);
         }
     }
 
-    fn sync_hover(&self, hovered: bool, window: &mut Window) {
+    fn sync_hover(&self, hovered: bool, owner: EntityId, cx: &mut App) {
         let next = if hovered {
             ThumbState::Hovered
         } else {
             ThumbState::Idle
         };
-        self.set_state(next, window);
+        self.set_state(next, owner, cx);
     }
 
     fn finish_drag(
         &self,
         hovered: bool,
         handle: &impl ScrollableHandle,
-        window: &mut Window,
+        owner: EntityId,
+        cx: &mut App,
     ) -> bool {
         if !self.state().is_dragging() {
             return false;
         }
         handle.drag_ended();
-        self.sync_hover(hovered, window);
+        self.sync_hover(hovered, owner, cx);
         true
     }
 }
@@ -239,6 +245,7 @@ pub fn thumb_geometry(
 pub struct ScrollbarElement<T: ScrollableHandle> {
     handle: T,
     axis: Axis,
+    owner: EntityId,
     interaction: Rc<ScrollbarInteraction>,
     origin: Point<Pixels>,
 }
@@ -381,6 +388,7 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
         let handle = self.handle.clone();
         let move_hitbox = hitbox.clone();
         let axis = self.axis;
+        let owner = self.owner;
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble {
                 return;
@@ -401,15 +409,15 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
                     });
                     let offset = handle.offset().apply_along(axis, |_| -scroll_position);
                     handle.set_offset(offset);
-                    window.refresh();
+                    cx.notify(owner);
                     cx.stop_propagation();
                 }
                 ThumbState::Dragging { .. } => {
                     // 兜底：鼠标在窗口外松开后移回时结束拖动态。
-                    interaction.finish_drag(move_hitbox.is_hovered(window), &handle, window);
+                    interaction.finish_drag(move_hitbox.is_hovered(window), &handle, owner, cx);
                 }
                 ThumbState::Idle | ThumbState::Hovered if !event.dragging() => {
-                    interaction.sync_hover(move_hitbox.is_hovered(window), window);
+                    interaction.sync_hover(move_hitbox.is_hovered(window), owner, cx);
                 }
                 ThumbState::Idle | ThumbState::Hovered => {}
             }
@@ -417,15 +425,15 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
 
         let interaction = Rc::clone(&self.interaction);
         let scroll_hitbox = hitbox.clone();
-        window.on_mouse_event(move |_: &ScrollEvent, phase, window, _| {
+        window.on_mouse_event(move |_: &ScrollEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && !interaction.state().is_dragging() {
-                interaction.sync_hover(scroll_hitbox.is_hovered(window), window);
+                interaction.sync_hover(scroll_hitbox.is_hovered(window), owner, cx);
             }
         });
 
         let interaction = Rc::clone(&self.interaction);
         let handle = self.handle.clone();
-        crate::on_hitbox_press(hitbox.clone(), window, move |event, window, _| {
+        crate::on_hitbox_press(hitbox.clone(), window, move |event, _, cx| {
             let drag_scroll_position =
                 (-handle.offset().along(axis)).clamp(Pixels::ZERO, handle.max_offset().along(axis));
             interaction.set_state(
@@ -433,7 +441,8 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
                     last_mouse_position: event.position.along(axis),
                     drag_scroll_position,
                 },
-                window,
+                owner,
+                cx,
             );
             handle.drag_started();
         });
@@ -444,7 +453,7 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
             if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
                 return;
             }
-            if interaction.finish_drag(hitbox.is_hovered(window), &handle, window) {
+            if interaction.finish_drag(hitbox.is_hovered(window), &handle, owner, cx) {
                 cx.stop_propagation();
             }
         });

@@ -121,7 +121,7 @@ impl<D: PickerDelegate> Picker<D> {
         let search_input = EditorFactory::create(cx);
         search_input.set_placeholder_text(&placeholder, cx);
         let list_state = ListState::new(match_count, ListAlignment::Top, px(100.0));
-        let scrollbar = Scrollbar::vertical(list_state.clone());
+        let scrollbar = Scrollbar::vertical(list_state.clone(), cx.entity_id());
 
         let weak = cx.weak_entity();
         let input_subscription = search_input.subscribe(

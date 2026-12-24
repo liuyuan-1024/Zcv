@@ -1293,7 +1293,7 @@ impl Render for QuickAccess {
                 // 使用顶栏实际分配的槽位锚定浮层，避免遮住两侧按钮。
                 canvas(
                     move |bounds, window, cx| {
-                        if slot_bounds.replace(Some(bounds)) != Some(bounds) {
+                        if slot_bounds.replace(Some(bounds)) != Some(bounds) && is_open {
                             let weak = weak.clone();
                             window.defer(cx, move |_, cx| {
                                 let _ = weak.update(cx, |_, cx| cx.notify());

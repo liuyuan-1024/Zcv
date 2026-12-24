@@ -1065,13 +1065,11 @@ impl Pane {
     fn handle_next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
         self.next_tab(window, cx);
         self.focus_active_item(window, cx);
-        window.refresh();
     }
 
     fn handle_prev_tab(&mut self, _: &PrevTab, window: &mut Window, cx: &mut Context<Self>) {
         self.prev_tab(window, cx);
         self.focus_active_item(window, cx);
-        window.refresh();
     }
 }
 
@@ -1222,6 +1220,7 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
         .collect();
 
     let handle = params.scroll_handle.clone();
+    let pane_id = params.pane_entity.entity_id();
     let mut tab_bar = TabBar::new().track_scroll(params.scroll_handle);
     if params.trailing.is_some()
         || params.reopen_button.is_some()
@@ -1243,7 +1242,7 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
         .debug_selector(|| "tab-bar-area".into())
         .flex_shrink_0()
         .child(tab_bar)
-        .on_drag_move::<DraggedTab>(move |event, window, _cx| {
+        .on_drag_move::<DraggedTab>(move |event, _, cx| {
             let margin = px(30.0);
             let mouse_x = event.event.position.x;
             let left = event.bounds.left();
@@ -1253,12 +1252,12 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
             if mouse_x < left + margin {
                 offset.x = (offset.x + px(8.0)).min(px(0.0));
                 handle.set_offset(offset);
-                window.refresh();
+                cx.notify(pane_id);
             } else if mouse_x > right - margin {
                 let max_x = handle.max_offset().x;
                 offset.x = (offset.x - px(8.0)).max(-max_x);
                 handle.set_offset(offset);
-                window.refresh();
+                cx.notify(pane_id);
             }
         })
 }
@@ -1308,7 +1307,6 @@ fn render_tab(
             if let Some(focus) = focus {
                 window.focus(&focus, cx);
             }
-            window.refresh();
         })
         .on_context_press(move |event, window, cx| {
             context_menu_entity.update(cx, |pane, cx| {

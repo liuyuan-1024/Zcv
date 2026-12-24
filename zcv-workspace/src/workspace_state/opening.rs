@@ -238,7 +238,6 @@ impl Workspace {
                         if options.focus {
                             window.focus(&focus, cx);
                         }
-                        window.refresh();
                     })
                     .ok();
             }

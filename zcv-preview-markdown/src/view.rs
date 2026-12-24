@@ -92,7 +92,7 @@ impl MarkdownPreviewView {
             project,
             open_path,
             focus: cx.focus_handle(),
-            scrollbar: Scrollbar::vertical(scroll_handle.clone()),
+            scrollbar: Scrollbar::vertical(scroll_handle.clone(), cx.entity_id()),
             scroll_handle,
             pending_reveal: None,
             scroll_sync_enabled: true,

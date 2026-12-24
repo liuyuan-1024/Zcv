@@ -149,6 +149,13 @@ fn column_resize_preserves_total_width_and_minimums() {
 
 #[test]
 fn graph_column_width_uses_only_actual_lane_count() {
+    let graph_column_width = |rows: &[GraphRow]| {
+        rows.iter()
+            .map(|row| row.layout.max_lanes)
+            .max()
+            .unwrap_or_default() as f32
+            * LANE_WIDTH
+    };
     let row = |max_lanes| GraphRow {
         commit: GraphCommit {
             oid: String::new(),

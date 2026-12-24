@@ -489,7 +489,7 @@ impl VersionControlPanel {
             collapsed_sections: Rc::new(RefCell::new(HashSet::new())),
             section_paths: GitSections::default(),
             scroll_handle: scroll_handle.clone(),
-            scrollbar: Scrollbar::vertical(scroll_handle),
+            scrollbar: Scrollbar::vertical(scroll_handle, cx.entity_id()),
             commit_states: HashMap::new(),
             commit_layout: None,
             repository_picker,

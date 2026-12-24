@@ -47,7 +47,7 @@ impl TerminalView {
             focus,
             ime_marked_text: None,
             last_cursor_bounds: None,
-            scrollbar: Scrollbar::vertical(scroll_handle.clone()),
+            scrollbar: Scrollbar::vertical(scroll_handle.clone(), cx.entity_id()),
             scroll_handle,
             initialized: false,
             _subscriptions: Vec::new(),

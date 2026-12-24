@@ -1,6 +1,6 @@
 use super::*;
 
-use gpui::{Context, InteractiveElement, Modifiers, Render, TestAppContext};
+use gpui::{AppContext, Context, InteractiveElement, Modifiers, Render, TestAppContext};
 
 #[derive(Clone, Default)]
 struct TestScrollHandle {
@@ -47,11 +47,11 @@ impl Render for ScrollbarTestView {
 #[gpui::test]
 fn dragging_the_scrollbar_thumb_updates_its_handle(cx: &mut TestAppContext) {
     let handle = TestScrollHandle::default();
-    let scrollbar = Scrollbar::vertical(handle.clone());
     let render_count = Rc::new(Cell::new(0));
-    let (_, cx) = cx.add_window_view(move |_window, _cx| ScrollbarTestView {
+    let handle_for_view = handle.clone();
+    let (_, cx) = cx.add_window_view(move |_window, cx| ScrollbarTestView {
         covered: false,
-        scrollbar,
+        scrollbar: Scrollbar::vertical(handle_for_view, cx.entity_id()),
         render_count,
     });
     cx.refresh().expect("测试窗口应完成首次绘制");
@@ -82,10 +82,10 @@ fn dragging_the_scrollbar_thumb_updates_its_handle(cx: &mut TestAppContext) {
 #[gpui::test]
 fn horizontal_drag_preserves_vertical_offset(cx: &mut TestAppContext) {
     let handle = TestScrollHandle::default();
-    let scrollbar = Scrollbar::horizontal(handle.clone());
-    let (_, cx) = cx.add_window_view(move |_, _| ScrollbarTestView {
+    let handle_for_view = handle.clone();
+    let (_, cx) = cx.add_window_view(move |_, cx| ScrollbarTestView {
         covered: false,
-        scrollbar,
+        scrollbar: Scrollbar::horizontal(handle_for_view, cx.entity_id()),
         render_count: Rc::default(),
     });
     cx.refresh().expect("测试窗口应完成首次绘制");
@@ -110,15 +110,14 @@ fn horizontal_drag_preserves_vertical_offset(cx: &mut TestAppContext) {
 #[gpui::test]
 fn hovering_scrollbar_thumb_transitions_state_and_refreshes_immediately(cx: &mut TestAppContext) {
     let handle = TestScrollHandle::default();
-    let scrollbar = Scrollbar::vertical(handle);
-    let interaction = Rc::clone(&scrollbar.interaction);
     let render_count = Rc::new(Cell::new(0));
     let render_count_for_view = Rc::clone(&render_count);
-    let (_, cx) = cx.add_window_view(move |_window, _cx| ScrollbarTestView {
+    let (view, cx) = cx.add_window_view(move |_window, cx| ScrollbarTestView {
         covered: false,
-        scrollbar,
+        scrollbar: Scrollbar::vertical(handle, cx.entity_id()),
         render_count: render_count_for_view,
     });
+    let interaction = cx.read_entity(&view, |view, _| Rc::clone(&view.scrollbar.interaction));
     cx.refresh().expect("测试窗口应完成首次绘制");
     assert_eq!(interaction.state(), ThumbState::Idle);
 
@@ -166,9 +165,10 @@ fn hovering_scrollbar_thumb_transitions_state_and_refreshes_immediately(cx: &mut
 #[gpui::test]
 fn covered_scrollbar_cannot_start_dragging(cx: &mut TestAppContext) {
     let handle = TestScrollHandle::default();
-    let (_, cx) = cx.add_window_view(|_, _| ScrollbarTestView {
+    let handle_for_view = handle.clone();
+    let (_, cx) = cx.add_window_view(move |_, cx| ScrollbarTestView {
         covered: true,
-        scrollbar: Scrollbar::vertical(handle.clone()),
+        scrollbar: Scrollbar::vertical(handle_for_view, cx.entity_id()),
         render_count: Rc::new(Cell::new(0)),
     });
     let thumb = cx.update(|window, _| point(window.bounds().right() - px(4.), px(10.)));

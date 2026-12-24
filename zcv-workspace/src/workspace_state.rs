@@ -1053,7 +1053,6 @@ impl Workspace {
     pub fn reset_pane_sizes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.center.reset_pane_sizes();
         self.schedule_layout_save(window, cx);
-        window.refresh();
         cx.notify();
     }
 
@@ -1125,7 +1124,6 @@ impl Workspace {
     fn sync_typography(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.typography = Self::project_typography(self.window_zoom, window, cx);
         window.refresh();
-        cx.notify();
     }
 
     pub fn status_bar(&self) -> &Entity<StatusBar> {
@@ -1482,7 +1480,6 @@ impl Workspace {
                 .expect("活动面板必须提供激活焦点目标");
             window.focus(&focus, cx);
         });
-        window.refresh();
     }
 
     fn hide_dock(&mut self, dock: Entity<Dock>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1491,7 +1488,6 @@ impl Workspace {
         if had_focus {
             self.focus_center_pane(window, cx);
         }
-        window.refresh();
     }
 
     /// Panel 键盘命令：已聚焦时关闭；可见未聚焦时聚焦；隐藏时显示并聚焦。
@@ -1699,7 +1695,6 @@ impl Render for Workspace {
                     window,
                     cx,
                 );
-                window.refresh();
             },
         ))
     }

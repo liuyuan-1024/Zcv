@@ -602,7 +602,7 @@ fn render_row(
                                     .borrow_mut()
                                     .move_cursor((section, path.clone()));
                                 let focus = OpenOptions::from_file_click(event.click_count).focus;
-                                panel.activate_selected(focus, window, cx);
+                                panel.activate_selected(focus, cx);
                             });
                         }
                     }

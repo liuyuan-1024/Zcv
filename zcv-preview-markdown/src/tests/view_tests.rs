@@ -576,7 +576,7 @@ fn line_column_navigation_updates_source_selection_and_reveals_preview(cx: &mut 
     cx.run_until_parked();
     let anchor = cx.read_entity(&editor, |editor, _| editor.cursor_anchor());
     cx.read_entity(&view, |view, _| {
-        assert_eq!(*view.pending_reveal.borrow(), Some(anchor));
+        assert_eq!(view.pending_reveal, Some(anchor));
     });
     cx.read_entity(&editor, |editor, cx| {
         assert_eq!(editor.cursor_text(cx), "3:2");

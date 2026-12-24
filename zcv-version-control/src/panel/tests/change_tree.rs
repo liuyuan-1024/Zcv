@@ -363,10 +363,10 @@ fn staged_section_opens_the_staged_project_diff(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
 
-    cx.update(|window, cx| {
+    cx.update(|_, cx| {
         panel.update(cx, |panel, cx| {
             panel.state.borrow_mut().select_down();
-            panel.activate_selected(true, window, cx);
+            panel.activate_selected(true, cx);
         });
     });
 
@@ -517,30 +517,30 @@ fn same_directory_in_staged_and_unstaged_expands_independently(cx: &mut TestAppC
         .into_path_buf();
     let staged = (GitSection::Staged, absolute(root.join("src")));
     let unstaged = (GitSection::Unstaged, staged.1.clone());
-    cx.update(|window, cx| {
+    cx.update(|_, cx| {
         panel.update(cx, |panel, cx| {
             panel.state.borrow_mut().select(unstaged.clone());
-            panel.activate_selected(true, window, cx);
+            panel.activate_selected(true, cx);
         });
     });
     let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
     assert!(entries.contains(&(GitSection::Staged, "a.txt".into())));
     assert!(!entries.contains(&(GitSection::Unstaged, "a.txt".into())));
 
-    cx.update(|window, cx| {
+    cx.update(|_, cx| {
         panel.update(cx, |panel, cx| {
             panel.state.borrow_mut().select(staged.clone());
-            panel.activate_selected(true, window, cx);
+            panel.activate_selected(true, cx);
         });
     });
     let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
     assert!(!entries.contains(&(GitSection::Staged, "a.txt".into())));
     assert!(!entries.contains(&(GitSection::Unstaged, "a.txt".into())));
 
-    cx.update(|window, cx| {
+    cx.update(|_, cx| {
         panel.update(cx, |panel, cx| {
             panel.state.borrow_mut().select(unstaged.clone());
-            panel.activate_selected(true, window, cx);
+            panel.activate_selected(true, cx);
         });
     });
     let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));

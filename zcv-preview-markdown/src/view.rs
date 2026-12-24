@@ -8,7 +8,7 @@ mod render;
 
 use std::{
     any::TypeId,
-    cell::{Cell, RefCell},
+    cell::Cell,
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
@@ -32,6 +32,8 @@ use zcv_workspace::{
     SerializedPaneItem, typography_for_window,
 };
 
+use crate::document::Block;
+
 use self::{
     document_pipeline::DocumentPipeline,
     images::PreviewImageStore,
@@ -39,19 +41,6 @@ use self::{
     media::MediaRenderer,
     render::{MarkdownRenderContext, open_markdown_link, render_block},
 };
-
-/// 每个根块在最近一次布局中的几何，供源码偏移定位与可见锚点回报使用。
-#[derive(Clone)]
-struct BlockGeometry {
-    source: Range<usize>,
-    bounds: Bounds<Pixels>,
-}
-
-/// 预览当前帧的块几何索引。由渲染逐帧重建，不是位置权威：位置由其所有者以锚点保存。
-#[derive(Default)]
-struct PreviewLayout {
-    blocks: RefCell<Vec<BlockGeometry>>,
-}
 
 pub(crate) struct MarkdownPreviewView {
     source_item: Box<dyn ItemHandle>,
@@ -62,10 +51,8 @@ pub(crate) struct MarkdownPreviewView {
     focus: FocusHandle,
     scroll_handle: ScrollHandle,
     scrollbar: Scrollbar<ScrollHandle>,
-    /// 最近一次布局的根块几何；渲染逐帧重建，仅用于把源码偏移换算为预览滚动位置。
-    layout: Rc<PreviewLayout>,
     /// 待执行的滚动揭示请求。以源码锚点保存，重解析或 debounce 后仍能按当前快照解析。
-    pending_reveal: Rc<RefCell<Option<MultiBufferAnchor>>>,
+    pending_reveal: Option<MultiBufferAnchor>,
     /// 是否锁定与源码的双向滚动同步（默认锁定）。
     scroll_sync_enabled: bool,
     /// 最近一次已对齐或已同步的垂直滚动偏移，用于区分用户主动滚动与被动跟随。
@@ -107,8 +94,7 @@ impl MarkdownPreviewView {
             focus: cx.focus_handle(),
             scrollbar: Scrollbar::vertical(scroll_handle.clone()),
             scroll_handle,
-            layout: Rc::new(PreviewLayout::default()),
-            pending_reveal: Rc::new(RefCell::new(None)),
+            pending_reveal: None,
             scroll_sync_enabled: true,
             last_scroll_y: Rc::new(Cell::new(Pixels::ZERO)),
             document: DocumentPipeline::new(),
@@ -149,30 +135,31 @@ impl MarkdownPreviewView {
     /// 当前视口顶部对应的源码锚点（支持块内连续比例插值）；无布局信息时返回 None。
     fn top_visible_source_anchor(&self, cx: &mut App) -> Option<MultiBufferAnchor> {
         let offset = {
-            let blocks = self.layout.blocks.borrow();
-            let viewport_top = self.scroll_handle.bounds().top();
-            let mut best: Option<&BlockGeometry> = None;
-            for geometry in blocks.iter() {
-                if geometry.bounds.bottom() <= viewport_top {
+            // `bounds_for_item` 与 `scroll_handle.bounds()` 同属未滚动布局坐标空间。
+            let viewport_top = self.scroll_handle.bounds().top() - self.scroll_handle.offset().y;
+            let mut best: Option<(&Range<usize>, Bounds<Pixels>)> = None;
+            for (index, block) in self.document.blocks.iter().enumerate() {
+                let Some(bounds) = self.scroll_handle.bounds_for_item(index) else {
+                    continue;
+                };
+                if bounds.bottom() <= viewport_top {
                     continue;
                 }
                 match best {
-                    Some(current) if current.bounds.top() <= geometry.bounds.top() => {}
-                    _ => best = Some(geometry),
+                    Some((_, current_bounds)) if current_bounds.top() <= bounds.top() => {}
+                    _ => best = Some((&block.source, bounds)),
                 }
             }
-            let geometry = best?;
-            if geometry.bounds.size.height > Pixels::ZERO
-                && viewport_top > geometry.bounds.top()
-                && geometry.source.end > geometry.source.start
+            let (source, bounds) = best?;
+            if bounds.size.height > Pixels::ZERO
+                && viewport_top > bounds.top()
+                && source.end > source.start
             {
-                let fraction = ((viewport_top - geometry.bounds.top())
-                    / geometry.bounds.size.height)
-                    .clamp(0.0, 1.0);
-                let span = (geometry.source.end - geometry.source.start) as f32;
-                geometry.source.start + (span * fraction) as usize
+                let fraction = ((viewport_top - bounds.top()) / bounds.size.height).clamp(0.0, 1.0);
+                let span = (source.end - source.start) as f32;
+                source.start + (span * fraction) as usize
             } else {
-                geometry.source.start
+                source.start
             }
         };
         Some(self.multi_buffer.update(cx, |buffer, cx| {
@@ -241,7 +228,6 @@ impl Render for MarkdownPreviewView {
         // 待执行的揭示请求在渲染时解析为当前快照下的源码偏移；解析失败即丢弃，不猜测坐标。
         let reveal_offset = self
             .pending_reveal
-            .borrow_mut()
             .take()
             .and_then(|anchor| {
                 self.multi_buffer.update(cx, |buffer, cx| {
@@ -249,7 +235,6 @@ impl Render for MarkdownPreviewView {
                 })
             })
             .map(|offset| offset.get());
-        self.layout.blocks.borrow_mut().clear();
         let render_context = MarkdownRenderContext {
             image_documents: &self.images.documents,
             type_scale,
@@ -268,8 +253,6 @@ impl Render for MarkdownPreviewView {
             .enumerate()
             .map(|(index, block)| {
                 let mut next_key = 0;
-                let layout = Rc::clone(&self.layout);
-                let source = block.source.clone();
                 div()
                     .w_full()
                     .flex_none()
@@ -280,14 +263,6 @@ impl Render for MarkdownPreviewView {
                         index,
                         &render_context,
                     ))
-                    .on_children_prepainted(move |bounds, _, _| {
-                        if let Some(bounds) = bounds.first() {
-                            layout.blocks.borrow_mut().push(BlockGeometry {
-                                source: source.clone(),
-                                bounds: *bounds,
-                            });
-                        }
-                    })
                     .into_any_element()
             })
             .collect::<Vec<_>>();
@@ -302,7 +277,6 @@ impl Render for MarkdownPreviewView {
         let link_source_directory = source_directory.clone();
         let link_open_path = self.open_path.clone();
         let link_heading_anchors = self.document.heading_anchors.clone();
-        let link_pending_reveal = Rc::clone(&self.pending_reveal);
         let event_surface = canvas(
             move |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |_, hitbox, window, _cx| {
@@ -314,7 +288,6 @@ impl Render for MarkdownPreviewView {
                     let source_directory = link_source_directory.clone();
                     let open_path = link_open_path.clone();
                     let heading_anchors = link_heading_anchors.clone();
-                    let pending_reveal = Rc::clone(&link_pending_reveal);
                     move |event: &MouseDownEvent, phase, window, cx| {
                         if phase != DispatchPhase::Bubble
                             || event.button != MouseButton::Left
@@ -331,7 +304,7 @@ impl Render for MarkdownPreviewView {
                                 source_directory.as_deref(),
                                 open_path.as_ref(),
                                 &heading_anchors,
-                                &pending_reveal,
+                                &view,
                                 window,
                                 cx,
                             );
@@ -407,19 +380,22 @@ impl Render for MarkdownPreviewView {
             .child(
                 div()
                     .on_children_prepainted({
-                        let layout = Rc::clone(&self.layout);
                         let scroll_handle = self.scroll_handle.clone();
                         let last_scroll_y = Rc::clone(&self.last_scroll_y);
                         let view = cx.weak_entity();
-                        move |_bounds, window, cx| {
+                        move |_, _, cx| {
                             if let Some(offset) = reveal_offset {
-                                reveal_offset_in_layout(
-                                    &layout,
+                                if reveal_offset_in_layout(
+                                    &blocks,
                                     &scroll_handle,
                                     &last_scroll_y,
                                     offset,
-                                    window,
-                                );
+                                ) {
+                                    let view = view.clone();
+                                    cx.defer(move |cx| {
+                                        let _ = view.update(cx, |_, cx| cx.notify());
+                                    });
+                                }
                             } else {
                                 let current_y = scroll_handle.offset().y;
                                 if (current_y - last_scroll_y.get()).abs() > px(0.5) {
@@ -456,44 +432,46 @@ impl Render for MarkdownPreviewView {
 /// 把源码偏移按块内比例换算为预览滚动位移，使命中位置对齐到视口顶部。
 ///
 /// 同步写入 `last_scroll_y`，确保被动跟随不会被下一帧误判为用户主动滚动。
+/// 返回本次是否实际改变了滚动偏移。
 fn reveal_offset_in_layout(
-    layout: &PreviewLayout,
+    blocks: &[Block],
     scroll_handle: &ScrollHandle,
     last_scroll_y: &Cell<Pixels>,
     offset: usize,
-    window: &mut Window,
-) {
-    let blocks = layout.blocks.borrow();
-    let geometry = blocks
+) -> bool {
+    let items = blocks
         .iter()
-        .filter(|geometry| geometry.source.start <= offset && offset < geometry.source.end)
-        .max_by_key(|geometry| geometry.source.start)
+        .enumerate()
+        .filter_map(|(index, block)| Some((block, scroll_handle.bounds_for_item(index)?)));
+    let entry = items
+        .clone()
+        .filter(|(block, _)| block.source.start <= offset && offset < block.source.end)
+        .max_by_key(|(block, _)| block.source.start)
         .or_else(|| {
-            blocks
-                .iter()
-                .filter(|geometry| geometry.source.start <= offset)
-                .max_by_key(|geometry| geometry.source.start)
+            items
+                .clone()
+                .filter(|(block, _)| block.source.start <= offset)
+                .max_by_key(|(block, _)| block.source.start)
         })
-        .or_else(|| blocks.iter().min_by_key(|geometry| geometry.source.start));
-    let Some(geometry) = geometry else {
-        return;
+        .or_else(|| items.min_by_key(|(block, _)| block.source.start));
+    let Some((block, bounds)) = entry else {
+        return false;
     };
-    let fraction = if geometry.source.end > geometry.source.start && offset >= geometry.source.start
-    {
-        ((offset - geometry.source.start) as f32
-            / (geometry.source.end - geometry.source.start) as f32)
+    let fraction = if block.source.end > block.source.start && offset >= block.source.start {
+        ((offset - block.source.start) as f32 / (block.source.end - block.source.start) as f32)
             .clamp(0.0, 1.0)
     } else {
         0.0
     };
-    let target_top = geometry.bounds.top() + geometry.bounds.size.height * fraction;
+    // `bounds_for_item` 与 `scroll_handle.bounds()` 同属未滚动布局坐标空间。
+    let target_top = bounds.top() + bounds.size.height * fraction;
     let current = scroll_handle.offset();
     let scroll_top = scroll_handle.bounds().top();
     let max = scroll_handle.max_offset().y;
-    let target_y = (current.y + scroll_top - target_top).clamp(-max, Pixels::ZERO);
+    let target_y = (scroll_top - target_top).clamp(-max, Pixels::ZERO);
     last_scroll_y.set(target_y);
     scroll_handle.set_offset(point(current.x, target_y));
-    window.refresh();
+    (target_y - current.y).abs() > px(0.5)
 }
 
 impl Item for MarkdownPreviewView {
@@ -538,7 +516,7 @@ impl Item for MarkdownPreviewView {
         let anchor = self.multi_buffer.update(cx, |buffer, cx| {
             buffer.snapshot(cx).anchor_at(range.start, Affinity::Before)
         });
-        *self.pending_reveal.borrow_mut() = Some(anchor);
+        self.pending_reveal = Some(anchor);
         cx.notify();
         true
     }
@@ -554,7 +532,7 @@ impl Item for MarkdownPreviewView {
         }
         if let Some(editor) = self.source_item.act_as::<Editor>(cx) {
             let anchor = editor.read(cx).cursor_anchor();
-            *self.pending_reveal.borrow_mut() = Some(anchor);
+            self.pending_reveal = Some(anchor);
             cx.notify();
         }
         true
@@ -569,7 +547,7 @@ impl Item for MarkdownPreviewView {
     }
 
     fn reveal_source_anchor(&mut self, anchor: MultiBufferAnchor, cx: &mut Context<Self>) -> bool {
-        *self.pending_reveal.borrow_mut() = Some(anchor);
+        self.pending_reveal = Some(anchor);
         cx.notify();
         true
     }

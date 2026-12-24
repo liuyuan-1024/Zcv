@@ -588,7 +588,7 @@ impl ProjectTreePanel {
         } else {
             self.open_path(path.clone().into_path_buf(), options, window, cx);
         }
-        window.refresh();
+        cx.notify();
     }
 
     /// 激活选中行（打开文件并聚焦编辑器）。键盘 enter 与鼠标双击走这里。

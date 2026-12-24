@@ -285,13 +285,12 @@ impl PickerDelegate for RecentProjectsDelegate {
             )
         } else {
             let on_error = self.on_error.clone();
-            let remove = cx.listener(move |this, _: &ClickEvent, window, cx| {
+            let remove = cx.listener(move |this, _: &ClickEvent, _, cx| {
                 match this.delegate_mut().remove_project(index, cx) {
                     Ok(true) => this.matches_updated(cx),
                     Ok(false) => {}
                     Err(error) => on_error(format!("删除最近项目失败：{error:#}"), cx),
                 }
-                window.refresh();
             });
             item.end_slot(
                 Button::icon(("delete-project", index), "icons/trash.svg")
@@ -430,7 +429,7 @@ impl RecentProjects {
     fn handle_delete_recent(
         &mut self,
         _: &DeleteRecentProject,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let result = self.popover.picker().update(cx, |picker, cx| {
@@ -448,7 +447,6 @@ impl RecentProjects {
             let reporter = self.popover.picker().read(cx).delegate().on_error.clone();
             reporter(format!("删除最近项目失败：{error:#}"), cx);
         }
-        window.refresh();
     }
 }
 

@@ -28,53 +28,53 @@ impl ProjectTreePanel {
     pub(super) fn handle_tree_select_prev(
         &mut self,
         _: &TreeSelectPrev,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.state.borrow_mut().select_up();
         self.scroll_to_selection(cx);
-        window.refresh();
+        cx.notify();
     }
 
     pub(super) fn handle_tree_select_next(
         &mut self,
         _: &TreeSelectNext,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.state.borrow_mut().select_down();
         self.scroll_to_selection(cx);
-        window.refresh();
+        cx.notify();
     }
 
     pub(super) fn handle_tree_select_prev_extend(
         &mut self,
         _: &TreeSelectPrevExtend,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.state.borrow_mut().extend_up() {
             self.scroll_to_selection(cx);
-            window.refresh();
+            cx.notify();
         }
     }
 
     pub(super) fn handle_tree_select_next_extend(
         &mut self,
         _: &TreeSelectNextExtend,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.state.borrow_mut().extend_down() {
             self.scroll_to_selection(cx);
-            window.refresh();
+            cx.notify();
         }
     }
 
     pub(super) fn handle_tree_collapse(
         &mut self,
         _: &TreeCollapse,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let rebuild = self.state.borrow_mut().collapse_selection();
@@ -82,13 +82,13 @@ impl ProjectTreePanel {
             self.rebuild_rows(cx);
         }
         self.scroll_to_selection(cx);
-        window.refresh();
+        cx.notify();
     }
 
     pub(super) fn handle_tree_expand(
         &mut self,
         _: &TreeExpand,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let rebuild = self.state.borrow_mut().expand_selection();
@@ -96,7 +96,7 @@ impl ProjectTreePanel {
             self.rebuild_rows(cx);
         }
         self.scroll_to_selection(cx);
-        window.refresh();
+        cx.notify();
     }
 
     /// 把选中根行对应的目录从项目移除（文件保留在磁盘上）。

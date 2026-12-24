@@ -639,12 +639,7 @@ impl VersionControlPanel {
     /// 激活选中行的共享逻辑：目录→展开/折叠；文件→打开。
     ///
     /// 焦点策略仅作用于差异文件：单击保留面板焦点，双击和 Enter 聚焦差异视图。
-    fn activate_selected(
-        &mut self,
-        focus_opened_item: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn activate_selected(&mut self, focus_opened_item: bool, cx: &mut Context<Self>) {
         let row = {
             let state = self.state.borrow();
             state.selected_idx().map(|idx| state.rows()[idx].clone())
@@ -663,19 +658,19 @@ impl VersionControlPanel {
                 focus_opened_item,
             ));
         }
-        window.refresh();
+        cx.notify();
     }
 
-    fn handle_select_prev(&mut self, _: &SelectPrev, window: &mut Window, _: &mut Context<Self>) {
+    fn handle_select_prev(&mut self, _: &SelectPrev, _: &mut Window, cx: &mut Context<Self>) {
         self.state.borrow_mut().select_up();
         self.scroll_to_selection();
-        window.refresh();
+        cx.notify();
     }
 
-    fn handle_select_next(&mut self, _: &SelectNext, window: &mut Window, _: &mut Context<Self>) {
+    fn handle_select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
         self.state.borrow_mut().select_down();
         self.scroll_to_selection();
-        window.refresh();
+        cx.notify();
     }
 
     /// 保持键盘选中项可见；行索引直接对应当前渲染列表。
@@ -686,26 +681,26 @@ impl VersionControlPanel {
         }
     }
 
-    fn handle_collapse(&mut self, _: &Collapse, window: &mut Window, cx: &mut Context<Self>) {
+    fn handle_collapse(&mut self, _: &Collapse, _: &mut Window, cx: &mut Context<Self>) {
         let rebuild = self.state.borrow_mut().collapse_selection();
         if rebuild {
             self.rebuild_rows(cx);
         }
         self.scroll_to_selection();
-        window.refresh();
+        cx.notify();
     }
 
-    fn handle_expand(&mut self, _: &Expand, window: &mut Window, cx: &mut Context<Self>) {
+    fn handle_expand(&mut self, _: &Expand, _: &mut Window, cx: &mut Context<Self>) {
         let rebuild = self.state.borrow_mut().expand_selection();
         if rebuild {
             self.rebuild_rows(cx);
         }
         self.scroll_to_selection();
-        window.refresh();
+        cx.notify();
     }
 
-    fn handle_activate(&mut self, _: &Activate, window: &mut Window, cx: &mut Context<Self>) {
-        self.activate_selected(true, window, cx);
+    fn handle_activate(&mut self, _: &Activate, _: &mut Window, cx: &mut Context<Self>) {
+        self.activate_selected(true, cx);
     }
 
     fn handle_init_repository(

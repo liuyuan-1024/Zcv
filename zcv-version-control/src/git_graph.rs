@@ -539,7 +539,7 @@ impl Render for GitGraphView {
                 view.finish_column_resize(cx)
             };
         let root = root
-            .on_drag_move::<DraggedGitGraphColumn>(move |event, window, cx| {
+            .on_drag_move::<DraggedGitGraphColumn>(move |event, _, cx| {
                 let boundary = event.drag(cx).0;
                 let x = event.event.position.x;
                 if let Some(view) = resize_weak.upgrade() {
@@ -556,7 +556,6 @@ impl Render for GitGraphView {
                             resize.last_x = x;
                         }
                     });
-                    window.refresh();
                     cx.stop_propagation();
                 }
             })

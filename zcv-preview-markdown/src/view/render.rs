@@ -672,14 +672,16 @@ pub(super) fn open_markdown_link(
     source_directory: Option<&Path>,
     open_path: Option<&OpenPathCallback>,
     heading_anchors: &HashMap<String, MultiBufferAnchor>,
-    pending_reveal: &Rc<RefCell<Option<MultiBufferAnchor>>>,
+    view: &Entity<super::MarkdownPreviewView>,
     window: &mut Window,
     cx: &mut App,
 ) {
     if let Some(slug) = target.strip_prefix('#') {
         if let Some(anchor) = heading_anchors.get(slug).copied() {
-            *pending_reveal.borrow_mut() = Some(anchor);
-            window.refresh();
+            view.update(cx, |view, cx| {
+                view.pending_reveal = Some(anchor);
+                cx.notify();
+            });
         }
         return;
     }

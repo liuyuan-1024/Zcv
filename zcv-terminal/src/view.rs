@@ -180,38 +180,35 @@ impl TerminalView {
     fn handle_increase_font_size(
         &mut self,
         _: &IncreaseFontSize,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.terminal.update(cx, |terminal, cx| {
             let font_size = terminal.settings(cx).font_size;
             terminal.set_font_size_override(Some(font_size + 1.), cx);
         });
-        window.refresh();
     }
 
     fn handle_decrease_font_size(
         &mut self,
         _: &DecreaseFontSize,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.terminal.update(cx, |terminal, cx| {
             let font_size = terminal.settings(cx).font_size;
             terminal.set_font_size_override(Some((font_size - 1.).max(8.)), cx);
         });
-        window.refresh();
     }
 
     fn handle_reset_font_size(
         &mut self,
         _: &ResetFontSize,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.terminal
             .update(cx, |terminal, cx| terminal.set_font_size_override(None, cx));
-        window.refresh();
     }
 
     /// 滚轮先累积成整行，再由终端模式决定报告、方向键或历史滚动。

@@ -37,8 +37,7 @@ fn built_in_keymap_rejects_unknown_actions(cx: &mut TestAppContext) {
             r#"[{"bindings":{"ctrl-x":"missing::Action"}}]"#,
             cx,
         )
-        .err()
-        .expect("未知 action 必须使内置 keymap 加载失败")
+        .expect_err("未知 action 必须使内置 keymap 加载失败")
     });
     assert!(error.to_string().contains("missing::Action"));
 }

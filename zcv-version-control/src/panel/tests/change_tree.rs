@@ -2,7 +2,8 @@ use std::{cell::Cell, fs, path::Path};
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
 
-use zcv_git::StatusCode;
+use zcv_git::{DiffStat, FileStatus, StatusCode};
+use zcv_project::RepositorySnapshot;
 
 use super::{super::*, support::*};
 use crate::test_support::test_project;

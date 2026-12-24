@@ -3,7 +3,9 @@ use std::fs;
 use gpui::TestAppContext;
 
 use zcv_actions::DeployDocumentFind;
+use zcv_editor::DiffHunkDelegate;
 use zcv_settings::{SettingsStore, UserSettings};
+use zcv_workspace::{PaneToolbarItemLocation, PaneToolbarItemView};
 
 use super::{super::*, support::*};
 use crate::test_support::test_project;

@@ -2,8 +2,8 @@ use std::{path::PathBuf, sync::Arc};
 
 use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 
-use zcv_buffer_diff::{DiffHunkKind, DiffHunkStaging};
-use zcv_multi_buffer::DisplayHunk;
+use zcv_buffer_diff::{BufferDiff, BufferDiffInput, DiffHunkKind, DiffHunkStaging};
+use zcv_multi_buffer::{DiffExcerptRanges, DiffFile, DisplayHunk, MultiBuffer};
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::Line;
 
@@ -14,7 +14,10 @@ use super::super::{
     },
     *,
 };
-use crate::display_map::test_support::{hunk_rendering, resolved_hunks};
+use crate::display_map::{
+    DisplayBlockKind, DisplayColumn, DisplayPoint, DisplayRow,
+    test_support::{hunk_rendering, resolved_hunks},
+};
 
 impl DiffHunkDelegate for OccludingHunkControls {
     fn render_hunk_controls(
@@ -440,6 +443,97 @@ fn plain_editor_expanded_modified_hunk_keeps_old_rows_and_gutter_strip(cx: &mut 
                 .iter()
                 .any(|&expanded| expanded),
             "点击展开块的 gutter 色带应折叠 hunk"
+        );
+    });
+}
+
+#[gpui::test]
+fn viewport_ending_on_excerpt_end_keeps_diff_hunk_controls_and_strips(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let base: String = (0..20).map(|i| format!("line{i}\n")).collect();
+    let working: String = (0..20)
+        .map(|i| {
+            if i == 5 {
+                "changed\n".to_owned()
+            } else {
+                format!("line{i}\n")
+            }
+        })
+        .collect();
+    let source = test_buffer(cx, working);
+    let path = PathBuf::from("src/a.rs");
+    source.update(cx, |buffer, cx| {
+        buffer.file_updated(test_file(path.clone()), cx);
+    });
+    let language_registry = source.read_with(cx, |buffer, _| buffer.language_registry());
+    let diff = cx.new(|cx| {
+        BufferDiff::new(
+            BufferDiffInput {
+                operations: None,
+                working: source.clone(),
+                base_text: Some(Arc::from(base)),
+                index_text: None,
+                path: path.clone(),
+                language_registry,
+                key: 0,
+            },
+            cx,
+        )
+    });
+    let multi_buffer = cx.new(MultiBuffer::empty);
+    let editor = cx.new(|cx| Editor::for_multi_buffer(multi_buffer, cx));
+    editor.update(cx, |editor, cx| {
+        editor.set_diff_hunks_expanded_by_default(true, cx);
+        editor.set_diff_files(
+            vec![DiffFile {
+                diff,
+                display_path: path.clone(),
+                excerpt_ranges: DiffExcerptRanges::Windows(std::iter::once(2..10).collect()),
+            }],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    cx.read_entity(&editor, |editor, cx| {
+        let display = editor.display_snapshot(cx);
+        let mut rows = display.rows(DisplayRow::ZERO, display.line_count());
+        let end_row = std::iter::from_fn(|| rows.next())
+            .enumerate()
+            .find_map(|(index, row)| {
+                row.block()
+                    .is_some_and(|block| block.kind == DisplayBlockKind::ExcerptEnd)
+                    .then(|| DisplayRow::new(index))
+            })
+            .expect("带未展示尾部的 excerpt 必须生成 ExcerptEnd 块");
+        let excerpt_end = display
+            .buffer_snapshot()
+            .excerpts()
+            .next()
+            .expect("应存在一个 excerpt")
+            .output_range()
+            .end();
+        let resolved_end = display
+            .display_point_to_offset(DisplayPoint::new(end_row, DisplayColumn::ZERO))
+            .expect("ExcerptEnd 显示行应能反向解析");
+        assert_eq!(
+            resolved_end, excerpt_end,
+            "ExcerptEnd 显示行应映射到 excerpt 末尾而非起点"
+        );
+
+        let viewport = 0..(end_row.get() + 1);
+        let decorations = display.diff_decorations_for_viewport(viewport.clone());
+        let controls = decorations.visible_controls(&viewport);
+        assert_eq!(
+            controls.len(),
+            1,
+            "视口末行落在 ExcerptEnd 上时仍应保留 hunk 操作栏目标"
+        );
+        let rendering = decorations.rendering_for_viewport(viewport);
+        assert_eq!(
+            rendering.strips.len(),
+            1,
+            "视口末行落在 ExcerptEnd 上时仍应保留 gutter diff 竖条"
         );
     });
 }

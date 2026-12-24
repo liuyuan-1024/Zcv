@@ -3,8 +3,10 @@ use std::{fs, path::Path, sync::Arc, time::Duration};
 use gpui::{App, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px};
 use tempfile::TempDir;
 
+use zcv_git::{DiffStat, FileStatus};
 use zcv_language::LanguageRegistry;
-use zcv_project::StatusEntry;
+use zcv_path::RelativePathBuf;
+use zcv_project::{RepositorySnapshot, StatusEntry};
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_ui::{bar_height, row_height, tree_vertical_inset};
 

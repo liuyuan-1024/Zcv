@@ -350,9 +350,7 @@ fn trash_action_ignores_the_root_row(cx: &mut TestAppContext) {
     let project = test_project(directory.path().to_path_buf(), cx);
     let tree = cx.new(|cx| test_tree(project.clone(), cx));
     tree.update(cx, |tree, _| {
-        tree.state
-            .borrow_mut()
-            .select(abs(directory.path().to_path_buf()));
+        tree.state.borrow_mut().select(abs(directory.path()));
     });
 
     cx.add_window_view(|window, cx| {

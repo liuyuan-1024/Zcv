@@ -1,6 +1,7 @@
 use std::{cell::Cell, fs};
 
 use gpui::{App, Modifiers, TestAppContext, VisualTestContext, px, size};
+use zcv_git::FileStatus;
 
 use super::{super::*, support::*};
 use crate::{

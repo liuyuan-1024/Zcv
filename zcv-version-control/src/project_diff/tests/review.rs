@@ -1,6 +1,7 @@
 use std::fs;
 
 use gpui::TestAppContext;
+use zcv_editor::ExcerptGap;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{Edit, TextRange, TransactionMetadata};
 

@@ -1252,7 +1252,14 @@ impl BlockSnapshot {
             )),
             RowMapping::Block(placement) => self
                 .excerpt_for_placement(placement)
-                .map(|excerpt| (excerpt.output_range().start(), DisplayBias::Right))
+                .map(|excerpt| {
+                    let offset = if placement.kind == DisplayBlockKind::ExcerptEnd {
+                        excerpt.output_range().end()
+                    } else {
+                        excerpt.output_range().start()
+                    };
+                    (offset, DisplayBias::Right)
+                })
                 .ok_or_else(|| {
                     CoordinateError::LineOutOfBounds(Line::new(point.row().get())).into()
                 }),

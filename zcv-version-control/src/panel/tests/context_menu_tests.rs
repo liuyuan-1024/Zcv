@@ -1,7 +1,7 @@
 use std::{fs, sync::Arc};
 
 use gpui::{Modifiers, TestAppContext};
-use zcv_git::StatusCode;
+use zcv_git::{FileStatus, StatusCode};
 use zcv_language::LanguageRegistry;
 use zcv_settings::{SettingsStore, UserSettings};
 

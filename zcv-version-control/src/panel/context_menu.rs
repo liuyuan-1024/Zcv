@@ -1,8 +1,11 @@
 //! 变更树菜单：固定仓库、分组与文件清单，并交给共享宿主部署。
 use super::*;
 use gpui::{Pixels, Point};
+use zcv_git::FileStatus;
 use zcv_keymap::display_shortcut;
 use zcv_ui::{ContextMenu, ContextMenuEntry};
+
+use crate::project_diff::classify::role;
 
 #[derive(Clone)]
 struct MenuTarget {

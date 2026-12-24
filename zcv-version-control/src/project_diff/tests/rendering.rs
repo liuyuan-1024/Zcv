@@ -1,6 +1,7 @@
 use std::{fs, time::Instant};
 
-use gpui::{AvailableSpace, Context, Modifiers, TestAppContext, point, px, size};
+use gpui::{AvailableSpace, Context, Modifiers, Pixels, TestAppContext, point, px, size};
+use zcv_editor::{DiffHunkDelegate, HunkControlTarget};
 use zcv_settings::{SettingsStore, UserSettings};
 
 use super::{super::*, support::*};

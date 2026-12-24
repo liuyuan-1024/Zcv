@@ -3,11 +3,9 @@
 //! 会话（互斥与焦点归还）由 PopoverHost 承担，内容外观由各内容组件自带；
 //! 这里只负责把内容挂到窗口浮层层。
 
-use core::panic::Location;
 use gpui::{
-    Anchor, App, AvailableSpace, Bounds, Div, Element, ElementId, GlobalElementId,
-    InspectorElementId, LayoutId, MouseButton, MouseDownEvent, Pixels, Point, Style, Window,
-    anchored, deferred, div, point, prelude::*, px, relative, size,
+    Anchor, App, AvailableSpace, Bounds, Div, MouseButton, MouseDownEvent, Pixels, Point, Window,
+    anchored, canvas, deferred, div, point, prelude::*, px, size,
 };
 use zcv_theme::scale;
 
@@ -139,15 +137,22 @@ impl Overlay<'_> {
                     },
                     _ => unreachable!(),
                 };
-                return overlay.child(TriggerOverlay {
-                    panel: Some(panel),
+                let popup = TriggerOverlay {
+                    panel,
                     on_dismiss: self.on_dismiss,
                     mode,
                     priority: self.priority,
                     margin,
                     available_width,
                     suggested_width: self.min_width,
-                });
+                };
+                return overlay.child(
+                    canvas(
+                        move |trigger, window, cx| popup.defer(trigger, window, cx),
+                        |_, _, _, _| {},
+                    )
+                    .size_full(),
+                );
             }
             OverlayAnchor::AtLocalPosition(position) => anchored_panel()
                 .anchor(Anchor::TopLeft)
@@ -172,7 +177,7 @@ enum TriggerMode {
 
 /// 在预绘制时使用触发器的实际位置（包含滚动容器偏移与裁剪区域）。
 struct TriggerOverlay {
-    panel: Option<Div>,
+    panel: Div,
     on_dismiss: Option<DismissHandler>,
     mode: TriggerMode,
     priority: usize,
@@ -181,45 +186,12 @@ struct TriggerOverlay {
     suggested_width: Option<Pixels>,
 }
 
-impl Element for TriggerOverlay {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let style = Style {
-            size: size(relative(1.0).into(), relative(1.0).into()),
-            ..Style::default()
-        };
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        trigger: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+impl TriggerOverlay {
+    fn defer(self, trigger: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let viewport = window.viewport_size();
-        let panel = self.panel.take().expect("浮层只能在一帧内挂载一次");
-        let on_dismiss = self.on_dismiss.take();
-        let attach_dismiss = |panel: Div| match on_dismiss {
+        let margin = self.margin;
+        let panel = self.panel.flex().flex_col();
+        let panel = match self.on_dismiss {
             Some(on_dismiss) => panel.on_mouse_down_out(move |event, window, cx| {
                 // 触发器属于浮层的逻辑归属域；点击触发器交由其自身点击逻辑完成开合切换。
                 if !trigger.contains(&event.position) {
@@ -229,43 +201,28 @@ impl Element for TriggerOverlay {
             None => panel,
         };
 
-        match &mut self.mode {
+        // GPUI 按窗口边界判断是否翻转。
+        // 将安全边距计入测量，抵消触发器一侧的留白。
+        let (anchor, panel, on_layout) = match self.mode {
             TriggerMode::Vertical => {
                 let gap = scale::to_pixels(scale::S4, window);
-                let below = trigger.bottom() + gap;
-                let above = trigger.top() - gap;
-                let room_below = viewport.height - self.margin - below;
-                let room_above = above - self.margin;
-                let max_height = room_below.max(room_above).max(Pixels::ZERO);
-                let min_width = trigger
+                let room = trigger.top().max(viewport.height - trigger.bottom());
+                let width = trigger
                     .size
                     .width
-                    .max(self.suggested_width.unwrap_or(Pixels::ZERO))
-                    .min(self.available_width);
-                let mut panel = attach_dismiss(panel)
-                    .min_w(min_width)
-                    .max_h(max_height)
-                    .flex()
-                    .flex_col()
-                    .into_any_element();
-                let panel_size = panel.layout_as_root(
-                    size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
-                    window,
-                    cx,
-                );
-                let right_limit = viewport.width - panel_size.width - self.margin;
-                let x = trigger.left().min(right_limit).max(self.margin);
-                let y = if panel_size.height <= room_below || room_below >= room_above {
-                    below
-                } else {
-                    above - panel_size.height
-                };
-                window.defer_draw(panel, point(x, y), self.priority, None);
+                    .max(self.suggested_width.unwrap_or_default());
+                let panel = panel
+                    .min_w(width.min(self.available_width))
+                    .max_h((room - margin - gap).max(Pixels::ZERO));
+                let anchor = anchored()
+                    .attach(trigger, Anchor::BottomLeft)
+                    .offset(point(-margin, gap - margin));
+                (anchor, panel, None)
             }
             TriggerMode::Side { on_layout } => {
                 let clip = window.content_mask().bounds;
                 if !trigger.intersects(&clip) {
-                    if let Some(on_layout) = on_layout.take() {
+                    if let Some(on_layout) = on_layout {
                         on_layout(
                             OverlayPlacement {
                                 bounds: Bounds::default(),
@@ -280,62 +237,40 @@ impl Element for TriggerOverlay {
                     return;
                 }
 
-                let max_height = (viewport.height - self.margin * 2.0).max(Pixels::ZERO);
-                let room_right = (viewport.width - self.margin - trigger.right()).max(Pixels::ZERO);
-                let room_left = (trigger.left() - self.margin).max(Pixels::ZERO);
-                let min_usable = self
-                    .suggested_width
-                    .unwrap_or(px(160.0))
-                    .min(px(160.0))
-                    .min(self.available_width);
-                let preferred_width = self.suggested_width.unwrap_or(min_usable);
-
-                let (side, side_max_width) = if room_right >= preferred_width {
-                    (OverlaySide::Right, room_right)
-                } else if room_left >= preferred_width {
-                    (OverlaySide::Left, room_left)
-                } else if room_right >= room_left && room_right >= min_usable {
-                    (OverlaySide::Right, room_right)
-                } else if room_left >= min_usable {
-                    (OverlaySide::Left, room_left)
+                let right = viewport.width - margin - trigger.right();
+                let left = trigger.left() - margin;
+                let preferred = self.suggested_width.unwrap_or(px(160.0));
+                // 两侧都过窄时允许覆盖父菜单，保持子菜单可操作。
+                let width = if right >= preferred {
+                    right
+                } else if right.max(left) >= preferred.min(px(160.0)) {
+                    right.max(left)
                 } else {
-                    let side = if room_right >= room_left {
-                        OverlaySide::Right
-                    } else {
+                    self.available_width
+                };
+                let panel = panel
+                    .min_w(self.suggested_width.unwrap_or_default().min(width))
+                    .max_w(width)
+                    .max_h((viewport.height - margin * 2.0).max(Pixels::ZERO));
+                let anchor = anchored().attach(trigger, Anchor::TopRight).offset(point(
+                    -margin,
+                    clip.top().max(trigger.top()) - trigger.top() - margin,
+                ));
+                (anchor, panel, on_layout)
+            }
+        };
+        let frame = div()
+            .p(margin)
+            .child(panel)
+            .when_some(on_layout, |frame, report| {
+                frame.on_children_prepainted(move |children, window, cx| {
+                    let bounds = children[0];
+                    let side = if bounds.center().x < trigger.center().x {
                         OverlaySide::Left
+                    } else {
+                        OverlaySide::Right
                     };
-                    (side, self.available_width)
-                };
-
-                let mut panel = attach_dismiss(panel)
-                    .min_w(
-                        self.suggested_width
-                            .unwrap_or(Pixels::ZERO)
-                            .min(side_max_width),
-                    )
-                    .max_w(side_max_width)
-                    .max_h(max_height)
-                    .flex()
-                    .flex_col()
-                    .into_any_element();
-                let panel_size = panel.layout_as_root(
-                    size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
-                    window,
-                    cx,
-                );
-                let max_x = (viewport.width - self.margin - panel_size.width).max(self.margin);
-                let x = match side {
-                    OverlaySide::Right => trigger.right().min(max_x).max(self.margin),
-                    OverlaySide::Left => (trigger.left() - panel_size.width)
-                        .max(self.margin)
-                        .min(max_x),
-                };
-                let max_y = (viewport.height - self.margin - panel_size.height).max(self.margin);
-                let y = trigger.top().max(clip.top()).min(max_y).max(self.margin);
-                let bounds = Bounds::new(point(x, y), panel_size);
-
-                if let Some(on_layout) = on_layout.take() {
-                    on_layout(
+                    report(
                         OverlayPlacement {
                             bounds,
                             trigger_bounds: trigger,
@@ -345,23 +280,21 @@ impl Element for TriggerOverlay {
                         window,
                         cx,
                     );
-                }
-
-                window.defer_draw(panel, point(x, y), self.priority, None);
-            }
-        }
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        _: &mut Window,
-        _: &mut App,
-    ) {
+                })
+            });
+        let mut popup = anchor.child(frame).into_any_element();
+        popup.layout_as_root(
+            size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+            window,
+            cx,
+        );
+        // Anchored 会将相对位移取整，保留触发器的亚像素原点以对齐高分屏上的边缘。
+        window.defer_draw(
+            popup,
+            trigger.origin - point(margin, margin),
+            self.priority,
+            None,
+        );
     }
 }
 

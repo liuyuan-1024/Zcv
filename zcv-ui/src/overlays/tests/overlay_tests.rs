@@ -228,6 +228,11 @@ fn side_overlay_flips_left_and_stays_inside_narrow_and_short_viewports(cx: &mut 
     let window = *visual.windows().last().expect("窗口应已创建");
     visual.simulate_window_resize(window, size(px(720.0), px(600.0)));
     let layout = placement.get().expect("常规窗口应上报侧向布局");
+    assert_eq!(
+        Some(layout.bounds),
+        visual.debug_bounds("overlay-panel"),
+        "子菜单命中区域应与实际面板一致"
+    );
     assert!(layout.trigger_visible);
     assert_eq!(layout.side, crate::OverlaySide::Right);
     assert!(layout.bounds.left() >= layout.trigger_bounds.right());
@@ -239,6 +244,11 @@ fn side_overlay_flips_left_and_stays_inside_narrow_and_short_viewports(cx: &mut 
     });
     visual.run_until_parked();
     let layout = placement.get().expect("右边界附近应上报侧向布局");
+    assert_eq!(
+        Some(layout.bounds),
+        visual.debug_bounds("overlay-panel"),
+        "子菜单命中区域应与实际面板一致"
+    );
     assert_eq!(layout.side, crate::OverlaySide::Left);
     assert!(layout.bounds.right() <= layout.trigger_bounds.left());
 
@@ -250,6 +260,11 @@ fn side_overlay_flips_left_and_stays_inside_narrow_and_short_viewports(cx: &mut 
     });
     visual.run_until_parked();
     let layout = placement.get().expect("底部附近应上报侧向布局");
+    assert_eq!(
+        Some(layout.bounds),
+        visual.debug_bounds("overlay-panel"),
+        "子菜单命中区域应与实际面板一致"
+    );
     assert!(layout.bounds.bottom() <= px(600.0));
 
     // 极窄窗口下仍留在安全边距内且保持可操作宽度。
@@ -261,6 +276,11 @@ fn side_overlay_flips_left_and_stays_inside_narrow_and_short_viewports(cx: &mut 
     });
     visual.run_until_parked();
     let layout = placement.get().expect("窄窗口下应上报侧向布局");
+    assert_eq!(
+        Some(layout.bounds),
+        visual.debug_bounds("overlay-panel"),
+        "子菜单命中区域应与实际面板一致"
+    );
     assert!(layout.bounds.left() >= px(0.0) && layout.bounds.right() <= px(260.0));
     assert!(layout.bounds.top() >= px(0.0) && layout.bounds.bottom() <= px(220.0));
     assert!(layout.bounds.size.width > px(100.0));

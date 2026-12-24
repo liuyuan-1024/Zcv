@@ -15,27 +15,17 @@ use crate::{MouseInteraction, TooltipSpec};
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// 将半透明叠加色按标准 source-over 规则混合到不透明底色上。
-fn blend_over(base: Rgba, overlay: Rgba) -> Rgba {
-    let alpha = overlay.a.clamp(0.0, 1.0);
-    let inv = 1.0 - alpha;
-    Rgba {
-        r: overlay.r * alpha + base.r * inv,
-        g: overlay.g * alpha + base.g * inv,
-        b: overlay.b * alpha + base.b * inv,
-        a: base.a,
-    }
-}
-
 /// 按按钮样式计算悬停与按下背景：
 /// `Ghost` 透明底直接叠加半透明色；`Solid` 已有 `element_background` 实底，需预混合避免替换时抹掉按钮底色。
 fn interactive_backgrounds(style: ButtonStyle, colors: &color::ThemeColors) -> (Rgba, Rgba) {
     match style {
         ButtonStyle::Ghost => (colors.element_hover, colors.element_active),
-        ButtonStyle::Solid => (
-            blend_over(colors.element_background, colors.element_hover),
-            blend_over(colors.element_background, colors.element_active),
-        ),
+        ButtonStyle::Solid => {
+            let base = colors.element_background;
+            // 完全不透明的覆盖色也应保留主题底色的透明度。
+            let blend = |overlay| base.blend(overlay).alpha(base.a);
+            (blend(colors.element_hover), blend(colors.element_active))
+        }
     }
 }
 

@@ -60,6 +60,20 @@ fn solid_button_blends_hover_and_active_over_element_background(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn solid_button_preserves_background_alpha_at_both_overlay_extremes(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        apply_theme("light", cx);
+        let mut colors = *color::current(cx);
+        colors.element_background = gpui::rgba(0x12345680);
+        colors.element_hover = gpui::rgba(0xabcdef00);
+        colors.element_active = gpui::rgba(0xabcdefff);
+        let (hover, active) = interactive_backgrounds(ButtonStyle::Solid, &colors);
+        assert_eq!(hover, colors.element_background);
+        assert_eq!(active, gpui::rgba(0xabcdef80));
+    });
+}
+
+#[gpui::test]
 fn right_click_requires_press_and_release_on_the_same_control(cx: &mut TestAppContext) {
     use gpui::{Context, Modifiers, Render, point};
     use std::cell::Cell;

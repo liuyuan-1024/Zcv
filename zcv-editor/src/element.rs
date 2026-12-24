@@ -6,6 +6,7 @@ mod header;
 mod indent_guides;
 mod scrollbar;
 mod selection;
+mod sticky_scope;
 mod text;
 
 use core::panic::Location;
@@ -59,6 +60,7 @@ use scrollbar::layout_scrollbar;
 use selection::{
     layout_background_fragments, layout_bracket_pair, layout_selected_whitespace, layout_selections,
 };
+use sticky_scope::{StickyScopeBuildParams, StickyScopeLayout, build_sticky_scope};
 use text::{
     calculate_wrap_width, inline_background_color, layout_visible_lines_from_viewport,
     source_ranges_bounds, visible_display_row_range, wrap_edge_safety,
@@ -614,6 +616,7 @@ pub(super) struct PrepaintState {
     editor_hunk_parts: Arc<Vec<(Range<usize>, DiffHunkKind, EditorHunkMarkerKind)>>,
     scrollbar: Option<ScrollbarLayout>,
     block_elements: Vec<AnyElement>,
+    sticky_scope: Option<StickyScopeLayout>,
     sticky_buffer_header: Option<AnyElement>,
     /// 字符宽：行增量滚动的水平换算基准。
     em_advance: Pixels,
@@ -1025,20 +1028,46 @@ impl Element for EditorElement {
             .map(|header| header.source_row);
         let block_elements =
             build_block_elements(&layout, sticky_source_row, &self.editor, window, cx);
-        let sticky_buffer_header = if let Some(sticky) = sticky_buffer_header {
-            let element = build_sticky_buffer_header(
+        let (sticky_buffer_header, sticky_header_bottom) =
+            if let Some(sticky) = sticky_buffer_header {
+                let (element, origin_y) = build_sticky_buffer_header(
+                    &layout,
+                    sticky,
+                    start_row,
+                    scroll_offset,
+                    &self.editor,
+                    window,
+                    cx,
+                );
+                (
+                    Some(element),
+                    Some(origin_y + line_height * FILE_HEADER_HEIGHT as f32),
+                )
+            } else {
+                (None, None)
+            };
+        let sticky_scope = if mode == EditorMode::Full && placeholder.is_none() {
+            build_sticky_scope(
                 &layout,
-                sticky,
-                start_row,
-                scroll_offset,
+                StickyScopeBuildParams {
+                    start_row,
+                    scroll_offset_y: scroll_offset.y,
+                    sticky_header_bottom,
+                    gutter_dimensions,
+                    font: font.clone(),
+                    font_size,
+                },
                 &self.editor,
                 window,
                 cx,
-            );
-            Some(element)
+            )
         } else {
             None
         };
+        let sticky_top_height = sticky_header_height
+            + sticky_scope
+                .as_ref()
+                .map_or(Pixels::ZERO, |scope| scope.visible_height);
         if placeholder.is_none() {
             let guides = guide_query_range
                 .clone()
@@ -1179,7 +1208,7 @@ impl Element for EditorElement {
         let diff_hunk_controls = build_diff_hunk_controls(
             &layout,
             &diff_decorations.visible_controls(&visible_rows),
-            sticky_header_height,
+            sticky_top_height,
             &self.editor,
             window,
             cx,
@@ -1243,6 +1272,7 @@ impl Element for EditorElement {
             editor_hunk_parts: Arc::new(hunk_render.editor_hunk_parts.clone()),
             scrollbar,
             block_elements,
+            sticky_scope,
             sticky_buffer_header,
             em_advance,
         }
@@ -1737,6 +1767,17 @@ impl Element for EditorElement {
                 }
             },
         );
+        // 粘性作用域绘制在正文与 diff 操作栏之上、粘性文件头之下，按自身裁剪框裁切，避免被下一个文件头顶出时越过文件头顶部。
+        if let Some(scope) = &mut prepaint.sticky_scope {
+            window.with_content_mask(
+                Some(ContentMask {
+                    bounds: scope.clip_bounds,
+                }),
+                |window| {
+                    scope.element.paint(window, cx);
+                },
+            );
+        }
         // 悬浮文件标题最后覆盖正文和 gutter；
         // 完整背景遮住其下文本，避免透明区域泄漏。
         window.with_content_mask(

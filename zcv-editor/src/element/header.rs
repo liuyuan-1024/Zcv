@@ -217,7 +217,7 @@ pub(super) fn build_block_elements(
 }
 
 /// 把当前文件标题固定在视口顶部；
-/// 下一个文件标题接近时把它逐行顶出。
+/// 下一个文件标题接近时把它逐行顶出，并返回元素及其顶部 Y 坐标。
 pub(super) fn build_sticky_buffer_header(
     layout: &EditorLayout,
     sticky: StickyBufferHeader,
@@ -226,7 +226,7 @@ pub(super) fn build_sticky_buffer_header(
     editor: &Entity<Editor>,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> (AnyElement, Pixels) {
     let width = layout.block_clip_bounds.size.width;
     let height = layout.line_height * FILE_HEADER_HEIGHT as f32;
     // 下一个文件标题来自当前帧的可见块：
@@ -236,16 +236,14 @@ pub(super) fn build_sticky_buffer_header(
         .iter()
         .find(|block| block.row > start_row && block.block.kind == DisplayBlockKind::BufferHeader)
         .map(|block| block.row);
-    let origin = point(
-        layout.block_clip_bounds.left(),
-        sticky_buffer_header_origin_y(
-            layout.block_clip_bounds.top(),
-            layout.line_height,
-            start_row,
-            scroll_offset.y,
-            next_buffer_header_row,
-        ),
+    let origin_y = sticky_buffer_header_origin_y(
+        layout.block_clip_bounds.top(),
+        layout.line_height,
+        start_row,
+        scroll_offset.y,
+        next_buffer_header_row,
     );
+    let origin = point(layout.block_clip_bounds.left(), origin_y);
     let block = DisplayBlock {
         kind: DisplayBlockKind::BufferHeader,
         source: sticky.source,
@@ -257,7 +255,7 @@ pub(super) fn build_sticky_buffer_header(
     );
     element.layout_as_root(available_space, window, cx);
     element.prepaint_as_root(origin, available_space, window, cx);
-    element
+    (element, origin_y)
 }
 
 pub(super) fn sticky_buffer_header_origin_y(

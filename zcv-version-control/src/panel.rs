@@ -25,6 +25,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, ScrollStrategy, Subscription,
     UniformListScrollHandle, Window, prelude::*,
 };
+use serde_json::{Value, json};
 use zcv_actions::{
     Activate, Collapse, Commit, CopyPath, CopyRelativePath, DiscardChanges, Expand, InitRepository,
     SelectNext, SelectPrev, ToggleStaged, Uncommit,
@@ -33,14 +34,15 @@ use zcv_editor::Editor;
 use zcv_git::{DiffStat, FileStatus};
 use zcv_path::{AbsolutePathBuf, RelativePathBuf, compare_tree_entries};
 use zcv_project::{
-    AutoFoldDir, GitOperationKind, GitScanState, GitStoreEvent, Project, ProjectDiffKind,
-    RepositorySnapshot, auto_fold_dirs,
+    AutoFoldDir, DiffGrouping, GitOperationKind, GitScanState, GitStoreEvent, Project,
+    ProjectDiffKind, RepositorySnapshot, auto_fold_dirs,
 };
 use zcv_ui::{ContextMenuHost, PopoverLayer, Scrollbar, TreeRow, TreeState};
 use zcv_workspace::{Panel, PanelEvent};
 
 use crate::{
     branch_picker::{BranchPicker, GitBranchAction},
+    project_diff::classify::{Role, role},
     repository_picker::RepositoryPicker,
 };
 
@@ -278,23 +280,79 @@ fn count_files(nodes: &[GitTreeNode]) -> usize {
 fn flatten_rows(
     trees: &GitSections<Vec<GitTreeNode>>,
     expanded: &HashSet<(GitSection, AbsolutePathBuf)>,
-    collapsed: &HashSet<GitSection>,
+    collapsed: &HashSet<(GitSection, Option<Role>)>,
+    role_root: Option<&Path>,
 ) -> Vec<GitRow> {
     let mut rows = Vec::new();
     for (section, tree) in trees.iter() {
+        let section_collapsed = collapsed.contains(&(section, None));
         rows.push(GitRow::Header {
             section,
+            role: None,
+            collapsed: section_collapsed,
             file_count: count_files(tree),
+            paths: tree.iter().map(|node| node.path.clone()).collect(),
         });
-        if !collapsed.contains(&section) {
+        if !section_collapsed {
             if tree.is_empty() {
                 rows.push(GitRow::Empty(section));
+            } else if let Some(root) = role_root {
+                let mut files = Vec::new();
+                collect_role_files(tree, root, &mut files);
+                files.sort_by_key(|(role, ..)| *role);
+                for group in files.chunk_by(|a, b| a.0 == b.0) {
+                    let role = Some(group[0].0);
+                    let folded = collapsed.contains(&(section, role));
+                    // 分区可按目录暂存，角色只能按本组的精确文件路径暂存，折叠不改变范围。
+                    rows.push(GitRow::Header {
+                        section,
+                        role,
+                        collapsed: folded,
+                        file_count: group.len(),
+                        paths: group.iter().map(|(_, node, _)| node.path.clone()).collect(),
+                    });
+                    if folded {
+                        continue;
+                    }
+                    for (_, node, relative) in group {
+                        rows.push(GitRow::Entry(GitTreeRow {
+                            section,
+                            path: node.path.clone(),
+                            name: relative.display().to_string(),
+                            depth: 2,
+                            is_dir: false,
+                            expanded: false,
+                            status: node.status,
+                            diff_stat: node.diff_stat,
+                        }));
+                    }
+                }
             } else {
-                flatten_nodes(&mut rows, tree, section, 0, expanded);
+                flatten_nodes(&mut rows, tree, section, 1, expanded);
             }
         }
     }
     rows
+}
+
+// 遍历完整变更树，目录的展开状态只影响目录模式。
+fn collect_role_files<'a>(
+    nodes: &'a [GitTreeNode],
+    root: &Path,
+    files: &mut Vec<(Role, &'a GitTreeNode, &'a Path)>,
+) {
+    for node in nodes {
+        if node.is_dir {
+            collect_role_files(&node.children, root, files);
+        } else {
+            let relative = node
+                .path
+                .as_path()
+                .strip_prefix(root)
+                .expect("文件属于活动仓库");
+            files.push((role(relative), node, relative));
+        }
+    }
 }
 
 fn flatten_nodes(
@@ -367,10 +425,7 @@ pub struct VersionControlPanel {
     state: Rc<RefCell<TreeState<(GitSection, AbsolutePathBuf), GitRow>>>,
     /// 上次重建时存在的目录键，用于区分新目录与已折叠目录。
     directory_keys: HashSet<(GitSection, AbsolutePathBuf)>,
-    /// 折叠的分区（点击分区标题行首 chevron 切换；折叠时该分区条目不渲染）。
-    collapsed_sections: Rc<RefCell<HashSet<GitSection>>>,
-    /// 活动仓库各分组的顶层变更路径；标题行复选框可见性与全选以此为准，不随折叠变化。
-    section_paths: GitSections<Vec<AbsolutePathBuf>>,
+    collapsed_groups: HashSet<(GitSection, Option<Role>)>,
     scroll_handle: UniformListScrollHandle,
     scrollbar: Scrollbar<UniformListScrollHandle>,
     /// 每个仓库独立的提交信息编辑器；切换仓库保留草稿，仓库消失时释放。
@@ -403,6 +458,12 @@ impl VersionControlPanel {
         cx.on_blur(&changes_tree_focus, window, |_, _, cx| cx.notify())
             .detach();
         let git_store = project.read(cx).git_store();
+        cx.observe(&git_store.read(cx).diff_grouping(), |panel, _, cx| {
+            panel.rebuild_rows(cx);
+            cx.emit(PanelEvent::StateChanged);
+            cx.notify();
+        })
+        .detach();
         let picker_layer = PopoverLayer::default();
         let panel_weak = cx.weak_entity();
         let repository_picker = cx.new(|cx| {
@@ -486,8 +547,7 @@ impl VersionControlPanel {
             project,
             state: Rc::new(RefCell::new(TreeState::new(row_entry_key))),
             directory_keys: HashSet::new(),
-            collapsed_sections: Rc::new(RefCell::new(HashSet::new())),
-            section_paths: GitSections::default(),
+            collapsed_groups: HashSet::new(),
             scroll_handle: scroll_handle.clone(),
             scrollbar: Scrollbar::vertical(scroll_handle, cx.entity_id()),
             commit_states: HashMap::new(),
@@ -583,48 +643,55 @@ impl VersionControlPanel {
                 },
             );
         }
-        // 各分组顶层路径：暂存/取消暂存按目录前缀覆盖其下全部变更文件，与展开折叠无关。
-        let section_paths = GitSections {
-            conflict: trees
-                .conflict
-                .iter()
-                .map(|node| node.path.clone())
-                .collect(),
-            staged: trees.staged.iter().map(|node| node.path.clone()).collect(),
-            unstaged: trees
-                .unstaged
-                .iter()
-                .map(|node| node.path.clone())
-                .collect(),
-        };
         let mut state = self.state.borrow_mut();
         let directories = collect_directory_keys(&trees);
         state.reconcile_expansion(&self.directory_keys, &directories);
         self.directory_keys = directories;
-        let rows = flatten_rows(&trees, state.expanded(), &self.collapsed_sections.borrow());
+        let store = git_store.read(cx);
+        let role_root = match store.diff_grouping().read(cx) {
+            DiffGrouping::Tree => None,
+            DiffGrouping::Role => store.active_repository_workdir(),
+        };
+        let rows = flatten_rows(&trees, state.expanded(), &self.collapsed_groups, role_root);
         state.replace_rows(rows);
         state.ensure_selected();
-        self.section_paths = section_paths;
     }
 
-    /// 切换分区标题的折叠状态（点击标题行首 chevron）：折叠时该分区条目不渲染。
-    fn toggle_section_collapsed(&mut self, section: GitSection, cx: &mut Context<Self>) {
-        let mut collapsed = self.collapsed_sections.borrow_mut();
-        if collapsed.contains(&section) {
-            collapsed.remove(&section);
-        } else {
-            collapsed.insert(section);
+    fn toggle_group_collapsed(
+        &mut self,
+        section: GitSection,
+        role: Option<Role>,
+        cx: &mut Context<Self>,
+    ) {
+        let key = (section, role);
+        if !self.collapsed_groups.remove(&key) {
+            self.collapsed_groups.insert(key);
         }
-        drop(collapsed);
         self.rebuild_rows(cx);
         cx.notify();
     }
 
-    /// 全选/取消全选分区（点击标题行右侧复选框）：未暂存组全部暂存，已暂存组全部取消暂存。
-    ///
-    /// 以分组树的全部条目为准，折叠时不可见的分区同样能整组操作。
-    fn toggle_section_all(&mut self, section: GitSection, cx: &mut Context<Self>) {
-        let paths: Vec<AbsolutePathBuf> = self.section_paths.get(section).to_vec();
+    fn toggle_group_all(&self, section: GitSection, role: Option<Role>, cx: &mut Context<Self>) {
+        let paths = self.state.borrow().rows().iter().find_map(|row| match row {
+            GitRow::Header {
+                section: s,
+                role: r,
+                paths,
+                ..
+            } if (*s, *r) == (section, role) => Some(paths.to_vec()),
+            _ => None,
+        });
+        if let Some(paths) = paths {
+            self.toggle_paths(section, paths, cx);
+        }
+    }
+
+    fn toggle_paths(
+        &self,
+        section: GitSection,
+        paths: Vec<AbsolutePathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         if paths.is_empty() {
             return;
         }
@@ -735,16 +802,7 @@ impl VersionControlPanel {
         path: &AbsolutePathBuf,
         cx: &mut Context<Self>,
     ) {
-        let store = self.project.read(cx).git_store();
-        match section {
-            GitSection::Unstaged => store.update(cx, |store, cx| {
-                store.stage_paths(vec![path.clone()], cx);
-            }),
-            GitSection::Staged => store.update(cx, |store, cx| {
-                store.unstage_paths(vec![path.clone()], cx);
-            }),
-            GitSection::Conflict => {}
-        }
+        self.toggle_paths(section, vec![path.clone()], cx);
     }
 
     /// 空格键：切换选中行的暂存状态。
@@ -819,6 +877,34 @@ impl Panel for VersionControlPanel {
     fn persistent_name() -> &'static str {
         "version-control"
     }
+
+    fn serialized_state(&self, cx: &App) -> Option<Value> {
+        let grouping = self.project.read(cx).git_store().read(cx).diff_grouping();
+        let order = match grouping.read(cx) {
+            DiffGrouping::Tree => "tree",
+            DiffGrouping::Role => "role",
+        };
+        Some(json!({ "grouping": order }))
+    }
+
+    fn restore_state(
+        &mut self,
+        state: Value,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let order = match state.get("grouping").and_then(Value::as_str) {
+            Some("tree") => DiffGrouping::Tree,
+            Some("role") => DiffGrouping::Role,
+            _ => anyhow::bail!("版本控制面板布局缺少有效的分组方式"),
+        };
+        let grouping = self.project.read(cx).git_store().read(cx).diff_grouping();
+        if *grouping.read(cx) != order {
+            grouping.write(cx, order);
+        }
+        Ok(())
+    }
+
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus.clone()
     }
@@ -870,7 +956,10 @@ impl From<GitSection> for ProjectDiffKind {
 enum GitRow {
     Header {
         section: GitSection,
+        role: Option<Role>,
         file_count: usize,
+        collapsed: bool,
+        paths: Rc<[AbsolutePathBuf]>,
     },
     Empty(GitSection),
     Entry(GitTreeRow),
@@ -883,7 +972,7 @@ struct GitTreeRow {
     section: GitSection,
     /// 绝对路径（打开回调用）。
     path: AbsolutePathBuf,
-    /// 显示名（仅末段，缩进由 depth 承担）。
+    /// 目录模式显示节点名，角色模式显示仓库相对路径。
     name: String,
     depth: usize,
     is_dir: bool,

@@ -137,7 +137,7 @@ impl ExcerptRange {
         self
     }
 
-    fn path_key(&self, order: PathOrder, cx: &App) -> PathKey {
+    fn path_key(&self, order: &PathOrder, cx: &App) -> PathKey {
         match &self.project_path {
             Some(path) => PathKey::for_project_path(path.clone(), order),
             None => path_key_for_source(self.source.read(cx), order),
@@ -316,7 +316,7 @@ struct ExcerptSource {
     is_dirty: bool,
 }
 
-pub(crate) fn path_key_for_source(source: &LanguageBuffer, order: PathOrder) -> PathKey {
+pub(crate) fn path_key_for_source(source: &LanguageBuffer, order: &PathOrder) -> PathKey {
     PathKey::for_buffer(source.file_path(), source.buffer_id(), order)
 }
 

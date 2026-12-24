@@ -12,7 +12,7 @@ fn build_rows(_root: &Path, repos: &[(&Path, &RepositorySnapshot)]) -> Vec<GitRo
         repos.first().map(|(path, _)| *path),
         repos.iter().map(|&(path, snapshot)| (path, Some(snapshot))),
     );
-    flatten_rows(&trees, &HashSet::new(), &HashSet::new())
+    flatten_rows(&trees, &HashSet::new(), &HashSet::new(), None)
 }
 
 #[test]
@@ -71,7 +71,7 @@ fn headers_always_appear_and_partially_staged_entries_duplicate_across_sections(
 #[test]
 fn expanded_empty_sections_show_unselectable_prompt_rows() {
     let trees = GitSections::default();
-    let rows = flatten_rows(&trees, &HashSet::new(), &HashSet::new());
+    let rows = flatten_rows(&trees, &HashSet::new(), &HashSet::new(), None);
 
     assert_eq!(GitSection::Staged.empty_message(), "没有已暂存的更改");
     assert_eq!(GitSection::Unstaged.empty_message(), "没有未暂存的更改");
@@ -80,7 +80,8 @@ fn expanded_empty_sections_show_unselectable_prompt_rows() {
         rows[0],
         GitRow::Header {
             section: GitSection::Conflict,
-            file_count: 0
+            file_count: 0,
+            ..
         }
     ));
     assert!(matches!(rows[1], GitRow::Empty(GitSection::Conflict)));
@@ -88,7 +89,8 @@ fn expanded_empty_sections_show_unselectable_prompt_rows() {
         rows[2],
         GitRow::Header {
             section: GitSection::Staged,
-            file_count: 0
+            file_count: 0,
+            ..
         }
     ));
     assert!(matches!(rows[3], GitRow::Empty(GitSection::Staged)));
@@ -96,20 +98,22 @@ fn expanded_empty_sections_show_unselectable_prompt_rows() {
         rows[4],
         GitRow::Header {
             section: GitSection::Unstaged,
-            file_count: 0
+            file_count: 0,
+            ..
         }
     ));
     assert!(matches!(rows[5], GitRow::Empty(GitSection::Unstaged)));
     assert!(rows.iter().all(|row| row_entry_key(row).is_none()));
 
-    let collapsed = HashSet::from([GitSection::Staged]);
-    let rows = flatten_rows(&trees, &HashSet::new(), &collapsed);
+    let collapsed = HashSet::from([(GitSection::Staged, None)]);
+    let rows = flatten_rows(&trees, &HashSet::new(), &collapsed, None);
     assert_eq!(rows.len(), 5);
     assert!(matches!(
         rows[0],
         GitRow::Header {
             section: GitSection::Conflict,
-            file_count: 0
+            file_count: 0,
+            ..
         }
     ));
     assert!(matches!(rows[1], GitRow::Empty(GitSection::Conflict)));
@@ -117,14 +121,16 @@ fn expanded_empty_sections_show_unselectable_prompt_rows() {
         rows[2],
         GitRow::Header {
             section: GitSection::Staged,
-            file_count: 0
+            file_count: 0,
+            ..
         }
     ));
     assert!(matches!(
         rows[3],
         GitRow::Header {
             section: GitSection::Unstaged,
-            file_count: 0
+            file_count: 0,
+            ..
         }
     ));
     assert!(matches!(rows[4], GitRow::Empty(GitSection::Unstaged)));
@@ -150,21 +156,24 @@ fn section_header_counts_files_inside_collapsed_directories_and_sections() {
     let rows = flatten_rows(
         &trees,
         &HashSet::new(),
-        &HashSet::from([GitSection::Unstaged]),
+        &HashSet::from([(GitSection::Unstaged, None)]),
+        None,
     );
 
     assert!(rows.iter().any(|row| matches!(
         row,
         GitRow::Header {
             section: GitSection::Staged,
-            file_count: 1
+            file_count: 1,
+            ..
         }
     )));
     assert!(rows.iter().any(|row| matches!(
         row,
         GitRow::Header {
             section: GitSection::Unstaged,
-            file_count: 2
+            file_count: 2,
+            ..
         }
     )));
 }
@@ -207,7 +216,7 @@ fn directories_aggregate_status_and_diff_and_respect_expansion() {
     );
 
     // 折叠：只显示顶层目录 src。
-    let rows = flatten_rows(&trees, &HashSet::new(), &HashSet::new());
+    let rows = flatten_rows(&trees, &HashSet::new(), &HashSet::new(), None);
     assert_eq!(
         entry_keys(&rows),
         vec![(GitSection::Unstaged, "src".into())]
@@ -233,7 +242,7 @@ fn directories_aggregate_status_and_diff_and_respect_expansion() {
     // 展开 src：sub（目录优先）与 a.rs 都出现，sub 未展开时其子项不可见。
     let mut expanded = HashSet::new();
     expanded.insert((GitSection::Unstaged, absolute(root.join("src"))));
-    let rows = flatten_rows(&trees, &expanded, &HashSet::new());
+    let rows = flatten_rows(&trees, &expanded, &HashSet::new(), None);
     assert_eq!(
         entry_keys(&rows),
         vec![
@@ -245,7 +254,7 @@ fn directories_aggregate_status_and_diff_and_respect_expansion() {
 
     // 再展开 sub：叶子出现，目录优先排序（sub 子树在 a.rs 之前）。
     expanded.insert((GitSection::Unstaged, absolute(root.join("src").join("sub"))));
-    let rows = flatten_rows(&trees, &expanded, &HashSet::new());
+    let rows = flatten_rows(&trees, &expanded, &HashSet::new(), None);
     assert_eq!(
         entry_keys(&rows),
         vec![
@@ -274,7 +283,7 @@ fn change_tree_uses_same_directory_and_name_order_as_file_tree() {
         Some(root.as_path()),
         [(root.as_path(), Some(&snapshot))].into_iter(),
     );
-    let rows = flatten_rows(&trees, &HashSet::new(), &HashSet::new());
+    let rows = flatten_rows(&trees, &HashSet::new(), &HashSet::new(), None);
     let actual = entry_keys(&rows);
 
     // 直接对照文件树共用的 `compare_tree_entries` 顺序，不硬编码各平台中英文脚本的相对位置。
@@ -330,7 +339,7 @@ fn consecutive_single_change_directories_are_display_compressed() {
         ),
     ]);
 
-    let rows = flatten_rows(&trees, &expanded, &HashSet::new());
+    let rows = flatten_rows(&trees, &expanded, &HashSet::new(), None);
     let entries: Vec<_> = rows
         .iter()
         .filter_map(|row| match row {
@@ -341,8 +350,9 @@ fn consecutive_single_change_directories_are_display_compressed() {
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].0, "src/components/editor");
     assert_eq!(entries[0].1, root.join("src/components/editor"));
+    assert_eq!(entries[0].2, 1);
     assert_eq!(entries[1].0, "mod.rs");
-    assert_eq!(entries[1].2, 1);
+    assert_eq!(entries[1].2, 2);
 }
 
 #[gpui::test]
@@ -598,4 +608,89 @@ fn section_header_collapse_hides_entries_and_expand_restores(cx: &mut TestAppCon
     click_disclosure(cx);
     let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
     assert!(entries.contains(&(GitSection::Unstaged, "tracked.txt".into())));
+}
+
+#[gpui::test]
+fn grouping_button_lists_relative_paths_by_role_and_keeps_section_state(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    let (root, _temp) = test_repo();
+    fs::create_dir(root.join("src")).unwrap();
+    for file in [
+        "src/lib10.rs",
+        "src/lib2.rs",
+        "src/lib_test.rs",
+        "Cargo.lock",
+    ] {
+        fs::write(root.join(file), "new\n").unwrap();
+    }
+    let project = test_project(root, cx);
+    let (panel, cx) =
+        cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
+    cx.run_until_parked();
+    panel.update(cx, |panel, cx| {
+        panel.toggle_group_collapsed(GitSection::Staged, None, cx)
+    });
+    let original = panel.read_with(cx, |panel, _| section_entries(panel));
+    let toggle = |cx: &mut VisualTestContext| {
+        cx.refresh().unwrap();
+        let button = cx.debug_bounds("version-control-grouping-button").unwrap();
+        cx.simulate_click(button.center(), Modifiers::default());
+        cx.run_until_parked();
+    };
+    toggle(cx);
+    panel.read_with(cx, |panel, cx| {
+        assert_eq!(
+            *panel
+                .project
+                .read(cx)
+                .git_store()
+                .read(cx)
+                .diff_grouping()
+                .read(cx),
+            DiffGrouping::Role
+        );
+        assert!(panel.collapsed_groups.contains(&(GitSection::Staged, None)));
+        assert_eq!(
+            section_entries(panel),
+            [
+                "src/lib2.rs",
+                "src/lib10.rs",
+                "src/lib_test.rs",
+                "Cargo.lock",
+                "tracked.txt"
+            ]
+            .map(|name| (
+                GitSection::Unstaged,
+                PathBuf::from(name)
+                    .components()
+                    .collect::<PathBuf>()
+                    .display()
+                    .to_string()
+            ))
+        );
+        let rows = panel.state.borrow();
+        let roles = rows
+            .rows()
+            .iter()
+            .filter_map(|row| {
+                if let GitRow::Header {
+                    role: Some(role), ..
+                } = row
+                {
+                    Some(*role)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            roles,
+            [Role::Source, Role::Test, Role::ConfigAndLock, Role::Docs]
+        );
+    });
+    toggle(cx);
+    assert_eq!(
+        panel.read_with(cx, |panel, _| section_entries(panel)),
+        original
+    );
 }

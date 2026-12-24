@@ -4,8 +4,8 @@
 //! 图标部分委托 `SvgIcon` 渲染。
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, ClickEvent, ElementId, IntoElement, RenderOnce, Rgba, Window,
-    div, prelude::*,
+    AbsoluteLength, AnyElement, App, ClickEvent, ElementId, IntoElement, Pixels, RenderOnce, Rgba,
+    Window, div, prelude::*,
 };
 use zcv_theme::{color, scale, typography};
 
@@ -26,6 +26,7 @@ pub struct Button {
     base: Clickable,
     content: ButtonContent,
     size: ButtonSize,
+    inline_height: Option<Pixels>,
     corner_radius: Option<AbsoluteLength>,
     color: Option<Rgba>,
     selected: bool,
@@ -66,6 +67,7 @@ impl Button {
             base: Clickable::new(id),
             content,
             size: ButtonSize::Compact,
+            inline_height: None,
             corner_radius: None,
             color: None,
             selected: false,
@@ -89,6 +91,13 @@ impl Button {
     /// 设置尺寸（默认紧凑）。
     pub fn size(mut self, size: ButtonSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// 使用宿主提供的行内净高，点击区域占满这一高度，文字仅在行盒放不下时缩小。
+    pub fn inline_height(mut self, height: Pixels) -> Self {
+        self.size = ButtonSize::Inline;
+        self.inline_height = Some(height);
         self
     }
 
@@ -146,8 +155,12 @@ impl Button {
 
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let ui_size = window.rem_size();
-        let ui_line = typography::ui_line_at(ui_size, cx);
+        let base = window.rem_size();
+        let line = typography::ui_line_at(base, cx);
+        let (ui_size, ui_line) = match self.inline_height {
+            Some(height) if height < line => (base * (height / line), height),
+            _ => (base, line),
+        };
         let colors = *color::current(cx);
         let disabled = self.base.is_disabled();
         let icon_only = matches!(&self.content, ButtonContent::Icon(_));
@@ -165,7 +178,9 @@ impl RenderOnce for Button {
         };
 
         // 基础容器：尺寸档位决定高度、内边距与圆角。
-        let height = self.size.height_at(ui_line, window);
+        let height = self
+            .inline_height
+            .unwrap_or_else(|| self.size.height_at(ui_line, window));
         let corner_radius = self
             .corner_radius
             .unwrap_or_else(|| self.size.corner_radius());

@@ -717,11 +717,11 @@ fn project_path_keys_order_by_stable_root_id_before_relative_path() {
 
     let first_root_z = PathKey::for_project_path(
         ProjectPath::new(first_root, relative("z.rs")),
-        PathOrder::Natural,
+        &PathOrder::Natural,
     );
     let second_root_a = PathKey::for_project_path(
         ProjectPath::new(second_root, relative("a.rs")),
-        PathOrder::Natural,
+        &PathOrder::Natural,
     );
     assert!(
         first_root_z < second_root_a,
@@ -730,14 +730,14 @@ fn project_path_keys_order_by_stable_root_id_before_relative_path() {
 
     let first_root_a = PathKey::for_project_path(
         ProjectPath::new(first_root, relative("a.rs")),
-        PathOrder::Natural,
+        &PathOrder::Natural,
     );
     assert!(first_root_a < first_root_z, "同根内仍按自然路径顺序");
     assert_ne!(
         first_root_a,
         PathKey::for_project_path(
             ProjectPath::new(second_root, relative("a.rs")),
-            PathOrder::Natural
+            &PathOrder::Natural
         )
     );
 }

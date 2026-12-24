@@ -62,9 +62,14 @@ pub(super) fn build_diff_hunk_controls(
         let element = if hovered_hunk == Some(*hunk_index)
             || hover_bounds.contains(&window.mouse_position())
         {
-            let Some(mut element) =
-                delegate.render_hunk_controls(hunk, rows.start, editor, window, cx)
-            else {
+            let Some(mut element) = delegate.render_hunk_controls(
+                hunk,
+                rows.start,
+                layout.line_height,
+                editor,
+                window,
+                cx,
+            ) else {
                 continue;
             };
             let available_space = size(AvailableSpace::MinContent, AvailableSpace::MinContent);

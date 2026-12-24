@@ -782,4 +782,16 @@ fn text_and_unsupported_files_remain_in_one_continuous_change_list(cx: &mut Test
         assert_eq!(view.active_path(cx), Some(root.join("a.txt")));
         assert!(view.text_active(cx));
     });
+    let grouping = view.read_with(visual, |view, cx| {
+        view.project.read(cx).git_store().read(cx).diff_grouping()
+    });
+    grouping.update(&mut *visual, |mode, cx| {
+        *mode = DiffGrouping::Role;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    let mut top = |name| visual.debug_bounds(name).unwrap().top();
+    assert!(top("file-header-b.bin") < top("file-header-a.txt"));
+    assert!(top("file-header-a.txt") < top("file-header-c.txt"));
 }

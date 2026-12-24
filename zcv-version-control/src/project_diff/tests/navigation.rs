@@ -157,6 +157,11 @@ fn open_diff_views_follow_active_repository(cx: &mut TestAppContext) {
         "冲突视图只应投影活动仓库的冲突文件"
     );
 
+    let grouping = store.read_with(cx, |store, _| store.diff_grouping());
+    grouping.update(cx, |grouping, cx| {
+        *grouping = DiffGrouping::Role;
+        cx.notify();
+    });
     staged.update(cx, |view, _| {
         view.pending_navigation = Some(PendingNavigation {
             path: first.join("staged.txt"),
@@ -179,6 +184,15 @@ fn open_diff_views_follow_active_repository(cx: &mut TestAppContext) {
         Some(second.clone()),
         "活动仓库应已切换到第二个仓库"
     );
+
+    for view in [&staged, &unstaged, &conflict] {
+        view.read_with(cx, |view, cx| {
+            assert!(matches!(
+                view.multi_buffer.read(cx).path_order(),
+                PathOrder::Grouped(_)
+            ))
+        });
+    }
 
     let second_name = second
         .file_name()

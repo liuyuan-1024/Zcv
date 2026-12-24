@@ -84,7 +84,15 @@ fn active_tree_only_contains_paths_owned_by_the_active_repository() {
         ]
         .into_iter(),
     );
-    assert!(entry_keys(&flatten_rows(&outer_tree, &HashSet::new(), &HashSet::new())).is_empty());
+    assert!(
+        entry_keys(&flatten_rows(
+            &outer_tree,
+            &HashSet::new(),
+            &HashSet::new(),
+            None
+        ))
+        .is_empty()
+    );
 
     let inner_tree = build_section_trees(
         Some(vendor.as_path()),
@@ -95,7 +103,12 @@ fn active_tree_only_contains_paths_owned_by_the_active_repository() {
         .into_iter(),
     );
     assert_eq!(
-        entry_keys(&flatten_rows(&inner_tree, &HashSet::new(), &HashSet::new())),
+        entry_keys(&flatten_rows(
+            &inner_tree,
+            &HashSet::new(),
+            &HashSet::new(),
+            None
+        )),
         vec![(GitSection::Unstaged, "lib.rs".into())]
     );
 }
@@ -115,6 +128,7 @@ fn switching_active_repository_switches_tree_contents() {
         &build_section_trees(Some(root.as_path()), repositories.into_iter()),
         &HashSet::new(),
         &HashSet::new(),
+        None,
     );
     assert_eq!(
         entry_keys(&first_rows),
@@ -125,6 +139,7 @@ fn switching_active_repository_switches_tree_contents() {
         &build_section_trees(Some(other.as_path()), repositories.into_iter()),
         &HashSet::new(),
         &HashSet::new(),
+        None,
     );
     assert_eq!(
         entry_keys(&second_rows),

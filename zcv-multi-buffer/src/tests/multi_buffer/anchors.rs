@@ -594,3 +594,45 @@ fn detached_anchor_keeps_source_identity_until_projection_returns(cx: &mut TestA
         );
     });
 }
+
+#[gpui::test]
+fn reordering_keeps_source_edits_and_anchor_identity(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let source = singleton("a.rs", "abc", cx);
+    let other = singleton("src/b.rs", "xyz", cx);
+    let combined = cx.new(MultiBuffer::empty);
+    combined.update(cx, |buffer, cx| {
+        for item in [source.clone(), other] {
+            buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(item, 0..1, cx)], cx);
+        }
+    });
+    source.update(cx, |source, cx| {
+        source
+            .edit(
+                [Edit::insert(ByteOffset::new(1), "!").unwrap()],
+                TransactionMetadata::default(),
+                cx,
+            )
+            .unwrap();
+    });
+    cx.run_until_parked();
+    combined.update(cx, |buffer, cx| {
+        let before = buffer.snapshot(cx);
+        let anchor = before.anchor_at(ByteOffset::new(2), Affinity::After);
+        buffer.set_path_order(crate::PathOrder::Tree, cx);
+        let after = buffer.snapshot(cx);
+        assert_eq!(
+            after.excerpts().next().unwrap().path(),
+            Path::new("src/b.rs")
+        );
+        assert_eq!(
+            after.last_excerpt().unwrap().buffer_id(),
+            source.read(cx).buffer_id()
+        );
+        assert!(source.read(cx).is_dirty());
+        assert_eq!(after.anchor_offset(&anchor).unwrap().get(), 6);
+        assert_eq!(before.anchor_offset(&anchor).unwrap().get(), 2);
+        buffer.set_path_order(crate::PathOrder::Natural, cx);
+        assert_eq!(buffer.snapshot(cx).anchor_offset(&anchor).unwrap().get(), 2);
+    });
+}

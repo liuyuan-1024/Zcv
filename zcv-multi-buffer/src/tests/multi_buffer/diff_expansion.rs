@@ -434,3 +434,30 @@ fn trailing_line_after_expanded_deleted_hunk_maps_to_working_end_without_panic(
         });
     }
 }
+
+#[gpui::test]
+fn reordering_moves_expanded_deletions_with_their_files(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let root = singleton("a.rs", "a\nb", cx);
+    let nested = singleton("src/b.rs", "x\ny", cx);
+    let combined = cx.new(MultiBuffer::empty);
+    combined.update(cx, |buffer, cx| {
+        buffer.set_diff_hunks_expanded_by_default(false, cx);
+        buffer.inject_diffs(
+            Some(vec![
+                test_diff(root, "a.rs", "a\ndeleted\nb"),
+                test_diff(nested, "src/b.rs", "x\nremoved\ny"),
+            ]),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    combined.update(cx, |buffer, cx| {
+        buffer.toggle_diff_hunk_at(0, cx);
+        assert_eq!(diff_hunk_expanded(buffer, cx), [true, false]);
+        buffer.set_path_order(PathOrder::Tree, cx);
+        assert_eq!(diff_hunk_expanded(buffer, cx), [false, true]);
+        buffer.set_path_order(PathOrder::Natural, cx);
+        assert_eq!(diff_hunk_expanded(buffer, cx), [true, false]);
+    });
+}

@@ -1,5 +1,5 @@
 //! 会话内差异文档装配。状态与任务随宿主释放；交互、搜索和 Item 协议留在宿主。
-use super::{DiffView, DiffViewEvent};
+use super::{DiffGrouping, DiffView, DiffViewEvent, PathOrder, classify};
 use gpui::{App, Context, Entity, Subscription};
 use std::{
     collections::{HashMap, HashSet},
@@ -38,6 +38,7 @@ struct ConflictFileSubscription {
 
 #[derive(Default)]
 struct FileProjection {
+    auto_fold_reason: Option<&'static str>,
     manual: Vec<Range<Anchor>>,
     content: Option<FileContent>,
     diff: Option<DiffFileSubscription>,
@@ -88,6 +89,42 @@ impl DiffDocument {
         self.diffs()
             .find(|file| file.diff.read(cx).working().read(cx).buffer_id() == id)
     }
+    pub(super) fn auto_fold_reason(&self, path: &Path) -> Option<&'static str> {
+        self.records.get(path)?.auto_fold_reason
+    }
+
+    pub(super) fn sync_auto_folds(&mut self, cx: &App) {
+        let editor = self.editor.read(cx);
+        for (path, record) in &mut self.records {
+            if record.auto_fold_reason.is_some() && !editor.is_file_folded(path, cx) {
+                record.auto_fold_reason = None;
+            }
+        }
+    }
+
+    pub(super) fn set_grouping(&mut self, grouping: DiffGrouping, cx: &mut Context<DiffView>) {
+        let order = if grouping == DiffGrouping::Role
+            && let Some(root) = self.file_list.repository.clone()
+        {
+            PathOrder::Grouped(Arc::new(move |path| {
+                // 路径表为旧锚点保留离开投影的路径，其他仓库的历史键排在当前仓库之后。
+                match path.strip_prefix(&root) {
+                    Ok(relative) => classify::role(relative) as u8,
+                    Err(_) => u8::MAX,
+                }
+            }))
+        } else {
+            PathOrder::Tree
+        };
+        self.editor
+            .update(cx, |editor, cx| editor.set_path_order(order, cx));
+        if self.file_list.kind == ProjectDiffKind::Conflict {
+            self.sync_conflict_hunks(cx);
+        }
+        self.publish_display(cx);
+        cx.notify();
+    }
+
     fn clear(&mut self, cx: &mut Context<DiffView>) {
         let sources = self
             .file_buffers(cx)
@@ -95,9 +132,10 @@ impl DiffDocument {
             .map(|(source, _)| source)
             .collect::<Vec<_>>();
         self.retain_dirty_sources(sources, cx);
-        self.records.clear();
+        let folded_paths: Vec<_> = self.records.drain().map(|(path, _)| path).collect();
         self.file_list.files.clear();
         self.editor.update(cx, |editor, cx| {
+            editor.set_files_folded(folded_paths, false, cx);
             editor.set_file_display(FileDisplay::multiple(Vec::new()), cx);
             editor.reset_diff_hunk_expansion_state(cx);
             editor.clear_diffs(cx);
@@ -116,7 +154,8 @@ impl DiffDocument {
             .map(|excerpt| excerpt.path().to_path_buf())
             .collect::<HashSet<_>>();
         let calculated_paths = self.calculated_paths(cx);
-        self.file_list
+        let mut entries: Vec<_> = self
+            .file_list
             .files
             .iter()
             .map(|file| {
@@ -150,7 +189,12 @@ impl DiffDocument {
                     content,
                 }
             })
-            .collect()
+            .collect();
+        // 文件集合已经是目录树顺序，稳定分组保留组内次序。
+        if let PathOrder::Grouped(group) = self.multi_buffer.read(cx).path_order() {
+            entries.sort_by_cached_key(|entry| group(&entry.path));
+        }
+        entries
     }
     pub(super) fn sync_conflict_projection(&mut self, cx: &mut Context<DiffView>) {
         let attached = self.multi_buffer.update(cx, |buffer, cx| {
@@ -235,6 +279,10 @@ impl DiffDocument {
                 });
             }
         }
+        self.sync_conflict_hunks(cx);
+    }
+
+    fn sync_conflict_hunks(&mut self, cx: &mut Context<DiffView>) {
         let hunks = self.conflict_editor_hunks(cx);
         self.editor.update(cx, |editor, cx| {
             editor.set_editor_hunks(hunks, cx);
@@ -584,10 +632,21 @@ impl DiffDocument {
         if self.file_list != changed {
             cx.notify();
         }
-        if self.file_list.repository != changed.repository {
+        let switched = self.file_list.repository != changed.repository;
+        if switched {
             self.clear(cx);
         }
         let previous = std::mem::replace(&mut self.file_list, changed);
+        if switched {
+            let grouping = *self
+                .project
+                .read(cx)
+                .git_store()
+                .read(cx)
+                .diff_grouping()
+                .read(cx);
+            self.set_grouping(grouping, cx);
+        }
         let visible = self
             .file_list
             .files
@@ -600,14 +659,30 @@ impl DiffDocument {
             .filter(|file| !visible.contains(file.path.as_path()))
             .map(|file| file.path)
             .collect::<Vec<_>>();
+        if !removed.is_empty() {
+            self.editor.update(cx, |editor, cx| {
+                editor.set_files_folded(removed.iter().cloned(), false, cx)
+            });
+        }
         for path in removed {
             self.remove_file_projection(&path, cx);
             self.records.remove(&path);
         }
         let files = self.file_list.files.clone();
+        let mut fold = Vec::new();
         for file in files {
             let content = self.source.read(cx).content(&file.path).cloned();
-            let record = self.records.entry(file.path.clone()).or_default();
+            // 记录与变更列表成员同寿命，加载状态变化不重新初始化折叠。
+            let record = self.records.entry(file.path.clone()).or_insert_with(|| {
+                let auto_fold_reason = classify::noise(&file.path);
+                if auto_fold_reason.is_some() {
+                    fold.push(file.path.clone());
+                }
+                FileProjection {
+                    auto_fold_reason,
+                    ..Default::default()
+                }
+            });
             let content_changed = record.content != content;
             let already_applied = match (&record.content, &content) {
                 (Some(FileContent::Text(current)), Some(FileContent::Text(next))) => {
@@ -633,6 +708,10 @@ impl DiffDocument {
                     ))));
                 }
             }
+        }
+        if !fold.is_empty() {
+            self.editor
+                .update(cx, |editor, cx| editor.set_files_folded(fold, true, cx));
         }
         if self.file_list.kind == ProjectDiffKind::Conflict {
             self.sync_conflict_projection(cx);

@@ -1,6 +1,9 @@
-use super::*;
-use gpui::{Context, Modifiers, MouseButton, Render, TestAppContext};
 use std::{cell::Cell, rc::Rc};
+
+use gpui::{Context, Modifiers, MouseButton, Render, TestAppContext};
+
+use super::*;
+use crate::TreeDisclosure;
 
 struct TreeRowHost {
     toggles: Rc<Cell<usize>>,
@@ -21,13 +24,9 @@ impl Render for TreeRowHost {
                         div()
                             .flex_none()
                             .debug_selector(|| "disclosure".into())
-                            .child(crate::TreeDisclosure::new(
-                                "tree-disclosure",
-                                true,
-                                move |_| {
-                                    toggles.set(toggles.get() + 1);
-                                },
-                            )),
+                            .child(TreeDisclosure::new("tree-disclosure", true, move |_| {
+                                toggles.set(toggles.get() + 1);
+                            })),
                     )
                     .content(tree_row_label(
                         div()
@@ -80,7 +79,7 @@ fn tree_rows_align_labels_and_isolate_disclosure_clicks(cx: &mut TestAppContext)
     assert!(child.left() > branch.left(), "子节点标题应进一步缩进");
 
     let disclosure = cx.debug_bounds("disclosure").expect("折叠控件应参与布局");
-    let expected_hit = cx.update(|window, cx| crate::ButtonSize::Compact.square_size(window, cx));
+    let expected_hit = cx.update(|window, cx| ButtonSize::Compact.square_size(window, cx));
     assert!(
         (f32::from(disclosure.size.width) - f32::from(expected_hit)).abs() <= 1.0
             && (f32::from(disclosure.size.height) - f32::from(expected_hit)).abs() <= 1.0,
@@ -94,4 +93,82 @@ fn tree_rows_align_labels_and_isolate_disclosure_clicks(cx: &mut TestAppContext)
 
     cx.simulate_click(branch.center(), Modifiers::default());
     assert_eq!(row_clicks.get(), 1);
+}
+
+#[gpui::test]
+fn tree_depth_disclosure_matches_flat_header_spacing_and_center(cx: &mut TestAppContext) {
+    struct HeaderAlignmentHost;
+
+    impl Render for HeaderAlignmentHost {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let disclosure = |id: &'static str, selector: &'static str| {
+                div()
+                    .flex_none()
+                    .debug_selector(move || selector.into())
+                    .child(TreeDisclosure::new(id, true, |_| {}))
+            };
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    TreeRowFrame::default()
+                        .leading_control(disclosure("flat-toggle", "flat-disclosure"))
+                        .content(tree_row_label(
+                            div().debug_selector(|| "flat-label".into()).child("已暂存"),
+                        ))
+                        .render(window, cx),
+                )
+                .child(
+                    TreeRowFrame::default()
+                        .tree_depth(0)
+                        .leading_control(disclosure("d0-toggle", "d0-disclosure"))
+                        .content(tree_row_label(
+                            div().debug_selector(|| "d0-label".into()).child("零级"),
+                        ))
+                        .render(window, cx),
+                )
+                .child(
+                    TreeRowFrame::default()
+                        .tree_depth(1)
+                        .leading_control(disclosure("d1-toggle", "d1-disclosure"))
+                        .content(tree_row_label(
+                            div().debug_selector(|| "d1-label".into()).child("核心源码"),
+                        ))
+                        .render(window, cx),
+                )
+        }
+    }
+
+    let (_, cx) = cx.add_window_view(|_, _| HeaderAlignmentHost);
+    let (ui_size, expected_gap) = cx.update(|window, _| {
+        (
+            window.rem_size(),
+            window.pixel_snap(scale::to_pixels(scale::S6, window)),
+        )
+    });
+
+    let flat_d = cx.debug_bounds("flat-disclosure").unwrap();
+    let flat_l = cx.debug_bounds("flat-label").unwrap();
+    let d0_d = cx.debug_bounds("d0-disclosure").unwrap();
+    let d0_l = cx.debug_bounds("d0-label").unwrap();
+    let d1_d = cx.debug_bounds("d1-disclosure").unwrap();
+    let d1_l = cx.debug_bounds("d1-label").unwrap();
+
+    let flat_gap = flat_l.left() - flat_d.right();
+    let d0_gap = d0_l.left() - d0_d.right();
+    let d1_gap = d1_l.left() - d1_d.right();
+
+    assert_eq!(flat_gap, expected_gap, "顶层分组行箭头到文字间距应为 S6");
+    assert_eq!(d0_gap, flat_gap, "depth=0 箭头到文字间距应与顶层分组行一致");
+    assert_eq!(d1_gap, flat_gap, "depth=1 箭头到文字间距应与顶层分组行一致");
+    assert_eq!(
+        d0_d.center().x,
+        flat_d.center().x,
+        "depth=0 折叠控件圆心应与顶层分组行一致"
+    );
+    assert_eq!(
+        d1_d.center().x,
+        flat_d.center().x + ui_size,
+        "depth=1 折叠控件圆心应严格右移一个 ui_size"
+    );
 }

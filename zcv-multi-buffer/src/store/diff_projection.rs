@@ -28,7 +28,7 @@ use super::{
     diff_transform_sync::{DiffChangeKind, InputEdit, TransformBuilder},
     path_key_for_source, snapshot_range_summary,
 };
-use crate::PathKey;
+use crate::{PathKey, PathKeyIndex, PathOrder};
 use zcv_buffer_diff::{
     BufferDiff, BufferDiffEvent, BufferDiffSnapshot, DiffHunk, DiffHunkKind, DiffHunkStaging,
     diff_line_boundary,
@@ -100,7 +100,7 @@ pub struct DiffHunkSource {
 pub(crate) struct DiffState {
     pub(super) diff: Entity<BufferDiff>,
     /// 组合文档中的显示路径（文件标题与导航定位）。
-    display_path: PathKey,
+    display_path: PathBuf,
     /// 调用方装配的 working 范围；MultiBuffer 不决定 diff 视图的裁剪策略。
     excerpt_ranges: DiffExcerptRanges,
     /// 显示层拥有的展开/折叠状态，与版本化 diff 结果分离。
@@ -120,7 +120,7 @@ impl DiffState {
 
     fn new(
         diff: Entity<BufferDiff>,
-        display_path: PathKey,
+        display_path: PathBuf,
         excerpt_ranges: DiffExcerptRanges,
         cx: &mut Context<MultiBuffer>,
     ) -> Self {
@@ -713,6 +713,43 @@ fn hunk_info(
 }
 
 impl MultiBuffer {
+    pub fn path_order(&self) -> &PathOrder {
+        &self.path_order
+    }
+
+    pub fn set_path_order(&mut self, order: PathOrder, cx: &mut Context<Self>) {
+        if self.path_order == order {
+            return;
+        }
+        self.assert_no_active_transaction("MultiBuffer::set_path_order");
+        // 锚点保存的是表下标。包括暂时离开投影的路径在内，原位换键，不能重新分配下标。
+        self.state.path_key_indices.clear();
+        for (index, key) in self.state.path_keys.iter_mut().enumerate() {
+            key.reorder(&order);
+            self.state
+                .path_key_indices
+                .insert(key.clone(), PathKeyIndex::new(index as u64));
+        }
+        self.diffs.sort_by_cached_key(|file| {
+            path_key_for_source(file.diff.read(cx).working().read(cx), &order)
+        });
+        for source in &mut self.state.sources {
+            source.path.reorder(&order);
+        }
+        let mut entries = self.state.excerpts.iter().cloned().collect::<Vec<_>>();
+        for excerpt in &mut entries {
+            let key = &self.state.path_keys[excerpt.path_index.get() as usize];
+            if excerpt.display_path == excerpt.path {
+                excerpt.display_path = key.clone();
+            }
+            excerpt.path = key.clone();
+        }
+        self.path_order = order;
+        self.mark_source_topology_changed();
+        self.publish_sorted_excerpts(entries, cx);
+        self.refresh_diff_display(cx);
+    }
+
     /// 按路径增量挂接一个文件的 diff。
     ///
     /// 新路径按路径顺序插入；
@@ -731,7 +768,7 @@ impl MultiBuffer {
         if let Some(index) = existing {
             let current = &self.diffs[index];
             if current.diff.entity_id() == file.diff.entity_id()
-                && current.display_path.as_path() == file.display_path
+                && current.display_path == file.display_path
                 && current.excerpt_ranges == file.excerpt_ranges
             {
                 return false;
@@ -740,9 +777,9 @@ impl MultiBuffer {
             return true;
         }
         let source_key =
-            path_key_for_source(file.diff.read(cx).working().read(cx), self.path_order);
+            path_key_for_source(file.diff.read(cx).working().read(cx), &self.path_order);
         let insert_at = self.diffs.partition_point(|current| {
-            path_key_for_source(current.diff.read(cx).working().read(cx), self.path_order)
+            path_key_for_source(current.diff.read(cx).working().read(cx), &self.path_order)
                 < source_key
         });
         self.insert_diff_file(insert_at, file, cx);
@@ -789,12 +826,7 @@ impl MultiBuffer {
         self.sync_pending_sources(cx);
         let working_id_matches = self.diffs[index].diff.read(cx).working().entity_id()
             == file.diff.read(cx).working().entity_id();
-        let mut next = DiffState::new(
-            file.diff,
-            PathKey::with_order(file.display_path, self.path_order),
-            file.excerpt_ranges,
-            cx,
-        );
+        let mut next = DiffState::new(file.diff, file.display_path, file.excerpt_ranges, cx);
         if working_id_matches {
             if next.diff.read(cx).is_current_version_calculated(cx) {
                 let working_text = working_snapshot_for(&next, cx);
@@ -818,12 +850,7 @@ impl MultiBuffer {
     /// 后台结果就绪前 excerpts 只包含可见工作区文本（没有旧侧行）；
     /// 结果到达后由 diff_changed 复用同一路径替换，不需要第二次结构登记。
     fn insert_diff_file(&mut self, insert_at: usize, file: DiffFile, cx: &mut Context<Self>) {
-        let state = DiffState::new(
-            file.diff,
-            PathKey::with_order(file.display_path, self.path_order),
-            file.excerpt_ranges,
-            cx,
-        );
+        let state = DiffState::new(file.diff, file.display_path, file.excerpt_ranges, cx);
         self.diffs.insert(insert_at, state);
         self.replace_materialized_file(insert_at, cx);
     }
@@ -853,7 +880,7 @@ impl MultiBuffer {
         let source_path = {
             let working = self.diffs[file_index].diff.read(cx).working().clone();
             let working = working.read(cx);
-            PathKey::for_buffer(working.file_path(), working.buffer_id(), self.path_order)
+            PathKey::for_buffer(working.file_path(), working.buffer_id(), &self.path_order)
         };
         self.remove_excerpts_for_path(source_path.as_path(), cx);
 
@@ -878,8 +905,8 @@ impl MultiBuffer {
     pub fn set_diff_files(&mut self, mut inputs: Vec<DiffFile>, cx: &mut Context<Self>) -> bool {
         self.sync_pending_sources(cx);
         inputs.sort_by(|left, right| {
-            path_key_for_source(left.diff.read(cx).working().read(cx), self.path_order).cmp(
-                &path_key_for_source(right.diff.read(cx).working().read(cx), self.path_order),
+            path_key_for_source(left.diff.read(cx).working().read(cx), &self.path_order).cmp(
+                &path_key_for_source(right.diff.read(cx).working().read(cx), &self.path_order),
             )
         });
         if inputs.is_empty()
@@ -902,7 +929,7 @@ impl MultiBuffer {
             (old_len > 0
                 && inputs.len() > old_len
                 && self.diffs.iter().zip(inputs.iter()).all(|(old, new)| {
-                    old.display_path.as_path() == new.display_path
+                    old.display_path == new.display_path
                         && old.diff.entity_id() == new.diff.entity_id()
                         && old.excerpt_ranges == new.excerpt_ranges
                         && old.diff.read(cx).working().entity_id()
@@ -923,14 +950,7 @@ impl MultiBuffer {
 
         let mut next_files: Vec<DiffState> = inputs
             .into_iter()
-            .map(|file| {
-                DiffState::new(
-                    file.diff,
-                    PathKey::with_order(file.display_path, self.path_order),
-                    file.excerpt_ranges,
-                    cx,
-                )
-            })
+            .map(|file| DiffState::new(file.diff, file.display_path, file.excerpt_ranges, cx))
             .collect();
 
         for file in &mut next_files {
@@ -969,7 +989,7 @@ impl MultiBuffer {
                 .iter()
                 .map(|file| {
                     let working = file.diff.read(cx).working().read(cx);
-                    path_key_for_source(working, self.path_order)
+                    path_key_for_source(working, &self.path_order)
                 })
                 .collect::<HashSet<_>>();
             let removed_paths = self
@@ -1273,7 +1293,7 @@ impl MultiBuffer {
         // 缺少范围仍安装同版本的修订源与显示输入；输出变换保持不变。
         if changed_range.is_none() {
             let working = self.diffs[index].diff.read(cx).working().clone();
-            let path = path_key_for_source(working.read(cx), self.path_order);
+            let path = path_key_for_source(working.read(cx), &self.path_order);
             self.refresh_diff_display_for_path(&path, cx);
         }
         true
@@ -1284,7 +1304,7 @@ impl MultiBuffer {
         let mut excerpts = Vec::new();
         materialize_file(&self.diffs[file_index], cx, &mut excerpts);
         let working = self.diffs[file_index].diff.read(cx).working().clone();
-        let path = path_key_for_source(working.read(cx), self.path_order);
+        let path = path_key_for_source(working.read(cx), &self.path_order);
         self.sync_pending_sources(cx);
         if self.diffs[file_index]
             .diff
@@ -1320,7 +1340,7 @@ impl MultiBuffer {
             .end
             .resolve_in(text)
             .expect("diff 增量终点必须属于工作区版本链");
-        let path = path_key_for_source(working.read(cx), self.path_order);
+        let path = path_key_for_source(working.read(cx), &self.path_order);
         let mut cursor = self.state.excerpts.cursor::<ExcerptSummary>(());
         cursor.seek(&path, Bias::Left);
         let mut edits = Vec::new();
@@ -1373,7 +1393,7 @@ impl MultiBuffer {
             self.register_sources(
                 vec![SourceRegistration {
                     entity: source.clone(),
-                    path: path_key_for_source(source.read(cx), self.path_order),
+                    path: path_key_for_source(source.read(cx), &self.path_order),
                     project_path: None,
                 }],
                 &HashSet::new(),
@@ -1852,7 +1872,7 @@ fn materialize_file(file: &DiffState, cx: &App, excerpts: &mut Vec<ExcerptRange>
     for range in file.excerpt_ranges.iter(text.line_count()) {
         excerpts.push(
             ExcerptRange::line_range_from_text(working.clone(), &text, range)
-                .with_display_path(file.display_path.as_path().to_path_buf()),
+                .with_display_path(file.display_path.clone()),
         );
     }
 }

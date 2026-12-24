@@ -271,3 +271,70 @@ fn notice_controls_keep_collection_find_session_and_focus(cx: &mut TestAppContex
         )
     });
 }
+
+#[gpui::test]
+fn panel_layout_restores_shared_grouping_before_opening_diff(cx: &mut TestAppContext) {
+    use crate::VersionControlPanel;
+    use gpui::VisualTestContext;
+    use std::{cell::Cell, rc::Rc};
+    use zcv_workspace::{Panel, PanelEvent};
+
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    cx.update(|cx| zcv_editor::init(cx, Arc::new(zcv_language::LanguageRegistry::new())));
+    let (_dir, root) = repository_with_files(&[("a.md", b"old\n"), ("z.rs", b"old\n")]);
+    for name in ["a.md", "z.rs"] {
+        fs::write(root.join(name), "new\n").unwrap();
+    }
+    let project = test_project(root.clone(), cx);
+    let (tree, role) = {
+        let (panel, visual) =
+            cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+        let tree = panel.read_with(visual, |panel, cx| panel.serialized_state(cx).unwrap());
+        let changed = Rc::new(Cell::new(false));
+        let captured = changed.clone();
+        let _subscription = visual.update(|_, cx| {
+            cx.subscribe(&panel, move |_, event: &PanelEvent, _| {
+                if matches!(event, PanelEvent::StateChanged) {
+                    captured.set(true);
+                }
+            })
+        });
+        let button = visual
+            .debug_bounds("version-control-grouping-button")
+            .unwrap();
+        visual.simulate_click(button.center(), gpui::Modifiers::default());
+        visual.run_until_parked();
+        assert!(changed.get(), "切换分组应通知工作区保存布局");
+        let role = panel.read_with(visual, |panel, cx| panel.serialized_state(cx).unwrap());
+        assert_eq!(role, serde_json::json!({"grouping":"role"}));
+        (tree, role)
+    };
+    let project = test_project(root.clone(), cx);
+    let owner = project.clone();
+    let (panel, visual) =
+        cx.add_window_view(move |window, cx| VersionControlPanel::new(owner, window, cx));
+    let restore = |state, visual: &mut VisualTestContext| {
+        visual.update(|window, cx| {
+            panel.update(cx, |panel, cx| panel.restore_state(state, window, cx))
+        })
+    };
+    restore(role, visual).unwrap();
+    let view = visual.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
+    let paths = |visual: &mut VisualTestContext| {
+        visual.run_until_parked();
+        view.update(visual, |view, cx| {
+            view.multi_buffer
+                .update(cx, |buffer, cx| buffer.snapshot(cx))
+                .excerpts()
+                .map(|e| e.path().to_path_buf())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(paths(visual), [root.join("z.rs"), root.join("a.md")]);
+    assert!(restore(serde_json::json!({"grouping":"invalid"}), visual).is_err());
+    assert_eq!(paths(visual), [root.join("z.rs"), root.join("a.md")]);
+    restore(tree, visual).unwrap();
+    assert_eq!(paths(visual), [root.join("a.md"), root.join("z.rs")]);
+}

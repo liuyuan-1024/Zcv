@@ -40,11 +40,11 @@ fn init_test_repo() -> tempfile::TempDir {
     dir
 }
 
-fn setup_workspace_panel<'a>(
+fn setup_workspace_panel(
     root: std::path::PathBuf,
     open_panel: bool,
-    cx: &'a mut TestAppContext,
-) -> (Entity<VersionControlPanel>, &'a mut VisualTestContext) {
+    cx: &mut TestAppContext,
+) -> (Entity<VersionControlPanel>, &mut VisualTestContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     cx.update(|cx| {
         cx.set_reduce_motion(true);

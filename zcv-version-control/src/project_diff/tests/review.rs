@@ -409,7 +409,21 @@ fn scope_without_definition_expands_ten_lines(cx: &mut TestAppContext) {
             .unwrap();
     });
     wait_for_diff_ready(&view, cx);
+    for grouped in [true, false] {
+        switch_grouping(&view, grouped, cx);
+    }
     view.update(cx, |view, cx| {
+        assert!(working.read(cx).is_dirty());
+        assert_eq!(
+            view.document
+                .diffs()
+                .next()
+                .unwrap()
+                .diff
+                .read(cx)
+                .working(),
+            &working
+        );
         let snapshot = view
             .multi_buffer
             .update(cx, |buffer, cx| buffer.snapshot(cx));
@@ -444,5 +458,128 @@ fn eleven_line_gap_offers_a_ten_line_step(cx: &mut TestAppContext) {
             .map(|excerpt| snapshot.excerpt_lines(&excerpt).0)
             .collect::<Vec<_>>();
         assert_eq!(windows, vec![0..14, 15..20], "向下展开后应剩余一行间隙");
+    });
+}
+
+#[test]
+fn review_classification_uses_explicit_components_and_precedence() {
+    use classify::{Role::*, noise, role};
+    for (path, reason) in [
+        ("Cargo.lock", "锁文件"),
+        ("p/package-lock.json", "锁文件"),
+        ("app.min.js", "压缩产物"),
+        ("a.css.map", "压缩产物"),
+        ("tests/a.snap", "测试快照"),
+        ("x.snap.new", "测试快照"),
+    ] {
+        assert_eq!(noise(Path::new(path)), Some(reason));
+        assert_eq!(role(Path::new(path)), ConfigAndLock);
+    }
+    assert_eq!(noise(Path::new("custom.lock")), None);
+    for (path, expected) in [
+        ("src/lib.rs", Source),
+        ("contests/a.rs", Source),
+        ("tests/fixtures/foo.json", Test),
+        ("a_test.rs", Test),
+        ("test_a.py", Test),
+        ("a.spec.ts", Test),
+        ("Cargo.toml", ConfigAndLock),
+        (".env.local", ConfigAndLock),
+        ("docs/a.md", Docs),
+        ("doc/a.json", Docs),
+        ("tests/a.md", Docs),
+    ] {
+        assert_eq!(role(Path::new(path)), expected, "{path}");
+    }
+}
+
+#[gpui::test]
+fn grouping_preserves_review_and_respects_manual_unfold(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let tree = ["Cargo.lock", "README.md", "unit_test.rs", "z.rs"];
+    let (_dir, root) = repository_with_files(&tree.map(|name| (name, b"before\n".as_slice())));
+    for name in tree {
+        fs::write(root.join(name), "after\n").unwrap();
+    }
+    let lock = root.join("Cargo.lock");
+    let project = test_project(root.clone(), cx);
+    let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
+    wait_for_diff_ready(&view, cx);
+    view.update(cx, |view, cx| {
+        assert_eq!(view.document.auto_fold_reason(&lock), Some("锁文件"));
+        assert!(view.editor.read(cx).is_file_folded(&lock, cx));
+        assert!(!view.editor.read(cx).is_file_folded(&root.join("z.rs"), cx));
+        view.editor
+            .update(cx, |editor, cx| editor.set_file_folded(&lock, false, cx));
+    });
+    view.update(cx, |view, cx| {
+        view.refresh_files(cx);
+        assert_eq!(view.document.auto_fold_reason(&lock), None);
+        assert!(!view.editor.read(cx).is_file_folded(&lock, cx));
+        view.toggle_file_reviewed(&root.join("z.rs"), cx);
+    });
+    for grouped in [true, false, true] {
+        switch_grouping(&view, grouped, cx);
+        view.update(cx, |view, cx| {
+            let expected = if grouped {
+                ["z.rs", "unit_test.rs", "Cargo.lock", "README.md"]
+            } else {
+                tree
+            }
+            .map(|name| root.join(name));
+            let snapshot = view
+                .multi_buffer
+                .update(cx, |buffer, cx| buffer.snapshot(cx));
+            assert_eq!(
+                snapshot
+                    .excerpts()
+                    .map(|e| e.path().to_path_buf())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(
+                view.document
+                    .display_entries(cx)
+                    .into_iter()
+                    .map(|e| e.path)
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(
+                view.review
+                    .overall_summary(&view.document, cx)
+                    .reviewed_hunks,
+                1
+            );
+            assert!(!view.editor.read(cx).is_file_folded(&lock, cx));
+            if grouped {
+                view.editor.update(cx, |editor, cx| {
+                    <Editor as Item>::navigate_to_byte_range(editor, 0..0, cx)
+                });
+                let hunks = snapshot.resolved_diff_hunks();
+                assert_eq!(hunks.len(), 4);
+                for (_, hunk) in &hunks[1..] {
+                    assert!(view.navigate_hunk(true, true, cx));
+                    assert_eq!(
+                        view.current_cursor_line(cx),
+                        Some(resolved_hunk_visual_lines(hunk).start)
+                    );
+                }
+            }
+        });
+    }
+}
+
+fn switch_grouping(view: &Entity<DiffView>, grouped: bool, cx: &mut TestAppContext) {
+    let grouping = view.read_with(cx, |view, cx| {
+        view.project.read(cx).git_store().read(cx).diff_grouping()
+    });
+    grouping.update(cx, |mode, cx| {
+        *mode = if grouped {
+            DiffGrouping::Role
+        } else {
+            DiffGrouping::Tree
+        };
+        cx.notify();
     });
 }

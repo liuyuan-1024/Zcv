@@ -5,7 +5,15 @@ use std::path::{Path, PathBuf};
 use gpui::{AnyElement, App, Div, ElementId, Pixels, Window, div, prelude::*};
 use zcv_theme::{FileIcons, color, fixed, scale, typography};
 
-use crate::{SvgIcon, content_inset, control_inset, row_height};
+use crate::{ButtonSize, SvgIcon, content_inset, control_inset, row_height};
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum LeadingKind {
+    #[default]
+    None,
+    Icon,
+    Control,
+}
 
 /// 通用树列表行框架。
 ///
@@ -17,7 +25,7 @@ pub struct TreeRowFrame {
     depth: Option<usize>,
     content: Vec<AnyElement>,
     leading: Option<AnyElement>,
-    leading_is_control: bool,
+    leading_kind: LeadingKind,
     selected: bool,
     trailing: Vec<AnyElement>,
 }
@@ -41,13 +49,14 @@ impl TreeRowFrame {
     /// 添加行首交互控件（如 `TreeDisclosure`）；行首边距自动切换为 [`control_inset`]。
     pub fn leading_control(mut self, element: impl IntoElement) -> Self {
         self.leading = Some(element.into_any_element());
-        self.leading_is_control = true;
+        self.leading_kind = LeadingKind::Control;
         self
     }
 
     /// 添加行首纯展示图标（用于 `TreeNodeRow`、大纲文件/目录行等树节点图标）。
     pub fn leading_icon(mut self, element: impl IntoElement) -> Self {
         self.leading = Some(element.into_any_element());
+        self.leading_kind = LeadingKind::Icon;
         self
     }
 
@@ -86,10 +95,13 @@ impl TreeRowFrame {
         let ui_size = window.rem_size();
         let content_left = content_inset(window);
         let colors = color::current(cx);
-        let left_padding = match (self.depth, self.leading_is_control) {
-            (Some(depth), _) => content_left + ui_size * depth as f32,
-            (None, true) => control_inset(window, cx),
-            (None, false) => content_left,
+        let left_padding = match (self.depth, self.leading_kind) {
+            (Some(depth), LeadingKind::Icon) => content_left + ui_size * depth as f32,
+            (Some(depth), LeadingKind::Control | LeadingKind::None) => {
+                control_inset(window, cx) + ui_size * depth as f32
+            }
+            (None, LeadingKind::Control) => control_inset(window, cx),
+            (None, LeadingKind::Icon | LeadingKind::None) => content_left,
         };
         let right_padding = if self.trailing.is_empty() {
             content_left
@@ -112,14 +124,18 @@ impl TreeRowFrame {
                 colors.text_muted
             })
             .flex_row()
-            .gap(if self.depth.is_some() {
-                scale::S4
-            } else {
-                scale::S6
+            .gap(match (self.depth, self.leading_kind) {
+                (Some(_), LeadingKind::Icon) => scale::S4,
+                _ => scale::S6,
             });
 
         if let Some(depth) = self.depth {
             let first_guide = content_left + (ui_size - fixed::HAIRLINE) / 2.0;
+            let slot_width = if self.leading_kind == LeadingKind::Icon {
+                ui_size
+            } else {
+                ButtonSize::Compact.square_size(window, cx)
+            };
             row = row
                 .children((0..depth).map(|level| {
                     div()
@@ -132,7 +148,7 @@ impl TreeRowFrame {
                 }))
                 .child(
                     div()
-                        .w(ui_size)
+                        .w(slot_width)
                         .flex_shrink_0()
                         .flex()
                         .items_center()

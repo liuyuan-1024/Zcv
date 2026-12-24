@@ -1,6 +1,6 @@
 //! VersionControlPanel 渲染实现与树／工具栏渲染辅助。
 
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use std::{cell::RefCell, path::Path, rc::Rc};
 
 use gpui::{
     AnyElement, App, AvailableSpace, Context, Div, ElementId, Entity, FocusHandle, Pixels, Render,
@@ -12,7 +12,7 @@ use zcv_editor::Editor;
 use zcv_git::{DiffStat, FileStatus, FileStatusTone};
 use zcv_keymap::display_shortcut;
 use zcv_path::AbsolutePathBuf;
-use zcv_project::{GitOperationKind, GitScanState, RemoteOperationState};
+use zcv_project::{DiffGrouping, GitOperationKind, GitScanState, RemoteOperationState};
 use zcv_theme::{color, radius, scale};
 use zcv_ui::{
     Bar, Button, ButtonSize, ButtonStyle, Checkbox, Clickable, Divider, DividerTone, IconFrame,
@@ -22,16 +22,15 @@ use zcv_ui::{
 };
 use zcv_workspace::OpenOptions;
 
-use super::{COMMIT_LINES, GitRow, GitSection, VersionControlPanel, row_entry_key};
+use super::{COMMIT_LINES, GitRow, GitSection, Role, VersionControlPanel, row_entry_key};
 use crate::{branch_picker::BranchPicker, repository_picker::RepositoryPicker};
 
 #[derive(Clone)]
 struct GitPanelRenderContext {
+    grouped: bool,
     state: Rc<RefCell<TreeState<(GitSection, AbsolutePathBuf), GitRow>>>,
     rows: Rc<[GitRow]>,
     focus: FocusHandle,
-    /// 折叠的分区（标题行 chevron 渲染与点击共享）。
-    collapsed: Rc<RefCell<HashSet<GitSection>>>,
     /// 条目点击直接调用 Entity 方法。
     weak: WeakEntity<VersionControlPanel>,
 }
@@ -47,10 +46,10 @@ impl Render for VersionControlPanel {
             Some(GitScanState::Ready(_)) => {
                 let rows = self.state.borrow().row_snapshot();
                 let render_context = GitPanelRenderContext {
+                    grouped: *store.diff_grouping().read(cx) == DiffGrouping::Role,
                     state: Rc::clone(&self.state),
                     rows,
                     focus: self.changes_tree_focus.clone(),
-                    collapsed: Rc::clone(&self.collapsed_sections),
                     weak: cx.weak_entity(),
                 };
                 render_list(
@@ -112,6 +111,7 @@ impl Render for VersionControlPanel {
             if let Some(snapshot) = snapshot {
                 body = body.child(render_stats_row(
                     store.diff_stat_for_repository(workdir),
+                    store.diff_grouping(),
                     cx.weak_entity(),
                     window,
                     cx,
@@ -293,11 +293,35 @@ fn remote_operation_label(state: &RemoteOperationState) -> Option<&'static str> 
 /// 面板统计行：活动仓库的新增/删除行数，右侧是版本控制图入口。
 fn render_stats_row(
     total: DiffStat,
+    grouping: Entity<DiffGrouping>,
     weak: WeakEntity<VersionControlPanel>,
     window: &Window,
     cx: &App,
 ) -> Div {
     let colors = color::current(cx);
+    let grouped = *grouping.read(cx) == DiffGrouping::Role;
+    let toggle = Button::icon(
+        "version-control-grouping",
+        if grouped {
+            "icons/blocks.svg"
+        } else {
+            "icons/list_tree.svg"
+        },
+    )
+    .label(if grouped {
+        "变更树和审查流当前按核心源码 → 测试 → 配置与锁文件 → 文档分组，点击恢复目录顺序"
+    } else {
+        "变更树和审查流当前按目录顺序，点击按核心源码 → 测试 → 配置与锁文件 → 文档分组"
+    })
+    .on_click(move |_, _, cx| {
+        grouping.update(cx, |mode, cx| {
+            *mode = match mode {
+                DiffGrouping::Tree => DiffGrouping::Role,
+                DiffGrouping::Role => DiffGrouping::Tree,
+            };
+            cx.notify();
+        });
+    });
     let graph_button = Button::icon("version-control-git-graph", "icons/git_graph.svg")
         .label("版本控制图")
         .on_click(move |_, window, cx| {
@@ -350,10 +374,24 @@ fn render_stats_row(
         .child(counts.debug_selector(|| "version-control-diff-counts".into()))
         .child(
             div()
-                .debug_selector(|| "version-control-git-graph-button".into())
                 .ml_auto()
-                .flex_none()
-                .child(graph_button),
+                .flex()
+                .flex_wrap()
+                .max_w_full()
+                .justify_end()
+                .gap(scale::S2)
+                .child(
+                    div()
+                        .debug_selector(|| "version-control-grouping-button".into())
+                        .flex_none()
+                        .child(toggle),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "version-control-git-graph-button".into())
+                        .flex_none()
+                        .child(graph_button),
+                ),
         )
 }
 
@@ -406,6 +444,32 @@ fn render_list(
     .with_decoration(scrollbar.clone())
 }
 
+fn group_checkbox(
+    section: GitSection,
+    role: Option<Role>,
+    weak: WeakEntity<VersionControlPanel>,
+) -> Checkbox {
+    let staged = section == GitSection::Staged;
+    let action = if staged { "取消暂存" } else { "暂存" };
+    let (id, tooltip) = match role {
+        Some(role) => (
+            format!("version-control-role-checkbox-{section:?}-{role:?}"),
+            format!("{action}「{}」组的全部文件", role.label()),
+        ),
+        None => (
+            format!("version-control-header-checkbox-{section:?}"),
+            format!("全部{action}"),
+        ),
+    };
+    Checkbox::new(ElementId::Name(id.into()), staged)
+        .tooltip(tooltip)
+        .on_click(move |_, cx| {
+            if let Some(panel) = weak.upgrade() {
+                panel.update(cx, |panel, cx| panel.toggle_group_all(section, role, cx));
+            }
+        })
+}
+
 fn render_row(
     row: &GitRow,
     sel: bool,
@@ -415,73 +479,52 @@ fn render_row(
     cx: &mut App,
 ) -> impl IntoElement {
     match row {
-        // 分组头：不可选择；
-        // 行首 chevron 折叠/展开分区，行尾复选框全选/取消全选（空分区不显示复选框）。
         GitRow::Header {
             section,
+            role,
             file_count,
+            collapsed,
+            ..
         } => {
-            let is_collapsed = render_context.collapsed.borrow().contains(section);
+            let (section, role) = (*section, *role);
+            let id = match role {
+                Some(role) => format!("{section:?}-{role:?}"),
+                None => format!("{section:?}"),
+            };
             let weak = render_context.weak.clone();
-            let section = *section;
-            let checkbox_weak = weak.clone();
-            let disclosure_weak = weak.clone();
-            let show_checkbox = section != GitSection::Conflict && *file_count > 0;
+            let toggle = move |cx: &mut App| {
+                if let Some(panel) = weak.upgrade() {
+                    panel.update(cx, |panel, cx| {
+                        panel.toggle_group_collapsed(section, role, cx)
+                    });
+                }
+            };
             let mut frame = TreeRowFrame::default()
                 .leading_control(TreeDisclosure::new(
-                    ElementId::Name(format!("version-control-section-{section:?}").into()),
-                    !is_collapsed,
-                    move |cx| {
-                        if let Some(panel) = disclosure_weak.upgrade() {
-                            panel.update(cx, |panel, cx| {
-                                panel.toggle_section_collapsed(section, cx);
-                            });
-                        }
-                    },
+                    ElementId::Name(format!("version-control-section-{id}").into()),
+                    !collapsed,
+                    toggle.clone(),
                 ))
-                .content(section.label());
-            if show_checkbox {
-                // 已暂存组显示勾选（点击 = 全部取消暂存）、未暂存组显示未勾选（点击 = 全部暂存）。
-                let count_label = Surface::inline(cx)
-                    .shell(radius::R4)
-                    .flex_none()
-                    .px(scale::S4)
-                    .child(Text::xs_muted(window, cx).child(file_count.to_string()));
-                frame = frame.trailing(count_label).trailing(
-                    Checkbox::new(
-                        ElementId::Name(
-                            format!("version-control-header-checkbox-{section:?}").into(),
-                        ),
-                        section == GitSection::Staged,
-                    )
-                    .tooltip(if section == GitSection::Staged {
-                        "全部取消暂存"
-                    } else {
-                        "全部暂存"
-                    })
-                    .on_click(move |_window, cx| {
-                        if let Some(panel) = checkbox_weak.upgrade() {
-                            panel.update(cx, |panel, cx| {
-                                panel.toggle_section_all(section, cx);
-                            });
-                        }
-                    }),
+                .content(role.map_or_else(|| section.label(), Role::label));
+            if role.is_some() {
+                frame = frame.tree_depth(1);
+            }
+            if *file_count > 0 {
+                frame = frame.trailing(
+                    Surface::inline(cx)
+                        .shell(radius::R4)
+                        .flex_none()
+                        .px(scale::S4)
+                        .child(Text::xs_muted(window, cx).child(file_count.to_string())),
                 );
+                if section != GitSection::Conflict {
+                    frame =
+                        frame.trailing(group_checkbox(section, role, render_context.weak.clone()));
+                }
             }
             frame
-                .interactive(
-                    format!("version-control-header-row-{section:?}"),
-                    window,
-                    cx,
-                )
-                // 整行点击折叠/展开。
-                .on_primary_press(move |_event, _window, cx| {
-                    if let Some(panel) = weak.upgrade() {
-                        panel.update(cx, |panel, cx| {
-                            panel.toggle_section_collapsed(section, cx);
-                        });
-                    }
-                })
+                .interactive(format!("version-control-header-row-{id}"), window, cx)
+                .on_primary_press(move |_, _, cx| toggle(cx))
                 .into_any_element()
         }
         // 空分组提示只是树内容的一部分，不参与选择、焦点或鼠标交互。
@@ -494,7 +537,15 @@ fn render_row(
             let section = entry.section;
             let path = entry.path.clone();
             let is_dir = entry.is_dir;
-            let name = entry.name.clone();
+            let relative = render_context.grouped.then(|| Path::new(&entry.name));
+            let name = match relative {
+                Some(path) => path
+                    .file_name()
+                    .expect("角色行对应变更文件")
+                    .to_string_lossy()
+                    .into_owned(),
+                None => entry.name.clone(),
+            };
             let status_color = entry.status.and_then(|status| {
                 let colors = color::current(cx);
                 status.display_tone().map(|tone| match tone {
@@ -513,6 +564,44 @@ fn render_row(
                     label.text_color(label_color)
                 })
                 .when(is_deleted, |label| label.line_through());
+            let content = if let Some(relative) = relative {
+                let parent = relative.parent().filter(|dir| !dir.as_os_str().is_empty());
+                div()
+                    .id(ElementId::Name(
+                        format!("change-path-{section:?}-{}", path.display()).into(),
+                    ))
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .items_center()
+                    .child(
+                        content
+                            .flex_none()
+                            .max_w_full()
+                            .text_ellipsis_middle()
+                            .debug_selector(|| "change-file-name".into()),
+                    )
+                    .when_some(parent, |row, dir| {
+                        row.child(
+                            Text::sm_muted(window, cx)
+                                .flex_1()
+                                .min_w_0()
+                                .ml(scale::S6)
+                                .truncate()
+                                .text_ellipsis_start()
+                                .debug_selector(|| "change-parent-path".into())
+                                .child(dir.display().to_string()),
+                        )
+                    })
+                    .when_some(
+                        TooltipSpec::from_lines([&entry.name]).build(),
+                        |row, build| row.tooltip(build),
+                    )
+                    .into_any_element()
+            } else {
+                content.into_any_element()
+            };
             let diff_stat = entry.diff_stat;
             // 行尾改动计数（目录行为子项求和；全零不显示，如 untracked 文件）。
             // 加减分别用 git 状态色：+ 新增色、− 删除色。

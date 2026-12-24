@@ -257,7 +257,7 @@ impl MultiBufferSnapshot {
 
     /// 按逻辑路径定位输出读取区域，不扫描其它文件。
     pub fn regions_for_path(&self, path: &Path) -> impl Iterator<Item = ExcerptSnapshot> {
-        let path_key = PathKey::with_order(path, self.path_order);
+        let path_key = PathKey::with_order(path, &self.path_order);
         let mut cursor = MultiBufferCursor::new(
             &self.excerpts,
             &self.diff_transforms,

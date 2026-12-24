@@ -221,7 +221,15 @@ pub(super) fn repository_working_directory(repository: &dyn GitRepository) -> Ab
         .expect("Git 仓库工作目录必须是绝对路径")
 }
 
+/// 变更树与所有差异视图共用的展示顺序，由版本控制面板随工作区布局恢复。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DiffGrouping {
+    Tree,
+    Role,
+}
+
 pub struct GitStore {
+    diff_grouping: Entity<DiffGrouping>,
     /// 扫描基准根集合；空集合表示空工作区，此时所有 job 与仓库查询为空操作。
     /// 根集合的权威所有者是 Project，本字段只经 `set_roots` 更新。
     roots: Vec<AbsolutePathBuf>,
@@ -262,6 +270,10 @@ pub struct GitStore {
 }
 
 impl GitStore {
+    pub fn diff_grouping(&self) -> Entity<DiffGrouping> {
+        self.diff_grouping.clone()
+    }
+
     pub fn new(
         roots: Vec<PathBuf>,
         language_registry: Arc<LanguageRegistry>,
@@ -419,6 +431,7 @@ impl GitStore {
         };
         Self {
             roots,
+            diff_grouping: cx.new(|_| DiffGrouping::Tree),
             repositories: Vec::new(),
             repository_discovery,
             last_scan_error: None,

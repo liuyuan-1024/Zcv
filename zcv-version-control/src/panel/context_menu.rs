@@ -10,6 +10,7 @@ struct MenuTarget {
     section: GitSection,
     path: Option<AbsolutePathBuf>,
     is_dir: bool,
+    is_section: bool,
     files: Vec<(AbsolutePathBuf, FileStatus)>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,7 +56,7 @@ impl MenuTarget {
             return Some(("放弃更改…", MenuCommand::TrashNewFile, false));
         }
         Some((
-            if self.path.is_none() {
+            if self.is_section {
                 "放弃全部未暂存更改…"
             } else {
                 "放弃未暂存更改…"
@@ -77,7 +78,7 @@ impl MenuTarget {
                 .is_some_and(|(_, status)| status.is_deleted());
             entries.push(("打开文件", MenuCommand::OpenFile, deleted));
         }
-        let group = self.path.is_none();
+        let group = self.is_section;
         match self.section {
             GitSection::Staged => entries.push((
                 if group {
@@ -116,9 +117,15 @@ impl MenuTarget {
 }
 impl VersionControlPanel {
     fn menu_target(&self, row: &GitRow, cx: &App) -> Option<MenuTarget> {
-        let (section, path, is_dir) = match row {
-            GitRow::Header { section, .. } => (*section, None, true),
-            GitRow::Entry(entry) => (entry.section, Some(entry.path.clone()), entry.is_dir),
+        let (section, path, is_dir, is_section, group_role) = match row {
+            GitRow::Header { section, role, .. } => (*section, None, true, role.is_none(), *role),
+            GitRow::Entry(entry) => (
+                entry.section,
+                Some(entry.path.clone()),
+                entry.is_dir,
+                false,
+                None,
+            ),
             GitRow::Empty(_) => {
                 return None;
             }
@@ -138,11 +145,20 @@ impl VersionControlPanel {
             path.as_ref().map(AbsolutePathBuf::as_path),
             &mut files,
         );
+        if let Some(group_role) = group_role {
+            files.retain(|(file_path, _)| {
+                file_path
+                    .as_path()
+                    .strip_prefix(workdir)
+                    .is_ok_and(|rel| role(rel) == group_role)
+            });
+        }
         Some(MenuTarget {
             workdir: workdir.to_path_buf(),
             section,
             path,
             is_dir,
+            is_section,
             files,
         })
     }

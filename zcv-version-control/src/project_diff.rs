@@ -12,8 +12,8 @@ use std::{
 
 use gpui::{
     AnyElement, AnyEntity, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    ParentElement, Render, SharedString, Styled, Subscription, Task, WeakEntity, Window, div,
-    prelude::*,
+    ParentElement, Pixels, Render, SharedString, Styled, Subscription, Task, WeakEntity, Window,
+    div, prelude::*, px,
 };
 use zcv_actions::{
     DeployDocumentFind, DeployDocumentReplace, ExpandExcerpts, ExpandExcerptsDown,
@@ -28,12 +28,13 @@ use zcv_git::{ConflictChoice, GitHunkOperation};
 use zcv_keymap::display_shortcut;
 use zcv_language::LanguageBuffer;
 use zcv_multi_buffer::{
-    DiffHunkSource, ExcerptLocation, ExcerptSnapshot, MultiBuffer, MultiBufferSnapshot,
+    DiffHunkSource, ExcerptLocation, ExcerptSnapshot, MultiBuffer, MultiBufferSnapshot, PathOrder,
     ResolvedDiffHunk,
 };
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{
-    FileSaveConflictPolicy, GitStoreEvent, Project, ProjectDiffKind, ProjectDiffSource,
+    DiffGrouping, FileSaveConflictPolicy, GitStoreEvent, Project, ProjectDiffKind,
+    ProjectDiffSource,
 };
 use zcv_text::{Line, Snapshot};
 use zcv_theme::{color, scale, typography};
@@ -43,6 +44,7 @@ use zcv_workspace::{
     PaneToolbarItemView, SearchableItemHandle, SerializedItemProvider, SerializedPaneItem,
     Workspace,
 };
+pub(crate) mod classify;
 mod document;
 mod review;
 use document::{DiffDocument, FileContent};
@@ -53,16 +55,18 @@ struct ProjectDiffHunkDelegate {
     view: WeakEntity<DiffView>,
 }
 
-/// 差异块内联操作条的统一容器外壳（编辑区底色 + 同心圆角）。
-fn inline_action_bar(cx: &App) -> gpui::Div {
+/// 差异块操作条与代码行共享高度，外框不再叠加纵向内边距。
+fn inline_action_bar(height: Pixels, cx: &App) -> (gpui::Div, Pixels) {
     let colors = *color::current(cx);
-    Surface::inline(cx)
+    let bar = Surface::inline(cx)
         .bg(colors.editor_background)
-        .nested(ButtonSize::Medium.corner_radius(), scale::S2)
+        .shell(ButtonSize::Inline.corner_radius())
+        .h(height)
+        .debug_selector(|| "project-diff-hunk-actions".into())
         .flex()
         .items_center()
-        .gap(scale::S2)
-        .overflow_hidden()
+        .gap(scale::S2);
+    (bar, (height - px(2.)).max(px(0.)))
 }
 
 impl ProjectDiffHunkDelegate {
@@ -70,17 +74,18 @@ impl ProjectDiffHunkDelegate {
         &self,
         block: &EditorHunk,
         row: usize,
+        height: Pixels,
         cx: &mut App,
     ) -> Option<AnyElement> {
         let (path, conflict_index) = block.id.rsplit_once('\n')?;
         let conflict_index = conflict_index.parse::<usize>().ok()?;
         let path = PathBuf::from(path);
-        let controls = inline_action_bar(cx);
+        let (controls, button_height) = inline_action_bar(height, cx);
         let make_button = |id: String, label: &'static str, choice: ConflictChoice| {
             let view_for_click = self.view.clone();
             let path = path.clone();
             Button::text(id, label)
-                .size(ButtonSize::Medium)
+                .inline_height(button_height)
                 .on_click(move |_, _, cx| {
                     if let Some(view) = view_for_click.upgrade() {
                         view.update(cx, |view, cx| {
@@ -228,6 +233,7 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
         &self,
         target: &HunkControlTarget,
         row: usize,
+        line_height: Pixels,
         _editor: &Entity<Editor>,
         _window: &mut Window,
         cx: &mut App,
@@ -236,9 +242,9 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
             let HunkControlTarget::Diff(diff) = target else {
                 return None;
             };
-            return Some(self.render_diff_hunk_controls(row, diff, cx));
+            return Some(self.render_diff_hunk_controls(row, diff, line_height, cx));
         };
-        self.render_conflict_controls(hunk, row, cx)
+        self.render_conflict_controls(hunk, row, line_height, cx)
     }
 
     fn render_file_header_controls(
@@ -312,10 +318,21 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
             let file_summary = view.review.file_summary(path, &view.document, cx);
             (view.kind, file_summary, path.to_path_buf())
         };
-        if kind == ProjectDiffKind::Conflict || file_summary.total_hunks == 0 {
-            return None;
-        }
         let colors = *color::current(cx);
+        let reason = view
+            .read(cx)
+            .document
+            .auto_fold_reason(&path)
+            .map(|reason| {
+                div()
+                    .text_size(typography::ui_sm(typography::ui_size(cx)))
+                    .text_color(colors.text_muted)
+                    .whitespace_nowrap()
+                    .child(format!("{reason} · 已自动折叠"))
+            });
+        if kind == ProjectDiffKind::Conflict || file_summary.total_hunks == 0 {
+            return reason.map(|label| label.into_any_element());
+        }
         let (icon, text, label, tint) = match file_summary.file_state() {
             ReviewState::Reviewed => (
                 "icons/check_double.svg",
@@ -338,26 +355,33 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
         };
         let view_for_review = self.view.clone();
         Some(
-            Button::icon_text(
-                format!(
-                    "project-diff-header-reviewed-{sticky}-{row}-{}",
-                    path.display()
-                ),
-                icon,
-                text,
-            )
-            .style(ButtonStyle::Ghost)
-            .size(ButtonSize::Compact)
-            .color(tint)
-            .label(label)
-            .on_click(move |_, _, cx| {
-                if let Some(view) = view_for_review.upgrade() {
-                    view.update(cx, |view, cx| {
-                        view.toggle_file_reviewed(&path, cx);
-                    });
-                }
-            })
-            .into_any_element(),
+            div()
+                .flex()
+                .items_center()
+                .gap(scale::S2)
+                .children(reason)
+                .child(
+                    Button::icon_text(
+                        format!(
+                            "project-diff-header-reviewed-{sticky}-{row}-{}",
+                            path.display()
+                        ),
+                        icon,
+                        text,
+                    )
+                    .style(ButtonStyle::Ghost)
+                    .size(ButtonSize::Compact)
+                    .color(tint)
+                    .label(label)
+                    .on_click(move |_, _, cx| {
+                        if let Some(view) = view_for_review.upgrade() {
+                            view.update(cx, |view, cx| {
+                                view.toggle_file_reviewed(&path, cx);
+                            });
+                        }
+                    }),
+                )
+                .into_any_element(),
         )
     }
 }
@@ -368,6 +392,7 @@ impl ProjectDiffHunkDelegate {
         row: usize,
         hunk_source: &DiffHunkSource,
         review_state: ReviewState,
+        button_height: Pixels,
         cx: &App,
     ) -> Button {
         let colors = *color::current(cx);
@@ -383,7 +408,7 @@ impl ProjectDiffHunkDelegate {
         let review_view = self.view.clone();
         let review_hunk = hunk_source.clone();
         Button::text(("review-hunk", row), text)
-            .size(ButtonSize::Medium)
+            .inline_height(button_height)
             .color(text_color)
             .label(label)
             .on_click(move |_event, _window, cx| {
@@ -397,6 +422,7 @@ impl ProjectDiffHunkDelegate {
         &self,
         row: usize,
         hunk_source: &DiffHunkSource,
+        height: Pixels,
         cx: &mut App,
     ) -> AnyElement {
         let Some(view) = self.view.upgrade() else {
@@ -415,8 +441,9 @@ impl ProjectDiffHunkDelegate {
                 review_state,
             )
         };
-        let controls = inline_action_bar(cx);
-        let review_button = self.render_review_button(row, hunk_source, review_state, cx);
+        let (controls, button_height) = inline_action_bar(height, cx);
+        let review_button =
+            self.render_review_button(row, hunk_source, review_state, button_height, cx);
 
         match kind {
             ProjectDiffKind::Conflict => gpui::Empty.into_any_element(),
@@ -429,7 +456,7 @@ impl ProjectDiffHunkDelegate {
                     .child(review_button)
                     .child(
                         Button::text(("stage-hunk", row), "暂存")
-                            .size(ButtonSize::Medium)
+                            .inline_height(button_height)
                             .label("暂存此变更块")
                             .on_click(move |_event, _window, cx| {
                                 let _ = stage_view.update(cx, |view, cx| {
@@ -443,7 +470,7 @@ impl ProjectDiffHunkDelegate {
                     )
                     .child(
                         Button::text(("restore-hunk", row), "重做")
-                            .size(ButtonSize::Medium)
+                            .inline_height(button_height)
                             .label(if is_created_file {
                                 "新建文件不能重做单个变更块"
                             } else {
@@ -469,7 +496,7 @@ impl ProjectDiffHunkDelegate {
                     .child(review_button)
                     .child(
                         Button::text(("unstage-hunk", row), "取消暂存")
-                            .size(ButtonSize::Medium)
+                            .inline_height(button_height)
                             .label("取消暂存此变更块")
                             .on_click(move |_event, _window, cx| {
                                 let _ = unstage_view.update(cx, |view, cx| {
@@ -815,8 +842,12 @@ impl DiffView {
         });
         let git_store = project.read(cx).git_store();
         let source = cx.new(|cx| ProjectDiffSource::new(kind, project.clone(), cx));
+        let grouping = git_store.read(cx).diff_grouping();
         let own = cx.entity();
         let subscriptions = vec![
+            cx.observe(&grouping, |view, grouping, cx| {
+                view.document.set_grouping(*grouping.read(cx), cx);
+            }),
             cx.subscribe(&source, |view, _, _, cx| view.refresh_files(cx)),
             cx.subscribe(&own, |view, _, event, cx| {
                 if matches!(event, DiffViewEvent::DocumentChanged) {
@@ -826,7 +857,10 @@ impl DiffView {
             // diff hunk 在后台完成后由 MultiBuffer 重新物化 excerpts；
             // 此时重试待定位路径，避免首次点击只能停在默认的第一个文件，第二次点击才生效。
             cx.observe(&multi_buffer, |view, _, cx| view.sync_file_display(cx)),
-            cx.subscribe(&editor, |_, _, event: &EditorEvent, cx| {
+            cx.subscribe(&editor, |view, _, event: &EditorEvent, cx| {
+                if matches!(event, EditorEvent::BufferFoldChanged) {
+                    view.document.sync_auto_folds(cx);
+                }
                 if matches!(
                     event,
                     EditorEvent::SelectionsChanged
@@ -897,6 +931,7 @@ impl DiffView {
             }),
             _subscriptions: subscriptions,
         };
+        view.document.set_grouping(*grouping.read(cx), cx);
         view.refresh_files(cx);
         view
     }

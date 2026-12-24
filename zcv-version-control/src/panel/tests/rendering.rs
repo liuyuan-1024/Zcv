@@ -254,3 +254,41 @@ fn hovering_checked_checkbox_shows_tooltip(cx: &mut TestAppContext) {
     // 已暂存组复选框（带对勾）。
     assert_hover_tooltip(cx, 4);
 }
+
+#[gpui::test]
+fn grouped_file_name_keeps_priority_over_parent_path(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    let (root, _temp) = test_repo();
+    fs::write(root.join("tracked.txt"), "第一行\n第二行\n").unwrap();
+    let parent = root.join("packages/very-long-directory-name/components/editor/src");
+    fs::create_dir_all(&parent).unwrap();
+    fs::write(parent.join("view.rs"), "new\n").unwrap();
+    let project = test_project(root, cx);
+    let (_, cx) =
+        cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    let toggle = cx.debug_bounds("version-control-grouping-button").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    let layout = |cx: &mut VisualTestContext, width| {
+        cx.simulate_resize(size(px(width), px(740.)));
+        cx.run_until_parked();
+        cx.refresh().unwrap();
+        (
+            cx.debug_bounds("change-file-name").unwrap(),
+            cx.debug_bounds("change-parent-path").unwrap(),
+        )
+    };
+    let (wide_name, wide_path) = layout(cx, 640.);
+    let (name, path) = layout(cx, 230.);
+    assert!(name.right() < path.left());
+    assert_eq!(name.size.width, wide_name.size.width);
+    assert!(path.size.width > px(0.) && path.size.width < wide_path.size.width);
+    cx.simulate_mouse_move(name.center(), None, Modifiers::default());
+    cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    cx.update(|_, _| {});
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tooltip-view").is_some());
+}

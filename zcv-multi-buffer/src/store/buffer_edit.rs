@@ -189,7 +189,6 @@ impl MultiBuffer {
     /// 源文件路径变化后，按各源当前路径重建映射项（低频操作，允许整体重排）。
     pub(super) fn rebuild_display(&mut self, cx: &mut Context<Self>) {
         self.assert_no_active_transaction("MultiBuffer::rebuild_display");
-        self.state.topology_version = self.state.topology_version.wrapping_add(1);
         let mut path_keys = mem::take(&mut self.state.path_keys);
         let mut path_key_indices = mem::take(&mut self.state.path_key_indices);
         let mut entries = self.state.excerpts.iter().cloned().collect::<Vec<_>>();
@@ -202,9 +201,9 @@ impl MultiBuffer {
             }
             let path = match &source.project_path {
                 Some(project_path) => {
-                    PathKey::for_project_path(project_path.clone(), self.path_order)
+                    PathKey::for_project_path(project_path.clone(), &self.path_order)
                 }
-                None => path_key_for_source(source.entity.read(cx), self.path_order),
+                None => path_key_for_source(source.entity.read(cx), &self.path_order),
             };
             source.path = path.clone();
             source.file_path = source.entity.read(cx).file_path().unwrap_or_default();
@@ -221,13 +220,22 @@ impl MultiBuffer {
             excerpt.file_path = source.file_path.clone();
             excerpt.path_index = intern_path(&mut path_keys, &mut path_key_indices, &path);
         }
+        self.state.path_keys = path_keys;
+        self.state.path_key_indices = path_key_indices;
+        self.publish_sorted_excerpts(entries, cx);
+    }
+
+    pub(super) fn publish_sorted_excerpts(
+        &mut self,
+        mut entries: Vec<Excerpt>,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.topology_version = self.state.topology_version.wrapping_add(1);
         entries.sort_by(|a, b| Ord::cmp(&a.path, &b.path));
         let total = entries.len();
         for (index, excerpt) in entries.iter_mut().enumerate() {
             excerpt.adds_newline = index + 1 < total;
         }
-        self.state.path_keys = path_keys;
-        self.state.path_key_indices = path_key_indices;
         self.state.excerpts = SumTree::from_iter(entries, ());
         let output = self.rebuild_all_diff_transforms(cx);
         self.publish_projection_edits(output);

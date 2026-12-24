@@ -137,10 +137,12 @@ impl MultiBuffer {
         self.snapshot = MultiBufferSnapshot {
             projection_version: self.state.projection_version,
             topology_version: self.state.topology_version,
-            path_order: self.path_order,
+            path_order: self.path_order.clone(),
             excerpts: self.state.excerpts.clone(),
             diff_transforms: self.state.diff_transforms.clone(),
-            path_keys: if self.snapshot.path_keys.len() == self.state.path_keys.len() {
+            path_keys: if self.snapshot.path_order == self.path_order
+                && self.snapshot.path_keys.len() == self.state.path_keys.len()
+            {
                 Arc::clone(&self.snapshot.path_keys)
             } else {
                 Arc::from(self.state.path_keys.clone())

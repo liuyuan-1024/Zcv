@@ -29,7 +29,7 @@ use zcv_actions::{
 use zcv_language::{AutoClosePair, BracketPair, LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{
     DiffExcerptRanges, DiffFile, ExcerptDiffKind, ExcerptLocation, MultiBuffer, MultiBufferAnchor,
-    MultiBufferEvent, MultiBufferOffset, MultiBufferSnapshot,
+    MultiBufferEvent, MultiBufferOffset, MultiBufferSnapshot, PathOrder,
 };
 use zcv_settings::{CursorShape, SettingsStore, SoftWrapMode};
 use zcv_text::{
@@ -149,6 +149,7 @@ pub trait DiffHunkDelegate {
         &self,
         _target: &HunkControlTarget,
         _row: usize,
+        _line_height: Pixels,
         _editor: &Entity<Editor>,
         _window: &mut Window,
         _cx: &mut App,
@@ -509,6 +510,12 @@ impl Editor {
             .is_some_and(|excerpt| self.is_file_folded(excerpt.file_path(), cx))
     }
 
+    pub fn set_path_order(&mut self, order: PathOrder, cx: &mut Context<Self>) {
+        self.multi_buffer
+            .update(cx, |buffer, cx| buffer.set_path_order(order, cx));
+        self.advance_snapshots(cx);
+    }
+
     pub fn is_file_folded(&self, path: &Path, cx: &App) -> bool {
         self.display_map.read(cx).is_file_folded(path)
     }
@@ -543,7 +550,7 @@ impl Editor {
             .collect()
     }
 
-    fn set_files_folded(
+    pub fn set_files_folded(
         &mut self,
         paths: impl IntoIterator<Item = PathBuf>,
         folded: bool,

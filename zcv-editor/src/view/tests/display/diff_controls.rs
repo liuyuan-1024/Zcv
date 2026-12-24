@@ -21,6 +21,7 @@ impl DiffHunkDelegate for OccludingHunkControls {
         &self,
         _target: &HunkControlTarget,
         _row: usize,
+        _line_height: Pixels,
         _editor: &Entity<Editor>,
         _window: &mut Window,
         _cx: &mut App,

@@ -85,7 +85,7 @@ impl MultiBuffer {
         let mut prepared = Vec::with_capacity(excerpts.len());
         for excerpt in excerpts {
             let source = excerpt.source.read(cx);
-            let path = excerpt.path_key(self.path_order, cx);
+            let path = excerpt.path_key(&self.path_order, cx);
             let file_path = excerpt.file_path(cx);
             let project_path = excerpt.project_path.clone();
             let buffer_id = source.buffer_id();
@@ -139,7 +139,7 @@ impl MultiBuffer {
                 entry.insert(index);
                 next_sources.push(ExcerptSource {
                     entity: entity.clone(),
-                    path: path_key_for_source(source, self.path_order),
+                    path: path_key_for_source(source, &self.path_order),
                     file_path: source.file_path().unwrap_or_default(),
                     project_path: None,
                     project_scoped: false,
@@ -474,7 +474,7 @@ impl MultiBuffer {
     ///
     /// 只重算映射与匹配范围，不重建源订阅；路径不存在时返回 false。
     pub fn remove_excerpts_for_path(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
-        let path_key = PathKey::with_order(path.to_path_buf(), self.path_order);
+        let path_key = PathKey::with_order(path.to_path_buf(), &self.path_order);
         let removed = {
             let mut cursor = MultiBufferCursor::new(
                 &self.state.excerpts,
@@ -562,7 +562,7 @@ impl MultiBuffer {
 
     /// 片段源文件路径；源必须已注册。
     fn excerpt_path(&self, excerpt: &ExcerptRange, cx: &App) -> PathKey {
-        excerpt.path_key(self.path_order, cx)
+        excerpt.path_key(&self.path_order, cx)
     }
 
     /// 用给定 excerpts 替换其源路径现有的全部 excerpts（按路径有序插入）。
@@ -629,7 +629,7 @@ impl MultiBuffer {
         let mut paths_to_project = Vec::with_capacity(paths.len());
         for group in paths {
             let first = group.first().expect("追加的文件必须包含片段");
-            let path = first.path_key(self.path_order, cx);
+            let path = first.path_key(&self.path_order, cx);
             assert!(
                 previous_path
                     .as_ref()
@@ -639,7 +639,7 @@ impl MultiBuffer {
             assert!(
                 group
                     .iter()
-                    .all(|excerpt| excerpt.path_key(self.path_order, cx) == path),
+                    .all(|excerpt| excerpt.path_key(&self.path_order, cx) == path),
                 "同一组片段必须属于同一路径"
             );
             previous_path = Some(path.clone());
@@ -651,7 +651,7 @@ impl MultiBuffer {
                 {
                     new_sources.push(SourceRegistration {
                         entity: excerpt.source.clone(),
-                        path: excerpt.path_key(self.path_order, cx),
+                        path: excerpt.path_key(&self.path_order, cx),
                         project_path: excerpt.project_path.clone(),
                     });
                 }

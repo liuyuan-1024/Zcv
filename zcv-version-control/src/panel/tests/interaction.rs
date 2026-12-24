@@ -136,7 +136,7 @@ fn collapsed_section_keeps_header_checkbox_and_select_all(cx: &mut TestAppContex
     cx.run_until_parked();
 
     cx.update_entity(&panel, |panel, cx| {
-        panel.toggle_section_collapsed(GitSection::Unstaged, cx);
+        panel.toggle_group_collapsed(GitSection::Unstaged, None, cx);
     });
     cx.run_until_parked();
 
@@ -145,7 +145,7 @@ fn collapsed_section_keeps_header_checkbox_and_select_all(cx: &mut TestAppContex
 
     // 折叠态下整组操作也必须生效（不能因条目不可见而找不到路径）。
     cx.update_entity(&panel, |panel, cx| {
-        panel.toggle_section_all(GitSection::Unstaged, cx);
+        panel.toggle_group_all(GitSection::Unstaged, None, cx);
     });
     cx.run_until_parked();
     cx.run_until_parked();
@@ -182,7 +182,7 @@ fn header_checkbox_selects_all_entries_in_section(cx: &mut TestAppContext) {
     );
 
     cx.update_entity(&panel, |panel, cx| {
-        panel.toggle_section_all(GitSection::Unstaged, cx);
+        panel.toggle_group_all(GitSection::Unstaged, None, cx);
     });
     cx.run_until_parked(); // stage job 完成
     cx.run_until_parked(); // 其触发的重扫落地
@@ -202,7 +202,7 @@ fn header_checkbox_selects_all_entries_in_section(cx: &mut TestAppContext) {
 
     // 已暂存组 header 全选：全部取消暂存，回到未暂存组。
     cx.update_entity(&panel, |panel, cx| {
-        panel.toggle_section_all(GitSection::Staged, cx);
+        panel.toggle_group_all(GitSection::Staged, None, cx);
     });
     cx.run_until_parked();
     cx.run_until_parked();
@@ -501,4 +501,78 @@ fn discard_shortcut_requires_tree_focus_and_keeps_confirmation(cx: &mut TestAppC
     assert!(cx.pending_prompt().is_none(), "放弃修改不应弹阻塞式系统框");
     assert_eq!(requested.borrow().len(), 1);
     assert_eq!(fs::read_to_string(&file).unwrap(), "修改后的内容\n");
+}
+
+#[gpui::test]
+fn role_checkbox_stages_and_unstages_only_matching_files(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    let (root, _temp) = test_repo();
+    fs::create_dir(root.join("src")).unwrap();
+    for name in ["a.rs", "b.rs", "a_test.rs"] {
+        fs::write(root.join("src").join(name), "new\n").unwrap();
+    }
+    let project = test_project(root, cx);
+    let (panel, cx) =
+        cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    let button = cx.debug_bounds("version-control-grouping-button").unwrap();
+    cx.simulate_click(button.center(), Modifiers::default());
+    cx.run_until_parked();
+    let original = panel.read_with(cx, |panel, _| section_entries(panel));
+    let click = |section, role, x, cx: &mut VisualTestContext| {
+        cx.refresh().unwrap();
+        let index = panel.read_with(cx, |panel, _| {
+            panel
+                .state
+                .borrow()
+                .rows()
+                .iter()
+                .position(
+                    |row| matches!(row,GitRow::Header{section:s,role:Some(r),..} if *s==section && *r==role),
+                )
+                .unwrap()
+        });
+        let y = list_row_center_y(cx, index);
+        cx.simulate_click(point(px(x), y), Modifiers::default());
+        cx.run_until_parked();
+        cx.run_until_parked();
+    };
+    for (role, names) in [
+        (Role::Source, vec!["a.rs", "b.rs"]),
+        (Role::Test, vec!["a_test.rs"]),
+    ] {
+        click(GitSection::Unstaged, role, 100., cx);
+        panel.read_with(cx, |panel, _| {
+            let state = panel.state.borrow();
+            assert_eq!(section_entries(panel).len(), original.len() - names.len());
+            assert!(state.rows().iter().any(|row| matches!(row, GitRow::Header {
+                section:GitSection::Unstaged,role:Some(current),collapsed:true,file_count,..
+            } if *current==role && *file_count==names.len())));
+            assert!(state.rows().iter().any(|row| matches!(row, GitRow::Header {
+                section:GitSection::Unstaged,role:None,file_count,..
+            } if *file_count==original.len())));
+        });
+        click(GitSection::Unstaged, role, 1907., cx);
+        let staged = panel
+            .read_with(cx, |panel, _| section_entries(panel))
+            .into_iter()
+            .filter_map(|(section, name)| {
+                (section == GitSection::Staged).then_some(PathBuf::from(name))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            staged,
+            names
+                .into_iter()
+                .map(|name| PathBuf::from("src").join(name))
+                .collect::<Vec<_>>()
+        );
+        click(GitSection::Staged, role, 1907., cx);
+        click(GitSection::Unstaged, role, 100., cx);
+        assert_eq!(
+            panel.read_with(cx, |panel, _| section_entries(panel)),
+            original
+        );
+    }
 }

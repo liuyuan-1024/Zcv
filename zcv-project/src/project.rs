@@ -19,11 +19,11 @@ mod worktree;
 
 pub use directory_chain::{AutoFoldDir, auto_fold_dirs};
 pub use git_store::{
-    ConflictSet, ConflictSetChanged, ConflictSetSnapshot, DiffFileList, GitChangeFile,
-    GitJobStatus, GitOperationKind, GitOperationOutcome, GitScanState, GitStatusSnapshot, GitStore,
-    GitStoreEvent, LoadedProjectDiff, ProjectDiffContent, ProjectDiffKind, ProjectDiffSource,
-    ProjectDiffSourceChanged, RemoteOperationState, RepositorySnapshot, RevisionLoadResult,
-    StatusEntry, diff_file_list,
+    ConflictSet, ConflictSetChanged, ConflictSetSnapshot, DiffFileList, DiffGrouping,
+    GitChangeFile, GitJobStatus, GitOperationKind, GitOperationOutcome, GitScanState,
+    GitStatusSnapshot, GitStore, GitStoreEvent, LoadedProjectDiff, ProjectDiffContent,
+    ProjectDiffKind, ProjectDiffSource, ProjectDiffSourceChanged, RemoteOperationState,
+    RepositorySnapshot, RevisionLoadResult, StatusEntry, diff_file_list,
 };
 pub use image_store::{ImageDocument, ImageDocumentEvent, image_format_for_path};
 pub use project_store::{

@@ -55,7 +55,7 @@ impl MultiBuffer {
         Self {
             state: Self::empty_excerpt_state(cx),
             capability,
-            path_order,
+            path_order: path_order.clone(),
             singleton_source: None,
             diffs: Vec::new(),
             diff: None,

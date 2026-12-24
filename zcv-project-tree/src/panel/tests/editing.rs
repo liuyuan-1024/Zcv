@@ -397,6 +397,178 @@ fn trash_action_selects_the_last_row_after_deleting_the_final_entry(cx: &mut Tes
 }
 
 #[gpui::test]
+async fn trash_action_resets_selection_and_shift_anchor_before_refresh(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (_temp, project, a, b, c) = three_file_project(cx);
+    let tree = cx.new(|cx| test_tree(project, cx));
+    cx.run_until_parked();
+    let task = tree.update(cx, |tree, cx| {
+        tree.state.borrow_mut().select(abs(a));
+        tree.state.borrow_mut().toggle_selection(&abs(c.clone()));
+        let task = tree.trash_selected(cx);
+        let mut state = tree.state.borrow_mut();
+        assert_eq!(state.effective_selection(), vec![abs(b.clone())]);
+        state.extend_down();
+        assert_eq!(state.effective_selection(), vec![abs(b), abs(c)]);
+        task
+    });
+    task.await.expect("应删除不连续的选中项");
+}
+
+#[gpui::test]
+async fn trash_action_follows_active_directory_and_respects_later_selection(
+    cx: &mut TestAppContext,
+) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let root = abs(directory.path());
+    let folders = ["src", "tests"].map(|name| abs(root.join(name)));
+    for folder in &folders {
+        fs::create_dir(folder.as_path()).unwrap();
+        for file in ["a.rs", "b.rs", "c.rs"] {
+            fs::write(folder.join(file), "").unwrap();
+        }
+    }
+    let project = test_project(root.into_path_buf(), cx);
+    let tree = cx.new(|cx| test_tree(project, cx));
+    tree.update(cx, |tree, cx| {
+        for folder in &folders {
+            tree.state.borrow_mut().expand(folder.clone());
+        }
+        tree.rebuild_rows(cx);
+    });
+    cx.run_until_parked();
+    let [src, tests] = &folders;
+    for (start, active, file, next) in [(src, tests, "a.rs", "b.rs"), (tests, src, "b.rs", "c.rs")]
+    {
+        let task = tree.update(cx, |tree, cx| {
+            tree.state.borrow_mut().select(abs(start.join(file)));
+            tree.state
+                .borrow_mut()
+                .toggle_selection(&abs(active.join(file)));
+            let task = tree.trash_selected(cx);
+            assert_eq!(
+                tree.state.borrow().effective_selection(),
+                vec![abs(active.join(next))]
+            );
+            tree.state.borrow_mut().select(start.clone());
+            task
+        });
+        task.await.expect("应完成跨目录删除");
+        cx.run_until_parked();
+        cx.read_entity(&tree, |tree, _| {
+            assert_eq!(tree.state.borrow().selected(), Some(start));
+        });
+    }
+}
+
+#[gpui::test]
+async fn trash_action_uses_deleted_ancestor_and_skips_previous_targets(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let root = abs(directory.path());
+    let [a, b, c] = ["a", "b", "c"].map(|name| abs(root.join(name)));
+    for folder in [&a, &b, &c] {
+        fs::create_dir(folder.as_path()).unwrap();
+    }
+    let child = abs(c.join("child.txt"));
+    fs::write(child.as_path(), "").unwrap();
+    let project = test_project(root.into_path_buf(), cx);
+    let tree = cx.new(|cx| test_tree(project, cx));
+    tree.update(cx, |tree, cx| {
+        tree.state.borrow_mut().expand(c);
+        tree.rebuild_rows(cx);
+    });
+    cx.run_until_parked();
+    let task = tree.update(cx, |tree, cx| {
+        tree.state.borrow_mut().select(b);
+        tree.state.borrow_mut().extend_to(&child);
+        assert_eq!(tree.state.borrow().selected(), Some(&child));
+        tree.trash_selected(cx)
+    });
+    task.await.expect("应删除选中的两个目录");
+    cx.run_until_parked();
+    cx.read_entity(&tree, |tree, _| {
+        assert_eq!(tree.state.borrow().effective_selection(), vec![a]);
+    });
+}
+
+#[gpui::test]
+async fn trash_action_stays_in_directory_then_selects_empty_parent(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let root = abs(directory.path());
+    let folder = abs(root.join("src"));
+    fs::create_dir(folder.as_path()).unwrap();
+    let [a, b, c] = ["a.rs", "b.rs", "c.rs"].map(|name| abs(folder.join(name)));
+    for file in [&a, &b, &c] {
+        fs::write(file.as_path(), "").unwrap();
+    }
+    let outside = root.join("outside.txt");
+    fs::write(&outside, "").unwrap();
+    let project = test_project(root.into_path_buf(), cx);
+    let tree = cx.new(|cx| test_tree(project, cx));
+    tree.update(cx, |tree, cx| {
+        tree.state.borrow_mut().expand(folder.clone());
+        tree.rebuild_rows(cx);
+    });
+    cx.run_until_parked();
+
+    let task = tree.update(cx, |tree, cx| {
+        tree.state.borrow_mut().select(c);
+        tree.trash_selected(cx)
+    });
+    task.await.expect("应删除目录末项");
+    cx.run_until_parked();
+    let task = tree.update(cx, |tree, cx| {
+        assert_eq!(tree.state.borrow().selected(), Some(&b));
+        tree.state.borrow_mut().toggle_selection(&a);
+        tree.trash_selected(cx)
+    });
+    task.await.expect("应删除剩余子项");
+    cx.run_until_parked();
+    assert!(outside.exists());
+    assert_eq!(fs::read_dir(folder.as_path()).unwrap().count(), 0);
+    cx.read_entity(&tree, |tree, _| {
+        assert_eq!(tree.state.borrow().effective_selection(), vec![folder]);
+    });
+}
+
+#[gpui::test]
+async fn trash_action_skips_expanded_subtree(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().unwrap();
+    let root = abs(directory.path()).into_path_buf();
+    let folder = root.join("folder");
+    let child = folder.join("child.txt");
+    let kept = root.join("keep.txt");
+    fs::create_dir(&folder).unwrap();
+    fs::write(&child, "").unwrap();
+    fs::write(&kept, "").unwrap();
+    let project = test_project(root, cx);
+    let tree = cx.new(|cx| test_tree(project, cx));
+    tree.update(cx, |tree, cx| {
+        tree.state.borrow_mut().expand(abs(folder.clone()));
+        tree.rebuild_rows(cx);
+    });
+    cx.run_until_parked();
+    let task = tree.update(cx, |tree, cx| {
+        assert!(
+            tree.state
+                .borrow()
+                .rows()
+                .iter()
+                .any(|row| row.path.as_path() == child)
+        );
+        tree.state.borrow_mut().select(abs(folder));
+        let task = tree.trash_selected(cx);
+        assert_eq!(tree.state.borrow().selected(), Some(&abs(kept)));
+        task
+    });
+    task.await.expect("应删除展开的目录");
+}
+
+#[gpui::test]
 async fn trash_action_deletes_multiple_selected_rows(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (_temp, project, file_a, file_b, file_c) = three_file_project(cx);

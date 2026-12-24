@@ -1,6 +1,6 @@
 //! 项目树键盘导航与行操作动作：选中移动、展开/折叠、删除。行级鼠标交互见 render.rs。
 
-use gpui::{Context, Task, Window};
+use gpui::{Context, ScrollStrategy, Task, Window};
 use std::collections::HashSet;
 
 use zcv_actions::{
@@ -8,7 +8,7 @@ use zcv_actions::{
     TreeSelectNextExtend, TreeSelectPrev, TreeSelectPrevExtend, TreeTrash, Undo,
 };
 
-use super::{ProjectTreePanel, ProjectTreeRow, undo::Change};
+use super::{ProjectTreePanel, undo::Change};
 
 impl ProjectTreePanel {
     pub(super) fn handle_tree_open_in_file_manager(
@@ -158,31 +158,40 @@ impl ProjectTreePanel {
     }
 
     pub(super) fn trash_selected(&mut self, cx: &mut Context<Self>) -> Task<anyhow::Result<()>> {
-        if self.roots.is_empty() {
-            return Task::ready(Ok(()));
-        }
         let targets = self.sanitized_selection();
         if targets.is_empty() {
             return Task::ready(Ok(()));
         }
-        let neighbor_path = {
+        let neighbor = {
             let state = self.state.borrow();
+            let rows = state.rows();
             let target_set: HashSet<_> = targets.iter().collect();
-            let first_index = state
-                .rows()
-                .iter()
-                .position(|row| target_set.contains(&row.path));
-            first_index.and_then(|index| {
-                let survivors: Vec<&ProjectTreeRow> = state
-                    .rows()
-                    .iter()
-                    .filter(|row| !target_set.contains(&row.path))
-                    .collect();
-                survivors
-                    .get(index)
-                    .or_else(|| survivors.last())
-                    .map(|row| row.path.clone())
-            })
+            state
+                .selected_idx()
+                .and_then(|cursor| {
+                    // 父子同选时，净化后的删除目标只保留最外层目录。
+                    let active = &rows[cursor].path;
+                    let Some(target) = targets
+                        .iter()
+                        .find(|path| active.starts_with(path.as_path()))
+                    else {
+                        // 取消标记后游标仍可停在保留行。
+                        return Some(cursor);
+                    };
+                    let index = (0..=cursor).rev().find(|&i| &rows[i].path == target)?;
+                    let depth = rows[index].depth;
+                    let retained = |i: usize| !target_set.contains(&rows[i].path);
+                    (index + 1..rows.len())
+                        .take_while(|&i| rows[i].depth >= depth)
+                        .find(|&i| rows[i].depth == depth && retained(i))
+                        .or_else(|| {
+                            // 向前跳过其他待删同级项和展开的子树，最先遇到的浅层行就是父目录。
+                            (0..index)
+                                .rev()
+                                .find(|&i| rows[i].depth <= depth && retained(i))
+                        })
+                })
+                .map(|index| (index, rows[index].path.clone()))
         };
         let tasks = targets
             .iter()
@@ -191,10 +200,14 @@ impl ProjectTreePanel {
                     .update(cx, |project, cx| project.trash_path(path.as_path(), cx))
             })
             .collect::<Vec<_>>();
-        if let Some(neighbor) = neighbor_path {
-            self.state.borrow_mut().move_cursor(neighbor);
+        if let Some((index, path)) = neighbor {
+            self.state.borrow_mut().select(path);
+            self.scroll_handle
+                .scroll_to_item(index, ScrollStrategy::Nearest);
+        } else if self.state.borrow().rows().is_empty() {
+            self.state.borrow_mut().clear_selection();
         }
-        self.rebuild_rows(cx);
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let mut trashed = Vec::new();
             let mut errors = Vec::new();

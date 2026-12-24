@@ -164,7 +164,7 @@ impl ProjectTreePanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        let context_menu = ContextMenuHost::new(focus.clone());
+        let context_menu = ContextMenuHost::new(focus.clone(), cx.entity_id());
         // 复用 Project 持有的唯一语言注册表，编辑内嵌输入框不自建。
         let language_registry = project.read(cx).language_registry();
         let entry_name_editor = cx.new(move |cx| Editor::single_line(language_registry, cx));

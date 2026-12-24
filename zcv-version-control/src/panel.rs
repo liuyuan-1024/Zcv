@@ -494,7 +494,7 @@ impl VersionControlPanel {
             commit_layout: None,
             repository_picker,
             branch_picker,
-            context_menu: ContextMenuHost::new(changes_tree_focus),
+            context_menu: ContextMenuHost::new(changes_tree_focus, cx.entity_id()),
         };
         panel.rebuild_rows(cx);
         panel

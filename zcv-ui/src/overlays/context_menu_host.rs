@@ -1,8 +1,8 @@
 //! 锚定菜单的部署生命周期，供右键菜单、下拉菜单和窗口内应用菜单共用。
 
 use gpui::{
-    App, Context, DismissEvent, Div, Entity, FocusHandle, Focusable, MouseDownEvent, Pixels, Point,
-    Subscription, Window,
+    App, Context, DismissEvent, Div, Entity, EntityId, FocusHandle, Focusable, MouseDownEvent,
+    Pixels, Point, Subscription, Window,
 };
 
 use crate::{ContextMenu, OverlayAnchor, PopoverHost, PopoverLayer, overlay};
@@ -35,13 +35,13 @@ impl DeployedMenu {
 
 impl ContextMenuHost {
     /// 创建独立的菜单浮层域。
-    pub fn new(owner_focus: FocusHandle) -> Self {
-        Self::in_layer(owner_focus, PopoverLayer::default())
+    pub fn new(owner_focus: FocusHandle, owner: EntityId) -> Self {
+        Self::in_layer(owner_focus, owner, PopoverLayer::default())
     }
 
-    pub fn in_layer(owner_focus: FocusHandle, layer: PopoverLayer) -> Self {
+    pub fn in_layer(owner_focus: FocusHandle, owner: EntityId, layer: PopoverLayer) -> Self {
         Self {
-            host: PopoverHost::new(owner_focus, layer),
+            host: PopoverHost::new(owner_focus, owner, layer),
             deployed: None,
         }
     }
@@ -82,7 +82,6 @@ impl ContextMenuHost {
             _subscription: subscription,
         });
         self.host.open(menu_focus.clone(), menu_focus, window, cx);
-        cx.notify();
     }
 
     pub fn deploy_at_position<V: 'static>(
@@ -105,7 +104,6 @@ impl ContextMenuHost {
     pub fn dismiss<V: 'static>(&mut self, window: &mut Window, cx: &mut Context<V>) {
         if self.deployed.take().is_some() {
             self.host.dismiss(window, cx);
-            cx.notify();
         }
     }
 

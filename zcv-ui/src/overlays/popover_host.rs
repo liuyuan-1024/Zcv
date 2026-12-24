@@ -8,7 +8,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use gpui::{App, FocusHandle, MouseDownEvent, WeakFocusHandle, Window};
+use gpui::{App, EntityId, FocusHandle, MouseDownEvent, WeakFocusHandle, Window};
 
 /// 浮层身份：同身份重复打开 = 关闭（toggle 语义）。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,6 +29,7 @@ pub struct PopoverLayer {
 
 struct ActiveOverlay {
     id: OverlayId,
+    owner: EntityId,
     focus_scope: FocusHandle,
     previous_focus: Option<WeakFocusHandle>,
 }
@@ -47,18 +48,30 @@ impl PopoverLayer {
     fn activate(
         &self,
         id: OverlayId,
+        owner: EntityId,
         focus_scope: FocusHandle,
         previous_focus: Option<WeakFocusHandle>,
+        cx: &mut App,
     ) {
-        let mut active = self.active.borrow_mut();
-        let previous_focus = active
-            .take()
-            .map_or(previous_focus, |current| current.previous_focus);
-        *active = Some(ActiveOverlay {
-            id,
-            focus_scope,
-            previous_focus,
-        });
+        let previous_owner = {
+            let mut active = self.active.borrow_mut();
+            let previous = active.take();
+            let previous_owner = previous.as_ref().map(|current| current.owner);
+            let previous_focus = previous.map_or(previous_focus, |current| current.previous_focus);
+            *active = Some(ActiveOverlay {
+                id,
+                owner,
+                focus_scope,
+                previous_focus,
+            });
+            previous_owner
+        };
+        if let Some(previous_owner) = previous_owner
+            && previous_owner != owner
+        {
+            cx.notify(previous_owner);
+        }
+        cx.notify(owner);
     }
 
     fn is_open(&self, id: OverlayId) -> bool {
@@ -79,8 +92,9 @@ impl PopoverLayer {
 
     fn dismiss_and_restore(&self, id: OverlayId, window: &mut Window, cx: &mut App) {
         if let Some(active) = self.dismiss(id) {
+            let owner = active.owner;
             active.restore_focus(window, cx);
-            window.refresh();
+            cx.notify(owner);
         }
     }
 }
@@ -88,14 +102,16 @@ impl PopoverLayer {
 /// 浮层会话外壳；调用方负责内容和目标焦点。
 pub struct PopoverHost {
     id: OverlayId,
+    owner: EntityId,
     focus: FocusHandle,
     layer: PopoverLayer,
 }
 
 impl PopoverHost {
-    pub fn new(focus: FocusHandle, layer: PopoverLayer) -> Self {
+    pub fn new(focus: FocusHandle, owner: EntityId, layer: PopoverLayer) -> Self {
         Self {
             id: OverlayId::next(),
+            owner,
             focus,
             layer,
         }
@@ -110,10 +126,10 @@ impl PopoverHost {
     }
 
     /// 聚焦常驻入口；重复聚焦不覆盖本次交互的归还目标。
-    pub fn activate(&self, window: &mut Window, cx: &App) {
+    pub fn activate(&self, window: &mut Window, cx: &mut App) {
         let previous = window.focused(cx).map(|focus| focus.downgrade());
-        self.layer.activate(self.id, self.focus.clone(), previous);
-        window.refresh();
+        self.layer
+            .activate(self.id, self.owner, self.focus.clone(), previous, cx);
     }
 
     /// 焦点已转移到其他目标时，仅结束本入口在浮层会话中的登记。
@@ -136,9 +152,9 @@ impl PopoverHost {
         cx: &mut App,
     ) {
         let previous_focus = window.focused(cx).map(|focus| focus.downgrade());
-        self.layer.activate(self.id, focus_scope, previous_focus);
+        self.layer
+            .activate(self.id, self.owner, focus_scope, previous_focus, cx);
         window.focus(&focus_target, cx);
-        window.refresh();
     }
 
     /// 打开时聚焦目标；关闭时把焦点还给发起位置。

@@ -213,7 +213,7 @@ impl GitGraphView {
             }
         });
         let horizontal_scroll_handle = ScrollHandle::new();
-        let context_menu = ContextMenuHost::new(focus.clone());
+        let context_menu = ContextMenuHost::new(focus.clone(), cx.entity_id());
         let mut view = Self {
             focus,
             project,

@@ -1070,7 +1070,7 @@ impl QuickAccess {
             )
         });
         let input_focus = picker.read(cx).search_input().focus_handle(cx);
-        let host = PopoverHost::new(input_focus.clone(), picker_layer);
+        let host = PopoverHost::new(input_focus.clone(), cx.entity_id(), picker_layer);
         let focus_subscription = cx.on_focus(&input_focus, window, |search, _, cx| {
             search.picker.update(cx, |picker, cx| {
                 let query = picker.search_input().text(cx);

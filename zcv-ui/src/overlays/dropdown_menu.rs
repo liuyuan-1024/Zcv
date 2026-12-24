@@ -33,9 +33,10 @@ impl DropdownMenu {
 
 impl RenderOnce for DropdownMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let owner = window.current_view();
         let session = window.with_id(self.id.clone(), |window| {
             window.use_keyed_state("dropdown-session", cx, |_, cx| {
-                ContextMenuHost::in_layer(cx.focus_handle().tab_stop(true), self.layer)
+                ContextMenuHost::in_layer(cx.focus_handle().tab_stop(true), owner, self.layer)
             })
         });
         let focus = session.read(cx).focus_handle();

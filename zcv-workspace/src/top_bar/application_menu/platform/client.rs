@@ -62,7 +62,7 @@ impl ApplicationMenuView {
         assert!(!items.is_empty(), "应用菜单至少需要一个顶层条目");
         Self {
             items,
-            host: ContextMenuHost::in_layer(cx.focus_handle(), layer),
+            host: ContextMenuHost::in_layer(cx.focus_handle(), cx.entity_id(), layer),
         }
     }
 

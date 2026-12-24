@@ -188,7 +188,7 @@ impl Pane {
         let focus = cx.focus_handle();
         Self {
             project,
-            context_menu: ContextMenuHost::new(focus.clone()),
+            context_menu: ContextMenuHost::new(focus.clone(), cx.entity_id()),
             focus,
             tabs: Vec::new(),
             active: None,

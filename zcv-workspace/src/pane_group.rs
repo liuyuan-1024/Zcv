@@ -568,9 +568,9 @@ impl PaneAxisElement {
 
         let _ = ctx.workspace.update(cx, |workspace, cx| {
             workspace.schedule_layout_save(window, cx);
+            cx.notify();
         });
         cx.stop_propagation();
-        window.refresh();
     }
 
     fn layout_handle(
@@ -741,8 +741,8 @@ impl Element for PaneAxisElement {
                     drop(flexes);
                     let _ = workspace_for_down.update(cx, |workspace, cx| {
                         workspace.schedule_layout_save(window, cx);
+                        cx.notify();
                     });
-                    window.refresh();
                 } else {
                     *dragged_handle.borrow_mut() = Some(ix);
                 }
@@ -769,13 +769,14 @@ impl Element for PaneAxisElement {
 
             // 释放左键结束拖拽。
             let dragged_handle = layout.dragged_handle.clone();
-            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
+            let workspace_id = self.workspace.entity_id();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                 if phase == gpui::DispatchPhase::Bubble
                     && event.button == MouseButton::Left
                     && *dragged_handle.borrow() == Some(ix)
                 {
                     *dragged_handle.borrow_mut() = None;
-                    window.refresh();
+                    cx.notify(workspace_id);
                 }
             });
         }

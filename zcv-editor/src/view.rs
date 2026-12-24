@@ -1404,7 +1404,7 @@ impl Editor {
         // 换行模式默认来自全局设置，与编辑器模式无关。
         let show_indent_guides = (mode == EditorMode::SingleLine).then_some(false);
         let focus = cx.focus_handle();
-        let context_menu = ContextMenuHost::new(focus.clone());
+        let context_menu = ContextMenuHost::new(focus.clone(), cx.entity_id());
         let this = Self {
             multi_buffer,
             last_dirty,

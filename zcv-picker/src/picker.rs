@@ -32,14 +32,13 @@ impl<D: PickerDelegate> PickerPopover<D> {
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> Self {
-        let host = PopoverHost::new(cx.focus_handle(), layer);
+        let host = PopoverHost::new(cx.focus_handle(), cx.entity_id(), layer);
         let dismiss_host = host.dismiss_on_mouse_down();
         Self::from_parts(
             host,
             picker,
             move |_, window, cx| {
                 dismiss_host(&MouseDownEvent::default(), window, cx);
-                cx.notify();
             },
             window,
             cx,
@@ -54,7 +53,7 @@ impl<D: PickerDelegate> PickerPopover<D> {
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> Self {
-        let host = PopoverHost::new(cx.focus_handle(), layer);
+        let host = PopoverHost::new(cx.focus_handle(), cx.entity_id(), layer);
         Self::from_parts(host, picker, on_dismiss, window, cx)
     }
 

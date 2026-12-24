@@ -677,7 +677,7 @@ fn picker_restores_the_original_focus_without_overwriting_a_new_target(cx: &mut 
         FocusPopoverHost {
             first: new_popover(cx),
             second: new_popover(cx),
-            persistent: PopoverHost::new(cx.focus_handle(), layer),
+            persistent: PopoverHost::new(cx.focus_handle(), cx.entity_id(), layer),
             previous: cx.focus_handle(),
             other: cx.focus_handle(),
         }
@@ -728,7 +728,7 @@ fn persistent_input_and_picker_share_the_original_focus(cx: &mut TestAppContext)
         FocusPopoverHost {
             first: new_popover(cx),
             second: new_popover(cx),
-            persistent: PopoverHost::new(cx.focus_handle(), layer),
+            persistent: PopoverHost::new(cx.focus_handle(), cx.entity_id(), layer),
             previous: cx.focus_handle(),
             other: cx.focus_handle(),
         }

@@ -158,8 +158,8 @@ impl BufferSettings {
         Self {
             editor: None,
             project,
-            menu: ContextMenuHost::in_layer(cx.focus_handle(), layer.clone()),
-            indentation: PopoverHost::new(cx.focus_handle(), layer.clone()),
+            menu: ContextMenuHost::in_layer(cx.focus_handle(), cx.entity_id(), layer.clone()),
+            indentation: PopoverHost::new(cx.focus_handle(), cx.entity_id(), layer.clone()),
             indentation_panel: None,
             encoding: None,
             layer,
@@ -305,8 +305,8 @@ impl StatusItemView for BufferSettings {
         }
         self._subscription = None;
         let layer = PopoverLayer::default();
-        self.menu = ContextMenuHost::in_layer(cx.focus_handle(), layer.clone());
-        self.indentation = PopoverHost::new(cx.focus_handle(), layer.clone());
+        self.menu = ContextMenuHost::in_layer(cx.focus_handle(), cx.entity_id(), layer.clone());
+        self.indentation = PopoverHost::new(cx.focus_handle(), cx.entity_id(), layer.clone());
         self.indentation_panel = None;
         self.encoding = None;
         self.layer = layer;

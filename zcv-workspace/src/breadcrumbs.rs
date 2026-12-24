@@ -50,7 +50,7 @@ impl Breadcrumbs {
         Self {
             project,
             item: None,
-            context_menu: ContextMenuHost::new(cx.focus_handle()),
+            context_menu: ContextMenuHost::new(cx.focus_handle(), cx.entity_id()),
             directory_task: None,
             _project_subscription,
             _item_subscription: None,

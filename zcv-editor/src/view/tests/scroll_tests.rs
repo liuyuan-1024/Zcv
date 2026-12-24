@@ -2,7 +2,7 @@ use gpui::{
     Context, Entity, IntoElement, Modifiers, MouseButton, Pixels, Render, ScrollDelta, ScrollEvent,
     TestAppContext, TouchPhase, Window, point, px, size,
 };
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, iter, rc::Rc};
 use zcv_buffer_diff::{BufferDiff, BufferDiffInput, DiffHunkKind, DiffHunkStaging};
 use zcv_multi_buffer::MultiBufferRange;
 use zcv_multi_buffer::{
@@ -232,20 +232,24 @@ fn composite_refresh_keeps_the_viewport_anchored_to_the_file(cx: &mut TestAppCon
     cx.run_until_parked();
     cx.refresh().expect("测试窗口应可刷新");
 
-    // 文件标题块占两个显示行，视口锚点解析到该文件首个文本行。
-    cx.read_entity(&editor, |editor, _| {
-        assert_eq!(editor.scroll_anchor().row(), DisplayRow::new(2));
-    });
+    let assert_first_text_row = |editor: &Editor, cx: &gpui::App, source_line: usize| {
+        let display = editor.display_snapshot(cx);
+        let mut rows = display.rows(DisplayRow::ZERO, display.line_count());
+        let first = iter::from_fn(|| rows.next())
+            .find(|row| row.block().is_none())
+            .expect("文件应有可见文本行");
+        assert_eq!(editor.scroll_anchor().row(), first.index());
+        let excerpt = first.excerpt().expect("首个文本行应属于源文件片段");
+        assert_eq!(excerpt.source_start_line(), source_line);
+    };
+    cx.read_entity(&editor, |editor, cx| assert_first_text_row(editor, cx, 1));
     cx.update_entity(&combined, |buffer, cx| {
         buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(source, 10..70, cx)], cx);
     });
     cx.run_until_parked();
     cx.refresh().expect("结构刷新后测试窗口应可刷新");
-    // 锚点保存的是底层文件位置；DisplayMap 把文件标题解析为 sticky 块，
-    // 视口落在该文件的第一个文本行（标题占 2 行）。
-    cx.read_entity(&editor, |editor, _| {
-        assert_eq!(editor.scroll_anchor().row(), DisplayRow::new(2));
-    });
+    // 前十行退出窗口后，锚点应越过标题和顶部间隙，落在源文件第 11 行。
+    cx.read_entity(&editor, |editor, cx| assert_first_text_row(editor, cx, 11));
 }
 
 #[gpui::test]

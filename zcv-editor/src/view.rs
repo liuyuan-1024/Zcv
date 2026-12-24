@@ -124,8 +124,27 @@ pub enum EditorEvent {
     Error(String),
 }
 
+/// 源文件中未投影的行，零起始、右端不含。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExcerptGap {
+    pub start: usize,
+    pub end: usize,
+    pub total: usize,
+}
+
 /// Editor 负责把控件定位到 hunk 右上角，具体按钮与操作由宿主视图提供。
 pub trait DiffHunkDelegate {
+    fn render_excerpt_controls(
+        &self,
+        _excerpt: &zcv_multi_buffer::ExcerptSnapshot,
+        _gap: ExcerptGap,
+        _row: usize,
+        _snapshot: &MultiBufferSnapshot,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        None
+    }
+
     fn render_hunk_controls(
         &self,
         _target: &HunkControlTarget,
@@ -716,6 +735,27 @@ impl Editor {
             .update(cx, |buffer, cx| buffer.add_diff(file, cx));
         self.reset_after_diff_injection(rebuilt, cx);
         rebuilt
+    }
+
+    /// 向上补入上下文时以原窗口首行作为屏幕位置参考，包括视口顶部落在标题的情况。
+    pub fn expand_diff_context(
+        &mut self,
+        path: &Path,
+        ranges: DiffExcerptRanges,
+        reference: Option<MultiBufferOffset>,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.display_snapshot(cx);
+        let top = self.scroll_manager.scroll_top();
+        let reference =
+            reference.map(|offset| before.buffer_snapshot().anchor_at(offset, Affinity::After));
+        if self.update_diff_excerpt_ranges(path, ranges, None, cx)
+            && let Some(anchor) = reference
+        {
+            let after = self.display_snapshot(cx);
+            self.scroll_manager
+                .preserve_row(top, anchor, &before, &after);
+        }
     }
 
     /// 应用 Git diff 视图装配的新 excerpts，并按事件提供的工作区范围局部同步。

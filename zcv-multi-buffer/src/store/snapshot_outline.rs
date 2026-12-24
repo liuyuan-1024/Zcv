@@ -5,6 +5,53 @@
 use super::*;
 
 impl MultiBufferSnapshot {
+    /// 从完整工作区源中查找跨越行间边界的最内层定义，允许定义跨出当前窗口。
+    pub fn scope_across_line(
+        &self,
+        excerpt: &ExcerptSnapshot,
+        line: usize,
+    ) -> Option<Range<usize>> {
+        let source = self.excerpt_sources.get(&excerpt.source_index)?;
+        let text = &source.text;
+        let at = text.line_start_byte(Line::new(line)).ok()?.get();
+        source
+            .syntax
+            .outline(
+                at..(at + 1).min(text.len_bytes().get()),
+                text,
+                &source.highlight_cache,
+            )
+            .into_iter()
+            .filter(|item| {
+                [
+                    "function",
+                    "method",
+                    "class",
+                    "struct",
+                    "enum",
+                    "trait",
+                    "impl",
+                    "interface",
+                    "type_",
+                    "constructor",
+                    "union",
+                ]
+                .iter()
+                .any(|kind| item.kind.contains(kind))
+            })
+            .filter_map(|item| resolve_outline_range(&item.range, text))
+            .filter(|range| range.start < at && at < range.end)
+            .min_by_key(Range::len)
+            .map(|range| {
+                let start = text
+                    .byte_to_line(ByteOffset::new(range.start))
+                    .unwrap()
+                    .get();
+                let end = text.byte_to_line(ByteOffset::new(range.end)).unwrap().get();
+                start..end + 1
+            })
+    }
+
     /// 查询光标所在源的包含符号，按外层到内层排列，并保留源锚点导航语义。
     /// 与大纲一致，组合文档只返回完整位于当前 excerpt 的定义。
     pub fn symbols_containing(

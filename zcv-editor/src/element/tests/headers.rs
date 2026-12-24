@@ -179,6 +179,7 @@ fn sticky_buffer_header_follows_visible_excerpts(cx: &mut TestAppContext) {
         vec![
             DisplayBlockKind::BufferHeader,
             DisplayBlockKind::ExcerptBoundary,
+            DisplayBlockKind::ExcerptEnd,
             DisplayBlockKind::BufferHeader,
         ]
     );
@@ -202,7 +203,7 @@ fn sticky_buffer_header_follows_visible_excerpts(cx: &mut TestAppContext) {
     assert_eq!(later_excerpt.source.text_excerpt().source_start_line(), 6);
 
     let second_header = display
-        .sticky_buffer_header(blocks[2].0)
+        .sticky_buffer_header(blocks[3].0)
         .expect("到达下一个文件后应切换悬浮标题");
     assert_eq!(
         second_header.source.text_excerpt().path(),

@@ -520,3 +520,19 @@ fn save_after_diff_hunk_edit_keeps_rust_highlighting(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui::test]
+fn scope_crosses_excerpt_edges_inside_nested_definition(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let source = singleton("src/main.rs", "impl A {\n fn f() {\n  run();\n }\n}\n", cx);
+    cx.run_until_parked();
+    let combined = cx.new(MultiBuffer::empty);
+    combined.update(cx, |buffer, cx| {
+        buffer.set_excerpts(vec![ExcerptRange::line_range(source, 2..3, cx)], cx);
+        let snapshot = buffer.snapshot(cx);
+        let excerpt = snapshot.excerpts().next().unwrap();
+        assert_eq!(snapshot.scope_across_line(&excerpt, 2), Some(1..4));
+        assert_eq!(snapshot.scope_across_line(&excerpt, 3), Some(1..4));
+        assert_eq!(snapshot.scope_across_line(&excerpt, 0), None);
+    });
+}

@@ -193,15 +193,31 @@ pub(super) fn build_block_elements(
         }
         let height = layout.line_height * block.height as f32;
         let mut element = match block.block.kind {
-            DisplayBlockKind::ExcerptBoundary => div()
-                .id(("excerpt-boundary", block.row.get()))
-                .w_full()
-                .h_full()
-                .flex()
-                .items_center()
-                .px(scale::S6)
-                .child(Divider::horizontal_subtle(cx))
-                .into_any_element(),
+            DisplayBlockKind::ExcerptStart
+            | DisplayBlockKind::ExcerptBoundary
+            | DisplayBlockKind::ExcerptEnd => {
+                let DisplayBlockSource::Text(excerpt) = &block.block.source else {
+                    unreachable!("间隙必须属于文本窗口")
+                };
+                let controls = editor.read(cx).diff_hunk_delegate().and_then(|delegate| {
+                    let snapshot = editor.read(cx).render_snapshot(cx);
+                    let gap = block.block.excerpt_gap(&snapshot)?;
+                    delegate.render_excerpt_controls(excerpt, gap, block.row.get(), &snapshot, cx)
+                });
+                div()
+                    .id(("excerpt-boundary", block.row.get()))
+                    .w_full()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .px(scale::S6)
+                    .overflow_hidden()
+                    .child(
+                        controls
+                            .unwrap_or_else(|| Divider::horizontal_subtle(cx).into_any_element()),
+                    )
+                    .into_any_element()
+            }
             DisplayBlockKind::BufferHeader => {
                 buffer_header_element(&block.block, block.row, false, editor, window, cx)
             }

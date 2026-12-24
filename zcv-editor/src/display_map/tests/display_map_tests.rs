@@ -312,7 +312,7 @@ fn block_boundaries_reclassify_when_their_file_changes(cx: &mut TestAppContext) 
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let first = cx.new(|cx| {
         LanguageBuffer::new(
-            Buffer::from_text("a0\na1\n".to_owned(), BufferConfig::default())
+            Buffer::from_text("a0\na1\na2\n".to_owned(), BufferConfig::default())
                 .expect("测试 Buffer 应能创建"),
             Some(FileHandle::new(
                 PathBuf::from("src/a.rs"),
@@ -367,6 +367,7 @@ fn block_boundaries_reclassify_when_their_file_changes(cx: &mut TestAppContext) 
         block_kinds(cx),
         vec![
             (DisplayBlockKind::BufferHeader, PathBuf::from("src/a.rs"), 1),
+            (DisplayBlockKind::ExcerptEnd, PathBuf::from("src/a.rs"), 1),
             (DisplayBlockKind::BufferHeader, PathBuf::from("src/b.rs"), 1),
         ]
     );
@@ -377,7 +378,7 @@ fn block_boundaries_reclassify_when_their_file_changes(cx: &mut TestAppContext) 
         buffer.set_excerpts_for_path(
             vec![
                 ExcerptRange::line_range(first.clone(), 0..1, cx),
-                ExcerptRange::line_range(first.clone(), 1..2, cx),
+                ExcerptRange::line_range(first.clone(), 2..3, cx),
             ],
             cx,
         );
@@ -389,7 +390,7 @@ fn block_boundaries_reclassify_when_their_file_changes(cx: &mut TestAppContext) 
             (
                 DisplayBlockKind::ExcerptBoundary,
                 PathBuf::from("src/a.rs"),
-                2
+                3
             ),
         ],
         "同文件后续逻辑 excerpt 必须是 divider，不能保留已移除文件的 header"
@@ -404,6 +405,7 @@ fn block_boundaries_reclassify_when_their_file_changes(cx: &mut TestAppContext) 
         block_kinds(cx),
         vec![
             (DisplayBlockKind::BufferHeader, PathBuf::from("src/a.rs"), 1),
+            (DisplayBlockKind::ExcerptEnd, PathBuf::from("src/a.rs"), 1),
             (DisplayBlockKind::BufferHeader, PathBuf::from("src/b.rs"), 1),
         ],
         "新文件首片段必须恢复为实体 header，不能遗留同文件 divider"

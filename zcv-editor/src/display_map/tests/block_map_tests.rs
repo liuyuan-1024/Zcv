@@ -343,8 +343,8 @@ fn folding_a_middle_buffer_rebuilds_an_exact_current_block_projection(cx: &mut T
 
     let before = block_placements(&unfolded);
     let after = block_placements(&folded);
-    assert_eq!(before.len(), 3, "三个文件各有一个 header");
-    assert_eq!(after.len(), 3, "折叠中间文件后仍保留三个块");
+    assert_eq!(before.len(), 6, "三个文件各有标题和底部间隙");
+    assert_eq!(after.len(), 5, "折叠中间文件后隐藏其底部间隙");
     assert!(
         folded.line_count() < unfolded.line_count(),
         "整文件折叠必须隐藏被折叠文件的文本行"
@@ -357,15 +357,15 @@ fn folding_a_middle_buffer_rebuilds_an_exact_current_block_projection(cx: &mut T
 fn folding_a_buffer_with_multiple_excerpts_keeps_input_coverage(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let first = language_buffer("src/a.rs", "a0\na1\n", cx);
-    let middle = language_buffer("src/b.rs", "b0\nb1\nb2\n", cx);
+    let middle = language_buffer("src/b.rs", "b0\nb1\nb2\nb3\nb4\n", cx);
     let last = language_buffer("src/c.rs", "c0\nc1\n", cx);
     let combined = cx.new(MultiBuffer::empty);
     cx.update_entity(&combined, |buffer, cx| {
         buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(first, 0..1, cx)], cx);
         buffer.set_excerpts_for_path(
             vec![
-                ExcerptRange::line_range(middle.clone(), 0..1, cx),
                 ExcerptRange::line_range(middle.clone(), 1..2, cx),
+                ExcerptRange::line_range(middle.clone(), 3..4, cx),
             ],
             cx,
         );
@@ -380,11 +380,26 @@ fn folding_a_buffer_with_multiple_excerpts_keeps_input_coverage(cx: &mut TestApp
         &Arc::new(HashSet::new()),
         &Arc::from([]),
     );
+    let middle_gaps = |blocks: &BlockSnapshot| {
+        let mut rows = blocks.rows(DisplayRow::ZERO, blocks.line_count());
+        iter::from_fn(|| rows.next())
+            .filter_map(|row| {
+                let block = row.block()?;
+                if block.source.path() != Path::new("src/b.rs") {
+                    return None;
+                }
+                let gap = block.excerpt_gap(wrap_snapshot.buffer_snapshot())?;
+                assert_eq!(row.height(), 1);
+                Some(gap.start..gap.end)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(middle_gaps(&unfolded), vec![0..1, 2..3, 4..5]);
     let before = block_placements(&unfolded);
     assert_eq!(
         before.len(),
-        4,
-        "A header + B header + B divider + C header"
+        8,
+        "三个标题、三个底部间隙以及 B 的顶部和中间间隙"
     );
 
     let mut folded_files = HashSet::new();
@@ -402,7 +417,8 @@ fn folding_a_buffer_with_multiple_excerpts_keeps_input_coverage(cx: &mut TestApp
         "折叠含多个 excerpt 的文件后输入行仍必须精确覆盖换行投影"
     );
     let after = block_placements(&folded);
-    assert_eq!(after.len(), 3, "折叠后 B 合并为一个整文件折叠块");
+    assert!(middle_gaps(&folded).is_empty());
+    assert_eq!(after.len(), 5, "折叠后 B 合并为一个整文件折叠块");
 }
 
 #[gpui::test]

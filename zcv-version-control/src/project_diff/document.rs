@@ -18,7 +18,7 @@ use zcv_project::{
     ConflictSet, ConflictSetSnapshot, DiffFileList, GitChangeFile, Project, ProjectDiffKind,
     ProjectDiffSource,
 };
-use zcv_text::{BufferId, ByteOffset};
+use zcv_text::{Anchor, BufferId, ByteOffset, Snapshot};
 use zcv_workspace::DefaultPage;
 
 const DIFF_CONTEXT_LINES: usize = 2;
@@ -38,6 +38,7 @@ struct ConflictFileSubscription {
 
 #[derive(Default)]
 struct FileProjection {
+    manual: Vec<Range<Anchor>>,
     content: Option<FileContent>,
     diff: Option<DiffFileSubscription>,
     conflict: Option<ConflictFileSubscription>,
@@ -316,36 +317,93 @@ impl DiffDocument {
         // GitStore 预创建并按 (working, base, index) 共享；同一文件跨视图复用 diff 实体。
         let base_revision = self.file_list.kind.base_revision();
         let diff = git_store.update(cx, |store, cx| store.file_diff(&input, base_revision, cx));
-        self.subscribe_to_diff_ranges(&diff, cx);
-        let excerpt_ranges = project_diff_excerpt_ranges(&diff, DIFF_CONTEXT_LINES, cx);
+        let record = self.subscribe_to_diff_ranges(&diff, cx);
+        let excerpt_ranges = project_diff_excerpt_ranges(&diff, &record.manual, cx);
         DiffFile {
             diff,
             display_path,
             excerpt_ranges,
         }
     }
-    fn subscribe_to_diff_ranges(&mut self, diff: &Entity<BufferDiff>, cx: &mut Context<DiffView>) {
-        if self
-            .records
-            .get(diff.read(cx).path())
-            .and_then(|record| record.diff.as_ref())
-            .is_some_and(|subscription| subscription.diff == *diff)
+    pub(super) fn expand(
+        &mut self,
+        excerpt: &zcv_multi_buffer::ExcerptSnapshot,
+        lines: Range<usize>,
+        upwards: bool,
+        cx: &mut Context<DiffView>,
+    ) {
+        let path = excerpt.path();
+        let Some(record) = self.records.get_mut(path) else {
+            return;
+        };
+        let Some(file) = &record.diff else { return };
+        let diff = file.diff.read(cx);
+        let working = diff.working();
+        let source = working.read(cx);
+        let text = source.text_snapshot();
+        if source.buffer_id() != excerpt.buffer_id()
+            || lines.is_empty()
+            || lines.end > text.line_count()
         {
             return;
         }
+        // 只替换与本次展开相接或重叠的区间，保留其他区间的原始锚点。
+        let mut expanded = lines;
+        record.manual.retain(|range| {
+            let previous = manual_lines(&text, range);
+            if previous.end < expanded.start || expanded.end < previous.start {
+                return true;
+            }
+            expanded.start = expanded.start.min(previous.start);
+            expanded.end = expanded.end.max(previous.end);
+            false
+        });
+        let range = ExcerptRange::line_range(working.clone(), expanded, cx);
+        record
+            .manual
+            .push(text.anchor_range_outside(range.source_range()));
+        if !diff.is_current_version_calculated(cx) {
+            return;
+        }
+        let windows = project_diff_excerpt_ranges(&file.diff, &record.manual, cx);
+        self.editor.update(cx, |editor, cx| {
+            editor.expand_diff_context(
+                path,
+                windows,
+                upwards.then(|| excerpt.output_range().start()),
+                cx,
+            );
+        });
+        self.publish_display(cx);
+    }
+
+    fn subscribe_to_diff_ranges(
+        &mut self,
+        diff: &Entity<BufferDiff>,
+        cx: &mut Context<DiffView>,
+    ) -> &FileProjection {
         let event_path = diff.read(cx).path().clone();
+        let record = self
+            .records
+            .get_mut(&event_path)
+            .expect("装配文件必须仍在集合中");
+        if let Some(previous) = &record.diff {
+            if previous.diff == *diff {
+                return record;
+            }
+            if previous.diff.read(cx).working() != diff.read(cx).working() {
+                record.manual.clear();
+            }
+        }
         let subscription = cx.subscribe(diff, move |view, diff, event, cx| {
             let BufferDiffEvent::DiffChanged { changed_range } = event;
-            if !view
-                .document
-                .file_list
-                .files
-                .iter()
-                .any(|file| file.path == event_path)
-            {
+            let Some(record) = view.document.records.get(&event_path) else {
+                return;
+            };
+            if !record.diff.as_ref().is_some_and(|file| file.diff == diff) {
                 return;
             }
-            let excerpt_ranges = project_diff_excerpt_ranges(&diff, DIFF_CONTEXT_LINES, cx);
+            let excerpt_ranges = project_diff_excerpt_ranges(&diff, &record.manual, cx);
             view.editor.update(cx, |editor, cx| {
                 editor.update_diff_excerpt_ranges(
                     &event_path,
@@ -357,14 +415,13 @@ impl DiffDocument {
             view.reconcile_review_progress(cx);
             view.document.publish_display(cx);
         });
-        self.records
-            .get_mut(diff.read(cx).path())
-            .expect("装配文件必须仍在集合中")
-            .diff = Some(DiffFileSubscription {
+        record.diff = Some(DiffFileSubscription {
             diff: diff.clone(),
             _subscription: subscription,
         });
+        record
     }
+
     fn apply_loaded(
         &mut self,
         file: &GitChangeFile,
@@ -486,6 +543,7 @@ impl DiffDocument {
         });
         self.retain_dirty_sources(source, cx);
         if let Some(record) = self.records.get_mut(path) {
+            record.manual.clear();
             record.diff = None;
             record.conflict = None;
         }
@@ -586,20 +644,16 @@ impl DiffDocument {
 /// 可见 hunk 扩展为上下文行，并合并相交或相邻的窗口。
 fn project_diff_excerpt_ranges(
     diff: &Entity<BufferDiff>,
-    context_lines: usize,
+    manual: &[Range<Anchor>],
     cx: &App,
 ) -> DiffExcerptRanges {
     let diff = diff.read(cx);
-    let working = diff.working().clone();
-    let working_text = working.read(cx).text_snapshot();
-    let line_count = working_text.line_count();
-    if diff.is_created() && !diff.is_current_version_calculated(cx) {
-        return DiffExcerptRanges::FullFile;
-    }
-    if !diff.is_current_version_calculated(cx) {
-        return DiffExcerptRanges::Windows(Vec::new());
-    }
-    let hunks = diff.snapshot().visible_hunks(&working_text);
+    let working_text = diff.working().read(cx).text_snapshot();
+    let hunks = if diff.is_current_version_calculated(cx) {
+        diff.snapshot().visible_hunks(&working_text)
+    } else {
+        Vec::new()
+    };
     if hunks.is_empty() {
         return if diff.is_created() {
             DiffExcerptRanges::FullFile
@@ -608,7 +662,8 @@ fn project_diff_excerpt_ranges(
         };
     }
 
-    let mut ranges = Vec::<Range<usize>>::with_capacity(hunks.len());
+    let line_count = working_text.line_count();
+    let mut ranges = Vec::with_capacity(hunks.len() + manual.len());
     for hunk in hunks {
         let start = hunk
             .buffer_range
@@ -622,20 +677,43 @@ fn project_diff_excerpt_ranges(
             .expect("当前 BufferDiff hunk 必须能映射到 working 快照");
         let start = diff_line_boundary(&working_text, start)
             .min(line_count)
-            .saturating_sub(context_lines);
+            .saturating_sub(DIFF_CONTEXT_LINES);
         let end = diff_line_boundary(&working_text, end)
             .min(line_count)
-            .saturating_add(context_lines)
+            .saturating_add(DIFF_CONTEXT_LINES)
             .min(line_count);
-        if let Some(previous) = ranges.last_mut()
-            && start <= previous.end
-        {
-            previous.end = previous.end.max(end);
-        } else {
-            ranges.push(start..end);
-        }
+        ranges.push(start..end);
     }
+    ranges.extend(
+        manual
+            .iter()
+            .map(|range| manual_lines(&working_text, range)),
+    );
+
+    ranges.retain(|range| !range.is_empty());
+    ranges.sort_unstable_by_key(|range| range.start);
+    ranges.dedup_by(|next, previous| {
+        if next.start > previous.end {
+            return false;
+        }
+        previous.end = previous.end.max(next.end);
+        true
+    });
     DiffExcerptRanges::Windows(ranges)
+}
+
+fn manual_lines(text: &Snapshot, range: &Range<Anchor>) -> Range<usize> {
+    let start = range
+        .start
+        .resolve_in(text)
+        .expect("展开起点必须属于工作区源");
+    let end = range
+        .end
+        .resolve_in(text)
+        .expect("展开终点必须属于工作区源");
+    let line = text.byte_to_line(end).unwrap();
+    text.byte_to_line(start).unwrap().get()
+        ..line.get() + usize::from(text.line_start_byte(line).unwrap() < end)
 }
 
 /// 冲突标记连同上下文构成可见窗口；相邻窗口在组合层只有一个 excerpt。

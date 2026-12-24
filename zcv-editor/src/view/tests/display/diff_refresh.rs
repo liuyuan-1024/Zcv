@@ -1021,3 +1021,40 @@ fn toggling_a_diff_hunk_emits_expansion_changed_once(cx: &mut TestAppContext) {
         "切换一个 hunk 展开应恰好发布一次展开变化事件"
     );
 }
+
+#[gpui::test]
+fn display_map_expanding_up_keeps_reference_y_and_selection(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let text = (0..100).map(|i| format!("line {i}\n")).collect::<String>();
+    let source = test_buffer(cx, &text);
+    let path = PathBuf::from("src/a.rs");
+    source.update(cx, |buffer, cx| {
+        buffer.file_updated(test_file(path.clone()), cx)
+    });
+    let combined = cx.new(MultiBuffer::empty);
+    let editor = cx.new(|cx| Editor::for_multi_buffer(combined, cx));
+    inject_file_diff(&editor, &source, Arc::from(text), cx);
+    editor.update(cx, |editor, cx| {
+        let windows = |start| DiffExcerptRanges::Windows(iter::once(start..80).collect());
+        editor.update_diff_excerpt_ranges(&path, windows(40), None, cx);
+        editor.prepare_scroll_viewport(
+            gpui::size(px(500.), px(180.)),
+            px(500.),
+            px(20.),
+            px(0.),
+            cx,
+        );
+        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(12)), cx);
+        let cursor = editor.cursor_anchor();
+        assert!(editor.scroll_to(px(25.), cx));
+        let snapshot = editor.render_snapshot(cx);
+        let reference = snapshot.excerpts().next().unwrap().output_range().start();
+        editor.expand_diff_context(&path, windows(20), Some(reference), cx);
+        assert_eq!(editor.scroll_top(), px(425.));
+        assert_eq!(editor.cursor_anchor(), cursor);
+        assert_eq!(
+            editor.selections(cx).primary().head(),
+            MultiBufferOffset::new(172)
+        );
+    });
+}

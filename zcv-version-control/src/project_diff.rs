@@ -16,17 +16,21 @@ use gpui::{
     prelude::*,
 };
 use zcv_actions::{
-    DeployDocumentFind, DeployDocumentReplace, NextHunk, NextUnreviewedHunk, PrevHunk,
-    PrevUnreviewedHunk, ToggleFileReviewed, ToggleHunkReviewed,
+    DeployDocumentFind, DeployDocumentReplace, ExpandExcerpts, ExpandExcerptsDown,
+    ExpandExcerptsUp, NextHunk, NextUnreviewedHunk, PrevHunk, PrevUnreviewedHunk,
+    ToggleFileReviewed, ToggleHunkReviewed,
 };
 use zcv_editor::{
-    DiffHunkDelegate, Editor, EditorEvent, EditorHunk, FileDisplay, HunkControlTarget,
+    DiffHunkDelegate, Editor, EditorEvent, EditorHunk, ExcerptGap, FileDisplay, HunkControlTarget,
 };
 use zcv_find::{FindBar, FindBarBinding, FindBarConfig, FindBarPresentation};
 use zcv_git::{ConflictChoice, GitHunkOperation};
 use zcv_keymap::display_shortcut;
 use zcv_language::LanguageBuffer;
-use zcv_multi_buffer::{DiffHunkSource, ExcerptLocation, MultiBuffer, ResolvedDiffHunk};
+use zcv_multi_buffer::{
+    DiffHunkSource, ExcerptLocation, ExcerptSnapshot, MultiBuffer, MultiBufferSnapshot,
+    ResolvedDiffHunk,
+};
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{
     FileSaveConflictPolicy, GitStoreEvent, Project, ProjectDiffKind, ProjectDiffSource,
@@ -108,7 +112,118 @@ impl ProjectDiffHunkDelegate {
     }
 }
 
+const EXPAND_STEP: usize = 10;
+
+fn scope_expansion(
+    snapshot: &MultiBufferSnapshot,
+    excerpt: &ExcerptSnapshot,
+    gap: ExcerptGap,
+) -> (Range<usize>, bool) {
+    // 优先补齐下一段的开头，再尝试上一段的结尾。
+    if gap.end < gap.total
+        && let Some(scope) = snapshot.scope_across_line(excerpt, gap.end)
+    {
+        return (scope, true);
+    }
+    if gap.start > 0
+        && let Some(scope) = snapshot.scope_across_line(excerpt, gap.start)
+    {
+        return (scope, true);
+    }
+    let fallback = if gap.end < gap.total {
+        gap.end.saturating_sub(EXPAND_STEP).max(gap.start)..gap.end
+    } else {
+        gap.start..(gap.start + EXPAND_STEP).min(gap.end)
+    };
+    (fallback, false)
+}
+
 impl DiffHunkDelegate for ProjectDiffHunkDelegate {
+    fn render_excerpt_controls(
+        &self,
+        excerpt: &ExcerptSnapshot,
+        gap: ExcerptGap,
+        row: usize,
+        snapshot: &MultiBufferSnapshot,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        if self.view.upgrade()?.read(cx).document.file_list().kind == ProjectDiffKind::Conflict {
+            return None;
+        }
+        let n = gap.end - gap.start;
+        let button = |id: &'static str, title: &str, lines: Range<usize>| {
+            let view = self.view.clone();
+            let excerpt = excerpt.clone();
+            let upwards = gap.end < gap.total && lines.end >= gap.end;
+            Button::text((id, row), title)
+                .style(ButtonStyle::Ghost)
+                .size(ButtonSize::Inline)
+                .keyboard_focusable()
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(view) = view.upgrade() {
+                        view.update(cx, |view, cx| {
+                            view.document.expand(&excerpt, lines.clone(), upwards, cx);
+                            window.focus(&view.editor.read(cx).focus_handle(), cx);
+                        });
+                    }
+                })
+        };
+        let mut bar = div()
+            .debug_selector(|| "excerpt-context-controls".into())
+            .flex()
+            .items_center()
+            .gap(scale::S2);
+        let compact = n <= EXPAND_STEP;
+        let title = if !compact && gap.start == 0 {
+            "展开至顶部"
+        } else if !compact && gap.end == gap.total {
+            "展开至末尾"
+        } else {
+            "↕ 展开全部"
+        };
+        let all = button("expand-all", title, gap.start..gap.end);
+        let hint = format!("展开隐藏的 {n} 行");
+        if compact {
+            let all = match display_shortcut(&ExpandExcerpts, cx) {
+                Some(key) => all
+                    .label(format!(
+                        "{hint}。快捷键会将光标所在片段上下各展开 {EXPAND_STEP} 行"
+                    ))
+                    .shortcut(Some(key)),
+                None => all.label(hint),
+            };
+            return Some(bar.child(all).into_any_element());
+        }
+        if gap.start > 0 {
+            let down = gap.start..gap.start + EXPAND_STEP;
+            bar = bar.child(
+                button("expand-down", "↓ 向下展开", down)
+                    .label(format!("向下展开 {EXPAND_STEP} 行"))
+                    .shortcut(display_shortcut(&ExpandExcerptsDown, cx)),
+            );
+        }
+        if gap.end < gap.total {
+            let up = gap.end - EXPAND_STEP..gap.end;
+            bar = bar.child(
+                button("expand-up", "↑ 向上展开", up)
+                    .label(format!("向上展开 {EXPAND_STEP} 行"))
+                    .shortcut(display_shortcut(&ExpandExcerptsUp, cx)),
+            );
+        }
+        let (scope, found) = scope_expansion(snapshot, excerpt, gap);
+        let scope_hint = if found {
+            "补齐边界所在的最内层函数或类型".to_owned()
+        } else {
+            format!("没有可用的语法作用域，将展开 {EXPAND_STEP} 行")
+        };
+        Some(
+            bar.child(button("expand-scope", "展开至作用域", scope).label(scope_hint))
+                .child(all.label(hint))
+                .into_any_element(),
+        )
+    }
+
     fn render_hunk_controls(
         &self,
         target: &HunkControlTarget,
@@ -624,6 +739,40 @@ impl Render for ProjectDiffControls {
 }
 
 impl DiffView {
+    fn expand_current(&mut self, up: bool, down: bool, cx: &mut Context<Self>) {
+        let snapshot = self
+            .multi_buffer
+            .update(cx, |buffer, cx| buffer.snapshot(cx));
+        let editor = self.editor.read(cx);
+        let Ok(offset) = snapshot.anchor_offset(&editor.cursor_anchor()) else {
+            return;
+        };
+        let Some(excerpt) = snapshot
+            .logical_excerpt_at_output_offset(offset)
+            .or_else(|| snapshot.last_excerpt())
+        else {
+            return;
+        };
+        if editor.is_file_folded(excerpt.file_path(), cx) {
+            return;
+        }
+        let (lines, total) = snapshot.excerpt_lines(&excerpt);
+        let start = if up {
+            lines.start.saturating_sub(EXPAND_STEP)
+        } else {
+            lines.start
+        };
+        let end = if down {
+            (lines.end + EXPAND_STEP).min(total)
+        } else {
+            lines.end
+        };
+        if start < lines.start || end > lines.end {
+            self.document
+                .expand(&excerpt, start..end, start < lines.start, cx);
+        }
+    }
+
     fn resolve_conflict_for_path(
         &mut self,
         path: &Path,
@@ -1126,6 +1275,17 @@ impl Render for DiffView {
                     }
                 }
             })
+            .on_action(
+                cx.listener(|view, _: &ExpandExcerpts, _, cx| view.expand_current(true, true, cx)),
+            )
+            .on_action(
+                cx.listener(|view, _: &ExpandExcerptsUp, _, cx| {
+                    view.expand_current(true, false, cx)
+                }),
+            )
+            .on_action(cx.listener(|view, _: &ExpandExcerptsDown, _, cx| {
+                view.expand_current(false, true, cx)
+            }))
             .on_action(cx.listener(|view, _: &NextHunk, _, cx| {
                 view.navigate_hunk(true, false, cx);
             }))

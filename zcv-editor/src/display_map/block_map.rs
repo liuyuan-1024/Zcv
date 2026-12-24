@@ -3,6 +3,7 @@
 //! 本层位于 WrapMap 之上：文本换行坐标保持不变，文件标题和同文件片段分隔线作为不属于文本的虚拟显示块插入。
 //! 这样搜索、diff、诊断等宿主只负责提供 excerpts，滚动、命中测试、选区和通用文件标题都由 Editor 复用同一条管线。
 
+use crate::ExcerptGap;
 use crate::file_blocks::{FileBlock, FileBlockId};
 
 use std::{
@@ -32,7 +33,9 @@ pub(super) const EXCERPT_BOUNDARY_HEIGHT: usize = 1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DisplayBlockKind {
     BufferHeader,
+    ExcerptStart,
     ExcerptBoundary,
+    ExcerptEnd,
     FileBody,
 }
 
@@ -46,6 +49,33 @@ pub(crate) struct DisplayBlock {
 pub(crate) enum DisplayBlockSource {
     Text(ExcerptSnapshot),
     File(Arc<FileBlock>),
+}
+
+impl DisplayBlock {
+    // 未触及的变换可跨编辑复用，行号必须由当前快照解析。
+    pub(crate) fn excerpt_gap(
+        &self,
+        snapshot: &zcv_multi_buffer::MultiBufferSnapshot,
+    ) -> Option<ExcerptGap> {
+        let DisplayBlockSource::Text(excerpt) = &self.source else {
+            return None;
+        };
+        let (lines, total) = snapshot.excerpt_lines(excerpt);
+        let (start, end) = match self.kind {
+            DisplayBlockKind::ExcerptStart => (0, lines.start),
+            DisplayBlockKind::ExcerptBoundary => {
+                let at = excerpt.output_range().start();
+                let boundary = snapshot.excerpt_boundaries_in_range(at..=at).next()?;
+                (
+                    snapshot.excerpt_lines(boundary.previous()?).0.end,
+                    lines.start,
+                )
+            }
+            DisplayBlockKind::ExcerptEnd => (lines.end, total),
+            _ => return None,
+        };
+        (start < end).then_some(ExcerptGap { start, end, total })
+    }
 }
 
 impl DisplayBlockSource {
@@ -407,6 +437,12 @@ fn wrap_span(snapshot: &WrapSnapshot, range: MultiBufferRange) -> Range<usize> {
     start..end
 }
 
+// 文件尾间隙与下一文件标题共用输入行，必须在同一次 patch 中重算。
+fn with_following_boundary(snapshot: &WrapSnapshot, range: MultiBufferRange) -> Range<usize> {
+    let rows = wrap_span(snapshot, range);
+    rows.start..(rows.end + 1).min(snapshot.line_count())
+}
+
 /// 只读取变化范围内的逻辑边界；未变化的块描述保留在变换树中。
 fn compute_specs_in_range(
     snapshot: &WrapSnapshot,
@@ -437,6 +473,19 @@ fn compute_specs_in_range(
     let mut tab_points = snapshot.tab_snapshot().point_cursor();
     let mut wrap_points = snapshot.point_cursor();
     let mut anchors = MultiBufferCoordinateCursor::new(buffer);
+    let append_bottom = |excerpt: &ExcerptSnapshot, row, specs: &mut Vec<BlockSpec>| {
+        if !folded_files.contains(excerpt.file_path()) {
+            let (lines, total) = buffer.excerpt_lines(excerpt);
+            if lines.end < total {
+                append_gap(
+                    specs,
+                    row,
+                    buffer.anchor_at(excerpt.output_range().start(), Affinity::Before),
+                    DisplayBlockKind::ExcerptEnd,
+                );
+            }
+        }
+    };
     for boundary in buffer.excerpt_boundaries_in_range(start..=end) {
         let excerpt = boundary.next();
         let position = positions
@@ -453,44 +502,79 @@ fn compute_specs_in_range(
         if row < rows.start || row >= rows.end {
             continue;
         }
-        let folded = folded_files.contains(excerpt.file_path());
-        if folded && !boundary.starts_new_buffer() {
-            continue;
+        if boundary.starts_new_buffer()
+            && let Some(previous) = boundary.previous()
+        {
+            append_bottom(previous, row, &mut specs);
         }
-        let kind = if boundary.starts_new_buffer() {
-            DisplayBlockKind::BufferHeader
-        } else {
-            DisplayBlockKind::ExcerptBoundary
-        };
-        let hidden_end = if folded {
-            wrap_span(
-                snapshot,
-                buffer
-                    .buffer_range(excerpt.buffer_id())
-                    .expect("边界必须属于当前文件索引"),
-            )
-            .end
-        } else {
-            row
-        };
+        let folded = folded_files.contains(excerpt.file_path());
         let anchor = anchors.anchor_at(excerpt.output_range().start(), Affinity::Before);
-        specs.push(BlockSpec {
-            wrap_row: row,
-            hidden_end,
-            placement: Arc::new(BlockPlacement {
-                anchor,
-                file: None,
-                folded,
-                height: if kind == DisplayBlockKind::BufferHeader {
-                    FILE_HEADER_HEIGHT
+        if boundary.starts_new_buffer() {
+            let hidden_end = if folded {
+                wrap_span(
+                    snapshot,
+                    buffer
+                        .buffer_range(excerpt.buffer_id())
+                        .expect("边界必须属于当前文件索引"),
+                )
+                .end
+            } else {
+                row
+            };
+            specs.push(BlockSpec {
+                wrap_row: row,
+                hidden_end,
+                placement: Arc::new(BlockPlacement {
+                    anchor,
+                    file: None,
+                    folded,
+                    height: FILE_HEADER_HEIGHT,
+                    kind: DisplayBlockKind::BufferHeader,
+                }),
+            });
+        }
+        if !folded {
+            let (lines, _) = buffer.excerpt_lines(excerpt);
+            let start = boundary
+                .previous()
+                .filter(|_| !boundary.starts_new_buffer())
+                .map_or(0, |prev| buffer.excerpt_lines(prev).0.end);
+            if start < lines.start {
+                let kind = if boundary.starts_new_buffer() {
+                    DisplayBlockKind::ExcerptStart
                 } else {
-                    EXCERPT_BOUNDARY_HEIGHT
-                },
-                kind,
-            }),
-        });
+                    DisplayBlockKind::ExcerptBoundary
+                };
+                append_gap(&mut specs, row, anchor, kind);
+            }
+        }
+    }
+    if rows.end == snapshot.line_count()
+        && !buffer.is_singleton()
+        && let Some(last) = buffer.last_excerpt()
+    {
+        append_bottom(&last, rows.end, &mut specs);
     }
     specs
+}
+
+fn append_gap(
+    specs: &mut Vec<BlockSpec>,
+    row: usize,
+    anchor: MultiBufferAnchor,
+    kind: DisplayBlockKind,
+) {
+    specs.push(BlockSpec {
+        wrap_row: row,
+        hidden_end: row,
+        placement: Arc::new(BlockPlacement {
+            anchor,
+            file: None,
+            folded: false,
+            height: EXCERPT_BOUNDARY_HEIGHT,
+            kind,
+        }),
+    });
 }
 
 fn push_text_rows(transforms: &mut SumTree<Transform>, rows: usize) {
@@ -596,7 +680,16 @@ fn materialize_range(
             });
         }
     }
-    specs.sort_by_key(|spec| (spec.wrap_row, usize::from(spec.placement.file.is_none())));
+    specs.sort_by_key(|spec| {
+        (
+            spec.wrap_row,
+            match spec.placement.kind {
+                DisplayBlockKind::ExcerptEnd => 0,
+                _ if spec.placement.file.is_some() => 1,
+                _ => 2,
+            },
+        )
+    });
     // 组合文档没有任何真实文本片段且完全由文件块承载时，底层空 MultiBuffer 的占位行不属于任何文本，由末尾文件块吸收，不投影为空文本行。
     if !files.is_empty()
         && snapshot.buffer_snapshot().excerpts().next().is_none()
@@ -874,8 +967,8 @@ impl BlockSnapshot {
             files_changed || !wrap_edits.is_empty() || boundary_change.is_some();
         if let Some((old, new)) = boundary_change {
             edits.push(WrapEdit::new(
-                wrap_span(&self.wrap_snapshot, old),
-                wrap_span(&wrap_snapshot, new),
+                with_following_boundary(&self.wrap_snapshot, old),
+                with_following_boundary(&wrap_snapshot, new),
             ));
         }
         if !Arc::ptr_eq(&self.folded_files, folded_files) {
@@ -912,8 +1005,8 @@ impl BlockSnapshot {
                         }),
                 ) {
                     edits.push(WrapEdit::new(
-                        wrap_span(&self.wrap_snapshot, old),
-                        wrap_span(&wrap_snapshot, new),
+                        with_following_boundary(&self.wrap_snapshot, old),
+                        with_following_boundary(&wrap_snapshot, new),
                     ));
                 }
             }
@@ -1065,6 +1158,10 @@ impl BlockSnapshot {
             let start_row = cursor.start().0.0;
             if start_row <= top_row.get()
                 && let TransformKind::Block(placement) = &transform.kind
+                && !matches!(
+                    placement.kind,
+                    DisplayBlockKind::ExcerptStart | DisplayBlockKind::ExcerptEnd
+                )
             {
                 if placement
                     .file

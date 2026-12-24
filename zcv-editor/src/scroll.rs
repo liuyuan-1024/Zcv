@@ -134,6 +134,28 @@ impl ScrollManager {
             self.display_point = point;
         }
     }
+    pub(super) fn preserve_row(
+        &mut self,
+        top: Pixels,
+        anchor: MultiBufferAnchor,
+        before: &DisplaySnapshot,
+        after: &DisplaySnapshot,
+    ) {
+        let Some(viewport) = &mut self.viewport else {
+            return;
+        };
+        let Some(old) = resolve_display_point(before, &anchor, DisplayBias::Right) else {
+            return;
+        };
+        let Some(new) = resolve_display_point(after, &anchor, DisplayBias::Right) else {
+            return;
+        };
+        let height = viewport.line_height;
+        viewport.line_count = after.line_count().max(1);
+        let top = top + height * new.row().get() - height * old.row().get();
+        self.scroll_to(top, after);
+    }
+
     /// 内容种类改变时沿同一文件身份迁移现有滚动状态，不生成导航请求。
     pub(super) fn reconcile_file_display(
         &mut self,

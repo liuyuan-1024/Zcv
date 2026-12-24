@@ -231,7 +231,10 @@
 
   {
     "context": "DiffView",
-    "bindings": {哈哈哈
+    "bindings": {
+      "ctrl-alt-e": "diff_review::ExpandExcerpts",
+      "ctrl-alt-up": "diff_review::ExpandExcerptsUp",
+      "ctrl-alt-down": "diff_review::ExpandExcerptsDown",
       "alt-]": "diff_review::NextHunk",
       "f7": "diff_review::NextHunk",
       "alt-[": "diff_review::PrevHunk",

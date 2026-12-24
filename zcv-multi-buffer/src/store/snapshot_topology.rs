@@ -11,6 +11,33 @@ impl MultiBufferSnapshot {
         self.file_sources.iter().map(|(id, _)| *id)
     }
 
+    /// 逻辑窗口覆盖的源行（从零开始，右端不含）与源总行数。删除侧不占源行。
+    pub fn excerpt_lines(&self, excerpt: &ExcerptSnapshot) -> (Range<usize>, usize) {
+        let text = &self
+            .excerpt_sources
+            .get(&excerpt.source_index)
+            .expect("窗口必须属于当前快照")
+            .text;
+        let range = excerpt.source_range();
+        let start = text.byte_to_line(range.start()).unwrap().get();
+        let end = if range.end() == text.len_bytes() {
+            text.line_count()
+        } else {
+            let line = text.byte_to_line(range.end()).unwrap();
+            line.get() + usize::from(text.line_start_byte(line).unwrap() < range.end())
+        };
+        // 末尾换行后的空光标行没有可展开的源码。
+        let total = zcv_buffer_diff::diff_line_boundary(text, text.len_bytes());
+        (start..end.min(total), total)
+    }
+
+    pub fn last_excerpt(&self) -> Option<ExcerptSnapshot> {
+        let mut cursor = self.excerpts.cursor::<ExcerptSummary>(());
+        cursor.seek(&ExcerptIndex(self.excerpts.summary().count), Bias::Right);
+        cursor.prev();
+        Some(self.logical_excerpt_snapshot(cursor.item()?, cursor.start().text.len))
+    }
+
     /// 一个逻辑文件在当前输出投影中的范围，包含其全部窗口与删除变换。
     pub fn buffer_range(&self, buffer_id: BufferId) -> Option<MultiBufferRange> {
         let file = self.file_sources.get(&buffer_id)?;

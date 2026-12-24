@@ -26,7 +26,7 @@ pub(crate) use file_blocks::FileBlockId;
 pub use file_display::{FileDisplay, FileDisplayContent, FileDisplayEntry};
 pub use status_items::install_status_items;
 pub use view::{
-    DiffHunkDelegate, Editor, EditorEvent, OutlineEntry, OutlineSource, OutlineVersion,
+    DiffHunkDelegate, Editor, EditorEvent, ExcerptGap, OutlineEntry, OutlineSource, OutlineVersion,
 };
 
 /// 应用启动时由装配层注入唯一的语言注册表，编辑器的内嵌输入控件共享同一份。

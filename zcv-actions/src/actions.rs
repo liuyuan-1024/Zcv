@@ -332,6 +332,9 @@ described_actions!(
     diff_review,
     DIFF_REVIEW_COMMANDS,
     [
+        ExpandExcerpts => ("上下展开上下文", "向上和向下各展开 10 行"),
+        ExpandExcerptsUp => ("向上展开上下文", "向上展开 10 行"),
+        ExpandExcerptsDown => ("向下展开上下文", "向下展开 10 行"),
         NextHunk => ("下一个变更块", "跳转到当前差异视图中的下一个变更块"),
         PrevHunk => ("上一个变更块", "跳转到当前差异视图中的上一个变更块"),
         NextUnreviewedHunk => ("下一个未审变更块", "跳转到下一个未审查或待复审的变更块"),

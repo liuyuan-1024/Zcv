@@ -22,16 +22,17 @@ fn wait_for_diff_ready(view: &Entity<DiffView>, cx: &mut TestAppContext) {
 }
 
 /// 构造包含单个文件、两个互相分离的变更块的仓库。
-fn two_hunk_repository() -> (tempfile::TempDir, PathBuf, PathBuf) {
+fn two_hunk_repository(gap: usize) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    // 首段覆盖 4 行，末段覆盖 5 行，中间恰好隐藏 gap 行。
     let mut base_lines = Vec::new();
-    for i in 1..=20 {
+    for i in 1..=gap + 9 {
         base_lines.push(format!("line {i}"));
     }
     let base_text = format!("{}\n", base_lines.join("\n"));
 
     let mut working_lines = base_lines;
     working_lines[1] = "line 2 modified".to_owned();
-    working_lines[17] = "line 18 modified".to_owned();
+    working_lines[gap + 6] = format!("line {} modified", gap + 7);
     let working_text = format!("{}\n", working_lines.join("\n"));
 
     let (dir, root) = repository_with_files(&[("demo.rs", base_text.as_bytes())]);
@@ -43,7 +44,7 @@ fn two_hunk_repository() -> (tempfile::TempDir, PathBuf, PathBuf) {
 #[gpui::test]
 fn hunk_and_file_review_states_aggregate_without_auto_folding(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (_dir, root, file_path) = two_hunk_repository();
+    let (_dir, root, file_path) = two_hunk_repository(10);
     let project = test_project(root, cx);
     let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
     wait_for_diff_ready(&view, cx);
@@ -109,7 +110,7 @@ fn editing_reviewed_hunk_marks_only_that_hunk_stale_and_recovers_on_revert(
     cx: &mut TestAppContext,
 ) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (_dir, root, file_path) = two_hunk_repository();
+    let (_dir, root, file_path) = two_hunk_repository(10);
     let project = test_project(root, cx);
     let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
     wait_for_diff_ready(&view, cx);
@@ -136,6 +137,20 @@ fn editing_reviewed_hunk_marks_only_that_hunk_stale_and_recovers_on_revert(
         assert!(!view.editor.read(cx).is_file_folded(&file_path, cx));
     });
 
+    view.update(cx, |view, cx| {
+        view.expand_current(false, true, cx);
+        let snapshot = view
+            .multi_buffer
+            .update(cx, |buffer, cx| buffer.snapshot(cx));
+        assert_eq!(snapshot.excerpts().count(), 1, "相交的两个窗口应合并");
+        assert_eq!(
+            view.review
+                .overall_summary(&view.document, cx)
+                .reviewed_hunks,
+            2
+        );
+    });
+
     // 修改第一个 hunk 的内容；第二个 hunk 不受影响。
     working.update(cx, |buffer, cx| {
         let snapshot = buffer.text_snapshot();
@@ -159,6 +174,11 @@ fn editing_reviewed_hunk_marks_only_that_hunk_stale_and_recovers_on_revert(
             .update(cx, |buffer, cx| buffer.snapshot(cx));
         let hunks = snapshot.resolved_diff_hunks();
         assert_eq!(hunks.len(), 2);
+        assert_eq!(
+            snapshot.excerpts().count(),
+            1,
+            "DiffChanged 不得收回展开范围"
+        );
         let first_state = view
             .review
             .hunk_state(&hunks[0].1.source, &view.document, cx);
@@ -222,7 +242,7 @@ fn editing_reviewed_hunk_marks_only_that_hunk_stale_and_recovers_on_revert(
 #[gpui::test]
 fn unreviewed_navigation_skips_reviewed_and_unfolds_target_file(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (_dir, root, file_path) = two_hunk_repository();
+    let (_dir, root, file_path) = two_hunk_repository(10);
     let project = test_project(root, cx);
     let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
     wait_for_diff_ready(&view, cx);
@@ -273,7 +293,7 @@ fn diff_calculation_notifies_observers_for_review_controls(cx: &mut TestAppConte
     cx.set_global(SettingsStore::new(UserSettings::default()));
     use std::{cell::Cell, rc::Rc};
 
-    let (_dir, root, _file_path) = two_hunk_repository();
+    let (_dir, root, _file_path) = two_hunk_repository(10);
     let project = test_project(root, cx);
     let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
     let notified = Rc::new(Cell::new(0usize));
@@ -293,4 +313,136 @@ fn diff_calculation_notifies_observers_for_review_controls(cx: &mut TestAppConte
         notified.get() > 0,
         "后台 diff 计算完成后必须通知观察者，以便工具栏刷新审查进度与按钮"
     );
+}
+
+#[gpui::test]
+fn clicking_ten_line_gap_joins_both_windows(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (_dir, root, _) = two_hunk_repository(10);
+    let project = test_project(root, cx);
+    let (view, visual) =
+        cx.add_window_view(move |_, cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    let bar = visual
+        .debug_bounds("excerpt-context-controls")
+        .expect("中间间隙应显示单个展开按钮");
+    visual.simulate_click(bar.center(), gpui::Modifiers::default());
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    view.update(&mut *visual, |view, cx| {
+        let snapshot = view
+            .multi_buffer
+            .update(cx, |buffer, cx| buffer.snapshot(cx));
+        assert_eq!(snapshot.excerpts().count(), 1);
+        assert_eq!(snapshot.resolved_diff_hunks().len(), 2);
+    });
+    assert!(visual.debug_bounds("excerpt-context-controls").is_none());
+}
+
+#[gpui::test]
+fn scope_without_definition_expands_ten_lines(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let base = (0..100).map(|n| format!("line {n}\n")).collect::<String>();
+    let (_dir, root) = repository_with_files(&[("demo.txt", base.as_bytes())]);
+    fs::write(
+        root.join("demo.txt"),
+        base.replace("line 50\n", "changed\n"),
+    )
+    .unwrap();
+    let project = test_project(root, cx);
+    let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
+    wait_for_diff_ready(&view, cx);
+    view.update(cx, |view, cx| {
+        let snapshot = view
+            .multi_buffer
+            .update(cx, |buffer, cx| buffer.snapshot(cx));
+        let excerpt = snapshot.excerpts().next().unwrap();
+        let (lines, total) = snapshot.excerpt_lines(&excerpt);
+        assert_eq!(
+            scope_expansion(
+                &snapshot,
+                &excerpt,
+                ExcerptGap {
+                    start: 0,
+                    end: lines.start,
+                    total
+                }
+            ),
+            (38..48, false)
+        );
+        assert_eq!(
+            scope_expansion(
+                &snapshot,
+                &excerpt,
+                ExcerptGap {
+                    start: lines.end,
+                    end: total,
+                    total
+                }
+            ),
+            (53..63, false)
+        );
+        view.expand_current(true, true, cx);
+        let after = view
+            .multi_buffer
+            .update(cx, |buffer, cx| buffer.snapshot(cx));
+        assert_eq!(
+            after.excerpt_lines(&after.excerpts().next().unwrap()).0,
+            38..63
+        );
+    });
+    let working = view.read_with(cx, |view, cx| {
+        view.document
+            .diffs()
+            .next()
+            .unwrap()
+            .diff
+            .read(cx)
+            .working()
+            .clone()
+    });
+    working.update(cx, |buffer, cx| {
+        let edit = Edit::insert(zcv_text::ByteOffset::new(0), "新增首行\n").unwrap();
+        buffer
+            .edit([edit], TransactionMetadata::default(), cx)
+            .unwrap();
+    });
+    wait_for_diff_ready(&view, cx);
+    view.update(cx, |view, cx| {
+        let snapshot = view
+            .multi_buffer
+            .update(cx, |buffer, cx| buffer.snapshot(cx));
+        let last = snapshot.last_excerpt().unwrap();
+        assert_eq!(
+            snapshot.excerpt_lines(&last).0,
+            39..64,
+            "新增首行后，原窗口应随源锚点整体移动"
+        );
+    });
+}
+
+#[gpui::test]
+fn eleven_line_gap_offers_a_ten_line_step(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (_dir, root, _) = two_hunk_repository(11);
+    let project = test_project(root, cx);
+    let (view, visual) =
+        cx.add_window_view(move |_, cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+    let bar = visual.debug_bounds("excerpt-context-controls").unwrap();
+    let down = gpui::point(bar.origin.x + gpui::px(20.), bar.center().y);
+    visual.simulate_click(down, gpui::Modifiers::default());
+    visual.run_until_parked();
+    view.update(&mut *visual, |view, cx| {
+        let snapshot = view
+            .multi_buffer
+            .update(cx, |buffer, cx| buffer.snapshot(cx));
+        let windows = snapshot
+            .excerpts()
+            .map(|excerpt| snapshot.excerpt_lines(&excerpt).0)
+            .collect::<Vec<_>>();
+        assert_eq!(windows, vec![0..14, 15..20], "向下展开后应剩余一行间隙");
+    });
 }

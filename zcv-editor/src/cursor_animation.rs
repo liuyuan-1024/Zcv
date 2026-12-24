@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{Bounds, Pixels, Point, point, px, size};
+use gpui::{Bounds, Pixels, Point, SpringConfig, SpringState, point, px, size};
 use zcv_multi_buffer::MultiBufferOffset;
 
 // 动力学常量对齐经典阻尼弹簧参数。
@@ -51,55 +51,6 @@ impl CursorViewport {
     }
 }
 
-/// 临界阻尼弹簧的位移与速度，公式与 `DampedSpringAnimation` 相同。
-#[derive(Clone, Copy, Default)]
-struct DampedSpring {
-    position: f32,
-    velocity: f32,
-}
-
-impl DampedSpring {
-    /// 推进一帧；非法输入、超出时长或收敛后清零。
-    fn update(&mut self, elapsed_seconds: f32, animation_length: f32) {
-        if !elapsed_seconds.is_finite()
-            || elapsed_seconds < 0.0
-            || !animation_length.is_finite()
-            || animation_length <= elapsed_seconds
-            || self.position.abs() < SPRING_RESET_EPSILON
-        {
-            self.reset();
-            return;
-        }
-
-        // elapsed 为 0 时不推进：跳过浮点运算，保证重定向帧逐位保留速度。
-        if elapsed_seconds == 0.0 {
-            return;
-        }
-
-        let angular_frequency = 4.0 / animation_length;
-        let initial_position = self.position;
-        let combined_velocity = self.position * angular_frequency + self.velocity;
-        let decay = (-angular_frequency * elapsed_seconds).exp();
-        self.position = (initial_position + combined_velocity * elapsed_seconds) * decay;
-        self.velocity = decay
-            * (-initial_position * angular_frequency
-                - combined_velocity * elapsed_seconds * angular_frequency
-                + combined_velocity);
-
-        if !self.position.is_finite()
-            || !self.velocity.is_finite()
-            || self.position.abs() < SPRING_RESET_EPSILON
-        {
-            self.reset();
-        }
-    }
-
-    fn reset(&mut self) {
-        self.position = 0.0;
-        self.velocity = 0.0;
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct CursorAnimation {
     /// 当前帧权威目标几何。
@@ -110,7 +61,7 @@ pub(crate) struct CursorAnimation {
     offset: Option<MultiBufferOffset>,
     viewport: Option<CursorViewport>,
     /// 位移弹簧，顺序为 x / y / width / height。
-    springs: [DampedSpring; 4],
+    springs: [SpringState; 4],
     animation_length: f32,
     last_frame_at: Option<Instant>,
     active: bool,
@@ -205,9 +156,7 @@ impl CursorAnimation {
         };
         // 短移动不重置弹簧，速度跨按键保留；长跳变清零速度。
         if self.animation_length > ANIMATION_RESET_THRESHOLD_SECONDS {
-            for spring in &mut self.springs {
-                spring.reset();
-            }
+            self.springs.fill(SpringState::default());
         }
 
         let destinations = [
@@ -230,29 +179,34 @@ impl CursorAnimation {
             spring.position = destination - origin;
         }
         self.target = Some(target);
-        self.active = self.springs.iter().any(|spring| spring.position != 0.0);
     }
 
     fn advance(&mut self, elapsed: Duration) {
-        let elapsed_seconds = elapsed.as_secs_f32();
-        let max_trail_distance = self
-            .target
-            .map(|target| {
-                f32::from(target.size.width.max(target.size.height)) * MAX_TRAIL_DISTANCE_FACTOR
-            })
-            .unwrap_or_default();
-        let animation_length = self.animation_length;
+        let target = self.target.expect("advance 需要目标几何");
+        let max_trail_distance =
+            f32::from(target.size.width.max(target.size.height)) * MAX_TRAIL_DISTANCE_FACTOR;
+        // 单位质量下，刚度为 ω²、阻尼为 2ω 时达到临界阻尼。位移相对目标记录，趋向零。
+        let omega = 4.0 / self.animation_length;
+        let config = SpringConfig::new(omega * omega, 2.0 * omega, 1.0);
+        let seconds = elapsed.as_secs_f32();
         let mut active = false;
         for spring in &mut self.springs {
-            spring.update(elapsed_seconds, animation_length);
+            if !elapsed.is_zero() && spring.position.abs() >= SPRING_RESET_EPSILON {
+                *spring = config.step(*spring, 0.0, seconds);
+            }
+            if !spring.position.is_finite()
+                || !spring.velocity.is_finite()
+                || spring.position.abs() < SPRING_RESET_EPSILON
+            {
+                *spring = SpringState::default();
+                continue;
+            }
             spring.position = spring
                 .position
                 .clamp(-max_trail_distance, max_trail_distance);
             active |= spring.position.abs() > RECT_ACTIVE_DISTANCE;
         }
         self.active = active;
-
-        let target = self.target.expect("advance 需要目标几何");
         if active {
             let x = f32::from(target.origin.x) - self.springs[0].position;
             let y = f32::from(target.origin.y) - self.springs[1].position;
@@ -263,9 +217,7 @@ impl CursorAnimation {
                 size(px(width), px(height)),
             ));
         } else {
-            for spring in &mut self.springs {
-                spring.reset();
-            }
+            self.springs.fill(SpringState::default());
             self.current = Some(target);
         }
     }
@@ -283,9 +235,7 @@ impl CursorAnimation {
         self.viewport = Some(viewport);
         self.last_frame_at = Some(now);
         self.active = false;
-        for spring in &mut self.springs {
-            spring.reset();
-        }
+        self.springs.fill(SpringState::default());
     }
 
     fn elapsed_since_last_frame(&self, now: Instant) -> Duration {

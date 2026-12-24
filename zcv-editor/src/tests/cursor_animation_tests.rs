@@ -88,6 +88,43 @@ fn vertical_move_uses_long_length() {
 }
 
 #[test]
+fn cursor_trajectory_is_stable_across_frame_intervals() {
+    let start = Instant::now();
+    let target = Bounds::new(point(px(80.), px(40.)), size(px(10.), px(28.)));
+    // 长跳变经过 32 ms 时的矩形，覆盖位置和尺寸四个分量。
+    for interval_ms in [8, 16, 32] {
+        let mut animation = CursorAnimation::default();
+        animation.update(
+            MultiBufferOffset::new(0),
+            bounds(0., 0.),
+            viewport(0.),
+            start,
+        );
+        let mut drawn = None;
+        for frame in 0..=32 / interval_ms {
+            drawn = animation.update(
+                MultiBufferOffset::new(1),
+                target,
+                viewport(0.),
+                start + Duration::from_millis(frame * interval_ms),
+            );
+        }
+        let rect = drawn.expect("长跳变在 32 ms 时仍应绘制动画");
+        for (actual, expected) in [
+            (rect.left(), 21.84555),
+            (rect.top(), 10.92278),
+            (rect.size.width, 4.18456),
+            (rect.size.height, 22.18456),
+        ] {
+            assert!(
+                (f32::from(actual) - expected).abs() < 0.001,
+                "帧间隔 {interval_ms} ms，实际 {actual:?}，预期 {expected}"
+            );
+        }
+    }
+}
+
+#[test]
 fn mid_flight_retarget_preserves_momentum() {
     let now = Instant::now();
     let mut animation = CursorAnimation::default();
@@ -121,6 +158,15 @@ fn mid_flight_retarget_preserves_momentum() {
         halfway,
     );
     assert_eq!(animation.springs[0].velocity, velocity);
+    let drawn = animation
+        .update(
+            MultiBufferOffset::new(2),
+            bounds(16.0, 0.0),
+            viewport(0.0),
+            halfway + Duration::from_millis(16),
+        )
+        .expect("短移动重定向后应继续推进");
+    assert!((f32::from(drawn.left()) - 8.72696).abs() < 0.001);
 }
 
 #[test]

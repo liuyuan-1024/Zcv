@@ -99,27 +99,47 @@ fn buffer_header_element(
         });
     });
     let open_editor = editor.clone();
-    header = header.end_slot(
-        Button::text(
-            (
-                if sticky {
-                    "sticky-buffer-header-open"
-                } else {
-                    "buffer-header-open"
-                },
-                row.get(),
-            ),
-            "打开文件",
+    let open_button = Button::text(
+        (
+            if sticky {
+                "sticky-buffer-header-open"
+            } else {
+                "buffer-header-open"
+            },
+            row.get(),
+        ),
+        "打开文件",
+    )
+    .style(ButtonStyle::Solid)
+    .shortcut(display_shortcut(&OpenExcerpts, cx))
+    .on_click(move |_, _, cx| open_editor.update(cx, |_, cx| open(cx)));
+    let delegate = editor.read(cx).diff_hunk_delegate();
+    let end_controls = delegate.as_ref().and_then(|delegate| {
+        delegate.render_file_header_end_controls(
+            block.source.path(),
+            sticky,
+            row.get(),
+            editor,
+            window,
+            cx,
         )
-        .style(ButtonStyle::Solid)
-        .shortcut(display_shortcut(&OpenExcerpts, cx))
-        .on_click(move |_, _, cx| open_editor.update(cx, |_, cx| open(cx))),
-    );
+    });
+    let end_slot = match end_controls {
+        Some(controls) => div()
+            .flex()
+            .items_center()
+            .gap(scale::S4)
+            .child(controls)
+            .child(open_button)
+            .into_any_element(),
+        None => open_button.into_any_element(),
+    };
+    header = header.end_slot(end_slot);
     let file_id = match &block.source {
         DisplayBlockSource::Text(_) => None,
         DisplayBlockSource::File(file) => Some(file.id),
     };
-    let controls = editor.read(cx).diff_hunk_delegate().and_then(|delegate| {
+    let controls = delegate.and_then(|delegate| {
         delegate.render_file_header_controls(
             block.source.path(),
             sticky,

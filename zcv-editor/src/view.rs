@@ -149,6 +149,19 @@ pub trait DiffHunkDelegate {
     ) -> Option<AnyElement> {
         None
     }
+
+    /// 文件头右侧扩展控件（紧邻「打开文件」按钮左侧）。
+    fn render_file_header_end_controls(
+        &self,
+        _path: &Path,
+        _sticky: bool,
+        _row: usize,
+        _editor: &Entity<Editor>,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        None
+    }
 }
 
 /// 当前帧文本目标与光标的渲染状态。
@@ -479,6 +492,10 @@ impl Editor {
 
     pub fn is_file_folded(&self, path: &Path, cx: &App) -> bool {
         self.display_map.read(cx).is_file_folded(path)
+    }
+
+    pub fn set_file_folded(&mut self, path: &Path, folded: bool, cx: &mut Context<Self>) {
+        self.set_files_folded([path.to_path_buf()], folded, cx);
     }
 
     pub fn toggle_file_fold(&mut self, path: &Path, cx: &mut Context<Self>) {

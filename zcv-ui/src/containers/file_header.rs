@@ -4,7 +4,7 @@ use std::{path::PathBuf, rc::Rc};
 
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, MouseDownEvent, Pixels, Window, div, prelude::*,
+    LayoutId, MouseDownEvent, Pixels, Window, div, prelude::*, px,
 };
 use zcv_theme::{
     color, radius, scale,
@@ -54,6 +54,16 @@ impl FileHeader {
         self.on_right_click = Some(Rc::new(handler));
         self
     }
+
+    /// 跟随窗口 UI 字号；仅在极端 UI 缩放超出固定 `FILE_HEADER_LINES` 外框时按可用高度保底。
+    fn effective_rem_size(&self, window: &Window, cx: &App) -> Pixels {
+        let ui_size = window.rem_size();
+        let header_height = self.typography.content_line() * FILE_HEADER_LINES as f32;
+        let line_ratio =
+            (f32::from(typography::ui_line_at(ui_size, cx)) / f32::from(ui_size).max(1.0)).max(1.0);
+        let max_rem = ((header_height - px(8.0)) / (line_ratio + 0.45)).max(px(8.0));
+        ui_size.min(max_rem)
+    }
 }
 
 fn with_rem_size<R>(window: &mut Window, rem_size: Pixels, f: impl FnOnce(&mut Window) -> R) -> R {
@@ -83,8 +93,9 @@ impl Element for FileHeader {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        // 将子树 rem_size 锚定到文件头自身的编辑器字号，使内嵌按钮、图标和复选框与 FILE_HEADER_LINES 行高同源缩放。
-        with_rem_size(window, self.typography.content_size(), |window| {
+        // 跟随窗口 UI 字号；极端缩放时保底，确保内嵌按钮、图标和复选框不溢出 FILE_HEADER_LINES 外框。
+        let rem_size = self.effective_rem_size(window, cx);
+        with_rem_size(window, rem_size, |window| {
             let mut element = self.render_inner(window, cx).into_any_element();
             let layout_id = element.request_layout(window, cx);
             (layout_id, element)
@@ -100,7 +111,8 @@ impl Element for FileHeader {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        with_rem_size(window, self.typography.content_size(), |window| {
+        let rem_size = self.effective_rem_size(window, cx);
+        with_rem_size(window, rem_size, |window| {
             element.prepaint(window, cx);
         });
     }
@@ -115,7 +127,8 @@ impl Element for FileHeader {
         window: &mut Window,
         cx: &mut App,
     ) {
-        with_rem_size(window, self.typography.content_size(), |window| {
+        let rem_size = self.effective_rem_size(window, cx);
+        with_rem_size(window, rem_size, |window| {
             element.paint(window, cx);
         });
     }
@@ -167,16 +180,19 @@ impl FileHeader {
                         .child(parent),
                 )
             });
+        let rem_size = window.rem_size();
+        let ui_line = typography::ui_line_at(rem_size, cx);
+        let slot_height = self.typography.content_line() * FILE_HEADER_LINES as f32;
         div()
             .debug_selector(|| "file-header".into())
             .w_full()
-            .h(self.typography.content_line() * FILE_HEADER_LINES as f32)
+            .h(slot_height)
             .flex_shrink_0()
             .p(scale::S2)
             .cursor_default()
-            .font(typography::content_font())
-            .text_size(self.typography.content_size())
-            .line_height(self.typography.content_line())
+            .font(typography::ui_font())
+            .text_size(rem_size)
+            .line_height(ui_line)
             .child(
                 div()
                     .id(self.id.clone())

@@ -229,6 +229,20 @@
   },
 
   {
+    "context": "DiffView",
+    "bindings": {
+      "alt-]": "diff_review::NextHunk",
+      "f7": "diff_review::NextHunk",
+      "alt-[": "diff_review::PrevHunk",
+      "shift-f7": "diff_review::PrevHunk",
+      "alt-shift-]": "diff_review::NextUnreviewedHunk",
+      "alt-shift-[": "diff_review::PrevUnreviewedHunk",
+      "cmd-shift-r": "diff_review::ToggleHunkReviewed",
+      "cmd-alt-r": "diff_review::ToggleFileReviewed"
+    }
+  },
+
+  {
     "context": "GitPanel",
     "bindings": {
       // Commit 是较重操作，保留 Cmd 修饰

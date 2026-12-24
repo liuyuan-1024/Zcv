@@ -328,6 +328,19 @@ actions!(
     ]
 );
 
+described_actions!(
+    diff_review,
+    DIFF_REVIEW_COMMANDS,
+    [
+        NextHunk => ("下一个变更块", "跳转到当前差异视图中的下一个变更块"),
+        PrevHunk => ("上一个变更块", "跳转到当前差异视图中的上一个变更块"),
+        NextUnreviewedHunk => ("下一个未审变更块", "跳转到下一个未审查或待复审的变更块"),
+        PrevUnreviewedHunk => ("上一个未审变更块", "跳转到上一个未审查或待复审的变更块"),
+        ToggleHunkReviewed => ("切换变更块已审状态", "标记或取消标记当前变更块为已审"),
+        ToggleFileReviewed => ("切换文件已审状态", "标记或取消标记当前文件的全部变更块为已审"),
+    ]
+);
+
 /// 返回声明为用户可执行命令的 action 元数据。
 pub fn commands() -> impl Iterator<Item = &'static CommandMetadata> {
     [
@@ -342,6 +355,7 @@ pub fn commands() -> impl Iterator<Item = &'static CommandMetadata> {
         BRANCH_PICKER_COMMANDS,
         PROJECT_FIND_COMMANDS,
         RECENT_PROJECTS_COMMANDS,
+        DIFF_REVIEW_COMMANDS,
     ]
     .into_iter()
     .flatten()

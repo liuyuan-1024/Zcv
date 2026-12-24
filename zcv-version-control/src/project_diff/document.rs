@@ -354,6 +354,7 @@ impl DiffDocument {
                     cx,
                 );
             });
+            view.reconcile_review_progress(cx);
             view.document.publish_display(cx);
         });
         self.records

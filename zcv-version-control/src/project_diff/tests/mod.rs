@@ -4,6 +4,7 @@ mod expansion;
 mod navigation;
 mod notices;
 mod rendering;
+mod review;
 mod staging;
 mod support;
 mod workspace;

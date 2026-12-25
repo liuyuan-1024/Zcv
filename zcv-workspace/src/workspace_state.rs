@@ -500,6 +500,12 @@ impl Workspace {
             .shared(),
         );
 
+        for message in workspace
+            .project
+            .update(cx, |project, _| project.take_annotation_startup_errors())
+        {
+            workspace.report_project_error(&ProjectEvent::AnnotationError(message), cx);
+        }
         for error in workspace
             .project
             .update(cx, |project, _| project.take_pending_file_watcher_errors())
@@ -529,6 +535,17 @@ impl Workspace {
 
     fn report_project_error(&self, event: &ProjectEvent, cx: &mut Context<Self>) {
         match event {
+            ProjectEvent::AnnotationError(message) => {
+                log::error!("{message}");
+                self.show_toast(
+                    ToastKind::Error,
+                    message.clone(),
+                    vec![],
+                    Some(Duration::from_secs(8)),
+                    cx,
+                );
+            }
+            ProjectEvent::AnnotationsChanged => {}
             ProjectEvent::FileWatcherError(error) => self.report_file_watcher_error(error, cx),
             ProjectEvent::DirectoryScanFailed { path, error } => {
                 self.show_toast(

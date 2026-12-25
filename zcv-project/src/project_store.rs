@@ -31,6 +31,8 @@ use zcv_text::{
 
 use crate::image_store::{ImageDocument, ImageStore};
 
+pub(crate) mod annotation_store;
+use annotation_store::AnnotationStore;
 mod autosave;
 mod discard;
 mod fs_ops;
@@ -91,6 +93,8 @@ pub struct FileWatcherError {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectEvent {
+    AnnotationsChanged,
+    AnnotationError(String),
     /// 工作区新增一个项目根。
     WorktreeAdded {
         id: ProjectRootId,
@@ -134,6 +138,7 @@ pub enum ProjectEvent {
 }
 
 pub struct Project {
+    annotations: AnnotationStore,
     /// 工作区根集合、目录快照按需扫描与外部文档监听。
     worktrees: WorktreeSet,
     /// git store 属于 Project 而非 worktree，无 worktree 时以无根状态存在（仓库查询与 git job 为空操作）。
@@ -219,7 +224,10 @@ impl Project {
                 project.update_autosave_setting(cx);
             }
         });
+        cx.subscribe_self(Self::annotation_event).detach();
+        let annotations = AnnotationStore::open(worktrees.roots());
         Self {
+            annotations,
             worktrees,
             git_store,
             buffer_store: BufferStore::new(Arc::clone(&languages)),
@@ -582,6 +590,7 @@ impl Project {
         buffer.update(cx, |buffer, cx| buffer.file_updated(file, cx));
         if let Some(path) = self.buffer_store.path_for_buffer(buffer) {
             self.watch_external_document(id, path.as_path(), cx);
+            self.bind_annotations(&path, buffer, cx);
         }
         if self.buffer_store.has_subscription(id) {
             return;
@@ -594,6 +603,7 @@ impl Project {
                 event,
                 LanguageBufferEvent::TextChanged | LanguageBufferEvent::MetadataChanged
             ) {
+                project.refresh_annotations(&buffer, cx);
                 project.schedule_autosave(&buffer, cx);
             }
             if *event == LanguageBufferEvent::ReloadNeeded
@@ -604,6 +614,7 @@ impl Project {
         });
         let release = cx.observe_release(buffer, move |project, _, cx| {
             project.release_external_watch(id, cx);
+            project.annotations.release(id);
             project.buffer_store.release_buffer(id);
         });
         self.buffer_store
@@ -1038,6 +1049,7 @@ impl Project {
     }
 
     fn process_fs_events(&mut self, events: Vec<PathEvent>, cx: &mut Context<Self>) {
+        self.watch_annotations(&events, cx);
         let events: Vec<_> = events
             .into_iter()
             .map(|mut event| {

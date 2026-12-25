@@ -33,3 +33,5 @@ pub use project_store::{
 pub use worktree::{
     WorktreeEntry, new_entry_destination, owning_workspace_root, rename_destination, translate_path,
 };
+
+pub use project_store::annotation_store::*;

@@ -25,19 +25,20 @@ fn source_range_projection_follows_the_queried_excerpt(cx: &mut TestAppContext) 
         );
     });
     let snapshot = buffer.update(cx, |buffer, cx| buffer.snapshot(cx));
-    let source = snapshot.source_at(ByteOffset::new(13)).unwrap();
+    // prefix(6) + 分隔换行(1) + "a\nb"(3) + 分隔换行(1) = 11；2..4 为 "c\nd" (4..7)。
+    let source = snapshot.source_at(ByteOffset::new(11)).unwrap();
     let range = source
-        .project_range(ByteOffset::new(4)..ByteOffset::new(8))
+        .project_range(ByteOffset::new(4)..ByteOffset::new(7))
         .unwrap();
     assert_eq!(
         range,
-        MultiBufferOffset::new(13)..MultiBufferOffset::new(17)
+        MultiBufferOffset::new(11)..MultiBufferOffset::new(14)
     );
-    let cursor = snapshot.line_cursor(Line::new(5)).unwrap();
+    let cursor = snapshot.line_cursor(Line::new(3)).unwrap();
     let at_line = cursor.source().unwrap();
     assert_eq!(at_line.source_offset(), source.source_offset());
     assert_eq!(
-        at_line.project_range(ByteOffset::new(4)..ByteOffset::new(8)),
+        at_line.project_range(ByteOffset::new(4)..ByteOffset::new(7)),
         Some(range)
     );
 }
@@ -56,14 +57,15 @@ fn source_range_projection_requires_contiguous_content(cx: &mut TestAppContext) 
     });
     cx.run_until_parked();
     let snapshot = buffer.update(cx, |buffer, cx| buffer.snapshot(cx));
+    // working "a\nb" (0..3) + deleted "old\n" -> "a\nold\nb" (0..7)。
     let source = snapshot.source_at(ByteOffset::new(6)).unwrap();
     let range = source
-        .project_range(ByteOffset::new(0)..ByteOffset::new(4))
+        .project_range(ByteOffset::new(0)..ByteOffset::new(3))
         .unwrap();
-    assert_eq!(range, MultiBufferOffset::new(0)..MultiBufferOffset::new(8));
+    assert_eq!(range, MultiBufferOffset::new(0)..MultiBufferOffset::new(7));
     let first = snapshot.source_at(ByteOffset::ZERO).unwrap();
     assert_eq!(
-        first.project_range(ByteOffset::new(0)..ByteOffset::new(4)),
+        first.project_range(ByteOffset::new(0)..ByteOffset::new(3)),
         Some(range)
     );
     assert!(
@@ -91,11 +93,11 @@ fn source_range_projection_keeps_logical_identity_across_diff_windows(cx: &mut T
     });
     cx.run_until_parked();
     let snapshot = buffer.update(cx, |buffer, cx| buffer.snapshot(cx));
-    assert_eq!(snapshot.text_bytes(), b"A\na\n\np\nold\nnew\nq\n");
-    let source = snapshot.source_at(ByteOffset::new(11)).unwrap();
+    assert_eq!(snapshot.text_bytes(), b"A\na\np\nold\nnew\nq");
+    let source = snapshot.source_at(ByteOffset::new(10)).unwrap();
     assert_eq!(
-        source.project_range(ByteOffset::new(12)..ByteOffset::new(20)),
-        Some(MultiBufferOffset::new(5)..MultiBufferOffset::new(17))
+        source.project_range(ByteOffset::new(12)..ByteOffset::new(19)),
+        Some(MultiBufferOffset::new(4)..MultiBufferOffset::new(15))
     );
     assert_output_coordinates(&snapshot);
 }
@@ -165,7 +167,7 @@ fn anchor_resolves_to_neighbor_path_after_removal(cx: &mut TestAppContext) {
     });
     assert_eq!(
         resolved,
-        Into::into(ByteOffset::new(2)),
+        Into::into(ByteOffset::new(1)),
         "b.rs 消失后应回退到前驱 a.rs 的末尾"
     );
 }
@@ -260,6 +262,45 @@ fn source_anchor_at_excerpt_boundary_resolves_to_following_excerpt(cx: &mut Test
             buffer.anchor_offset(&anchor).expect("共享源边界必须能解析"),
             boundary,
             "共享源边界必须归属后续 excerpt"
+        );
+    });
+}
+
+#[gpui::test]
+fn anchor_at_previous_excerpt_content_end_stays_in_previous_excerpt(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let lines = (0..10).map(|i| format!("line {i}\n")).collect::<String>();
+    let source = singleton("src/a.rs", &lines, cx);
+    let combined = cx.new(MultiBuffer::empty);
+    cx.update_entity(&combined, |buffer, cx| {
+        buffer.set_excerpts(
+            vec![
+                ExcerptRange::line_range(source.clone(), 0..2, cx),
+                ExcerptRange::line_range(source, 5..7, cx),
+            ],
+            cx,
+        );
+        let snapshot = buffer.snapshot(cx);
+        let first_end = snapshot.excerpts().next().unwrap().output_range().end();
+        let second_start = snapshot.excerpts().nth(1).unwrap().output_range().start();
+        let content_end = ByteOffset::new(first_end.get() - 1);
+        assert_eq!(content_end.get() + 1, second_start.get());
+
+        let anchor_at_end = buffer.anchor_at(content_end, Affinity::After);
+        assert_eq!(
+            buffer
+                .anchor_offset(&anchor_at_end)
+                .expect("content_end 锚点必须可解析"),
+            content_end.into(),
+            "前一片段 content_end 必须停留在前一片段，不能跳到后一片段"
+        );
+        let anchor_at_next = buffer.anchor_at(second_start, Affinity::After);
+        assert_eq!(
+            buffer
+                .anchor_offset(&anchor_at_next)
+                .expect("后一片段起点必须可解析"),
+            second_start,
+            "后一片段起点必须仍归属后一片段"
         );
     });
 }

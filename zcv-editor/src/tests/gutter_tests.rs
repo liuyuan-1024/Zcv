@@ -134,27 +134,35 @@ fn wrapped_display_rows_hit_every_visual_row_for_same_logical_line() {
     };
 
     assert_eq!(
-        layout
-            .row_at(point(px(14.), px(5.)))
-            .map(|r| (r.display_row, r.logical_line, r.line_number.is_some())),
+        layout.row_at(point(px(14.), px(5.))).map(|r| (
+            r.display_row,
+            r.logical_line,
+            r.line_number.is_some()
+        )),
         Some((DisplayRow::new(0), Line::new(3), true))
     );
     assert_eq!(
-        layout
-            .row_at(point(px(14.), px(25.)))
-            .map(|r| (r.display_row, r.logical_line, r.line_number.is_some())),
+        layout.row_at(point(px(14.), px(25.))).map(|r| (
+            r.display_row,
+            r.logical_line,
+            r.line_number.is_some()
+        )),
         Some((DisplayRow::new(1), Line::new(3), false))
     );
     assert_eq!(
-        layout
-            .row_at(point(px(14.), px(45.)))
-            .map(|r| (r.display_row, r.logical_line, r.line_number.is_some())),
+        layout.row_at(point(px(14.), px(45.))).map(|r| (
+            r.display_row,
+            r.logical_line,
+            r.line_number.is_some()
+        )),
         Some((DisplayRow::new(2), Line::new(3), false))
     );
     assert_eq!(
-        layout
-            .row_at(point(px(14.), px(65.)))
-            .map(|r| (r.display_row, r.logical_line, r.line_number.is_some())),
+        layout.row_at(point(px(14.), px(65.))).map(|r| (
+            r.display_row,
+            r.logical_line,
+            r.line_number.is_some()
+        )),
         Some((DisplayRow::new(3), Line::new(4), true))
     );
     assert_eq!(

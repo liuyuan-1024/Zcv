@@ -210,6 +210,137 @@ fn soft_wrap_caret_stays_at_wrapped_row_end_across_click_end_home_and_up(cx: &mu
 }
 
 #[gpui::test]
+fn vertical_movement_skips_excerpt_boundary_and_clicking_gap_end_stays_put(
+    cx: &mut TestAppContext,
+) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let content = (0..20).map(|i| format!("line {i}\n")).collect::<String>();
+    let buffer = test_buffer(cx, content);
+    let multi = cx.new(MultiBuffer::empty_tree_ordered);
+    multi.update(cx, |mb, cx| {
+        mb.set_excerpts_for_path(
+            vec![
+                ExcerptRange::line_range(buffer.clone(), 0..3, cx),
+                ExcerptRange::line_range(buffer.clone(), 10..13, cx),
+            ],
+            cx,
+        );
+    });
+    let (editor, cx) = cx.add_window_view(move |_, cx| Editor::for_multi_buffer(multi, cx));
+    cx.run_until_parked();
+
+    let (first_end_row, second_start_row, first_last_line_start, first_content_end) = cx
+        .read_entity(&editor, |editor, cx| {
+            let snapshot = editor.display_snapshot(cx);
+            let mut excerpts = snapshot.buffer_snapshot().excerpts();
+            let first = excerpts.next().unwrap();
+            let second = excerpts.next().unwrap();
+            let first_content_end =
+                MultiBufferOffset::new(first.output_range().end().get().saturating_sub(1));
+            let first_last_line = snapshot
+                .buffer_snapshot()
+                .byte_to_line(first_content_end)
+                .unwrap();
+            let first_last_line_start = snapshot
+                .buffer_snapshot()
+                .line_start_byte(first_last_line)
+                .unwrap();
+            let first_end_row = snapshot
+                .offset_to_display_point_with_bias(first_content_end, DisplayBias::Left)
+                .unwrap()
+                .row();
+            let second_start_row = snapshot
+                .offset_to_display_point_with_bias(
+                    second.output_range().start(),
+                    DisplayBias::Right,
+                )
+                .unwrap()
+                .row();
+            assert!(
+                second_start_row.get() > first_end_row.get() + 1,
+                "两个片段之间应存在 ExcerptBoundary 虚拟块"
+            );
+            assert_eq!(
+                snapshot.buffer_snapshot().line_count(),
+                6,
+                "两个 3 行片段合计应严格为 6 行，不得多出幽灵空行"
+            );
+            (
+                first_end_row,
+                second_start_row,
+                first_last_line_start,
+                first_content_end,
+            )
+        });
+
+    // 1. 从下方片段首行第 0 列按 ↑：跳过 ExcerptBoundary 落到上方片段末行第 0 列（line 2）。
+    editor.update_in(cx, |editor, window, cx| {
+        let start = editor
+            .display_snapshot(cx)
+            .buffer_snapshot()
+            .excerpts()
+            .nth(1)
+            .unwrap()
+            .output_range()
+            .start();
+        editor.set_selections(SelectionSet::new(vec![Selection::caret(start)]), cx);
+        editor.handle_move_up(&MoveUp, window, cx);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        let primary = *editor.selections(cx).primary();
+        assert_eq!(primary.head(), first_last_line_start);
+        let row = editor
+            .display_snapshot(cx)
+            .selection_head_display_point(primary)
+            .unwrap()
+            .row();
+        assert_eq!(row, first_end_row);
+    });
+
+    // 2. 再按 ↓：应跳过 ExcerptBoundary 回到下方片段首行。
+    editor.update_in(cx, |editor, window, cx| {
+        editor.handle_move_down(&MoveDown, window, cx);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        let row = editor
+            .display_snapshot(cx)
+            .selection_head_display_point(*editor.selections(cx).primary())
+            .unwrap()
+            .row();
+        assert_eq!(row, second_start_row);
+    });
+
+    // 3. 单击上方片段末行末尾（content_end）必须停在该行，不会跳到下方片段。
+    editor.update(cx, |editor, cx| {
+        editor.begin_selection(
+            DisplayPoint::new(first_end_row, DisplayColumn::new(6)),
+            1,
+            false,
+            cx,
+        );
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        let primary = *editor.selections(cx).primary();
+        assert_eq!(primary.head(), first_content_end);
+    });
+
+    // 4. 光标在文件首行（上方只有 BufferHeader）按 ↑ 不得 panic，安全停留在文首。
+    editor.update_in(cx, |editor, window, cx| {
+        editor.set_selections(
+            SelectionSet::new(vec![Selection::caret(MultiBufferOffset::ZERO)]),
+            cx,
+        );
+        editor.handle_move_up(&MoveUp, window, cx);
+    });
+    cx.read_entity(&editor, |editor, cx| {
+        assert_eq!(
+            editor.selections(cx).primary().head(),
+            MultiBufferOffset::ZERO
+        );
+    });
+}
+
+#[gpui::test]
 fn soft_wrap_horizontal_arrows_and_selection_collapse_stop_at_wrapped_row_end(
     cx: &mut TestAppContext,
 ) {

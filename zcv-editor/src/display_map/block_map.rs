@@ -19,7 +19,7 @@ use zcv_multi_buffer::{
     DiffRowStatus, ExcerptSnapshot, MultiBufferAnchor, MultiBufferCoordinateCursor,
     MultiBufferOffset, MultiBufferRange,
 };
-use zcv_text::{Affinity, CoordinateError, Line};
+use zcv_text::{Affinity, CoordinateError, Line, MovementDirection};
 
 use super::{
     DisplayBias, DisplayColumn, DisplayPoint, DisplayRange, DisplayRow, WrapPoint, WrapRow,
@@ -240,12 +240,10 @@ impl BlockRow {
         self.diff_status
     }
 
-    pub(crate) fn kind(&self) -> &WrapRowKind {
+    pub(crate) fn text_kind(&self) -> Option<&WrapRowKind> {
         match &self.kind {
-            BlockRowKind::Text(kind) => kind,
-            BlockRowKind::Block(_) => {
-                panic!("虚拟块没有文本行类型；调用方应先查询 block()")
-            }
+            BlockRowKind::Text(kind) => Some(kind),
+            BlockRowKind::Block(_) => None,
         }
     }
 
@@ -1424,6 +1422,60 @@ impl BlockSnapshot {
             Some(TransformKind::Block(placement)) => RowMapping::Block(placement),
             None => unreachable!("显示行必须落在块投影变换区间内"),
         }
+    }
+
+    fn is_text_row(&self, display_row: usize) -> bool {
+        display_row < self.line_count()
+            && matches!(self.display_row_mapping(display_row), RowMapping::Text(_))
+    }
+
+    /// 沿垂直方向跳过文件标题、excerpt 边界和自定义块等虚拟行，定位目标文本行。
+    pub(super) fn step_text_row(
+        &self,
+        from: DisplayRow,
+        direction: MovementDirection,
+        step: usize,
+    ) -> Option<DisplayRow> {
+        let count = self.line_count();
+        let (range_start, range_end) = match direction {
+            MovementDirection::Previous => (0, from.get().min(count)),
+            MovementDirection::Next => (from.get().saturating_add(1), count),
+        };
+        if range_start >= range_end {
+            return None;
+        }
+        if step <= 1 {
+            let found = match direction {
+                MovementDirection::Previous => (range_start..range_end)
+                    .rev()
+                    .find(|&row| self.is_text_row(row)),
+                MovementDirection::Next => {
+                    (range_start..range_end).find(|&row| self.is_text_row(row))
+                }
+            };
+            return found.map(DisplayRow::new);
+        }
+        let candidate = match direction {
+            MovementDirection::Previous => from.get().saturating_sub(step),
+            MovementDirection::Next => from.get().saturating_add(step).min(count - 1),
+        };
+        if self.is_text_row(candidate) {
+            return Some(DisplayRow::new(candidate));
+        }
+        let found = match direction {
+            MovementDirection::Previous => (range_start..candidate)
+                .rev()
+                .find(|&row| self.is_text_row(row))
+                .or_else(|| (candidate + 1..range_end).find(|&row| self.is_text_row(row))),
+            MovementDirection::Next => (candidate + 1..range_end)
+                .find(|&row| self.is_text_row(row))
+                .or_else(|| {
+                    (range_start..candidate)
+                        .rev()
+                        .find(|&row| self.is_text_row(row))
+                }),
+        };
+        found.map(DisplayRow::new)
     }
 
     pub(super) fn offset_to_display_point(

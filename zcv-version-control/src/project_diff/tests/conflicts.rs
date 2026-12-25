@@ -43,7 +43,10 @@ fn conflict_projection_shows_only_conflicts_with_context(cx: &mut TestAppContext
             .map(|lines| {
                 TextRange::new(
                     text.line_start_byte(Line::new(lines.start)).unwrap(),
-                    text.line_start_byte(Line::new(lines.end)).unwrap(),
+                    text.line_start_byte(Line::new(lines.end))
+                        .unwrap()
+                        .checked_sub(1)
+                        .unwrap(),
                 )
                 .unwrap()
             })

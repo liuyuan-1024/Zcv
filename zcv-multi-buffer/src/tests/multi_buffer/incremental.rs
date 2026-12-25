@@ -114,7 +114,7 @@ fn source_edit_updates_only_its_composite_excerpt(cx: &mut TestAppContext) {
         cx.update_entity(&combined, |buffer, cx| {
             String::from_utf8(buffer.snapshot(cx).text_bytes()).expect("组合文本必须是 UTF-8")
         }),
-        "first\n\nchanged second\n"
+        "first\nchanged second"
     );
 }
 
@@ -166,7 +166,7 @@ fn multiple_source_edits_before_a_read_compose_into_one_incremental_batch(cx: &m
         cx.update_entity(&combined, |buffer, cx| {
             String::from_utf8(buffer.snapshot(cx).text_bytes()).expect("组合文本必须是 UTF-8")
         }),
-        "a first\n\nb second\n"
+        "a first\nb second"
     );
 }
 
@@ -205,7 +205,7 @@ fn source_edit_outside_excerpts_publishes_an_empty_incremental_batch(cx: &mut Te
         cx.update_entity(&combined, |buffer, cx| {
             String::from_utf8(buffer.snapshot(cx).text_bytes()).expect("组合文本必须是 UTF-8")
         }),
-        "shown\n"
+        "shown"
     );
 }
 
@@ -245,7 +245,7 @@ fn one_source_edit_updates_all_visible_excerpts_incrementally(cx: &mut TestAppCo
         cx.update_entity(&combined, |buffer, cx| {
             String::from_utf8(buffer.snapshot(cx).text_bytes()).expect("组合文本必须是 UTF-8")
         }),
-        "changed line\n\nchanged line\n"
+        "changed line\nchanged line"
     );
 }
 
@@ -578,8 +578,16 @@ fn source_edits_project_separators_for_all_visible_excerpts(cx: &mut TestAppCont
     cx.update_entity(&combined, |buffer, cx| {
         buffer.set_excerpts(
             vec![
-                ExcerptRange::line_range(source.clone(), 0..1, cx),
-                ExcerptRange::line_range(source.clone(), 2..3, cx),
+                ExcerptRange::new(
+                    source.clone(),
+                    TextRange::new(ByteOffset::ZERO, ByteOffset::new(4)).unwrap(),
+                    Vec::new(),
+                ),
+                ExcerptRange::new(
+                    source.clone(),
+                    TextRange::new(ByteOffset::new(8), ByteOffset::new(12)).unwrap(),
+                    Vec::new(),
+                ),
                 ExcerptRange::line_range(tail, 0..1, cx),
             ],
             cx,
@@ -661,11 +669,11 @@ fn excerpt_topology_changes_publish_output_edits(cx: &mut TestAppContext) {
     assert_eq!(changes.patch().edits().len(), 1);
     assert_eq!(
         changes.patch().edits()[0].old_range(),
-        TextRange::new(ByteOffset::new(6), ByteOffset::new(6)).unwrap()
+        TextRange::new(ByteOffset::new(5), ByteOffset::new(5)).unwrap()
     );
     assert_eq!(
         changes.patch().edits()[0].new_range(),
-        TextRange::new(ByteOffset::new(6), ByteOffset::new(14)).unwrap()
+        TextRange::new(ByteOffset::new(5), ByteOffset::new(12)).unwrap()
     );
 }
 
@@ -698,11 +706,11 @@ fn dropping_a_middle_excerpt_publishes_a_single_output_edit(cx: &mut TestAppCont
     assert_eq!(changes.patch().edits().len(), 1);
     assert_eq!(
         changes.patch().edits()[0].old_range(),
-        TextRange::new(ByteOffset::new(3), ByteOffset::new(6)).unwrap()
+        TextRange::new(ByteOffset::new(2), ByteOffset::new(4)).unwrap()
     );
     assert_eq!(
         changes.patch().edits()[0].new_range(),
-        TextRange::new(ByteOffset::new(3), ByteOffset::new(3)).unwrap()
+        TextRange::new(ByteOffset::new(2), ByteOffset::new(2)).unwrap()
     );
 }
 
@@ -722,10 +730,10 @@ fn composite_char_and_utf16_coordinates_count_synthetic_newlines(cx: &mut TestAp
         );
     });
 
-    // 组合文本为「αβ\nγ\n」：excerpt 间的合成换行同时计入 char 与 UTF-16 坐标。
+    // 组合文本为「αβ\nγ」：excerpt 间的合成换行同时计入 char 与 UTF-16 坐标。
     let snapshot = cx.update_entity(&combined, |buffer, cx| buffer.snapshot(cx));
-    assert_eq!(snapshot.len_bytes(), MultiBufferOffset::new(8));
-    for (byte, character) in [(0, 0), (4, 2), (5, 3), (8, 5)] {
+    assert_eq!(snapshot.len_bytes(), MultiBufferOffset::new(7));
+    for (byte, character) in [(0, 0), (4, 2), (5, 3), (7, 4)] {
         assert_eq!(
             snapshot.byte_to_char(ByteOffset::new(byte).into()).unwrap(),
             CharOffset::new(character)
@@ -735,7 +743,7 @@ fn composite_char_and_utf16_coordinates_count_synthetic_newlines(cx: &mut TestAp
             MultiBufferOffset::new(byte)
         );
     }
-    for (byte, units) in [(0, 0), (4, 2), (5, 3), (8, 5)] {
+    for (byte, units) in [(0, 0), (4, 2), (5, 3), (7, 4)] {
         assert_eq!(
             snapshot
                 .byte_to_utf16_cu(ByteOffset::new(byte).into())

@@ -66,7 +66,7 @@ fn text_chunks_stream_excerpt_sources_and_inserted_boundary(cx: &mut TestAppCont
 
     assert_eq!(
         chunks.iter().map(|chunk| chunk.text).collect::<String>(),
-        "first\nsecond\n"
+        "first\nsecond"
     );
     assert_eq!(
         chunks[0].output_range,
@@ -85,8 +85,8 @@ fn text_chunks_stream_excerpt_sources_and_inserted_boundary(cx: &mut TestAppCont
             .end,
         snapshot.len_bytes()
     );
-    assert_eq!(snapshot.text_bytes(), b"first\nsecond\n");
-    assert_eq!(snapshot.line_count(), 3);
+    assert_eq!(snapshot.text_bytes(), b"first\nsecond");
+    assert_eq!(snapshot.line_count(), 2);
     assert_eq!(
         snapshot.byte_to_line(ByteOffset::new(6).into()).unwrap(),
         Line::new(1)
@@ -101,15 +101,7 @@ fn text_chunks_stream_excerpt_sources_and_inserted_boundary(cx: &mut TestAppCont
             .unwrap(),
         zcv_text::Position::new(Line::new(1), zcv_text::LogicalColumn::new(3))
     );
-    assert_eq!(
-        snapshot.line_start_byte(Line::new(2)).unwrap(),
-        snapshot.len_bytes()
-    );
-    assert_eq!(
-        snapshot.byte_to_line(snapshot.len_bytes()).unwrap(),
-        Line::new(2)
-    );
-    assert!(snapshot.line_start_byte(Line::new(3)).is_err());
+    assert!(snapshot.line_start_byte(Line::new(2)).is_err());
 }
 
 #[gpui::test]
@@ -180,13 +172,13 @@ fn diff_hunk_at_shared_source_boundary_belongs_to_following_excerpt(cx: &mut Tes
     let (subscription, before) =
         combined.update(cx, |buffer, cx| buffer.subscribe_and_snapshot(cx));
     assert_eq!(before.excerpts().count(), 2);
-    assert_eq!(before.text_bytes(), b"keep\n\ndeleted\nlater\n");
+    assert_eq!(before.text_bytes(), b"keep\ndeleted\nlater");
 
     let after = combined.update(cx, |buffer, cx| {
         buffer.toggle_diff_hunk_at(0, cx);
         buffer.snapshot(cx)
     });
-    assert_eq!(after.text_bytes(), b"keep\n\nlater\n");
+    assert_eq!(after.text_bytes(), b"keep\nlater");
     assert_projection_patch_replays_snapshot(&before, &after, &subscription.consume());
     let expanded = combined.update(cx, |buffer, cx| {
         buffer.toggle_diff_hunk_at(0, cx);
@@ -346,11 +338,11 @@ fn visible_diff_hunks_stop_at_their_materialized_file_boundary(cx: &mut TestAppC
         let snapshot = buffer.snapshot(cx);
         assert_eq!(
             String::from_utf8(snapshot.text_bytes()).unwrap(),
-            "a\n\nc\n\ntail\n"
+            "a\nc\ntail\n"
         );
-        assert_eq!(diff_hunks(buffer, cx)[0].range, 0..3);
-        assert_eq!(snapshot.diff_hunks_in_lines(2..3).len(), 1);
-        assert!(snapshot.diff_hunks_in_lines(4..5).is_empty());
+        assert_eq!(diff_hunks(buffer, cx)[0].range, 0..2);
+        assert_eq!(snapshot.diff_hunks_in_lines(1..2).len(), 1);
+        assert!(snapshot.diff_hunks_in_lines(2..3).is_empty());
     });
 }
 
@@ -826,7 +818,7 @@ fn diff_projection_materializes_only_caller_supplied_excerpt_ranges(cx: &mut Tes
     cx.update_entity(&combined, |buffer, cx| {
         let text =
             String::from_utf8(buffer.snapshot(cx).text_bytes()).expect("组合文本必须是 UTF-8");
-        assert_eq!(text, "row 19\nworking row 20\nrow 21\n");
+        assert_eq!(text, "row 19\nworking row 20\nrow 21");
         assert_eq!(buffer.snapshot(cx).excerpts().count(), 1);
     });
 }

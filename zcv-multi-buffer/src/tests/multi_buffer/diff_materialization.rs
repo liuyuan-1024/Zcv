@@ -1,5 +1,4 @@
 use std::{
-    iter,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -532,7 +531,7 @@ fn relative_display_paths_stay_consistent_across_middle_edit(cx: &mut TestAppCon
     let b_diff = DiffFile {
         diff: test_diff_entity(b.clone(), "/repo/src/b.rs", Some("b1\nbX\n"), None, cx),
         display_path: PathBuf::from("src/b.rs"),
-        excerpt_ranges: DiffExcerptRanges::Windows(iter::once(0..2).collect()),
+        excerpt_ranges: DiffExcerptRanges::FullFile,
     };
     three.update(cx, |buffer, cx| {
         assert!(buffer.add_diff(b_diff, cx));

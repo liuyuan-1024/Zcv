@@ -840,8 +840,8 @@ fn custom_blocks_support_above_below_priority_resize_and_file_folding(cx: &mut T
         snapshot.custom_block_info(below_auto),
         Some((DisplayRow::new(6), 1, false))
     );
-    // MultiBuffer 含 2 行 BufferHeader + 3 行正文 + 末尾空行 = 6 行，叠加 3 个 1 行自定义块共 9 行。
-    assert_eq!(snapshot.line_count(), 9);
+    // MultiBuffer 含 2 行 BufferHeader + 3 行正文 = 5 行，叠加 3 个 1 行自定义块共 8 行。
+    assert_eq!(snapshot.line_count(), 8);
 
     let changed = display.update(cx, |map, cx| {
         map.resize_blocks(HashMap::from([(below_auto, 3)]), cx)
@@ -853,7 +853,7 @@ fn custom_blocks_support_above_below_priority_resize_and_file_folding(cx: &mut T
         snapshot.custom_block_info(below_auto),
         Some((DisplayRow::new(6), 3, true))
     );
-    assert_eq!(snapshot.line_count(), 11);
+    assert_eq!(snapshot.line_count(), 10);
 
     // 关联文件折叠时自定义块随之隐藏，展开后恢复原高度与位置。
     display.update(cx, |map, cx| {
@@ -882,5 +882,5 @@ fn custom_blocks_support_above_below_priority_resize_and_file_folding(cx: &mut T
     });
     let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
     assert_current_projection(&snapshot.block_snapshot);
-    assert_eq!(snapshot.line_count(), 6);
+    assert_eq!(snapshot.line_count(), 5);
 }

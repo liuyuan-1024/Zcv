@@ -205,7 +205,7 @@ fn wrapped_unicode_markdown_queries_highlights_from_source_chunks(cx: &mut TestA
                         byte_range,
                         projected_line,
                         ..
-                    } = row.kind();
+                    } = row.text_kind()?;
                     let text =
                         projected_line_text(&display, *projected_line).expect("显示行文本应可解析");
                     (!text.is_char_boundary(byte_range.len())).then_some(row.index())

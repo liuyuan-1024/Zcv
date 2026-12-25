@@ -36,7 +36,7 @@ fn project_diff_keeps_hunk_interest_while_its_multibuffer_is_empty(cx: &mut Test
             multi_buffer.update(cx, |buffer, cx| buffer.snapshot(cx).text_bytes()),
         )
         .expect("投影文本应为 UTF-8");
-        assert_eq!(text, "line1\nline2\n原内容\n新内容\nline4\nline5\n");
+        assert_eq!(text, "line1\nline2\n原内容\n新内容\nline4\nline5");
         assert_eq!(
             multi_buffer.update(cx, display_hunks).len(),
             1,
@@ -168,7 +168,7 @@ fn git_status_drives_one_ordered_excerpt_per_changed_file(cx: &mut TestAppContex
     assert_eq!(paths, vec!["deleted.txt", "modified.txt", "untracked.txt"]);
     assert_eq!(
         text,
-        "将被删除\n\nline2\nline3\n修改前\n修改后\nline5\nline6\n\n新增\n"
+        "将被删除\n\nline2\nline3\n修改前\n修改后\nline5\nline6\n新增\n"
     );
 }
 

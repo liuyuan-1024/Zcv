@@ -977,14 +977,17 @@ impl<'a, 'b> BlockChunks<'a, 'b> {
         row: BlockRow,
         on_row: &mut impl for<'row> FnMut(DisplayRowEvent<'row, 'b>),
     ) {
-        let WrapRowKind::Text {
+        let Some(WrapRowKind::Text {
             byte_range,
             content_range,
             source,
             fragment_index,
             indent,
             projected_line,
-        } = row.kind();
+        }) = row.text_kind()
+        else {
+            return;
+        };
         let fold = self.snapshot.wrap_snapshot().tab_snapshot().fold_snapshot();
         let tab_width = self
             .snapshot

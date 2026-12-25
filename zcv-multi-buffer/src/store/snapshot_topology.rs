@@ -18,17 +18,7 @@ impl MultiBufferSnapshot {
             .get(&excerpt.source_index)
             .expect("窗口必须属于当前快照")
             .text;
-        let range = excerpt.source_range();
-        let start = text.byte_to_line(range.start()).unwrap().get();
-        let end = if range.end() == text.len_bytes() {
-            text.line_count()
-        } else {
-            let line = text.byte_to_line(range.end()).unwrap();
-            line.get() + usize::from(text.line_start_byte(line).unwrap() < range.end())
-        };
-        // 末尾换行后的空光标行没有可展开的源码。
-        let total = zcv_buffer_diff::diff_line_boundary(text, text.len_bytes());
-        (start..end.min(total), total)
+        ExcerptRange::source_lines(text, excerpt.source_range())
     }
 
     pub fn last_excerpt(&self) -> Option<ExcerptSnapshot> {

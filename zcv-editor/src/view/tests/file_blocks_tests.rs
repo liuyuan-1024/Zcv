@@ -91,7 +91,7 @@ fn file_blocks_share_ordered_display_stream_without_creating_text_buffers(cx: &m
         assert_eq!(buffer.file_buffers(cx).len(), 2);
         assert_eq!(
             String::from_utf8(buffer.snapshot(cx).text_bytes()).unwrap(),
-            "a\n\nc\n"
+            "a\nc"
         );
     });
     editor.update(cx, |editor, cx| {
@@ -195,7 +195,7 @@ fn file_block_selection_prevents_editing_previous_text_and_text_navigation_resto
     buffer.update(cx, |buffer, cx| {
         assert_eq!(
             String::from_utf8(buffer.snapshot(cx).text_bytes()).unwrap(),
-            "a\n\nc\n"
+            "a\nc"
         )
     });
     editor.update(cx, |editor, cx| {

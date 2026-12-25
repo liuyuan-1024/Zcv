@@ -176,7 +176,7 @@ fn editor_width_soft_wrap_keeps_mixed_cjk_inside_text_bounds(cx: &mut TestAppCon
                             byte_range,
                             projected_line,
                             ..
-                        } = row.kind();
+                        } = row.text_kind().expect("显示行应为文本行");
                         let row_text = projected_line_text(&display, *projected_line)
                             .expect("显示行文本应可解析");
                         let row_text = &row_text.as_ref()[byte_range.clone()];

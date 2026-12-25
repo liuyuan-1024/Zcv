@@ -401,7 +401,7 @@ fn folded_bracket_highlight_lands_on_merged_row(cx: &mut TestAppContext) {
     let snapshot = cx.read_entity(&editor, |editor, cx| editor.display_snapshot(cx));
     let mut cursor = snapshot.rows(DisplayRow::ZERO, 1);
     let row = cursor.next().expect("视口应可读取");
-    let WrapRowKind::Text { projected_line, .. } = row.kind();
+    let WrapRowKind::Text { projected_line, .. } = row.text_kind().expect("首行应为文本行");
     assert_eq!(
         projected_line_text(&snapshot, *projected_line)
             .unwrap()

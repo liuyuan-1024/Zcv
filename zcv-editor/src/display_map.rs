@@ -590,13 +590,22 @@ impl DisplaySnapshot {
 
     pub(super) fn tab_width_at(&self, row: DisplayRow) -> NonZeroUsize {
         let tab = self.wrap_snapshot().tab_snapshot();
-        self.rows(row, 1).next().map_or_else(
-            || self.buffer_snapshot().language_settings().tab.tab_size,
-            |row| {
-                let WrapRowKind::Text { projected_line, .. } = row.kind();
-                tab.tab_width_at(Line::new(*projected_line))
-            },
-        )
+        self.rows(row, 1)
+            .next()
+            .and_then(|row| {
+                let WrapRowKind::Text { projected_line, .. } = row.text_kind()?;
+                Some(tab.tab_width_at(Line::new(*projected_line)))
+            })
+            .unwrap_or_else(|| self.buffer_snapshot().language_settings().tab.tab_size)
+    }
+
+    pub(super) fn step_text_row(
+        &self,
+        from: DisplayRow,
+        direction: MovementDirection,
+        step: usize,
+    ) -> Option<DisplayRow> {
+        self.block_snapshot.step_text_row(from, direction, step)
     }
 
     pub(super) fn wrap_snapshot(&self) -> &WrapSnapshot {

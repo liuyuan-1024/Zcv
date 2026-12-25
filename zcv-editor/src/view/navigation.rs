@@ -169,63 +169,44 @@ impl Editor {
                         };
                         let goal = f64::from(f32::from(goal_x));
                         vertical_goal = Some(goal);
-                        let last_row = display_snapshot.line_count().saturating_sub(1);
-                        if direction == MovementDirection::Previous
-                            && point.row() == DisplayRow::ZERO
-                        {
-                            return Ok(if extend {
-                                selection
-                                    .with_head(MultiBufferOffset::ZERO)
-                                    .with_goal(Some(goal))
-                            } else {
-                                Selection::caret(MultiBufferOffset::ZERO).with_goal(Some(goal))
-                            });
-                        }
-                        if direction == MovementDirection::Next && point.row().get() >= last_row {
-                            let new_head = display_snapshot.buffer_snapshot().len_bytes();
-                            return Ok(if extend {
-                                selection.with_head(new_head).with_goal(Some(goal))
-                            } else {
-                                Selection::caret(new_head).with_goal(Some(goal))
-                            });
-                        }
-                        let target_row = match direction {
-                            MovementDirection::Previous => {
-                                point.row().get().saturating_sub(row_step)
+                        match display_snapshot.step_text_row(point.row(), direction, row_step) {
+                            Some(target_row) => {
+                                let fold_bias = match direction {
+                                    MovementDirection::Previous => DisplayBias::Left,
+                                    MovementDirection::Next => DisplayBias::Right,
+                                };
+                                let target_column = display_snapshot
+                                    .display_column_for_x(
+                                        target_row,
+                                        goal_x,
+                                        window.text_system(),
+                                        font_size,
+                                        &base_run,
+                                        cx,
+                                    )
+                                    .ok_or_else(|| TextError::InvariantViolation {
+                                        location: "Editor::move_selections",
+                                        detail: "无法测量目标显示行".into(),
+                                    })?;
+                                let (offset, visual_bias) = display_snapshot
+                                    .resolve_display_point(
+                                        DisplayPoint::new(target_row, target_column),
+                                        fold_bias,
+                                    )
+                                    .map_err(|error| TextError::InvariantViolation {
+                                        location: "Editor::move_selections",
+                                        detail: error.to_string(),
+                                    })?;
+                                new_bias = visual_bias;
+                                offset
                             }
-                            MovementDirection::Next => {
-                                point.row().get().saturating_add(row_step).min(last_row)
-                            }
-                        };
-                        let fold_bias = match direction {
-                            MovementDirection::Previous => DisplayBias::Left,
-                            MovementDirection::Next => DisplayBias::Right,
-                        };
-                        let target_row = DisplayRow::new(target_row);
-                        let target_column = display_snapshot
-                            .display_column_for_x(
-                                target_row,
-                                goal_x,
-                                window.text_system(),
-                                font_size,
-                                &base_run,
-                                cx,
-                            )
-                            .ok_or_else(|| TextError::InvariantViolation {
-                                location: "Editor::move_selections",
-                                detail: "无法测量目标显示行".into(),
-                            })?;
-                        let (offset, visual_bias) = display_snapshot
-                            .resolve_display_point(
-                                DisplayPoint::new(target_row, target_column),
-                                fold_bias,
-                            )
-                            .map_err(|error| TextError::InvariantViolation {
-                                location: "Editor::move_selections",
-                                detail: error.to_string(),
-                            })?;
-                        new_bias = visual_bias;
-                        offset
+                            None => match direction {
+                                MovementDirection::Previous => MultiBufferOffset::ZERO,
+                                MovementDirection::Next => {
+                                    display_snapshot.buffer_snapshot().len_bytes()
+                                }
+                            },
+                        }
                     }
                     Motion::DocumentEdge => match direction {
                         MovementDirection::Previous => MultiBufferOffset::ZERO,

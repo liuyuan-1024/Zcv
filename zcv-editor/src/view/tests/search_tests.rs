@@ -494,7 +494,7 @@ fn element_style_pipeline_backgrounds_all_matches(cx: &mut TestAppContext) {
             content_range,
             projected_line,
             ..
-        } = row.kind();
+        } = row.text_kind().expect("首行应为文本行");
         let text = projected_line_text(&display, *projected_line).expect("显示行文本应可解析");
         let tab_width = display.tab_width_at(row.index()).get();
         let rendered: Vec<_> = WrapChunks::new(
@@ -557,7 +557,7 @@ fn backgrounds_render_across_multiple_lines(cx: &mut TestAppContext) {
                 content_range,
                 projected_line,
                 ..
-            } = row.kind();
+            } = row.text_kind().expect("显示行应为文本行");
             let text = projected_line_text(&display, *projected_line).expect("显示行文本应可解析");
             {
                 let tab_width = display.tab_width_at(row.index()).get();
@@ -665,7 +665,7 @@ zcv final
                 content_range,
                 projected_line,
                 ..
-            } = row.kind();
+            } = row.text_kind().expect("显示行应为文本行");
             let text = projected_line_text(&display, *projected_line).expect("显示行文本应可解析");
             {
                 let tab_width = display.tab_width_at(row.index()).get();

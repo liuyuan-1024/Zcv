@@ -18,7 +18,7 @@ use zcv_project::{
     ConflictSet, ConflictSetSnapshot, DiffFileList, GitChangeFile, Project, ProjectDiffKind,
     ProjectDiffSource,
 };
-use zcv_text::{Anchor, BufferId, ByteOffset, Snapshot};
+use zcv_text::{Anchor, BufferId, ByteOffset, Snapshot, TextRange};
 use zcv_workspace::DefaultPage;
 
 const DIFF_CONTEXT_LINES: usize = 2;
@@ -790,9 +790,7 @@ fn manual_lines(text: &Snapshot, range: &Range<Anchor>) -> Range<usize> {
         .end
         .resolve_in(text)
         .expect("展开终点必须属于工作区源");
-    let line = text.byte_to_line(end).unwrap();
-    text.byte_to_line(start).unwrap().get()
-        ..line.get() + usize::from(text.line_start_byte(line).unwrap() < end)
+    ExcerptRange::source_lines(text, TextRange::new(start, end).expect("展开范围必须有效")).0
 }
 
 /// 冲突标记连同上下文构成可见窗口；相邻窗口在组合层只有一个 excerpt。

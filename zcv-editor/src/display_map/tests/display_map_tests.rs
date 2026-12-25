@@ -644,7 +644,10 @@ fn folding_changes_display_rows_and_viewport_contents(cx: &mut TestAppContext) {
     let mut cursor = snapshot.rows(DisplayRow::ZERO, 8);
     let rows: Vec<_> = iter::from_fn(|| cursor.next()).collect();
     assert_eq!(rows.len(), 2);
-    assert!(matches!(rows[1].kind(), WrapRowKind::Text { .. }));
+    assert!(matches!(
+        rows[1].text_kind(),
+        Some(WrapRowKind::Text { .. })
+    ));
 }
 
 #[gpui::test]
@@ -1227,7 +1230,7 @@ fn soft_wrap_splits_wide_lines_into_display_rows(cx: &mut TestAppContext) {
         byte_range,
         indent,
         ..
-    } = rows[1].kind();
+    } = rows[1].text_kind().expect("续行应为文本行");
     assert_eq!(*fragment_index, 1);
     assert!(*indent > 0, "前导空白应产生续行缩进");
     assert!(byte_range.start > 0, "续行应从行中某字节开始");
@@ -1255,7 +1258,7 @@ fn soft_wrap_mixed_commit_message_rows_fit_the_shaped_width(cx: &mut TestAppCont
             indent,
             projected_line,
             ..
-        } = row.kind();
+        } = row.text_kind().expect("显示行应为文本行");
         let text = projected_line_text(&snapshot, *projected_line).expect("显示行文本应可解析");
         let mut rendered = " ".repeat(*indent);
         rendered.push_str(&text.as_ref()[byte_range.clone()]);
@@ -1279,7 +1282,7 @@ fn soft_wrap_without_leading_whitespace_has_zero_indent(cx: &mut TestAppContext)
     let snapshot = display_snapshot(cx, &map);
     let mut cursor = snapshot.rows(DisplayRow::ZERO, display_snapshot(cx, &map).line_count());
     let rows: Vec<_> = iter::from_fn(|| cursor.next()).collect();
-    let WrapRowKind::Text { indent, .. } = rows[1].kind();
+    let WrapRowKind::Text { indent, .. } = rows[1].text_kind().expect("续行应为文本行");
     assert_eq!(*indent, 0, "无前导空白的行不应产生缩进");
 }
 

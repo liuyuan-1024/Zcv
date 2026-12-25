@@ -39,7 +39,7 @@ use std::{
 use gpui::{App, Context, Entity, EntityId, EventEmitter, Subscription};
 use sum_tree::{Bias, SeekTarget, SumTree, TreeMap};
 use unicode_segmentation::UnicodeSegmentation;
-use zcv_buffer_diff::{DiffHunkKind, DiffHunkStaging};
+use zcv_buffer_diff::{DiffHunkKind, DiffHunkStaging, diff_line_boundary};
 use zcv_language::{
     BracketPair, HighlightCache, HighlightSpan, InputScope, JsxTagCloseQuery, LanguageBuffer,
     LanguageBufferEvent, LanguageBufferSnapshot, LanguageRegistry, LanguageSettings, NewlineIndent,
@@ -155,7 +155,8 @@ impl ExcerptRange {
 
     /// 取源文档中一个 0-based、左闭右开的完整逻辑行范围。
     ///
-    /// 范围终点可以等于 `line_count`；
+    /// 范围终点可以等于 `line_count`；非末尾切片不包含末行尾部的 `\n`，
+    /// 由组合层的 `adds_newline` 统一提供 excerpt 之间的结构分隔换行，避免末尾多出空行。
     /// 空文件的 `0..1` 会得到零字节源范围，按组合尾换行不变式在非末尾片段时占一个组合边界行。
     pub fn line_range(source: Entity<LanguageBuffer>, lines: Range<usize>, cx: &App) -> Self {
         let text = source.read(cx).text_snapshot();
@@ -175,17 +176,35 @@ impl ExcerptRange {
         let start = text
             .line_start_byte(Line::new(lines.start))
             .expect("excerpt 起始行必须有效");
-        let end = if lines.end == text.line_count() {
+        let end = if lines.start == lines.end {
+            start
+        } else if lines.end == text.line_count() {
             text.len_bytes()
         } else {
             text.line_start_byte(Line::new(lines.end))
                 .expect("excerpt 终止行必须有效")
+                .checked_sub(1)
+                .unwrap_or(start)
         };
         Self::new(
             source,
             TextRange::new(start, end).expect("excerpt 行范围必须有效"),
             Vec::new(),
         )
+    }
+
+    /// 计算源字节范围覆盖的 0-based、左闭右开逻辑行区间与源总有效行数。
+    ///
+    /// 与 `line_range_from_text` 互为正逆映射；末尾换行后的空光标行不计入有效源码行。
+    pub fn source_lines(text: &Snapshot, range: TextRange) -> (Range<usize>, usize) {
+        let total = diff_line_boundary(text, text.len_bytes());
+        let start = text.byte_to_line(range.start()).unwrap().get();
+        let end = if range.end() == text.len_bytes() {
+            total
+        } else {
+            (text.byte_to_line(range.end()).unwrap().get() + 1).min(total)
+        };
+        (start..end.max(start), total)
     }
 
     pub fn match_count(&self) -> usize {
@@ -1666,13 +1685,10 @@ enum HistoryOwner {
 
 impl EventEmitter<MultiBufferEvent> for MultiBuffer {}
 
-/// 按真实 source 内容定位组合偏移。
-///
-/// 非末尾 excerpt 为分隔而补出的换行不属于任何 source；位于该换行上的光标按编辑语义落到后继 excerpt。
 /// 用累积输出字节游标定位组合偏移所属的映射（O(log n)）。
 ///
-/// 语义与旧的线性扫描一致：命中映射内容的偏移；空片段命中其起点；
-/// 合成换行区域的偏移落到下一个映射；文档末尾命中最后一个映射。
+/// `offset <= content_end` 属于当前映射；超过 `content_end` 的合成换行分隔区落到下一个映射；
+/// 文档末尾命中最后一个映射。
 fn mapping_at_tree(
     excerpts: &SumTree<Excerpt>,
     tree: &SumTree<DiffTransform>,
@@ -1731,17 +1747,16 @@ fn mapping_at_cursor(
             .item()
             .and_then(|_| last.mapping().map(|mapping| (mapping, at)));
     }
-    let (mapping, content_end, is_empty, at) = {
+    let (mapping, content_end, at) = {
         let at = cursor.start().clone();
         let mapping = cursor.mapping()?;
         let content_end = ByteOffset::new(at.bytes + mapping.source_range.len());
-        let is_empty = mapping.source_range.is_empty();
-        (mapping, content_end, is_empty, at)
+        (mapping, content_end, at)
     };
-    if offset < content_end || (is_empty && offset == ByteOffset::new(at.bytes)) {
+    if offset <= content_end {
         return Some((mapping, at));
     }
-    // 落在合成换行区域：优先落到下一个映射，没有下一个则命中最后一个。
+    // 超过 content_end 的偏移落在合成换行分隔区：优先落到下一个映射，没有下一个则命中最后一个。
     cursor.next();
     if cursor.item().is_some() {
         let at = cursor.start().clone();

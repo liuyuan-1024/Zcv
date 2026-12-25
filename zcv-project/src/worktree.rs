@@ -283,6 +283,18 @@ pub(crate) fn read_directory(
         .collect())
 }
 
+/// 按最长前缀匹配路径所属项；嵌套根命中多个时返回最内层根对应的项。
+pub fn longest_matching_prefix<'a, T: ?Sized>(
+    path: &Path,
+    items: impl IntoIterator<Item = &'a T>,
+    root_of: impl Fn(&T) -> &Path,
+) -> Option<&'a T> {
+    items
+        .into_iter()
+        .filter(|item| path.starts_with(root_of(item)))
+        .max_by_key(|item| root_of(item).as_os_str().len())
+}
+
 /// 工作区根集合中路径的所属根；嵌套根命中多个时取最长前缀（最内层根）。
 ///
 /// 所有归属判断与展示相对化共用的唯一规则；
@@ -291,11 +303,7 @@ pub fn owning_workspace_root<'a, R: AsRef<Path> + 'a + ?Sized>(
     path: &Path,
     roots: impl IntoIterator<Item = &'a R>,
 ) -> Option<&'a Path> {
-    roots
-        .into_iter()
-        .map(AsRef::<Path>::as_ref)
-        .filter(|root| path.starts_with(*root))
-        .max_by_key(|root| root.as_os_str().len())
+    longest_matching_prefix(path, roots, AsRef::<Path>::as_ref).map(AsRef::as_ref)
 }
 
 /// 从已加载条目收集可见行：根行 + 按 `expanded` 递归展开。

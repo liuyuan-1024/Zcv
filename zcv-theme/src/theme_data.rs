@@ -34,7 +34,12 @@ pub(crate) fn themes() -> &'static [ThemeData] {
             .iter()
             .map(|entry| {
                 let source = zcv_assets::text(&entry.path).expect("内嵌主题文件应存在");
-                build_theme(entry.id, &source)
+                let appearance = match entry.appearance {
+                    zcv_assets::ThemeAppearance::Dark => WindowAppearance::Dark,
+                    zcv_assets::ThemeAppearance::Light => WindowAppearance::Light,
+                };
+                let root: toml::Table = toml::from_str(&source).expect("内嵌主题文件应为合法 TOML");
+                parse_theme_table(entry.id, &root, appearance).expect("内嵌主题文件应可解析")
             })
             .collect()
     })
@@ -45,24 +50,29 @@ pub(crate) fn theme_by_id(id: &str) -> Option<&'static ThemeData> {
     themes().iter().find(|theme| theme.id == id)
 }
 
-fn build_theme(id: &'static str, source: &str) -> ThemeData {
-    // 内嵌数据错误属于构建期缺陷：直接 panic 暴露，而不是运行时降级掩盖。
-    parse_theme(id, source).expect("内嵌主题文件应可解析")
-}
-
 /// 单一解析器：一次 TOML 解析产出主题的全部数据。
+#[cfg(test)]
 fn parse_theme(id: &'static str, source: &str) -> Option<ThemeData> {
     let root: toml::Table = toml::from_str(source).ok()?;
     let appearance = parse_appearance(&root)?;
+    parse_theme_table(id, &root, appearance)
+}
+
+fn parse_theme_table(
+    id: &'static str,
+    root: &toml::Table,
+    appearance: WindowAppearance,
+) -> Option<ThemeData> {
     Some(ThemeData {
         id,
         appearance,
         colors: parse_colors(root.get("colors")?.as_table()?, appearance)?,
-        syntax_table: Arc::new(parse_syntax_table(&root)?),
+        syntax_table: Arc::new(parse_syntax_table(root)?),
     })
 }
 
 /// 解析主题明暗声明（appearance 字段）。
+#[cfg(test)]
 fn parse_appearance(root: &toml::Table) -> Option<WindowAppearance> {
     match root.get("appearance")?.as_str()? {
         "dark" => Some(WindowAppearance::Dark),

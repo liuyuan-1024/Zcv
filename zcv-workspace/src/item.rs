@@ -438,3 +438,81 @@ impl<T: Item> ItemHandle for Entity<T> {
         self.read(cx).breadcrumb_symbols(cx)
     }
 }
+
+/// 为持有 `source_item` 与 `multi_buffer` 字段的源码派生预览视图展开共用的 `Item` 委托方法。
+#[macro_export]
+macro_rules! delegate_source_preview_item_methods {
+    ($fallback_title:expr) => {
+        fn tab_content_text(&self, cx: &::gpui::App) -> ::gpui::SharedString {
+            self.source_item
+                .item_path(cx)
+                .and_then(|path| {
+                    path.file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| ($fallback_title).to_owned())
+                .into()
+        }
+
+        fn to_item_events(event: &Self::Event, emit: &mut dyn FnMut($crate::ItemEvent)) {
+            emit(event.clone());
+        }
+
+        fn serialized_pane_item(&self, cx: &::gpui::App) -> Option<$crate::SerializedPaneItem> {
+            self.source_item
+                .item_path(cx)
+                .map($crate::SerializedPaneItem::Preview)
+        }
+
+        fn is_dirty(&self, cx: &::gpui::App) -> bool {
+            self.source_item.is_dirty(cx)
+        }
+
+        fn item_path(&self, cx: &::gpui::App) -> Option<::std::path::PathBuf> {
+            self.source_item.item_path(cx)
+        }
+
+        fn multi_buffer(
+            &self,
+            _cx: &::gpui::App,
+        ) -> Option<::gpui::Entity<::zcv_multi_buffer::MultiBuffer>> {
+            Some(self.multi_buffer.clone())
+        }
+
+        fn as_preview_item(
+            &self,
+            self_handle: &::gpui::Entity<Self>,
+            _cx: &::gpui::App,
+        ) -> Option<Box<dyn $crate::PreviewItemHandle>> {
+            Some(Box::new(self_handle.clone()))
+        }
+
+        fn can_save(&self, cx: &::gpui::App) -> bool {
+            self.source_item.can_save(cx)
+        }
+
+        fn conflicted_file_paths(&self, cx: &::gpui::App) -> Vec<::std::path::PathBuf> {
+            self.source_item.conflicted_file_paths(cx)
+        }
+
+        fn save(
+            &mut self,
+            project: ::gpui::Entity<::zcv_project::Project>,
+            conflict_policy: ::zcv_project::FileSaveConflictPolicy,
+            window: &mut ::gpui::Window,
+            cx: &mut ::gpui::Context<Self>,
+        ) -> ::gpui::Task<::anyhow::Result<()>> {
+            self.source_item.save(project, conflict_policy, window, cx)
+        }
+
+        fn reload_conflicted_files(
+            &mut self,
+            project: ::gpui::Entity<::zcv_project::Project>,
+            window: &mut ::gpui::Window,
+            cx: &mut ::gpui::Context<Self>,
+        ) -> ::gpui::Task<::anyhow::Result<()>> {
+            self.source_item
+                .reload_conflicted_files(project, window, cx)
+        }
+    };
+}

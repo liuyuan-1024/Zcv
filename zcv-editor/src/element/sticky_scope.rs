@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use zcv_language::OutlineItem;
-use zcv_multi_buffer::{ExcerptDiffKind, MultiBufferAnchor, MultiBufferOffset};
+use zcv_multi_buffer::{MultiBufferAnchor, MultiBufferOffset};
 use zcv_text::Affinity;
 use zcv_theme::color;
 use zcv_ui::{Divider, MouseInteraction};
@@ -132,15 +132,7 @@ fn source_line_number_for_offset(
     let Ok(line) = buffer.byte_to_line(offset) else {
         return 1;
     };
-    match buffer.excerpt_for_output_line(line.get()) {
-        Some(excerpt) if excerpt.diff_kind() == Some(ExcerptDiffKind::Deleted) => {
-            excerpt.source_start_line() + line.get() - excerpt.output_start_line()
-        }
-        Some(excerpt) => excerpt
-            .source_line_for_output_line(line.get())
-            .unwrap_or(line.get() + 1),
-        None => line.get() + 1,
-    }
+    buffer.display_source_line(line).unwrap_or(line.get() + 1)
 }
 
 /// 计算粘性作用域在下一个文件头靠近时的 Y 坐标；未靠近时固定在 `base_top`。

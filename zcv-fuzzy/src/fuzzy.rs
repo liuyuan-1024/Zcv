@@ -89,24 +89,23 @@ impl Matcher {
                 if position >= 2
                     && let Some(previous) = self.previous[position - 2]
                 {
-                    let gap_base = previous + (position - 2) as i64;
+                    let gap_base = gap_base_score(previous, position - 2);
                     best_gap = Some(best_gap.map_or(gap_base, |best: i64| best.max(gap_base)));
                 }
                 if character != wanted {
                     continue;
                 }
                 let bonus = char_bonus(&chars, position, self.raw_query[query_index]);
-                let base = if query_index == 0 {
-                    Some(-(position as i64) * 2)
-                } else {
-                    let adjacent = position
-                        .checked_sub(1)
-                        .and_then(|previous_position| self.previous[previous_position])
-                        .map(|score| score + 8);
-                    let separated = best_gap.map(|score| score - position as i64 + 1);
-                    adjacent.max(separated)
-                };
-                self.current[position] = base.map(|score| score + bonus);
+                let adjacent = position
+                    .checked_sub(1)
+                    .and_then(|previous_position| self.previous[previous_position]);
+                let base = step_base_score(
+                    query_index,
+                    position,
+                    adjacent.map(|score| (score, 0)),
+                    best_gap.map(|score| (score, 0)),
+                );
+                self.current[position] = base.map(|(score, _)| score + bonus);
             }
             mem::swap(&mut self.previous, &mut self.current);
         }
@@ -165,7 +164,7 @@ impl Matcher {
                 if position >= 2
                     && let Some(prev_score) = previous[position - 2]
                 {
-                    let gap_base = prev_score + (position - 2) as i64;
+                    let gap_base = gap_base_score(prev_score, position - 2);
                     if best_gap.is_none_or(|(best, _)| gap_base > best) {
                         best_gap = Some((gap_base, position - 2));
                     }
@@ -174,26 +173,12 @@ impl Matcher {
                     continue;
                 }
                 let bonus = char_bonus(&chars, position, self.raw_query[query_index]);
-                let choice = if query_index == 0 {
-                    Some((-(position as i64) * 2, usize::MAX))
-                } else {
-                    let adjacent = position
-                        .checked_sub(1)
-                        .and_then(|prev_pos| previous[prev_pos].map(|score| (score + 8, prev_pos)));
-                    let separated =
-                        best_gap.map(|(score, prev_pos)| (score - position as i64 + 1, prev_pos));
-                    match (adjacent, separated) {
-                        (Some(left), Some(right)) => {
-                            if left.0 >= right.0 {
-                                Some(left)
-                            } else {
-                                Some(right)
-                            }
-                        }
-                        (left, right) => left.or(right),
-                    }
-                };
-                if let Some((base, parent)) = choice {
+                let adjacent = position
+                    .checked_sub(1)
+                    .and_then(|prev_pos| previous[prev_pos].map(|score| (score, prev_pos)));
+                if let Some((base, parent)) =
+                    step_base_score(query_index, position, adjacent, best_gap)
+                {
                     current[position] = Some(base + bonus);
                     parents[query_index][position] = parent;
                 }
@@ -216,6 +201,33 @@ impl Matcher {
             pos = parents[query_index][pos];
         }
         positions
+    }
+}
+
+fn gap_base_score(previous: i64, previous_position: usize) -> i64 {
+    previous + previous_position as i64
+}
+
+fn step_base_score(
+    query_index: usize,
+    position: usize,
+    adjacent: Option<(i64, usize)>,
+    best_gap: Option<(i64, usize)>,
+) -> Option<(i64, usize)> {
+    if query_index == 0 {
+        return Some((-(position as i64) * 2, usize::MAX));
+    }
+    let adjacent = adjacent.map(|(score, prev_pos)| (score + 8, prev_pos));
+    let separated = best_gap.map(|(score, prev_pos)| (score - position as i64 + 1, prev_pos));
+    match (adjacent, separated) {
+        (Some(left), Some(right)) => {
+            if left.0 >= right.0 {
+                Some(left)
+            } else {
+                Some(right)
+            }
+        }
+        (left, right) => left.or(right),
     }
 }
 

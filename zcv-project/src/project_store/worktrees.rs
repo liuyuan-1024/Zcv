@@ -17,7 +17,8 @@ use zcv_path::{
 };
 
 use crate::worktree::{
-    TreeFilter, Worktree, WorktreeEntry, WorktreeSearchPlan, children_sorted, read_directory,
+    TreeFilter, Worktree, WorktreeEntry, WorktreeSearchPlan, children_sorted,
+    longest_matching_prefix, read_directory,
 };
 
 use super::{FileWatcherError, FileWatcherOperation, Project, ProjectEvent};
@@ -154,12 +155,11 @@ impl WorktreeSet {
 
     /// 路径所属的 worktree 下标；嵌套根命中多个时取最长前缀（最内层根）。
     pub(super) fn index_for_path(&self, path: &Path) -> Option<usize> {
+        let matched =
+            longest_matching_prefix(path, &self.entries, |worktree| worktree.root.as_path())?;
         self.entries
             .iter()
-            .enumerate()
-            .filter(|(_, worktree)| path.starts_with(worktree.root.as_path()))
-            .max_by_key(|(_, worktree)| worktree.root.as_path().as_os_str().len())
-            .map(|(index, _)| index)
+            .position(|worktree| std::ptr::eq(worktree, matched))
     }
 
     pub(super) fn root_for_path(&self, path: &Path) -> Option<&Path> {

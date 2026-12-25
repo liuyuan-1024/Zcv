@@ -177,14 +177,10 @@ pub(super) fn editor_hunk_marker_color(
     }
 }
 
-/// 一个连续显示行区间在当前窗口内的纵向范围，以及首 / 末行是否可见。
-///
-/// 块的端点滚出窗口时不画对应水平边框，避免在视口边缘出现一条假线。
-pub(super) fn visible_block_extent(
-    lines: &[LayoutLine],
+fn visible_block_endpoints<'a>(
+    lines: &'a [LayoutLine],
     block: &Range<usize>,
-    line_height: Pixels,
-) -> Option<(Pixels, Pixels, bool, bool)> {
+) -> Option<(&'a LayoutLine, &'a LayoutLine)> {
     let mut first: Option<&LayoutLine> = None;
     let mut last: Option<&LayoutLine> = None;
     for line in lines.iter().filter(|line| block.contains(&line.row.get())) {
@@ -193,8 +189,18 @@ pub(super) fn visible_block_extent(
         }
         last = Some(line);
     }
-    let first = first?;
-    let last = last?;
+    Some((first?, last?))
+}
+
+/// 一个连续显示行区间在当前窗口内的纵向范围，以及首 / 末行是否可见。
+///
+/// 块的端点滚出窗口时不画对应水平边框，避免在视口边缘出现一条假线。
+pub(super) fn visible_block_extent(
+    lines: &[LayoutLine],
+    block: &Range<usize>,
+    line_height: Pixels,
+) -> Option<(Pixels, Pixels, bool, bool)> {
+    let (first, last) = visible_block_endpoints(lines, block)?;
     // lines 按显示行升序排列，首尾行即块在窗口内的上下边界。
     let top = first.origin.y;
     let bottom = last.origin.y + line_height;
@@ -215,39 +221,26 @@ pub(super) fn paint_hollow_block_edges(
     right: Pixels,
     colors: &color::ThemeColors,
 ) {
-    let mut first: Option<&LayoutLine> = None;
-    let mut last: Option<&LayoutLine> = None;
-    for line in lines.iter().filter(|line| block.contains(&line.row.get())) {
-        if first.is_none() {
-            first = Some(line);
-        }
-        last = Some(line);
-    }
-    let (Some(first), Some(last)) = (first, last) else {
+    let Some((first, last)) = visible_block_endpoints(lines, block) else {
         return;
     };
-    let thickness = px(1.);
+    let bounds = Bounds::from_corners(
+        point(left, first.origin.y),
+        point(right, last.origin.y + line_height),
+    );
     if first.row.get() == block.start
         && let Some(color) = first
             .git_diff
             .and_then(|status| diff_hollow_border_color(colors, status.kind))
     {
-        let top = first.origin.y;
-        window.paint_quad(fill(
-            Bounds::from_corners(point(left, top), point(right, top + thickness)),
-            color,
-        ));
+        paint_horizontal_block_edges(window, bounds, true, false, color);
     }
     if last.row.get() + 1 == block.end
         && let Some(color) = last
             .git_diff
             .and_then(|status| diff_hollow_border_color(colors, status.kind))
     {
-        let bottom = last.origin.y + line_height;
-        window.paint_quad(fill(
-            Bounds::from_corners(point(left, bottom - thickness), point(right, bottom)),
-            color,
-        ));
+        paint_horizontal_block_edges(window, bounds, false, true, color);
     }
 }
 

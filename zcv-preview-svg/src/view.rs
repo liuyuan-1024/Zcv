@@ -6,17 +6,13 @@
 use std::path::PathBuf;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString,
-    Subscription, Task, Window, prelude::*, size,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, Subscription,
+    Task, Window, prelude::*, size,
 };
 use zcv_multi_buffer::MultiBuffer;
-use zcv_project::Project;
 use zcv_theme::color;
 use zcv_ui::{CanvasImageContent, CanvasViewport, CanvasViewportOptions};
-use zcv_workspace::{
-    Item, ItemEvent, ItemHandle, PreviewDocument, PreviewItem, PreviewItemHandle,
-    SerializedPaneItem,
-};
+use zcv_workspace::{Item, ItemEvent, ItemHandle, PreviewDocument, PreviewItem};
 
 use crate::renderer::{RasterizedSvg, SVG_PREVIEW_MIN_DISPLAY_EDGE, rasterize_svg};
 
@@ -197,74 +193,7 @@ fn svg_display_scale(image_size: gpui::Size<gpui::Pixels>, raster_scale: f32) ->
 impl Item for SvgPreviewView {
     type Event = ItemEvent;
 
-    fn tab_content_text(&self, cx: &App) -> SharedString {
-        self.source_item
-            .item_path(cx)
-            .and_then(|path| {
-                path.file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-            })
-            .unwrap_or_else(|| "SVG 预览".to_owned())
-            .into()
-    }
-
-    fn to_item_events(event: &Self::Event, emit: &mut dyn FnMut(ItemEvent)) {
-        emit(event.clone());
-    }
-
-    fn serialized_pane_item(&self, cx: &App) -> Option<SerializedPaneItem> {
-        self.source_item
-            .item_path(cx)
-            .map(SerializedPaneItem::Preview)
-    }
-
-    fn is_dirty(&self, cx: &App) -> bool {
-        self.source_item.is_dirty(cx)
-    }
-
-    fn item_path(&self, cx: &App) -> Option<PathBuf> {
-        self.source_item.item_path(cx)
-    }
-
-    fn multi_buffer(&self, _cx: &App) -> Option<Entity<MultiBuffer>> {
-        Some(self.multi_buffer.clone())
-    }
-
-    fn as_preview_item(
-        &self,
-        self_handle: &Entity<Self>,
-        _cx: &App,
-    ) -> Option<Box<dyn PreviewItemHandle>> {
-        Some(Box::new(self_handle.clone()))
-    }
-
-    fn can_save(&self, cx: &App) -> bool {
-        self.source_item.can_save(cx)
-    }
-
-    fn conflicted_file_paths(&self, cx: &App) -> Vec<PathBuf> {
-        self.source_item.conflicted_file_paths(cx)
-    }
-
-    fn save(
-        &mut self,
-        project: Entity<Project>,
-        conflict_policy: zcv_project::FileSaveConflictPolicy,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Task<anyhow::Result<()>> {
-        self.source_item.save(project, conflict_policy, window, cx)
-    }
-
-    fn reload_conflicted_files(
-        &mut self,
-        project: Entity<Project>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Task<anyhow::Result<()>> {
-        self.source_item
-            .reload_conflicted_files(project, window, cx)
-    }
+    zcv_workspace::delegate_source_preview_item_methods!("SVG 预览");
 }
 
 impl PreviewItem for SvgPreviewView {

@@ -1419,7 +1419,7 @@ impl FoldMap {
                         ..FoldOffset::new(MultiBufferOffset::new(new_range.1)),
                 });
             }
-            consolidate_fold_edits(fold_edits)
+            consolidate_projection_edits(fold_edits)
         };
 
         self.snapshot.transforms = new_transforms;
@@ -1720,35 +1720,16 @@ fn push_isomorphic(transforms: &mut SumTree<Transform>, summary: MBTextSummary) 
     }
 }
 
-fn consolidate_fold_edits(mut edits: Vec<FoldEdit>) -> Vec<FoldEdit> {
+fn consolidate_projection_edits<O: Ord + Copy>(
+    mut edits: Vec<ProjectionEdit<O>>,
+) -> Vec<ProjectionEdit<O>> {
     edits.sort_unstable_by(|a, b| {
         a.old
             .start
             .cmp(&b.old.start)
             .then_with(|| b.old.end.cmp(&a.old.end))
     });
-    let mut merged: Vec<FoldEdit> = Vec::with_capacity(edits.len());
-    for edit in edits {
-        match merged.last_mut() {
-            Some(prev) if prev.old.end >= edit.old.start => {
-                prev.old.end = prev.old.end.max(edit.old.end);
-                prev.new.start = prev.new.start.min(edit.new.start);
-                prev.new.end = prev.new.end.max(edit.new.end);
-            }
-            _ => merged.push(edit),
-        }
-    }
-    merged
-}
-
-fn consolidate_fold_buffer_edits(mut edits: Vec<FoldBufferEdit>) -> Vec<FoldBufferEdit> {
-    edits.sort_unstable_by(|a, b| {
-        a.old
-            .start
-            .cmp(&b.old.start)
-            .then_with(|| b.old.end.cmp(&a.old.end))
-    });
-    let mut merged: Vec<FoldBufferEdit> = Vec::with_capacity(edits.len());
+    let mut merged: Vec<ProjectionEdit<O>> = Vec::with_capacity(edits.len());
     for edit in edits {
         match merged.last_mut() {
             Some(prev) if prev.old.end >= edit.old.start => {
@@ -1950,7 +1931,7 @@ impl FoldMapWriter<'_> {
         }
 
         let input = self.0.snapshot.input.clone();
-        let edits = self.0.sync(input, consolidate_fold_buffer_edits(edits));
+        let edits = self.0.sync(input, consolidate_projection_edits(edits));
         (self.0.snapshot.clone(), edits)
     }
 

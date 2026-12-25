@@ -138,6 +138,18 @@ impl MultiBufferSnapshot {
         Some(start..end)
     }
 
+    /// 将组合输出行号解析为 1-based 显示源行号（含 Deleted 修订行；单文件文档返回 `output_line + 1`）。
+    pub fn display_source_line(&self, output_line: Line) -> Option<usize> {
+        let line = output_line.get();
+        match self.excerpt_for_output_line(line) {
+            Some(excerpt) if excerpt.diff_kind() == Some(ExcerptDiffKind::Deleted) => {
+                Some(excerpt.source_start_line() + line - excerpt.output_start_line())
+            }
+            Some(excerpt) => excerpt.source_line_for_output_line(line),
+            None => Some(line + 1),
+        }
+    }
+
     /// 组合逻辑行内容的字节范围（不含行尾 `\r`/`\n`）。
     pub fn line_content_byte_range(&self, line: Line) -> Option<Range<MultiBufferOffset>> {
         let range = self.line_byte_range(line)?;

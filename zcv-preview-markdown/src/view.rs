@@ -6,19 +6,12 @@ mod interaction;
 mod media;
 mod render;
 
-use std::{
-    any::TypeId,
-    cell::Cell,
-    ops::Range,
-    path::{Path, PathBuf},
-    rc::Rc,
-};
+use std::{any::TypeId, cell::Cell, ops::Range, path::Path, rc::Rc};
 
 use gpui::{
     AnyEntity, App, Bounds, Context, CursorStyle, DispatchPhase, Entity, EventEmitter, FocusHandle,
     Focusable, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Render, ScrollHandle, SharedString, Subscription, Task, Window, canvas, div, point, prelude::*,
-    px,
+    Render, ScrollHandle, Subscription, Window, canvas, div, point, prelude::*, px,
 };
 use zcv_actions::{Copy, SelectAll, SelectDown, SelectLeft, SelectRight, SelectUp};
 use zcv_editor::Editor;
@@ -28,8 +21,8 @@ use zcv_text::Affinity;
 use zcv_theme::{color, scale};
 use zcv_ui::Scrollbar;
 use zcv_workspace::{
-    Item, ItemEvent, ItemHandle, OpenPathCallback, PreviewDocument, PreviewItem, PreviewItemHandle,
-    SerializedPaneItem, typography_for_window,
+    Item, ItemEvent, ItemHandle, OpenPathCallback, PreviewDocument, PreviewItem,
+    typography_for_window,
 };
 
 use crate::document::Block;
@@ -477,34 +470,7 @@ fn reveal_offset_in_layout(
 impl Item for MarkdownPreviewView {
     type Event = ItemEvent;
 
-    fn tab_content_text(&self, cx: &App) -> SharedString {
-        self.source_item
-            .item_path(cx)
-            .and_then(|path| {
-                path.file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-            })
-            .unwrap_or_else(|| "Markdown Preview".to_owned())
-            .into()
-    }
-
-    fn to_item_events(event: &Self::Event, emit: &mut dyn FnMut(ItemEvent)) {
-        emit(event.clone());
-    }
-
-    fn serialized_pane_item(&self, cx: &App) -> Option<SerializedPaneItem> {
-        self.source_item
-            .item_path(cx)
-            .map(SerializedPaneItem::Preview)
-    }
-
-    fn is_dirty(&self, cx: &App) -> bool {
-        self.source_item.is_dirty(cx)
-    }
-
-    fn item_path(&self, cx: &App) -> Option<PathBuf> {
-        self.source_item.item_path(cx)
-    }
+    zcv_workspace::delegate_source_preview_item_methods!("Markdown Preview");
 
     fn navigate_to_byte_range(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> bool {
         let len = self
@@ -550,46 +516,6 @@ impl Item for MarkdownPreviewView {
         self.pending_reveal = Some(anchor);
         cx.notify();
         true
-    }
-
-    fn multi_buffer(&self, _cx: &App) -> Option<Entity<MultiBuffer>> {
-        Some(self.multi_buffer.clone())
-    }
-
-    fn as_preview_item(
-        &self,
-        self_handle: &Entity<Self>,
-        _cx: &App,
-    ) -> Option<Box<dyn PreviewItemHandle>> {
-        Some(Box::new(self_handle.clone()))
-    }
-
-    fn can_save(&self, cx: &App) -> bool {
-        self.source_item.can_save(cx)
-    }
-
-    fn conflicted_file_paths(&self, cx: &App) -> Vec<PathBuf> {
-        self.source_item.conflicted_file_paths(cx)
-    }
-
-    fn save(
-        &mut self,
-        project: Entity<Project>,
-        conflict_policy: zcv_project::FileSaveConflictPolicy,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Task<anyhow::Result<()>> {
-        self.source_item.save(project, conflict_policy, window, cx)
-    }
-
-    fn reload_conflicted_files(
-        &mut self,
-        project: Entity<Project>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Task<anyhow::Result<()>> {
-        self.source_item
-            .reload_conflicted_files(project, window, cx)
     }
 
     fn act_as_type(

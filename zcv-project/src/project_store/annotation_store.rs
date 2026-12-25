@@ -15,6 +15,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use zcv_language::LanguageBuffer;
+use zcv_path::RelativePathBuf;
 use zcv_text::{Anchor, Line, Snapshot, TextRange, TextRead};
 
 const FILE: &str = ".zcv/annotations.json";
@@ -416,20 +417,17 @@ impl Project {
         &'a self,
         path: &'a Path,
     ) -> impl Iterator<Item = &'a Annotation> {
-        self.root_for_path(path).into_iter().flat_map(move |root| {
-            self.annotations
-                .roots
-                .get(root)
-                .into_iter()
-                .flat_map(move |r| {
-                    let file = path.strip_prefix(root).expect("路径属于当前项目根");
-                    let file = file
-                        .to_string_lossy()
-                        .replace(std::path::MAIN_SEPARATOR, "/");
-                    let start = r.items.partition_point(|a| a.file < file);
-                    r.items[start..].iter().take_while(move |a| a.file == file)
-                })
-        })
+        self.root_for_path(path)
+            .into_iter()
+            .filter_map(move |root| {
+                let r = self.annotations.roots.get(root)?;
+                let file = relative(root, path).ok()?;
+                Some((r, file))
+            })
+            .flat_map(|(r, file)| {
+                let start = r.items.partition_point(|a| a.file < file);
+                r.items[start..].iter().take_while(move |a| a.file == file)
+            })
     }
     fn report_annotations(result: Result<()>, cx: &mut Context<Self>) -> bool {
         match result {
@@ -746,13 +744,10 @@ impl Project {
     }
 }
 fn relative(root: &Path, path: &Path) -> Result<String> {
-    let file = path
-        .strip_prefix(root)?
-        .to_str()
-        .context("标注路径不是 UTF-8")?
-        .replace(std::path::MAIN_SEPARATOR, "/");
-    ensure!(!file.is_empty() && !file.contains('\\'), "无效的标注路径");
-    Ok(file)
+    let rel = path.strip_prefix(root)?;
+    let rel = RelativePathBuf::from_path(rel).context("无效的标注路径")?;
+    ensure!(!rel.is_empty(), "无效的标注路径");
+    Ok(rel.as_str().to_owned())
 }
 
 #[cfg(test)]

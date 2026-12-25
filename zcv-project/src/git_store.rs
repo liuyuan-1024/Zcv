@@ -62,6 +62,7 @@ use zcv_path::{AbsolutePathBuf, RelativePathBuf, normalize_for_comparison};
 #[cfg(test)]
 use zcv_text::{Buffer, BufferConfig};
 
+use crate::longest_matching_prefix;
 #[cfg(test)]
 use crate::text_file::UnsupportedTextReason;
 
@@ -1164,10 +1165,9 @@ impl GitStore {
     /// UI 线程：提交 job 结果，比对旧快照后发出对应事件。
     /// 最长前缀匹配仓库（调用方保证路径已 canonicalize）。
     fn repo_for_path(&self, path: &Path) -> Option<&Repository> {
-        self.repositories
-            .iter()
-            .filter(|repository| path.starts_with(repository.repository.working_directory()))
-            .max_by_key(|repository| repository.repository.working_directory().as_os_str().len())
+        longest_matching_prefix(path, &self.repositories, |repository| {
+            repository.repository.working_directory()
+        })
     }
 
     /// 按仓库分组路径（最长前缀匹配），返回 (仓库列表, 每仓库的相对路径组)。

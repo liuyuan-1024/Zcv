@@ -22,7 +22,9 @@ use zcv_actions::TreeActivate;
 use zcv_editor::Editor;
 use zcv_git::FileStatus;
 use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
-use zcv_project::{GitStoreEvent, Project, ProjectEvent, WorktreeEntry, translate_path};
+use zcv_project::{
+    GitStoreEvent, Project, ProjectEvent, WorktreeEntry, longest_matching_prefix, translate_path,
+};
 use zcv_theme::{color, fixed, scale};
 use zcv_ui::{
     ConfirmOverlay, ContextMenuHost, Scrollbar, Text, ToastKind, TreeState, content_inset,
@@ -477,10 +479,7 @@ impl ProjectTreePanel {
 
     /// 面板根集合中路径的所属根；嵌套根命中多个时取最长前缀（最内层根）。
     pub(crate) fn owning_root(&self, path: &Path) -> Option<&AbsolutePathBuf> {
-        self.roots
-            .iter()
-            .filter(|root| path.starts_with(root.as_path()))
-            .max_by_key(|root| root.as_os_str().len())
+        longest_matching_prefix(path, &self.roots, |root| root.as_path())
     }
 
     /// 将活动文件标记，并在它不在视口内时滚动到可见区域。

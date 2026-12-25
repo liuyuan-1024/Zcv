@@ -1,5 +1,6 @@
 //! Git 分组的成员语义与有序文件集合，不包含界面或文档投影状态。
 use super::RepositorySnapshot;
+use crate::owning_workspace_root;
 use std::path::{Path, PathBuf};
 use zcv_git::{FileStatus, GitRevision, StatusCode};
 use zcv_path::compare_tree_entries;
@@ -89,11 +90,8 @@ pub fn diff_file_list<'a>(
         .iter()
         .filter_map(|(relative, entry)| {
             let path = workdir.join(relative.as_path());
-            let owner = repositories
-                .iter()
-                .filter(|(candidate, _)| path.starts_with(candidate))
-                .max_by_key(|(candidate, _)| candidate.components().count())
-                .map(|(candidate, _)| *candidate);
+            let owner =
+                owning_workspace_root(&path, repositories.iter().map(|(candidate, _)| *candidate));
             (kind.includes(entry.status) && owner == Some(workdir)).then_some(GitChangeFile {
                 path,
                 status: entry.status,

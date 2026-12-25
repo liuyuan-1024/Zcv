@@ -10,6 +10,7 @@ use std::{
     sync::Arc,
 };
 
+use crate::longest_matching_prefix;
 use gpui::Context;
 use zcv_git::{FileStatus, GitRepository, GitRevision};
 use zcv_path::{AbsolutePathBuf, RelativePathBuf};
@@ -399,10 +400,9 @@ impl GitStatusSnapshot {
     }
 
     pub(super) fn repository_for_path(&self, path: &Path) -> Option<&GitRepositoryStatusSnapshot> {
-        self.repositories
-            .iter()
-            .filter(|repository| path.starts_with(&repository.working_directory))
-            .max_by_key(|repository| repository.working_directory.components().count())
+        longest_matching_prefix(path, &self.repositories, |repository| {
+            repository.working_directory.as_path()
+        })
     }
 
     pub(super) fn status_for_path(&self, path: &Path) -> Option<&StatusEntry> {

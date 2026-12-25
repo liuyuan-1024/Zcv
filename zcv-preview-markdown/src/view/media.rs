@@ -242,6 +242,19 @@ pub(super) fn collect_math_sources(blocks: &[Block]) -> HashMap<String, bool> {
     sources
 }
 
+fn rasterize_svg_image(svg: &str, renderer: SvgRenderer) -> Result<MathImage, String> {
+    let image = Image::from_bytes(ImageFormat::Svg, svg.as_bytes().to_vec())
+        .to_image_data(renderer)
+        .map_err(|error| error.to_string())?;
+    // SVG 光栅化时按 SMOOTH_SVG_SCALE_FACTOR 放大，逻辑宽度需还原后再用于文本流占位。
+    let raw = image.size(0);
+    let size = size(
+        px(raw.width.0 as f32 / SMOOTH_SVG_SCALE_FACTOR),
+        px(raw.height.0 as f32 / SMOOTH_SVG_SCALE_FACTOR),
+    );
+    Ok(MathImage { image, size })
+}
+
 pub(super) fn render_math(
     source: &str,
     _display: bool,
@@ -265,16 +278,7 @@ pub(super) fn render_math(
             ..Default::default()
         },
     );
-    let image = Image::from_bytes(ImageFormat::Svg, svg.as_bytes().to_vec())
-        .to_image_data(renderer)
-        .map_err(|error| error.to_string())?;
-    // SVG 光栅化时按 SMOOTH_SVG_SCALE_FACTOR 放大，逻辑宽度需还原后再用于文本流占位。
-    let raw = image.size(0);
-    let size = size(
-        px(raw.width.0 as f32 / SMOOTH_SVG_SCALE_FACTOR),
-        px(raw.height.0 as f32 / SMOOTH_SVG_SCALE_FACTOR),
-    );
-    Ok(MathImage { image, size })
+    rasterize_svg_image(&svg, renderer)
 }
 
 pub(super) fn collect_mermaid_sources(blocks: &[Block]) -> Vec<String> {
@@ -301,15 +305,7 @@ pub(super) fn collect_mermaid_sources(blocks: &[Block]) -> Vec<String> {
 
 pub(super) fn render_mermaid(source: &str, renderer: SvgRenderer) -> Result<MathImage, String> {
     let svg = render_mermaid_svg(source)?;
-    let image = Image::from_bytes(ImageFormat::Svg, svg.as_bytes().to_vec())
-        .to_image_data(renderer)
-        .map_err(|error| error.to_string())?;
-    let raw = image.size(0);
-    let size = size(
-        px(raw.width.0 as f32 / SMOOTH_SVG_SCALE_FACTOR),
-        px(raw.height.0 as f32 / SMOOTH_SVG_SCALE_FACTOR),
-    );
-    Ok(MathImage { image, size })
+    rasterize_svg_image(&svg, renderer)
 }
 
 pub(super) fn render_mermaid_svg(source: &str) -> Result<String, String> {

@@ -28,8 +28,8 @@ use zcv_actions::{
 };
 use zcv_language::{AutoClosePair, BracketPair, LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{
-    DiffExcerptRanges, DiffFile, ExcerptDiffKind, ExcerptLocation, MultiBuffer, MultiBufferAnchor,
-    MultiBufferEvent, MultiBufferOffset, MultiBufferSnapshot, PathOrder,
+    DiffExcerptRanges, DiffFile, ExcerptLocation, MultiBuffer, MultiBufferAnchor, MultiBufferEvent,
+    MultiBufferOffset, MultiBufferSnapshot, PathOrder,
 };
 use zcv_settings::{CursorShape, SettingsStore, SoftWrapMode};
 use zcv_text::{
@@ -1408,22 +1408,9 @@ impl Editor {
             return String::new();
         };
         // 行号：excerpt 映射回的源行已是 1 起始（source_start_line 约定，与 gutter/悬浮标题一致）；
-        // 单文件文档的组合行是 0 起始，需转 1 起始显示。
-        let line = match multi_snapshot.excerpt_for_output_line(point.line().get()) {
-            // Deleted 片段的内容来自 Git 修订文本：光标停留在修订文本上，显示修订文本中的行列（该行在修订版本中的真实行号）。
-            Some(excerpt) if excerpt.diff_kind() == Some(ExcerptDiffKind::Deleted) => {
-                excerpt.source_start_line() + point.line().get() - excerpt.output_start_line()
-            }
-            // 片段内输出文本与源文本一致，列号直接沿用。
-            Some(excerpt) => {
-                let Some(source_line) = excerpt.source_line_for_output_line(point.line().get())
-                else {
-                    return String::new();
-                };
-                source_line
-            }
-            // 单文件文档：组合坐标即源坐标。
-            None => point.line().get() + 1,
+        // Deleted 片段显示修订文本中的真实行号；单文件文档由组合行转 1 起始显示。
+        let Some(line) = multi_snapshot.display_source_line(point.line()) else {
+            return String::new();
         };
         let column = point.column().get() + 1;
         format!("{line}:{column}")

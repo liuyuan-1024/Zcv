@@ -5,7 +5,6 @@
 //! 事件匹配使用规范化路径，读取和原子替换使用配置入口路径。
 
 use std::{
-    fs,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -14,6 +13,7 @@ use std::{
 use futures::StreamExt as _;
 use gpui::{App, AppContext as _, Global, Task};
 use zcv_fs_watch::{FsWatcher, PathEvent, PathEventKind, Watcher};
+use zcv_path::AbsolutePathBuf;
 
 use super::{
     config_dir,
@@ -107,7 +107,9 @@ pub fn init(cx: &mut App) {
 }
 
 fn canonical_or_original(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    AbsolutePathBuf::canonicalize(path)
+        .map(Into::into)
+        .unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// 只有设置文件本身的变更，或配置目录的 Rescan，才需要重读设置。

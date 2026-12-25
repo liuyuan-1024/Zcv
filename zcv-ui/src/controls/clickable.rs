@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use gpui::{
     AbsoluteLength, AnyElement, App, BoxShadow, ClickEvent, CursorStyle, DefiniteLength, Div,
-    ElementId, IntoElement, MouseButton, MouseUpEvent, ParentElement, Pixels, RenderOnce, Rgba,
-    Stateful, Window, div, prelude::*, px,
+    ElementId, FocusHandle, IntoElement, MouseButton, MouseUpEvent, ParentElement, Pixels,
+    RenderOnce, Rgba, Stateful, Window, div, prelude::*, px,
 };
 use zcv_theme::{color, radius, scale, typography};
 
@@ -311,6 +311,25 @@ impl RenderOnce for Clickable {
     }
 }
 
+pub(crate) fn attach_keyboard_focus(
+    focus: &FocusHandle,
+    element: Stateful<Div>,
+    ring: Rgba,
+) -> Stateful<Div> {
+    crate::overlays::register_focus_stop(focus);
+    element
+        .track_focus(focus)
+        .tab_index(0)
+        .focus_visible(move |style| {
+            // ButtonStyle::Solid 自带 1px border，会遮挡同宽的 inset shadow；同时覆盖 border_color 确保实体与幽灵按钮均有清晰聚焦框。
+            style.border_color(ring).shadow(vec![
+                BoxShadow::new(Pixels::ZERO, Pixels::ZERO, ring.into())
+                    .spread_radius(px(1.0))
+                    .inset(),
+            ])
+        })
+}
+
 pub(crate) fn keyboard_focus(
     id: ElementId,
     element: Stateful<Div>,
@@ -324,18 +343,7 @@ pub(crate) fn keyboard_focus(
         })
         .read(cx)
         .clone();
-    crate::overlays::register_focus_stop(&focus);
-    element
-        .track_focus(&focus)
-        .tab_index(0)
-        .focus_visible(move |style| {
-            // ButtonStyle::Solid 自带 1px border，会遮挡同宽的 inset shadow；同时覆盖 border_color 确保实体与幽灵按钮均有清晰聚焦框。
-            style.border_color(ring).shadow(vec![
-                BoxShadow::new(Pixels::ZERO, Pixels::ZERO, ring.into())
-                    .spread_radius(px(1.0))
-                    .inset(),
-            ])
-        })
+    attach_keyboard_focus(&focus, element, ring)
 }
 
 #[cfg(test)]

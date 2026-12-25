@@ -15,6 +15,7 @@ use gpui::{
 use zcv_actions::{CommandMetadata, FocusQuickAccess, commands};
 use zcv_fuzzy::{MatchScore, Matcher};
 use zcv_multi_buffer::{MultiBufferSnapshot, OutlineEntry};
+use zcv_path::RelativePathBuf;
 use zcv_picker::{PICKER_LIST_PADDING, Picker, PickerDelegate};
 use zcv_project::{Project, ProjectEvent, owning_workspace_root};
 use zcv_text::BufferVersion;
@@ -49,7 +50,8 @@ impl FileCandidate {
         // 嵌套根命中多个时取最长前缀，相对路径最短；项目外单文件保留完整路径。
         let relative = owning_workspace_root(&path, roots)
             .and_then(|root| path.strip_prefix(root).ok())
-            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+            .and_then(|rel| RelativePathBuf::from_path(rel).ok())
+            .map(|rel| rel.as_str().to_owned())
             .unwrap_or_else(|| path.to_string_lossy().replace('\\', "/"));
         let name = path
             .file_name()

@@ -3,7 +3,7 @@ use zcv_theme::{color, scale};
 
 use crate::{
     ButtonStyle, Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, OverlayAnchor,
-    PopoverLayer, SvgIcon,
+    PopoverLayer, SvgIcon, controls::clickable::attach_keyboard_focus,
 };
 
 /// 显示当前值并打开锚定菜单。每次打开使用调用方当前提供的条目。
@@ -85,9 +85,8 @@ impl RenderOnce for DropdownMenu {
                     ),
             )
             .render_root(cx)
-            .debug_selector(|| "dropdown-trigger".into())
-            .track_focus(&focus)
-            .focus_visible(move |style| style.border_color(colors.border_focused));
+            .debug_selector(|| "dropdown-trigger".into());
+        let trigger = attach_keyboard_focus(&focus, trigger, colors.border_focused);
 
         div()
             .id(self.id)

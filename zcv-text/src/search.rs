@@ -88,27 +88,7 @@ impl PreparedSearchQuery {
         snapshot: &Snapshot,
         word_boundary: WordBoundaryPolicy,
     ) -> SearchTextResult<SearchQueryResult> {
-        if let Some(regex) = &self.regex {
-            search_regex_streaming_with_regex(
-                snapshot,
-                snapshot.version(),
-                &self.query.query,
-                regex,
-                RegexSearchOptions::new().with_case_sensitive(self.query.case_sensitive),
-            )
-            .map(SearchQueryResult::Regex)
-        } else {
-            search_in_text(
-                snapshot,
-                snapshot.version(),
-                word_boundary,
-                &self.query.query,
-                SearchOptions::new()
-                    .with_case_sensitive(self.query.case_sensitive)
-                    .with_whole_word(self.query.whole_word),
-            )
-            .map(SearchQueryResult::Literal)
-        }
+        self.search_in(snapshot, snapshot.version(), word_boundary)
     }
 
     /// 在任意文本视图上执行已编译查询。

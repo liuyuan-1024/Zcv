@@ -415,45 +415,8 @@ impl DisplaySnapshot {
     }
 
     fn syntax_crease_at_line(&self, line: Line) -> Option<Crease> {
-        let buffer = self.buffer_snapshot();
-        let cursor = buffer.line_cursor(line)?;
-        let excerpt = cursor.excerpt_snapshot()?;
-        let source = cursor.source()?;
-        let source_text = source.text();
-        let source_line = source_text.byte_to_line(source.source_offset()).ok()?;
-        let source_line_start = source_text.line_start_byte(source_line).ok()?.get();
-        let source_line_end = if source_line.get() + 1 < source_text.line_count() {
-            source_text
-                .line_start_byte(Line::new(source_line.get() + 1))
-                .ok()?
-                .get()
-        } else {
-            source_text.len_bytes().get()
-        };
-        let source_range = excerpt.source_range();
-        let source_start = source_line_start.max(source_range.start().get());
-        let source_end = source_line_end.min(source_range.end().get());
-        if source_start >= source_end {
-            return None;
-        }
-
-        source
-            .syntax()
-            .fold_ranges(source_start..source_end, source_text)
-            .into_iter()
-            .filter_map(|fold| {
-                let start = fold.range.start.resolve_in(source_text).ok()?;
-                let end = fold.range.end.resolve_in(source_text).ok()?;
-                let range = source.project_range(start..end)?;
-                let projected_line = buffer.byte_to_line(range.start).ok()?;
-                (projected_line == line).then(|| {
-                    let anchors = buffer.anchor_at(range.start, Affinity::Before)
-                        ..buffer.anchor_at(range.end, Affinity::After);
-                    (range.end, Crease::simple(anchors))
-                })
-            })
-            .min_by_key(|(end, _)| *end)
-            .map(|(_, crease)| crease)
+        self.syntax_creases_in_range(line..Line::new(line.get() + 1))
+            .remove(&line)
     }
 
     fn syntax_creases_in_range(&self, range: Range<Line>) -> BTreeMap<Line, Crease> {

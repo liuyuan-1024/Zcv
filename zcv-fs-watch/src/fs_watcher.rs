@@ -748,7 +748,9 @@ impl Drop for FsWatcher {
 /// 事件前缀过滤（path_relative_to_root）才能命中，符号链接和相对路径才不会丢事件。
 /// 路径尚不存在时保留原路径，由 pending 轮询等待其出现。
 fn canonical_watch_path(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    AbsolutePathBuf::canonicalize(path)
+        .map(Into::into)
+        .unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// 向 GlobalWatcher 注册一条已存在的路径。

@@ -15,7 +15,7 @@ use zcv_ui::ensure_minimum_contrast;
 use super::{
     CARET_WIDTH, ContrastStyle, EditorGeometry, EditorLayout, FragmentedLine, LayoutBlock,
     LayoutLine, LineBackgrounds, LineFragment, RowPiece, VisibleLineLayoutParams, VisibleViewport,
-    flush_text_piece,
+    diff::version_control_hunk_color, flush_text_piece,
 };
 use crate::{
     custom_blocks::BlockStyle,
@@ -527,9 +527,7 @@ pub(super) fn layout_visible_lines_from_viewport(
                 let active = active_lines.contains(&gutter_line);
                 // 行号按 diff 状态着色（只取行级类型，暂存状态不改变行号色）。
                 let number_color = match (active, git_diff.map(|status| status.kind)) {
-                    (_, Some(DiffHunkKind::Added)) => colors.version_control_added,
-                    (_, Some(DiffHunkKind::Deleted)) => colors.version_control_deleted,
-                    (_, Some(DiffHunkKind::Modified)) => colors.version_control_modified,
+                    (_, Some(kind)) => version_control_hunk_color(&colors, kind),
                     (true, None) => colors.editor_active_line_number,
                     (false, None) => colors.editor_line_number,
                 };

@@ -13,7 +13,7 @@ use super::{
     diff::contains_hunk_region,
     gutter::{handle_gutter_slot_mouse_down, handle_hunk_strip_mouse_down},
 };
-use crate::view::{Editor, EditorMode};
+use crate::view::Editor;
 
 impl EditorElement {
     pub(crate) fn register_actions<E: InteractiveElement>(
@@ -287,10 +287,7 @@ impl EditorElement {
                     return false;
                 }
                 let scrolled = editor.scroll_by(delta, cx);
-                let contain_vertical = matches!(editor.mode(), EditorMode::AutoHeight { .. })
-                    && editor.max_scroll_top() > Pixels::ZERO
-                    && delta.y != Pixels::ZERO;
-                scrolled || contain_vertical
+                scrolled || editor.should_contain_vertical_scroll(delta.y)
             });
             if handled {
                 cx.stop_propagation();

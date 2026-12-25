@@ -57,7 +57,9 @@ use super::{
     },
     element::{EditorElement, EditorInputLayout},
     file_display::FileDisplayLayout,
-    scroll::{ScrollManager, ScrollViewport, ScrollbarThumbState},
+    scroll::{
+        OverscrollBehavior, ScrollManager, ScrollPolicy, ScrollViewport, ScrollbarThumbState,
+    },
     selection::{
         EditOutcome, EditPlan, Selection, SelectionHistory, SelectionSet, replace_selections,
     },
@@ -460,7 +462,8 @@ pub struct Editor {
     line_width_cache: Option<LineWidthCache>,
     /// 滚动条慢标记缓存；由显示版本失效、后台计算（对齐 ScrollbarMarkerState）。
     scrollbar_marker_state: ScrollbarMarkerState,
-    auto_height_scrollbar: Option<Scrollbar<EditorScrollHandle>>,
+    scroll_policy: ScrollPolicy,
+    overlay_scrollbar: Option<Scrollbar<EditorScrollHandle>>,
     /// 正文与文件头右键菜单的浮层宿主；菜单状态归 Editor 所有。
     annotations: annotations::AnnotationView,
     context_menu: ContextMenuHost,
@@ -1521,12 +1524,15 @@ impl Editor {
         let show_indent_guides = (mode == EditorMode::SingleLine).then_some(false);
         let focus = cx.focus_handle();
         let context_menu = ContextMenuHost::new(focus.clone(), cx.entity_id());
+        let scroll_policy = ScrollPolicy::for_mode(&mode);
         let this = Self {
             multi_buffer,
             last_dirty,
             display_map,
             processed_display_version: display_snapshot.version(),
-            auto_height_scrollbar: matches!(mode, EditorMode::AutoHeight { .. })
+            scroll_policy,
+            overlay_scrollbar: scroll_policy
+                .overlay_scrollbar
                 .then(|| Scrollbar::vertical(EditorScrollHandle(cx.weak_entity()), cx.entity_id())),
             mode,
             show_indent_guides,
@@ -1861,6 +1867,12 @@ impl Editor {
         }
         self.advance_snapshots(cx);
         cx.notify();
+    }
+
+    pub(crate) fn should_contain_vertical_scroll(&self, delta_y: Pixels) -> bool {
+        self.scroll_policy.overscroll == OverscrollBehavior::ContainVertical
+            && self.max_scroll_top() > Pixels::ZERO
+            && delta_y != Pixels::ZERO
     }
 
     /// 键位上下文：Editor 标识 + mode 标签。
@@ -2224,7 +2236,7 @@ impl Render for Editor {
             cx,
         )
         .child(EditorElement::new(cx.entity()))
-        .children(self.auto_height_scrollbar.as_ref().map(Scrollbar::overlay))
+        .children(self.overlay_scrollbar.as_ref().map(Scrollbar::overlay))
         .children(self.context_menu.render_right_click(window))
         .into_any_element()
     }

@@ -611,3 +611,18 @@ fn escape_cancels_draft_under_workspace_cancel_binding(cx: &mut TestAppContext) 
         assert!(editor.read(cx).focus_handle().is_focused(window));
     });
 }
+
+#[gpui::test]
+fn cancel_clears_active_annotation_drag(cx: &mut TestAppContext) {
+    let (_dir, _path, p, b) = setup(cx);
+    let (editor, cx) = cx.add_window_view(move |_, cx| bound(b, p, cx));
+    focus_editor(&editor, cx);
+    editor.update(cx, |e, _| e.begin_annotation_drag(Line::new(1)));
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.annotation_drag()),
+        Some(Line::new(1))
+    );
+    cx.dispatch_action(zcv_actions::Cancel);
+    cx.run_until_parked();
+    assert_eq!(editor.read_with(cx, |e, _| e.annotation_drag()), None);
+}

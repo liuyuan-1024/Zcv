@@ -19,6 +19,36 @@ pub(crate) struct ScrollViewport {
     top_inset: Pixels,
 }
 
+/// 垂直滚轮触底或触顶时的冒泡策略。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OverscrollBehavior {
+    /// 到达边界后允许继续向外层滚动容器冒泡。
+    Propagate,
+    /// 只要存在可滚溢出内容，边界处仍吸收垂直滚轮事件不穿透外层。
+    ContainVertical,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScrollPolicy {
+    pub(crate) overscroll: OverscrollBehavior,
+    pub(crate) overlay_scrollbar: bool,
+}
+
+impl ScrollPolicy {
+    pub(crate) fn for_mode(mode: &crate::view::EditorMode) -> Self {
+        match mode {
+            crate::view::EditorMode::AutoHeight { .. } => Self {
+                overscroll: OverscrollBehavior::ContainVertical,
+                overlay_scrollbar: true,
+            },
+            crate::view::EditorMode::SingleLine | crate::view::EditorMode::Full => Self {
+                overscroll: OverscrollBehavior::Propagate,
+                overlay_scrollbar: false,
+            },
+        }
+    }
+}
+
 /// 垂直滚动轴 thumb 的三态。
 ///
 /// 状态跨帧持久存于 ScrollManager（滚动状态归属 Editor），每帧由 EditorElement 读取决定绘制颜色与事件分支。

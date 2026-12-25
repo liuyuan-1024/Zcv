@@ -695,18 +695,30 @@ impl Editor {
         self.restore_anchored_selections(previous, cx);
     }
 
+    /// 按统一优先级收口当前活跃的浮层或内联交互态（右键菜单 → 标注拖拽 → 标注草稿）。
+    fn dismiss_active_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.context_menu.is_open() {
+            self.context_menu.dismiss(window, cx);
+            return true;
+        }
+        if self.annotation_drag().is_some() {
+            self.cancel_annotation_drag(cx);
+            return true;
+        }
+        if self.has_annotation_draft() {
+            self.finish_annotation(false, window, cx);
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn handle_cancel(
         &mut self,
         _: &Cancel,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.context_menu.is_open() {
-            self.context_menu.dismiss(window, cx);
-            return;
-        }
-        if self.has_annotation_draft() {
-            self.finish_annotation(false, window, cx);
+        if self.dismiss_active_overlay(window, cx) {
             return;
         }
         let current = self.resolved_selections(cx);

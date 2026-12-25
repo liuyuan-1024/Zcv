@@ -1188,3 +1188,42 @@ fn long_input_visible_after_wrap_in_full_editor(cx: &mut TestAppContext) {
 fn long_input_visible_after_wrap_in_auto_height(cx: &mut TestAppContext) {
     assert_long_input_visible(cx, true);
 }
+
+#[gpui::test]
+fn scroll_policy_controls_vertical_overscroll_containment(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let full_source = test_buffer(cx, scrolling_text());
+    let (full, cx) = cx.add_window_view(move |_, cx| Editor::for_language_buffer(full_source, cx));
+    cx.simulate_resize(size(px(400.), px(120.)));
+    cx.run_until_parked();
+    assert_eq!(
+        ScrollPolicy::for_mode(&EditorMode::Full),
+        ScrollPolicy {
+            overscroll: OverscrollBehavior::Propagate,
+            overlay_scrollbar: false,
+        }
+    );
+    full.read_with(cx, |editor, _| {
+        assert!(editor.max_scroll_top() > px(0.));
+        assert!(!editor.should_contain_vertical_scroll(px(12.)));
+    });
+
+    let (auto, cx) = cx.add_window_view(move |_, cx| {
+        Editor::auto_height(2, Some(4), Arc::new(LanguageRegistry::new()), cx)
+    });
+    cx.simulate_resize(size(px(400.), px(120.)));
+    cx.run_until_parked();
+    auto.read_with(cx, |editor, _| {
+        assert_eq!(editor.max_scroll_top(), px(0.));
+        assert!(!editor.should_contain_vertical_scroll(px(12.)));
+    });
+    auto.update(cx, |editor, cx| {
+        editor.set_text("1\n2\n3\n4\n5\n6\n7", cx);
+    });
+    cx.run_until_parked();
+    auto.read_with(cx, |editor, _| {
+        assert!(editor.max_scroll_top() > px(0.));
+        assert!(editor.should_contain_vertical_scroll(px(12.)));
+        assert!(!editor.should_contain_vertical_scroll(px(0.)));
+    });
+}

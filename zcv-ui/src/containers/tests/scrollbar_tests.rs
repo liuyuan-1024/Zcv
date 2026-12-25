@@ -9,15 +9,15 @@ struct TestScrollHandle {
 }
 
 impl ScrollableHandle for TestScrollHandle {
-    fn max_offset(&self) -> Point<Pixels> {
+    fn max_offset(&self, _cx: &App) -> Point<Pixels> {
         point(px(1000.), px(1000.))
     }
 
-    fn set_offset(&self, point: Point<Pixels>) {
+    fn set_offset(&self, point: Point<Pixels>, _cx: &mut App) {
         self.requested_offset.set(point);
     }
 
-    fn offset(&self) -> Point<Pixels> {
+    fn offset(&self, _cx: &App) -> Point<Pixels> {
         // 模拟异步容器：拖拽事件之间，已呈现的偏移还没有更新。
         point(Pixels::ZERO, px(-8.))
     }
@@ -104,7 +104,7 @@ fn horizontal_drag_preserves_vertical_offset(cx: &mut TestAppContext) {
     );
     let offset = handle.requested_offset.get();
     assert!(offset.x < Pixels::ZERO);
-    assert_eq!(offset.y, handle.offset().y);
+    assert_eq!(offset.y, cx.update(|_, cx| handle.offset(cx).y));
 }
 
 #[gpui::test]

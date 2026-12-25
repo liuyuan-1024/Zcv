@@ -11,7 +11,7 @@ use super::{
     document::SettingsDocument,
     file::{read_user_settings_file_at, replace_user_settings_file, settings_file},
     merge::UserSettings,
-    schema::{AutosaveSetting, UserSettingsContent},
+    schema::{AutosaveSetting, SoftWrapMode, UserSettingsContent},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +67,10 @@ impl SettingsStore {
 
     pub fn get(cx: &App) -> UserSettings {
         cx.global::<Self>().settings.clone()
+    }
+
+    pub fn soft_wrap(cx: &App) -> SoftWrapMode {
+        cx.global::<Self>().settings.soft_wrap
     }
 
     /// 读取自动保存策略；Store 必须已在应用初始化时注册。

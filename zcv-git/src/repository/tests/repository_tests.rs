@@ -1140,3 +1140,9 @@ fn discard_paths_restores_binary_files_without_text_decoding() {
         .unwrap();
     assert_eq!(fs::read(root.join("binary.dat")).unwrap(), [0, 255, 1]);
 }
+
+#[test]
+fn configured_user_name_reads_local_repo_value() {
+    let (root, _temp) = test_repo();
+    assert_eq!(configured_user_name(&root).as_deref(), Some("Test User"));
+}

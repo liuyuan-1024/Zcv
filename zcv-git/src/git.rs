@@ -9,6 +9,6 @@ mod status;
 pub use conflict::{ConflictChoice, ConflictRegion, parse_conflict_regions, resolve_conflict};
 pub use repository::{
     Branch, GitCancellation, GitHunkOperation, GitRepository, GitRevision, GraphCommit, HunkEdit,
-    RealGitRepository, WorkingCopySnapshot, apply_hunk_edits_to_text, init,
+    RealGitRepository, WorkingCopySnapshot, apply_hunk_edits_to_text, configured_user_name, init,
 };
 pub use status::{DiffStat, FileStatus, FileStatusTone, GitStatus, StatusCode};

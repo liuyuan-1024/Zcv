@@ -1,7 +1,8 @@
 use super::*;
+use gpui::TestAppContext;
 
-#[test]
-fn dragging_the_thumb_targets_the_matching_history_offset() {
+#[gpui::test]
+fn dragging_the_thumb_targets_the_matching_history_offset(cx: &mut TestAppContext) {
     let handle = TerminalScrollHandle {
         state: Rc::new(RefCell::new(ScrollHandleState {
             line_height: px(16.),
@@ -12,9 +13,11 @@ fn dragging_the_thumb_targets_the_matching_history_offset() {
         requested_display_offset: Rc::new(Cell::new(None)),
     };
 
-    assert_eq!(handle.max_offset().y, px(320.));
-    assert_eq!(handle.offset().y, px(-256.));
+    cx.update(|cx| {
+        assert_eq!(handle.max_offset(cx).y, px(320.));
+        assert_eq!(handle.offset(cx).y, px(-256.));
 
-    handle.set_offset(point(px(0.), px(-80.)));
+        handle.set_offset(point(px(0.), px(-80.)), cx);
+    });
     assert_eq!(handle.take_requested_display_offset(), Some(15));
 }

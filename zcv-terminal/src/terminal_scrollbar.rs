@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{Pixels, Point, point, px};
+use gpui::{App, Pixels, Point, point, px};
 use zcv_ui::ScrollableHandle;
 
 use crate::Content;
@@ -68,7 +68,7 @@ impl TerminalScrollHandle {
 }
 
 impl ScrollableHandle for TerminalScrollHandle {
-    fn max_offset(&self) -> Point<Pixels> {
+    fn max_offset(&self, _cx: &App) -> Point<Pixels> {
         let state = self.state.borrow();
         point(
             Pixels::ZERO,
@@ -76,7 +76,7 @@ impl ScrollableHandle for TerminalScrollHandle {
         )
     }
 
-    fn offset(&self) -> Point<Pixels> {
+    fn offset(&self, _cx: &App) -> Point<Pixels> {
         let state = self.state.borrow();
         let offset_from_top = state
             .max_offset_lines()
@@ -84,7 +84,7 @@ impl ScrollableHandle for TerminalScrollHandle {
         point(Pixels::ZERO, -(offset_from_top as f32 * state.line_height))
     }
 
-    fn set_offset(&self, point: Point<Pixels>) {
+    fn set_offset(&self, point: Point<Pixels>, _cx: &mut App) {
         let state = self.state.borrow();
         let offset_delta = (point.y / state.line_height).round() as i32;
         let max_offset = state.max_offset_lines();

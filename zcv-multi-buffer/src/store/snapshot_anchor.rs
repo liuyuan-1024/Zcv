@@ -5,6 +5,44 @@
 use super::*;
 
 impl MultiBufferSnapshot {
+    /// 从工作区源构造组合锚点。通过逻辑窗口身份定位，避免把展开的删除侧当成工作区源。
+    pub fn project_source_anchors(
+        &self,
+        buffer: BufferId,
+        owner: EntityId,
+        anchors: &Range<Anchor>,
+    ) -> Option<Range<MultiBufferOffset>> {
+        let file = self.file_sources.get(&buffer)?;
+        if self.source_indices.get(&owner) != Some(&file.source_index) {
+            return None;
+        }
+        let mut cursor = self.excerpts.cursor::<ExcerptSummary>(());
+        cursor.seek(&file.path, Bias::Left);
+        let path = cursor.item()?.path_index;
+        let project = |anchor| {
+            self.projected_anchor_offset(&MultiBufferAnchor::excerpt(path, Some(owner), anchor))
+                .ok()
+                .flatten()
+        };
+        let start = project(anchors.start)?;
+        let end = project(anchors.end)?;
+        (start <= end).then_some(start..end)
+    }
+
+    /// 只返回单个工作区源中的连续文本，排除合成分隔符和差异基线。
+    pub fn working_text_range(&self, output: Range<MultiBufferOffset>) -> Option<TextRange> {
+        let source = self.source_at(output.start)?;
+        if source.mapping.diff_kind == Some(ExcerptDiffKind::Deleted) {
+            return None;
+        }
+        let start = source.source_offset();
+        let end = start.checked_add(output.end.get().checked_sub(output.start.get())?)?;
+        if !output.is_empty() && source.project_range(start..end)? != output {
+            return None;
+        }
+        TextRange::new(start, end).ok()
+    }
+
     /// 把快照内的组合偏移锚定到底层源坐标（Editor 源锚点选区：投影→源）。
     pub fn anchor_at(
         &self,

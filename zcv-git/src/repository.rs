@@ -1088,6 +1088,22 @@ pub fn init(working_directory: &Path, fallback_branch: &str) -> Result<()> {
     Ok(())
 }
 
+/// 读取 `working_directory` 下生效的 `git config user.name`（本地优先，回退全局/系统）。
+/// 未配置、输出为空白或 git 不可用时返回 `None`。
+pub fn configured_user_name(working_directory: &Path) -> Option<String> {
+    let output = new_std_command("git")
+        .current_dir(working_directory)
+        .args(["config", "--get", "user.name"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
 /// 读取全局 `init.defaultBranch`；未配置（非零退出）或输出空白视为无配置。
 fn configured_default_branch() -> Result<Option<String>> {
     let output = new_std_command("git")

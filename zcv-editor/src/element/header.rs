@@ -182,7 +182,6 @@ pub(super) fn build_block_elements(
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
-    let available_width = layout.block_clip_bounds.size.width;
     let mut elements = Vec::with_capacity(layout.blocks.len());
 
     for block in &layout.blocks {
@@ -221,12 +220,21 @@ pub(super) fn build_block_elements(
             DisplayBlockKind::BufferHeader => {
                 buffer_header_element(&block.block, block.row, false, editor, window, cx)
             }
+            DisplayBlockKind::Annotation => {
+                let DisplayBlockSource::File(file) = &block.block.source else {
+                    unreachable!()
+                };
+                Editor::annotation_card(editor, file, window, cx)
+            }
             DisplayBlockKind::FileBody => {
                 let DisplayBlockSource::File(file) = &block.block.source else {
                     unreachable!("文件正文块必须有文件身份")
                 };
                 let file = file.clone();
-                let body = file.properties.page.clone();
+                let crate::file_blocks::BlockContent::Page(body) = file.properties.content.clone()
+                else {
+                    unreachable!()
+                };
                 let editor = editor.clone();
                 div()
                     .size_full()
@@ -242,7 +250,9 @@ pub(super) fn build_block_elements(
         };
 
         let available_space = size(
-            AvailableSpace::Definite(available_width),
+            AvailableSpace::Definite(
+                (layout.block_clip_bounds.right() - block.origin.x).max(Pixels::ZERO),
+            ),
             AvailableSpace::Definite(height),
         );
         element.layout_as_root(available_space, window, cx);

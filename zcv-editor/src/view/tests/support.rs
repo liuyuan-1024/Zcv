@@ -26,11 +26,10 @@ impl Editor {
         soft_wrap: Option<SoftWrap>,
         cx: &mut Context<Self>,
     ) {
-        let soft_wrap = soft_wrap.unwrap_or_default();
-        if self.soft_wrap == soft_wrap {
+        if self.soft_wrap_override == soft_wrap {
             return;
         }
-        self.soft_wrap = soft_wrap;
+        self.soft_wrap_override = soft_wrap;
         cx.notify();
     }
 }

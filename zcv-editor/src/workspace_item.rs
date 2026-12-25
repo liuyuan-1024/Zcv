@@ -206,6 +206,9 @@ impl Item for Editor {
         let scroll_anchor = self.scroll_anchor_multibuffer();
         let cloned = cx.new(|cx| {
             let mut editor = Editor::for_multi_buffer(multi_buffer, cx);
+            if let Some(project) = self.annotation_project() {
+                editor.bind_annotations(project, cx);
+            }
             editor.reveal_scroll_anchor(scroll_anchor, cx);
             editor
         });

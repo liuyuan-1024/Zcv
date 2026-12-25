@@ -482,6 +482,10 @@ impl WrapSnapshot {
         wrap_edits(&measure, &old_ranges, &measured)
     }
 
+    pub(super) fn is_interpolated(&self) -> bool {
+        self.interpolated
+    }
+
     pub(super) fn is_wrapped(&self) -> bool {
         self.wrapped
     }

@@ -1,0 +1,613 @@
+use super::*;
+use crate::test_support::{TestWatcher, test_registry};
+use gpui::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext};
+use test_support::focus_editor;
+use zcv_project::Project;
+use zcv_settings::UserSettings;
+use zcv_text::{ByteOffset, TextRange};
+
+fn setup(
+    cx: &mut TestAppContext,
+) -> (
+    tempfile::TempDir,
+    PathBuf,
+    Entity<Project>,
+    Entity<LanguageBuffer>,
+) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    cx.update(|cx| zcv_keymap::init(cx).unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("main.rs");
+    std::fs::write(&path, "  first  \nsecond\nthird").unwrap();
+    let project = cx.new(|cx| {
+        Project::new_with_watcher(vec![root], Arc::new(TestWatcher), test_registry(), cx).unwrap()
+    });
+    let buffer = project.update(cx, |p, cx| p.open_buffer(&path, cx).unwrap());
+    (dir, path, project, buffer)
+}
+fn bound(b: Entity<LanguageBuffer>, p: Entity<Project>, cx: &mut Context<Editor>) -> Editor {
+    let mut e = Editor::for_language_buffer(b, cx);
+    e.bind_annotations(p, cx);
+    e
+}
+const ADD: &str = if cfg!(target_os = "macos") {
+    "cmd-alt-a"
+} else {
+    "ctrl-alt-a"
+};
+const SAVE: &str = if cfg!(target_os = "macos") {
+    "cmd-enter"
+} else {
+    "ctrl-enter"
+};
+const TOGGLE: &str = if cfg!(target_os = "macos") {
+    "cmd-alt-m"
+} else {
+    "ctrl-alt-m"
+};
+#[gpui::test]
+fn keyboard_draft_focus_and_shared_projection(cx: &mut TestAppContext) {
+    let (_dir, path, p, b) = setup(cx);
+    let second = cx.new(|cx| bound(b.clone(), p.clone(), cx));
+    let project = p.clone();
+    let (editor, cx) = cx.add_window_view(move |_, cx| bound(b, project, cx));
+    focus_editor(&editor, cx);
+    cx.simulate_keystrokes(ADD);
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        assert!(!editor.read(cx).focus_handle().is_focused(w));
+        assert!(editor.read(cx).display_snapshot(cx).line_count() > 3);
+    });
+    cx.simulate_keystrokes("escape");
+    cx.update(|w, cx| assert!(editor.read(cx).focus_handle().is_focused(w)));
+    cx.simulate_keystrokes(ADD);
+    cx.run_until_parked();
+    cx.simulate_input("核对");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("第二行");
+    cx.simulate_keystrokes(SAVE);
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        assert!(editor.read(cx).focus_handle().is_focused(w));
+        let a = p.read(cx).annotations_for_path(&path).next().unwrap();
+        assert_eq!(a.body, "核对\n第二行");
+        assert_eq!(a.anchor.quote.as_deref(), Some("first"));
+        assert_eq!(second.read(cx).annotation_marks(cx).len(), 1);
+        assert_eq!(second.read(cx).display_snapshot(cx).line_count(), 3);
+    });
+    let before = cx.read_entity(&editor, |e, cx| {
+        (e.selections(cx), e.scroll_anchor(), e.text(cx))
+    });
+    cx.simulate_keystrokes(TOGGLE);
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, cx| {
+        assert_eq!(e.display_snapshot(cx).line_count(), 3);
+        assert_eq!(before, (e.selections(cx), e.scroll_anchor(), e.text(cx)));
+    });
+    cx.simulate_keystrokes(TOGGLE);
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, cx| {
+        assert!(e.display_snapshot(cx).line_count() > 3)
+    });
+}
+#[gpui::test]
+fn gutter_drag_and_dot_toggle(cx: &mut TestAppContext) {
+    let (_dir, path, p, b) = setup(cx);
+    let project = p.clone();
+    let (editor, cx) = cx.add_window_view(move |_, cx| bound(b, project, cx));
+    focus_editor(&editor, cx);
+    cx.run_until_parked();
+    cx.simulate_mouse_down(
+        point(px(16.), px(8.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    cx.simulate_mouse_up(
+        point(px(16.), px(32.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    cx.run_until_parked();
+    cx.simulate_input("多行");
+    cx.read_entity(&editor, |e, cx| {
+        assert_eq!(
+            e.annotation_draft_lines(cx),
+            Some(Line::new(0)..=Line::new(1))
+        );
+        assert_eq!(e.annotation_range_label(cx).as_deref(), Some("第 1–2 行"));
+    });
+    cx.simulate_keystrokes(SAVE);
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert_eq!(
+            p.read(cx)
+                .annotations_for_path(&path)
+                .next()
+                .unwrap()
+                .anchor
+                .end_line,
+            2
+        )
+    });
+    cx.read_entity(&editor, |e, cx| {
+        assert!(e.annotation_draft_lines(cx).is_none());
+        let marks = e.annotation_marks(cx);
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].line, Line::new(0));
+        assert_eq!(marks[0].end_line, Line::new(1));
+    });
+    let line_height = cx.read_entity(&editor, |e, _| {
+        e.input_layout.as_ref().unwrap().line_height()
+    });
+    // 点击首行收起，再点击第二行（多行胶囊覆盖范围）重新展开。
+    cx.simulate_click(point(px(14.), line_height * 0.5), Modifiers::default());
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, cx| {
+        assert_eq!(e.display_snapshot(cx).line_count(), 3)
+    });
+    cx.simulate_click(point(px(14.), line_height * 1.5), Modifiers::default());
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, cx| {
+        assert!(e.display_snapshot(cx).line_count() > 3)
+    });
+}
+
+#[gpui::test]
+fn excerpt_uses_source_coordinates_and_tracks_removal(cx: &mut TestAppContext) {
+    use zcv_multi_buffer::ExcerptRange;
+    let (_dir, path, p, b) = setup(cx);
+    let combined = cx.new(MultiBuffer::empty);
+    combined.update(cx, |multi, cx| {
+        multi.set_excerpts_for_path(vec![ExcerptRange::line_range(b.clone(), 1..2, cx)], cx)
+    });
+    let editor = cx.new(|cx| {
+        let mut e = Editor::for_multi_buffer(combined, cx);
+        e.bind_annotations(p.clone(), cx);
+        e
+    });
+    let id = p.update(cx, |p, cx| {
+        p.create_annotation(
+            &path,
+            TextRange::new(ByteOffset::new(10), ByteOffset::new(16)).unwrap(),
+            "范围".into(),
+            cx,
+        )
+        .unwrap()
+    });
+    cx.read_entity(&editor, |e, cx| {
+        let marks = e.annotation_marks(cx);
+        assert_eq!(marks.len(), 1);
+        assert_eq!(
+            marks[0].range,
+            MultiBufferOffset::ZERO..MultiBufferOffset::new(6)
+        );
+    });
+    editor.update(cx, |e, cx| e.toggle_line_annotations(Line::new(0), cx));
+    let rows = cx.read_entity(&editor, |e, cx| e.display_snapshot(cx).line_count());
+    p.update(cx, |p, cx| assert!(p.delete_annotation(&path, &id, cx)));
+    cx.read_entity(&editor, |e, cx| {
+        assert!(e.annotation_marks(cx).is_empty());
+        assert!(e.display_snapshot(cx).line_count() < rows);
+    });
+}
+
+#[gpui::test]
+fn navigation_expands_last_line_and_toggle_all_preserves_text(cx: &mut TestAppContext) {
+    use zcv_actions::{NextAnnotation, PrevAnnotation, ToggleAllAnnotations};
+    let (_dir, path, p, b) = setup(cx);
+    p.update(cx, |p, cx| {
+        for (start, end) in [(2, 7), (17, 22)] {
+            p.create_annotation(
+                &path,
+                TextRange::new(ByteOffset::new(start), ByteOffset::new(end)).unwrap(),
+                "跳转".into(),
+                cx,
+            )
+            .unwrap();
+        }
+    });
+    let (editor, cx) = cx.add_window_view(move |_, cx| bound(b, p, cx));
+    focus_editor(&editor, cx);
+    cx.dispatch_action(PrevAnnotation);
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, cx| {
+        assert_eq!(e.selections(cx).primary().head().get(), 17);
+        let card_rows = e.display_snapshot(cx).line_count() - 3;
+        assert!((3..=5).contains(&card_rows), "card_rows={card_rows}");
+    });
+    cx.dispatch_action(NextAnnotation);
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, cx| {
+        assert_eq!(e.selections(cx).primary().head().get(), 2);
+        assert!(e.annotation_marks(cx).iter().all(|m| m.expanded));
+    });
+    cx.dispatch_action(ToggleAllAnnotations);
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, cx| {
+        assert_eq!(e.display_snapshot(cx).line_count(), 3);
+        assert_eq!(e.text(cx), "  first  \nsecond\nthird");
+    });
+}
+
+#[gpui::test]
+fn gutter_tooltip_and_draft_follow_text_geometry(cx: &mut TestAppContext) {
+    let (_dir, _path, p, b) = setup(cx);
+    let (editor, cx) = cx.add_window_view(move |_, cx| bound(b, p, cx));
+    focus_editor(&editor, cx);
+    cx.run_until_parked();
+    let (origin, height) = cx.read_entity(&editor, |e, _| {
+        let layout = e.input_layout.as_ref().unwrap();
+        (
+            layout
+                .caret_position_for_offset(MultiBufferOffset::ZERO)
+                .unwrap(),
+            layout.line_height(),
+        )
+    });
+    let button = point(px(16.), origin.y + height / 2.);
+    cx.simulate_mouse_move(point(px(45.), button.y), None, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(button, None, Modifiers::default());
+    cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+    let _ = cx.refresh();
+    cx.update(|_, _| {});
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tooltip-view").is_some());
+    cx.simulate_click(button, Modifiers::default());
+    cx.run_until_parked();
+    let draft = cx.debug_bounds("annotation-draft").unwrap();
+    // GPUI 将元素边界对齐设备像素，字形原点仍可含小数。
+    let (width, s12, s2, outer_py, inner_py, gap, ui_line, button_line) =
+        cx.update(|window, cx| {
+            (
+                window.viewport_size().width,
+                zcv_theme::scale::to_pixels(zcv_theme::scale::S12, window),
+                zcv_theme::scale::to_pixels(zcv_theme::scale::S2, window),
+                zcv_theme::scale::to_pixels(zcv_theme::scale::S4, window),
+                zcv_theme::scale::to_pixels(zcv_theme::scale::S6, window),
+                zcv_theme::scale::to_pixels(zcv_theme::scale::S4, window),
+                typography_for_window(window, cx).ui_line(),
+                zcv_theme::typography::ui_line_at(window.rem_size(), cx),
+            )
+        });
+    let max_card_width = (width - origin.x - crate::scrollbar::SCROLLBAR_WIDTH - s12).min(px(720.));
+    let header_height = ui_line.max(button_line) + s2 * 2.;
+    let expected_height = px(2.) + inner_py * 2. + header_height * 2. + gap * 2. + ui_line * 2.;
+    assert!((draft.left() - origin.x).abs() < px(1.));
+    assert!(draft.size.width <= max_card_width + px(1.));
+    assert!((draft.top() - origin.y - height - outer_py).abs() < px(1.));
+    assert!((draft.size.height - expected_height).abs() < px(1.));
+    cx.simulate_keystrokes("enter enter");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("annotation-draft").unwrap().size.height > draft.size.height);
+}
+
+#[gpui::test]
+fn draft_uses_source_lines_and_excludes_the_next_line_start(cx: &mut TestAppContext) {
+    use zcv_multi_buffer::ExcerptRange;
+    let (_dir, _path, p, b) = setup(cx);
+    let combined = cx.new(MultiBuffer::empty);
+    combined.update(cx, |multi, cx| {
+        multi.set_excerpts_for_path(vec![ExcerptRange::line_range(b.clone(), 1..3, cx)], cx)
+    });
+    let (editor, cx) = cx.add_window_view(move |_, cx| {
+        let mut editor = Editor::for_multi_buffer(combined, cx);
+        editor.bind_annotations(p, cx);
+        editor
+    });
+    focus_editor(&editor, cx);
+    editor.update(cx, |e, cx| e.select_byte_range(0..7, cx));
+    cx.simulate_keystrokes(ADD);
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, cx| {
+        assert_eq!(e.annotation_range_label(cx).as_deref(), Some("第 2 行"));
+        assert_eq!(
+            e.annotation_draft_lines(cx),
+            Some(Line::new(0)..=Line::new(0))
+        );
+    });
+    cx.simulate_keystrokes("escape");
+    cx.read_entity(&editor, |e, cx| {
+        assert!(e.annotation_draft_lines(cx).is_none())
+    });
+}
+
+#[gpui::test]
+fn long_draft_wraps_grows_and_scrolls_inside_card(cx: &mut TestAppContext) {
+    let (_dir, _path, p, b) = setup(cx);
+    b.update(cx, |buffer, cx| {
+        buffer
+            .edit(
+                [zcv_text::Edit::insert(buffer.len_bytes(), "\nmore".repeat(200)).unwrap()],
+                TransactionMetadata::default(),
+                cx,
+            )
+            .unwrap();
+    });
+    let (editor, cx) = cx.add_window_view(move |_, cx| bound(b, p, cx));
+    focus_editor(&editor, cx);
+    cx.simulate_keystrokes(ADD);
+    cx.run_until_parked();
+    let input = cx.read_entity(&editor, |e, _| e.annotations.input().unwrap().clone());
+    let initial = cx.debug_bounds("annotation-draft").unwrap();
+    cx.simulate_input(&"这是一段连续的批注内容。".repeat(250));
+    cx.run_until_parked();
+    let expanded = cx.debug_bounds("annotation-draft").unwrap();
+    let ui_line = cx.update(|window, cx| typography_for_window(window, cx).ui_line());
+    assert!(expanded.size.height > initial.size.height);
+    assert!(expanded.size.height <= initial.size.height + ui_line * 2. + px(1.));
+    let bottom = cx.read_entity(&input, |e, cx| {
+        assert!(e.display_snapshot(cx).line_count() > 4);
+        assert!(e.max_scroll_top() > px(0.));
+        assert!(
+            (e.scroll_top() - e.max_scroll_top()).abs() < px(1.),
+            "光标应跟随输入移动"
+        );
+        e.scroll_top()
+    });
+    let position = cx.read_entity(&input, |e, _| e.last_bounds.unwrap().center());
+    cx.simulate_mouse_move(position, None, Modifiers::default());
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(60.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    cx.read_entity(&input, |e, _| {
+        assert!(e.scroll_top() < bottom, "输入框应响应滚轮")
+    });
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-30.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    cx.read_entity(&input, |e, _| {
+        assert!((e.scroll_top() - bottom + px(30.)).abs() < px(1.))
+    });
+    cx.read_entity(&editor, |e, _| {
+        assert!(e.max_scroll_top() > px(0.));
+        assert_eq!(e.scroll_top(), px(0.));
+    });
+    // 滚到最底部后再继续向下滚轮，AutoHeight 仍应拦截垂直滚动避免穿透主编辑器。
+    input.update(cx, |e, cx| e.scroll_to(e.max_scroll_top(), cx));
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-80.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, _| {
+        assert_eq!(e.scroll_top(), px(0.), "边界滚动不应穿透到主编辑器");
+    });
+    let (input_bounds, before_drag, max_scroll) = cx.read_entity(&input, |e, _| {
+        (e.last_bounds.unwrap(), e.scroll_top(), e.max_scroll_top())
+    });
+    let (width, inset) = cx.update(|window, _| {
+        (
+            zcv_theme::scale::to_pixels(zcv_theme::scale::S6, window),
+            zcv_theme::scale::to_pixels(zcv_theme::scale::S2, window),
+        )
+    });
+    let track_length = input_bounds.size.height - inset * 2.;
+    let (thumb_length, thumb_pos, _) =
+        zcv_ui::thumb_geometry(track_length, max_scroll, before_drag).unwrap();
+    let thumb_center = point(
+        input_bounds.right() - inset - width / 2.,
+        input_bounds.top() + inset + thumb_pos + thumb_length / 2.,
+    );
+    cx.simulate_mouse_move(thumb_center, None, Modifiers::default());
+    cx.simulate_mouse_down(thumb_center, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(
+        point(thumb_center.x, thumb_center.y - px(30.)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    cx.simulate_mouse_up(
+        point(thumb_center.x, thumb_center.y - px(30.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    cx.run_until_parked();
+    cx.read_entity(&input, |e, _| {
+        assert!(
+            e.scroll_top() < before_drag,
+            "拖拽统一滚动条滑块应滚动自动高度输入框"
+        );
+    });
+}
+
+#[gpui::test]
+fn saved_card_reflows_and_menu_edits_annotation(cx: &mut TestAppContext) {
+    let (_dir, path, p, b) = setup(cx);
+    p.update(cx, |p, cx| {
+        p.create_annotation(
+            &path,
+            TextRange::new(ByteOffset::new(2), ByteOffset::new(7)).unwrap(),
+            "review this ".repeat(15),
+            cx,
+        )
+        .unwrap();
+    });
+    let (editor, cx) = cx.add_window_view(move |_, cx| bound(b, p, cx));
+    focus_editor(&editor, cx);
+    cx.dispatch_action(zcv_actions::NextAnnotation);
+    cx.run_until_parked();
+    let wide = cx.debug_bounds("annotation-card").unwrap();
+    cx.simulate_resize(gpui::size(px(330.), px(700.)));
+    cx.run_until_parked();
+    let narrow = cx.debug_bounds("annotation-card").unwrap();
+    assert!(narrow.size.height > wide.size.height, "{wide:?} {narrow:?}");
+    let more = cx.debug_bounds("annotation-more").unwrap().center();
+    cx.simulate_mouse_move(more, None, Modifiers::default());
+    cx.simulate_click(more, Modifiers::default());
+    cx.run_until_parked();
+    let edit = cx.debug_bounds("context-menu-item-0").unwrap().center();
+    cx.simulate_mouse_move(edit, None, Modifiers::default());
+    cx.simulate_click(edit, Modifiers::default());
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, _| assert!(e.annotations.input().is_some()));
+}
+
+#[gpui::test]
+fn gutter_hover_tracks_single_hovered_line(cx: &mut TestAppContext) {
+    let (_dir, _path, p, b) = setup(cx);
+    let (editor, cx) = cx.add_window_view(move |_, cx| bound(b, p, cx));
+    focus_editor(&editor, cx);
+    cx.run_until_parked();
+    let height = cx.read_entity(&editor, |e, _| {
+        e.input_layout.as_ref().unwrap().line_height()
+    });
+    cx.simulate_mouse_move(point(px(14.), height * 0.5), None, Modifiers::default());
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, _| {
+        assert_eq!(e.gutter_hovered_line, Some(Line::new(0)));
+    });
+    cx.simulate_mouse_move(point(px(14.), height * 1.5), None, Modifiers::default());
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, _| {
+        assert_eq!(e.gutter_hovered_line, Some(Line::new(1)));
+    });
+    cx.simulate_mouse_move(point(px(14.), height * 10.), None, Modifiers::default());
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, _| {
+        assert_eq!(e.gutter_hovered_line, None);
+    });
+}
+
+#[gpui::test]
+fn draft_switches_when_clean_and_warns_when_dirty(cx: &mut TestAppContext) {
+    let (_dir, _path, p, b) = setup(cx);
+    let errors = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let captured = errors.clone();
+    let (editor, cx) = cx.add_window_view(move |_, cx| {
+        cx.subscribe(&p, move |_, _, event, _| {
+            if let zcv_project::ProjectEvent::AnnotationError(msg) = event {
+                captured.lock().unwrap().push(msg.clone());
+            }
+        })
+        .detach();
+        bound(b, p, cx)
+    });
+    focus_editor(&editor, cx);
+    cx.run_until_parked();
+    let height = cx.read_entity(&editor, |e, _| {
+        e.input_layout.as_ref().unwrap().line_height()
+    });
+    // 打开第 3 行空草稿，再点击第 1 行（未被草稿卡片推移）直接无缝切换。
+    cx.simulate_click(point(px(14.), height * 2.5), Modifiers::default());
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, cx| {
+        assert_eq!(e.annotation_range_label(cx).as_deref(), Some("第 3 行"));
+    });
+    cx.simulate_click(point(px(14.), height * 0.5), Modifiers::default());
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, cx| {
+        assert_eq!(e.annotation_range_label(cx).as_deref(), Some("第 1 行"));
+    });
+    assert!(errors.lock().unwrap().is_empty());
+    // 输入内容变为脏草稿后，点击第 2 行应保留原草稿、保持焦点并报错提示。
+    cx.simulate_input("草稿内容");
+    cx.run_until_parked();
+    let second_line_y = cx.read_entity(&editor, |e, _| {
+        e.input_layout
+            .as_ref()
+            .unwrap()
+            .caret_position_for_offset(MultiBufferOffset::new(10))
+            .unwrap()
+            .y
+            + height * 0.5
+    });
+    cx.simulate_click(point(px(14.), second_line_y), Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let e = editor.read(cx);
+        assert_eq!(e.annotation_range_label(cx).as_deref(), Some("第 1 行"));
+        assert_eq!(e.annotations.input().unwrap().read(cx).text(cx), "草稿内容");
+        assert!(
+            e.annotations
+                .input()
+                .unwrap()
+                .read(cx)
+                .focus_handle()
+                .is_focused(window)
+        );
+    });
+    assert_eq!(
+        errors.lock().unwrap().as_slice(),
+        ["请先提交或取消当前编辑中的批注"]
+    );
+}
+
+#[gpui::test]
+fn double_clicking_saved_card_body_enters_edit_mode(cx: &mut TestAppContext) {
+    let (_dir, path, p, b) = setup(cx);
+    p.update(cx, |p, cx| {
+        p.create_annotation(
+            &path,
+            TextRange::new(ByteOffset::new(2), ByteOffset::new(7)).unwrap(),
+            "双击编辑".into(),
+            cx,
+        )
+        .unwrap();
+    });
+    let (editor, cx) = cx.add_window_view(move |_, cx| bound(b, p, cx));
+    focus_editor(&editor, cx);
+    cx.dispatch_action(zcv_actions::NextAnnotation);
+    cx.run_until_parked();
+    let body_center = cx.debug_bounds("annotation-card-body").unwrap().center();
+    cx.simulate_mouse_move(body_center, None, Modifiers::default());
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: body_center,
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let input = editor
+            .read(cx)
+            .annotations
+            .input()
+            .expect("双击正文应进入编辑态");
+        assert_eq!(input.read(cx).text(cx), "双击编辑");
+        assert!(input.read(cx).focus_handle().is_focused(window));
+    });
+}
+
+#[gpui::test]
+fn escape_cancels_draft_under_workspace_cancel_binding(cx: &mut TestAppContext) {
+    struct WorkspaceHost {
+        editor: Entity<Editor>,
+    }
+    impl Render for WorkspaceHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .key_context("Workspace")
+                .child(self.editor.clone())
+        }
+    }
+    let (_dir, _path, p, b) = setup(cx);
+    let editor = cx.new(|cx| bound(b, p, cx));
+    let editor_for_host = editor.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| WorkspaceHost {
+        editor: editor_for_host,
+    });
+    focus_editor(&editor, cx);
+    cx.simulate_keystrokes(ADD);
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        assert!(editor.read(cx).has_annotation_draft());
+        assert!(!editor.read(cx).focus_handle().is_focused(window));
+    });
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        assert!(!editor.read(cx).has_annotation_draft());
+        assert!(editor.read(cx).focus_handle().is_focused(window));
+    });
+}

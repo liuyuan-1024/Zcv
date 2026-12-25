@@ -88,6 +88,7 @@ impl ItemProvider for FileDisplayProvider {
             let multi_buffer = cx.new(|cx| MultiBuffer::singleton(language_buffer.clone(), cx));
             let editor = cx.new(|cx| {
                 let mut editor = Editor::for_multi_buffer(multi_buffer, cx);
+                editor.bind_annotations(project.clone(), cx);
                 editor.bind_file_git_diff(language_buffer, store, cx);
                 editor.set_file_display(
                     FileDisplay::single(FileDisplayEntry {

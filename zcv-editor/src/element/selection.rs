@@ -381,7 +381,7 @@ pub(super) fn layout_bracket_pair(
     }
 }
 
-fn layout_projected_range_quad(
+pub(super) fn layout_projected_range_quad(
     range: DisplayRange,
     layout: &EditorLayout,
     line_height: Pixels,
@@ -431,4 +431,69 @@ fn layout_projected_range_quad(
             background,
         ));
     }
+}
+
+/// 投影非空白文本区间的连续轮廓形状（去除每行首尾空白，忽略纯空白行与非逻辑行），复用选区圆角算法。
+pub(super) fn layout_projected_non_whitespace_shapes(
+    range: DisplayRange,
+    layout: &EditorLayout,
+    line_height: Pixels,
+    out: &mut Vec<SelectionSegmentShape>,
+) {
+    let corner_radius = selection_corner_radius(line_height);
+    let start = range.start();
+    let end = range.end();
+    let mut contour: Vec<SelectionContourLine> = Vec::new();
+    let mut previous_y: Option<Pixels> = None;
+    for (ix, line) in layout.lines.iter().enumerate() {
+        let row = line.row;
+        if row < start.row() || row > end.row() {
+            continue;
+        }
+        if row == end.row() && row != start.row() && end.column() == DisplayColumn::ZERO {
+            continue;
+        }
+        if line.logical_line.is_none() {
+            continue;
+        }
+
+        let tab_width = layout.display_snapshot.tab_width_at(row).get();
+        let start_byte = if row == start.row() {
+            local_byte_for_display_column(line, start.column().get(), tab_width)
+        } else {
+            0
+        };
+        let end_byte = if row == end.row() {
+            local_byte_for_display_column(line, end.column().get(), tab_width)
+        } else {
+            line.line.len()
+        };
+        if end_byte <= start_byte || end_byte > line.line.text.len() {
+            continue;
+        }
+        let slice = &line.line.text[start_byte..end_byte];
+        let trimmed_start = slice.trim_start();
+        if trimmed_start.is_empty() {
+            continue;
+        }
+        let trimmed = trimmed_start.trim_end();
+        let non_ws_start = start_byte + (slice.len() - trimmed_start.len());
+        let non_ws_end = non_ws_start + trimmed.len();
+        let start_x = line.origin.x + line.line.x_for_index(non_ws_start);
+        let end_x = line.origin.x + line.line.x_for_index(non_ws_end);
+        if end_x <= start_x {
+            continue;
+        }
+        if previous_y.is_some_and(|previous| line.origin.y != previous + line_height) {
+            out.extend(selection_segment_shapes(&contour, corner_radius));
+            contour.clear();
+        }
+        contour.push(SelectionContourLine {
+            index: ix,
+            start_x,
+            end_x,
+        });
+        previous_y = Some(line.origin.y);
+    }
+    out.extend(selection_segment_shapes(&contour, corner_radius));
 }

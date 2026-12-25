@@ -58,3 +58,51 @@ fn position_maps_to_the_nearest_visible_gutter_row() {
         None
     );
 }
+
+#[test]
+fn exact_row_and_single_annotation_slot_hit_only_matching_row() {
+    let layout = GutterLayout {
+        bounds: Bounds::new(point(px(0.), px(0.)), size(px(72.), px(100.))),
+        line_height: px(20.),
+        rows: vec![
+            GutterRow {
+                logical_line: Line::new(10),
+                origin: point(px(30.), px(0.)),
+                shaped_line_number: ShapedLine::default(),
+                crease: None,
+            },
+            GutterRow {
+                logical_line: Line::new(11),
+                origin: point(px(30.), px(20.)),
+                shaped_line_number: ShapedLine::default(),
+                crease: None,
+            },
+        ],
+        crease_width: px(8.),
+    };
+
+    assert_eq!(
+        layout.exact_row_line_for_position(point(px(10.), px(10.))),
+        Some(Line::new(10))
+    );
+    assert_eq!(
+        layout.exact_row_line_for_position(point(px(10.), px(25.))),
+        Some(Line::new(11))
+    );
+    assert_eq!(
+        layout.exact_row_line_for_position(point(px(10.), px(50.))),
+        None
+    );
+    // 单列槽位于 [ANNOTATION_SLOT_LEFT, ANNOTATION_SLOT_LEFT + ANNOTATION_SLOT) = [6, 22)
+    assert_eq!(layout.annotation_slot(point(px(5.), px(10.))), None);
+    assert_eq!(
+        layout.annotation_slot(point(px(6.), px(10.))),
+        Some(Line::new(10))
+    );
+    assert_eq!(
+        layout.annotation_slot(point(px(21.), px(25.))),
+        Some(Line::new(11))
+    );
+    assert_eq!(layout.annotation_slot(point(px(22.), px(10.))), None);
+    assert_eq!(layout.annotation_slot(point(px(14.), px(50.))), None);
+}

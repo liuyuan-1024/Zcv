@@ -737,7 +737,9 @@ fn file_block_edits_share_incremental_projection_with_text_edits(cx: &mut TestAp
             anchor,
             body_rows,
             header: true,
-            page: zcv_workspace::DefaultPage::message("默认文件内容"),
+            content: crate::file_blocks::BlockContent::Page(zcv_workspace::DefaultPage::message(
+                "默认文件内容",
+            )),
         },
     };
     for blocks in [

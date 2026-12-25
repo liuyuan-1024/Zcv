@@ -37,6 +37,7 @@ pub(crate) enum DisplayBlockKind {
     ExcerptBoundary,
     ExcerptEnd,
     FileBody,
+    Annotation,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -653,7 +654,15 @@ fn materialize_range(
         {
             continue;
         }
-        let sections = if file.properties.header && folded.contains(&file.properties.path) {
+        let sections = if matches!(
+            file.properties.content,
+            crate::file_blocks::BlockContent::Annotation { .. }
+        ) {
+            if folded.contains(&file.properties.path) {
+                continue;
+            }
+            vec![(DisplayBlockKind::Annotation, file.properties.body_rows)]
+        } else if file.properties.header && folded.contains(&file.properties.path) {
             vec![(DisplayBlockKind::BufferHeader, FILE_HEADER_HEIGHT)]
         } else if file.properties.header {
             vec![
@@ -684,7 +693,8 @@ fn materialize_range(
         (
             spec.wrap_row,
             match spec.placement.kind {
-                DisplayBlockKind::ExcerptEnd => 0,
+                DisplayBlockKind::Annotation => 0,
+                DisplayBlockKind::ExcerptEnd => 1,
                 _ if spec.placement.file.is_some() => 1,
                 _ => 2,
             },
@@ -891,6 +901,9 @@ impl BlockSnapshot {
         let TransformKind::Block(block) = &transform?.kind else {
             return None;
         };
+        if block.kind == DisplayBlockKind::Annotation {
+            return None;
+        }
         let file = block.file.as_ref()?;
         let header = if block.kind == DisplayBlockKind::FileBody && file.properties.header {
             start.0.0.saturating_sub(FILE_HEADER_HEIGHT)
@@ -1160,7 +1173,9 @@ impl BlockSnapshot {
                 && let TransformKind::Block(placement) = &transform.kind
                 && !matches!(
                     placement.kind,
-                    DisplayBlockKind::ExcerptStart | DisplayBlockKind::ExcerptEnd
+                    DisplayBlockKind::ExcerptStart
+                        | DisplayBlockKind::ExcerptEnd
+                        | DisplayBlockKind::Annotation
                 )
             {
                 if placement

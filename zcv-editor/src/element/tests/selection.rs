@@ -502,3 +502,56 @@ fn editor_element_projects_cursor_marker(cx: &mut TestAppContext) {
         "完整编辑器必须为当前光标产出滚动条快速标记"
     );
 }
+
+#[gpui::test]
+fn non_whitespace_bounds_skip_indentation_trailing_and_blank_lines(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let text = "    alpha   \n   \n  beta  \n";
+    let source = cx.new(|cx| {
+        let buffer = Buffer::from_text(text.to_owned(), BufferConfig::default())
+            .expect("测试 Buffer 应能创建");
+        LanguageBuffer::new(buffer, None, Arc::new(LanguageRegistry::new()), cx)
+    });
+    let editor = cx.new(|cx| {
+        let multi_buffer = cx.new(|cx| MultiBuffer::singleton(source, cx));
+        Editor::for_multi_buffer(multi_buffer, cx)
+    });
+    let visual = cx.add_empty_window();
+    let (_, prepaint) = visual.draw(point(px(0.), px(0.)), size(px(400.), px(300.)), {
+        let editor = editor.clone();
+        move |_window, _cx| EditorElement::new(editor)
+    });
+    let layout = &prepaint.layout;
+    let range = layout
+        .display_snapshot
+        .project_text_range(
+            zcv_multi_buffer::MultiBufferRange::new(
+                MultiBufferOffset::ZERO,
+                MultiBufferOffset::new(text.len()),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let mut shapes = Vec::new();
+    for part in range {
+        selection::layout_projected_non_whitespace_shapes(
+            part,
+            layout,
+            layout.line_height,
+            &mut shapes,
+        );
+    }
+    assert_eq!(shapes.len(), 2, "纯空白行与末行行首不应产生标注区间");
+    let first = &layout.lines[0];
+    let first_start = first.origin.x + first.line.x_for_index(4);
+    let first_end = first.origin.x + first.line.x_for_index(9);
+    assert_eq!(shapes[0].index, 0);
+    assert!((shapes[0].start_x - first_start).abs() < px(0.5));
+    assert!((shapes[0].end_x - first_end).abs() < px(0.5));
+    let third = &layout.lines[2];
+    let third_start = third.origin.x + third.line.x_for_index(2);
+    let third_end = third.origin.x + third.line.x_for_index(6);
+    assert_eq!(shapes[1].index, 2);
+    assert!((shapes[1].start_x - third_start).abs() < px(0.5));
+    assert!((shapes[1].end_x - third_end).abs() < px(0.5));
+}

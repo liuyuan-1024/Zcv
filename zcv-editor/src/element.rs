@@ -1,9 +1,12 @@
 //! Editor 的逐帧布局状态、绘制生命周期与输入接入。
 
+mod annotations;
 mod caret;
 mod diff;
+mod gutter;
 mod header;
 mod indent_guides;
+mod input;
 mod scrollbar;
 mod selection;
 mod sticky_scope;
@@ -15,12 +18,10 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, CursorStyle, DispatchPhase,
-    Element, ElementId, ElementInputHandler, Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
-    InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, PathBuilder, Pixels, Point, Rgba, ScrollDelta,
-    ScrollEvent, ShapedLine, Size, Style, TextAlign, TextRun, Window, fill, point, px, relative,
-    size,
+    AnyElement, App, Bounds, ContentMask, CursorStyle, Element, ElementId, ElementInputHandler,
+    Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId,
+    PaintQuad, Pixels, Point, Rgba, ShapedLine, Size, Style, TextAlign, TextRun, Window, fill,
+    point, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -29,16 +30,15 @@ use zcv_multi_buffer::DiffRowStatus;
 use zcv_settings::{CursorShape, IndentGuideSettings, SettingsStore};
 use zcv_text::Line;
 use zcv_theme::color;
-use zcv_ui::{Button, Corner, paint_selection_segment, selection_corner_radius};
+use zcv_ui::{Corner, paint_selection_segment, selection_corner_radius};
 
 use super::{
     display_map::{
         ChunkRenderer, ChunkRendererId, DiffDecorationSnapshot, DisplayBlock, DisplayColumn,
         DisplayPoint, DisplayRange, DisplayRow, DisplaySnapshot, EditorHunkMarkerKind,
         FILE_HEADER_HEIGHT, HighlightStyles, RenderedWhitespace, display_column_for_byte,
-        is_hollow_hunk,
     },
-    gutter::{GutterDimensions, GutterLayout},
+    gutter::{ANNOTATION_SLOT, ANNOTATION_SLOT_LEFT, GutterDimensions, GutterLayout},
     scroll::ScrollbarThumbState,
     scrollbar::{
         SCROLLBAR_WIDTH, ScrollbarLayout, ScrollbarMarkerKind, cursor_marker_geometry,
@@ -47,13 +47,13 @@ use super::{
     view::{Editor, EditorMode},
 };
 use crate::cursor_animation::CursorViewport;
+use annotations::{layout_annotations, paint_text_highlights};
 use caret::layout_primary_caret;
 use diff::{
-    build_diff_hunk_controls, contains_hunk_region, deleted_hunk_triangle_points,
-    diff_hunk_background_color, editor_hunk_background_color, editor_hunk_marker_color,
-    gutter_strip_width, paint_hollow_block_edges, paint_hollow_block_outline,
-    version_control_hunk_color, visible_block_extent,
+    build_diff_hunk_controls, diff_hunk_background_color, editor_hunk_background_color,
+    editor_hunk_marker_color, gutter_strip_width, paint_hollow_block_edges, visible_block_extent,
 };
+use gutter::{build_gutter_controls, paint_gutter};
 use header::{build_block_elements, build_sticky_buffer_header};
 use indent_guides::{IndentGuideShaper, layout_indent_guides, paint_indent_guides};
 use scrollbar::layout_scrollbar;
@@ -87,61 +87,6 @@ impl EditorElement {
             editor,
             width_writeback_pass: 0,
         }
-    }
-
-    pub(super) fn register_actions<E: InteractiveElement>(
-        element: E,
-        cx: &mut Context<Editor>,
-    ) -> E {
-        element
-            .on_action(cx.listener(Editor::handle_move_left))
-            .on_action(cx.listener(Editor::handle_move_right))
-            .on_action(cx.listener(Editor::handle_move_up))
-            .on_action(cx.listener(Editor::handle_move_down))
-            .on_action(cx.listener(Editor::handle_move_to_previous_word))
-            .on_action(cx.listener(Editor::handle_move_to_next_word))
-            .on_action(cx.listener(Editor::handle_move_to_beginning_of_line))
-            .on_action(cx.listener(Editor::handle_move_to_end_of_line))
-            .on_action(cx.listener(Editor::handle_move_to_beginning))
-            .on_action(cx.listener(Editor::handle_move_to_end))
-            .on_action(cx.listener(Editor::handle_move_page_up))
-            .on_action(cx.listener(Editor::handle_move_page_down))
-            .on_action(cx.listener(Editor::handle_select_left))
-            .on_action(cx.listener(Editor::handle_select_right))
-            .on_action(cx.listener(Editor::handle_select_up))
-            .on_action(cx.listener(Editor::handle_select_down))
-            .on_action(cx.listener(Editor::handle_select_to_previous_word))
-            .on_action(cx.listener(Editor::handle_select_to_next_word))
-            .on_action(cx.listener(Editor::handle_select_to_beginning_of_line))
-            .on_action(cx.listener(Editor::handle_select_to_end_of_line))
-            .on_action(cx.listener(Editor::handle_select_to_beginning))
-            .on_action(cx.listener(Editor::handle_select_to_end))
-            .on_action(cx.listener(Editor::handle_select_page_up))
-            .on_action(cx.listener(Editor::handle_select_page_down))
-            .on_action(cx.listener(Editor::handle_select_all))
-            .on_action(cx.listener(Editor::handle_select_larger_syntax_node))
-            .on_action(cx.listener(Editor::handle_select_smaller_syntax_node))
-            .on_action(cx.listener(Editor::handle_backspace))
-            .on_action(cx.listener(Editor::handle_delete))
-            .on_action(cx.listener(Editor::handle_delete_to_previous_word_start))
-            .on_action(cx.listener(Editor::handle_delete_to_next_word_end))
-            .on_action(cx.listener(Editor::handle_delete_to_beginning_of_line))
-            .on_action(cx.listener(Editor::handle_delete_to_end_of_line))
-            .on_action(cx.listener(Editor::handle_newline))
-            .on_action(cx.listener(Editor::handle_undo))
-            .on_action(cx.listener(Editor::handle_redo))
-            .on_action(cx.listener(Editor::handle_cut))
-            .on_action(cx.listener(Editor::handle_copy))
-            .on_action(cx.listener(Editor::handle_paste))
-            .on_action(cx.listener(Editor::handle_indent))
-            .on_action(cx.listener(Editor::handle_outdent))
-            .on_action(cx.listener(Editor::handle_toggle_comments))
-            .on_action(cx.listener(Editor::handle_move_line_up))
-            .on_action(cx.listener(Editor::handle_move_line_down))
-            .on_action(cx.listener(Editor::toggle_indent_guides))
-            .on_action(cx.listener(Editor::handle_unfold_all))
-            .on_action(cx.listener(Editor::handle_open_excerpts))
-            .on_action(cx.listener(Editor::handle_cancel))
     }
 }
 
@@ -601,12 +546,13 @@ pub(super) struct PrepaintState {
     ime_caret_bounds: Option<Bounds<Pixels>>,
     hitbox: Hitbox,
     gutter_hitbox: Option<Hitbox>,
+    annotation_slot_hitboxes: Vec<Hitbox>,
     /// hunk 色带 hitbox（起点行可见时插入；点击切换折叠/展开；类型 + 展开态标志）。
     deleted_hunk_hitboxes: Arc<Vec<HunkHitbox>>,
     /// 由宿主提供内容、Editor 定位到 hunk 右上角并按整块悬停显隐的操作栏。
     diff_hunk_controls: Vec<DiffHunkControls>,
-    /// crease 折叠开关（已按 gutter 绝对坐标布局；自带点击与 tooltip）。
-    crease_toggles: Vec<Option<AnyElement>>,
+    /// 行号槽中的标注和折叠按钮。
+    gutter_controls: Vec<AnyElement>,
     /// 折叠占位符点击 hitbox（合并行占位符段；点击展开）。
     placeholder_hitboxes: Arc<Vec<(Hitbox, Line)>>,
     /// hunk 竖条范围与状态色（竖条色不随展开变化；已暂存仅描边，行背景按行状态另行绘制）。
@@ -674,53 +620,6 @@ impl SelectedWhitespaceMarkers {
     }
 }
 
-/// 构建 crease 折叠开关：Button 组件（chevron 图标 + tooltip + 点击），按 gutter 绝对坐标 as_root 独立布局。
-fn build_crease_toggles(
-    layout: &EditorLayout,
-    editor: &Entity<Editor>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Vec<Option<AnyElement>> {
-    let mut toggles = Vec::new();
-    let Some(gutter) = &layout.gutter else {
-        return toggles;
-    };
-    let available_space = size(
-        AvailableSpace::MinContent,
-        AvailableSpace::Definite(layout.line_height * 0.55),
-    );
-    for row in &gutter.rows {
-        let Some(folded) = row.crease else {
-            toggles.push(None);
-            continue;
-        };
-        let path = if folded {
-            "icons/chevron_right.svg"
-        } else {
-            "icons/chevron_down.svg"
-        };
-        let line = row.logical_line;
-        let editor = editor.clone();
-        let focus = editor.read(cx).focus_handle();
-        let mut toggle = Button::icon(("gutter_crease", line.get()), path)
-            .label(if folded { "展开" } else { "折叠" })
-            .on_click(move |_event, window, cx| {
-                window.focus(&focus, cx);
-                editor.update(cx, |editor, cx| editor.toggle_fold_at_line(line, cx));
-            })
-            .into_any_element();
-        let toggle_size = toggle.layout_as_root(available_space, window, cx);
-        let crease_left = gutter.bounds.right() - gutter.crease_width;
-        let origin = point(
-            crease_left + (gutter.crease_width - toggle_size.width) / 2.0,
-            row.origin.y + (layout.line_height - toggle_size.height) / 2.0,
-        );
-        toggle.prepaint_as_root(origin, available_space, window, cx);
-        toggles.push(Some(toggle));
-    }
-    toggles
-}
-
 impl Element for EditorElement {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;
@@ -779,7 +678,13 @@ impl Element for EditorElement {
         let matching_bracket_pair = self
             .editor
             .update(cx, |editor, cx| editor.matching_bracket_pair(cx));
-        let gutter_dimensions = shows_gutter.then(|| gutter_dimensions(&display_snapshot, window));
+        let gutter_dimensions = shows_gutter.then(|| {
+            let mut dimensions = gutter_dimensions(&display_snapshot, window);
+            if self.editor.read(cx).can_annotate() {
+                dimensions.width += px(ANNOTATION_SLOT);
+            }
+            dimensions
+        });
         let gutter_bounds = gutter_dimensions.map(|dimensions| Bounds {
             origin: bounds.origin,
             size: size(dimensions.width, bounds.size.height),
@@ -837,6 +742,12 @@ impl Element for EditorElement {
         let display_snapshot = self.editor.update(cx, |editor, cx| {
             editor.set_wrap_width(wrap_width, font.clone(), font_size, cx);
             editor.resize_single_default_page(bounds.size.height, line_height, cx);
+            editor.measure_annotation_cards(
+                (text_right - text_left).max(px(0.)),
+                line_height,
+                window,
+                cx,
+            );
             render_snapshot = editor.snapshot(window, cx);
             render_snapshot.display_snapshot().clone()
         });
@@ -1144,6 +1055,40 @@ impl Element for EditorElement {
             .gutter
             .as_ref()
             .map(|gutter| window.insert_hitbox(gutter.bounds, HitboxBehavior::Normal));
+        let mut annotation_slot_hitboxes = Vec::new();
+        if self.editor.read(cx).can_annotate()
+            && let Some(gutter) = &layout.gutter
+        {
+            let slot_left = gutter.bounds.left() + px(ANNOTATION_SLOT_LEFT);
+            let slot_right = slot_left + px(ANNOTATION_SLOT);
+            let mut span: Option<(Pixels, Pixels)> = None;
+            let mut push_span = |top_y: Pixels, bottom_y: Pixels| {
+                let bounds =
+                    Bounds::from_corners(point(slot_left, top_y), point(slot_right, bottom_y))
+                        .intersect(&gutter.bounds);
+                if bounds.size.width > Pixels::ZERO && bounds.size.height > Pixels::ZERO {
+                    annotation_slot_hitboxes
+                        .push(window.insert_hitbox(bounds, HitboxBehavior::Normal));
+                }
+            };
+            for row in &gutter.rows {
+                let top_y = row.origin.y;
+                let bottom_y = top_y + gutter.line_height;
+                match &mut span {
+                    Some((_, end_y)) if (top_y - *end_y).abs() < px(0.5) => {
+                        *end_y = bottom_y;
+                    }
+                    Some((start_y, end_y)) => {
+                        push_span(*start_y, *end_y);
+                        span = Some((top_y, bottom_y));
+                    }
+                    None => span = Some((top_y, bottom_y)),
+                }
+            }
+            if let Some((start_y, end_y)) = span {
+                push_span(start_y, end_y);
+            }
+        }
         // hunk 竖条范围与状态色（竖条不随展开变化；行背景按行状态另行绘制）。
         let hunk_strips = Arc::new(hunk_render.strips.clone());
         // hunk 色带 hitbox：点击切换折叠/展开（hitbox 挂在色带区域，BlockMouse 不穿透）。
@@ -1204,7 +1149,7 @@ impl Element for EditorElement {
             }
             Arc::new(hitboxes)
         };
-        let crease_toggles = build_crease_toggles(&layout, &self.editor, window, cx);
+        let gutter_controls = build_gutter_controls(&layout, &self.editor, window, cx);
         let diff_hunk_controls = build_diff_hunk_controls(
             &layout,
             &diff_decorations.visible_controls(&visible_rows),
@@ -1263,9 +1208,10 @@ impl Element for EditorElement {
             ime_caret_bounds,
             hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
             gutter_hitbox,
+            annotation_slot_hitboxes,
             deleted_hunk_hitboxes,
             diff_hunk_controls,
-            crease_toggles,
+            gutter_controls,
             placeholder_hitboxes,
             hunk_strips,
             hollow_blocks,
@@ -1294,359 +1240,18 @@ impl Element for EditorElement {
             ElementInputHandler::new(bounds, self.editor.clone()),
             cx,
         );
-        let editor = self.editor.clone();
-        let event_layout = Rc::clone(&prepaint.layout);
-        let hitbox = prepaint.hitbox.clone();
-        let deleted_hunk_hitboxes = prepaint.deleted_hunk_hitboxes.clone();
-        let placeholder_hitboxes = prepaint.placeholder_hitboxes.clone();
-        let mouse_focus = focus.clone();
-        let hunk_hover_editor = self.editor.clone();
-        let fold_hover_layout = Rc::clone(&event_layout);
-        let hunk_hover_regions = Arc::new(
-            prepaint
-                .diff_hunk_controls
-                .iter()
-                .map(|controls| {
-                    (
-                        controls.hunk_index,
-                        controls.hover_bounds,
-                        controls.control_bounds,
-                    )
-                })
-                .collect::<Vec<_>>(),
+        let can_annotate = self.editor.read(cx).can_annotate();
+        let (annotation_paints, marked_lines) =
+            layout_annotations(&self.editor, &prepaint.layout, window, cx);
+        self.register_mouse_and_scroll_handlers(
+            prepaint,
+            &focus,
+            can_annotate,
+            marked_lines,
+            window,
+            cx,
         );
-        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
-            if phase == DispatchPhase::Capture {
-                let hovered_hunk = hunk_hover_regions.iter().find_map(
-                    |(hunk_index, hover_bounds, control_bounds)| {
-                        (contains_hunk_region(*hover_bounds, event.position)
-                            || control_bounds
-                                .is_some_and(|bounds| contains_hunk_region(bounds, event.position)))
-                        .then_some(*hunk_index)
-                    },
-                );
-                let gutter_hovered = fold_hover_layout
-                    .gutter
-                    .as_ref()
-                    .is_some_and(|gutter| gutter.bounds.contains(&event.position));
-                hunk_hover_editor.update(cx, |editor, cx| {
-                    editor.set_hovered_diff_hunk(hovered_hunk, cx);
-                    editor.set_gutter_hovered(gutter_hovered, cx);
-                });
-            }
-        });
-        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
-                return;
-            }
-            if event.button == MouseButton::Right {
-                if event_layout
-                    .gutter
-                    .as_ref()
-                    .is_some_and(|gutter| gutter.bounds.contains(&event.position))
-                {
-                    return;
-                }
-                if let Some(display_point) = event_layout.display_point_for_position(event.position)
-                {
-                    editor.update(cx, |editor, cx| {
-                        editor.prepare_selection_for_context_menu(display_point, cx);
-                    });
-                }
-                window.focus(&mouse_focus, cx);
-                editor.update(cx, |editor, cx| {
-                    editor.deploy_text_context_menu(event.position, window, cx);
-                });
-                cx.stop_propagation();
-                return;
-            }
-            if event.button != MouseButton::Left {
-                return;
-            }
-            // hunk 色带点击：切换折叠/展开（先于 gutter 行号选行命中）。
-            if let Some((_, index, _, _)) = deleted_hunk_hitboxes
-                .iter()
-                .find(|(hitbox, _, _, _)| hitbox.is_hovered(window))
-            {
-                editor.update(cx, |editor, cx| {
-                    editor.toggle_diff_hunk_at(*index, cx);
-                    cx.notify();
-                });
-                window.focus(&mouse_focus, cx);
-                cx.stop_propagation();
-                return;
-            }
-            // 折叠占位符点击：展开该行（交互型，直接调 Entity 方法；先于 gutter 行号选行）。
-            // crease 箭头点击由 Button 组件自带的 on_click 处理。
-            if let Some((_, line)) = placeholder_hitboxes
-                .iter()
-                .find(|(hitbox, _)| hitbox.is_hovered(window))
-            {
-                editor.update(cx, |editor, cx| editor.toggle_fold_at_line(*line, cx));
-                window.focus(&mouse_focus, cx);
-                cx.stop_propagation();
-                return;
-            }
-            if let Some(gutter) = &event_layout.gutter {
-                if let Some(line) = gutter.logical_line_for_position(event.position) {
-                    editor.update(cx, |editor, cx| {
-                        editor.select_line(line, event.modifiers.shift, cx);
-                        cx.notify();
-                    });
-                    window.focus(&mouse_focus, cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                if gutter.bounds.contains(&event.position) {
-                    return;
-                }
-            }
-            let Some(display_point) = event_layout.display_point_for_position(event.position)
-            else {
-                return;
-            };
-            editor.update(cx, |editor, cx| {
-                editor.begin_selection(display_point, event.click_count, event.modifiers.shift, cx);
-            });
-            window.focus(&mouse_focus, cx);
-            cx.stop_propagation();
-        });
-
-        // 拖拽扩展选区：按住左键移动时按点击粒度更新选区；
-        // 鼠标拖出文本视口边缘时，由 Editor 的 16ms 自动滚动状态机持续滚动、选区随之扩展；
-        // 无按键移动时兜底结束拖拽（覆盖"窗口外释放后移回"等漏网场景）。
-        let drag_editor = self.editor.clone();
-        let drag_layout = Rc::clone(&prepaint.layout);
-        let drag_text_bounds = prepaint.layout.text_clip_bounds;
-        let drag_line_height = prepaint.layout.line_height;
-        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
-            if phase != DispatchPhase::Bubble {
-                return;
-            }
-            if !event.dragging() {
-                drag_editor.update(cx, |editor, _| editor.end_selection());
-                return;
-            }
-            let Some(display_point) = drag_layout.display_point_for_position(event.position) else {
-                return;
-            };
-            drag_editor.update(cx, |editor, cx| {
-                // 拖拽事件是窗口级的（`dragging` 为任意面板的按下状态）：
-                // 只有编辑器自身正在拖拽选区时才滚动/扩展选区，避免终端等面板拖拽时编辑器联动滚动。
-                if !editor.has_pending_selection() {
-                    return;
-                }
-                editor.set_drag_autoscroll(event.position, drag_text_bounds, drag_line_height);
-                editor.update_selection(display_point, cx);
-                if editor.drag_autoscroll_active() {
-                    editor.schedule_drag_autoscroll(cx);
-                }
-            });
-        });
-
-        let up_editor = self.editor.clone();
-        window.on_mouse_event(move |_: &MouseUpEvent, phase, _window, cx| {
-            if phase != DispatchPhase::Bubble {
-                return;
-            }
-            up_editor.update(cx, |editor, _| editor.end_selection());
-        });
-
-        let scroll_editor = self.editor.clone();
-        let scroll_hitbox = prepaint.hitbox.clone();
-        let scroll_line_height = prepaint.layout.line_height;
-        let scroll_em_advance = prepaint.em_advance;
-        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-            if phase != DispatchPhase::Bubble || !scroll_hitbox.should_handle_scroll(window) {
-                return;
-            }
-            let handled = scroll_editor.update(cx, |editor, cx| {
-                let delta = match event.delta {
-                    ScrollDelta::Pixels(mut delta) => {
-                        editor.filter_scroll_delta(&mut delta, event.touch_phase);
-                        delta
-                    }
-                    // 离散滚轮不参与手势主轴过滤，只按内容度量换算。
-                    ScrollDelta::Lines(delta) => {
-                        point(scroll_em_advance * delta.x, scroll_line_height * delta.y)
-                    }
-                };
-                if delta == point(Pixels::ZERO, Pixels::ZERO) {
-                    return false;
-                }
-                editor.scroll_by(delta, cx)
-            });
-            if handled {
-                cx.stop_propagation();
-            }
-        });
-
-        if let Some(scrollbar_layout) = &prepaint.scrollbar {
-            self.register_scrollbar_handlers(scrollbar_layout, window, cx);
-        }
-
-        if let Some(gutter) = &prepaint.layout.gutter {
-            for bounds in prepaint.layout.active_line_background_bounds(
-                gutter.bounds.left(),
-                prepaint.layout.text_clip_bounds.right(),
-            ) {
-                window.paint_quad(fill(
-                    bounds,
-                    color::current(cx).editor_active_line_background,
-                ));
-            }
-            if let Some(hitbox) = &prepaint.gutter_hitbox {
-                window.set_cursor_style(CursorStyle::IBeam, hitbox);
-            }
-            // hunk 色带可点击：hover 时手型光标。
-            for (hitbox, _, _, _) in prepaint.deleted_hunk_hitboxes.iter() {
-                if hitbox.is_hovered(window) {
-                    window.set_cursor_style(CursorStyle::PointingHand, hitbox);
-                }
-            }
-            // 折叠占位符可点击：hover 时手型光标（crease 箭头由 Button 自带 cursor_pointer）。
-            for (hitbox, _) in prepaint.placeholder_hitboxes.iter() {
-                if hitbox.is_hovered(window) {
-                    window.set_cursor_style(CursorStyle::PointingHand, hitbox);
-                }
-            }
-        }
-        if let Some(gutter) = &prepaint.layout.gutter {
-            let colors = color::current(cx);
-            // diff 行 gutter 背景：只画展开态行（展开的修改块旧行红、修改行绿），未展开的 hunk 不整行着色，只保留左侧竖条提示。
-            let strip_width = gutter_strip_width(gutter.line_height);
-            for (rows, content_kind, marker_kind) in prepaint.editor_hunk_parts.iter() {
-                for line in &prepaint.layout.lines {
-                    if !rows.contains(&line.row.get()) {
-                        continue;
-                    }
-                    window.paint_quad(fill(
-                        Bounds::from_corners(
-                            point(gutter.bounds.left(), line.origin.y),
-                            point(
-                                prepaint.layout.text_clip_bounds.left(),
-                                line.origin.y + gutter.line_height,
-                            ),
-                        ),
-                        editor_hunk_background_color(colors, *content_kind),
-                    ));
-                    window.paint_quad(fill(
-                        Bounds::from_corners(
-                            point(gutter.bounds.left(), line.origin.y),
-                            point(
-                                gutter.bounds.left() + strip_width,
-                                line.origin.y + gutter.line_height,
-                            ),
-                        ),
-                        editor_hunk_marker_color(colors, *marker_kind),
-                    ));
-                }
-            }
-            for line in &prepaint.layout.lines {
-                let Some(status) = line.git_diff.filter(|status| status.expanded) else {
-                    continue;
-                };
-                // 展开态没有 Modified 类型行（展开后旧行标 Deleted、修改行标 Added）。
-                let Some(background) =
-                    diff_hunk_background_color(colors, status.kind, status.staging)
-                else {
-                    continue;
-                };
-                let bounds = Bounds::from_corners(
-                    point(gutter.bounds.left(), line.origin.y),
-                    point(gutter.bounds.right(), line.origin.y + gutter.line_height),
-                );
-                window.paint_quad(fill(bounds, background));
-            }
-            // hollow 块的水平边框按连续行区间合并绘制，避免相邻行边框叠加成逐行网格。
-            for block in prepaint.hollow_blocks.iter() {
-                paint_hollow_block_edges(
-                    window,
-                    &prepaint.layout.lines,
-                    block,
-                    gutter.line_height,
-                    gutter.bounds.left(),
-                    gutter.bounds.right(),
-                    colors,
-                );
-            }
-            // git diff 竖条：hunk 状态色（不随展开变化）；
-            // 展开的修改块竖条保持黄色并覆盖整个 hunk（旧行 + 修改行）。
-            for (rows, kind, staging) in prepaint.hunk_strips.iter() {
-                let strip_color = version_control_hunk_color(colors, *kind);
-                let hollow = is_hollow_hunk(*staging);
-                for line in prepaint
-                    .layout
-                    .lines
-                    .iter()
-                    .filter(|line| rows.contains(&line.row.get()))
-                {
-                    let bounds = Bounds::from_corners(
-                        point(gutter.bounds.left(), line.origin.y),
-                        point(
-                            gutter.bounds.left() + strip_width,
-                            line.origin.y + gutter.line_height,
-                        ),
-                    );
-                    let background = if hollow {
-                        strip_color.opacity(HOLLOW_STRIP_OPACITY)
-                    } else {
-                        strip_color
-                    };
-                    window.paint_quad(fill(bounds, background));
-                }
-                // 竖条的 hollow 边框按整块绘制，水平边不逐行叠加。
-                if hollow {
-                    paint_hollow_block_outline(
-                        window,
-                        &prepaint.layout.lines,
-                        rows,
-                        gutter.line_height,
-                        gutter.bounds.left(),
-                        gutter.bounds.left() + strip_width,
-                        strip_color,
-                    );
-                }
-            }
-            // 折叠的纯删除块：三角形只负责视觉，点击由同一几何范围的 hunk hitbox 处理。
-            for (hitbox, _, kind, expanded) in prepaint.deleted_hunk_hitboxes.iter() {
-                if *kind == DiffHunkKind::Deleted && !expanded {
-                    let bounds = hitbox.bounds;
-                    let [top, bottom, tip] = deleted_hunk_triangle_points(bounds, strip_width);
-                    let mut triangle = PathBuilder::fill();
-                    triangle.move_to(top);
-                    triangle.line_to(bottom);
-                    triangle.line_to(tip);
-                    triangle.close();
-                    if let Ok(path) = triangle.build() {
-                        window.paint_path(path, colors.version_control_deleted);
-                    }
-                }
-            }
-            // crease 折叠开关：Button 组件（chevron 图标 + tooltip + 点击），prepaint 已按 gutter 绝对坐标布局，这里在独立绘制层中绘制。
-            window.paint_layer(|window| {
-                for toggle in prepaint.crease_toggles.iter_mut().flatten() {
-                    toggle.paint(window, cx);
-                }
-            });
-            for row in &gutter.rows {
-                if row
-                    .shaped_line_number
-                    .paint(
-                        row.origin,
-                        gutter.line_height,
-                        TextAlign::Left,
-                        None,
-                        window,
-                        cx,
-                    )
-                    .is_err()
-                {
-                    // 单个字形绘制失败只跳过该行，不能让整个窗口崩溃。
-                    continue;
-                }
-            }
-        }
+        paint_gutter(prepaint, can_annotate, &annotation_paints, window, cx);
         // 文件 header 与 excerpt 分隔块使用独立的整编辑器裁剪区，并在 gutter 之后绘制以覆盖行号区域。
         window.with_content_mask(
             Some(ContentMask {
@@ -1712,6 +1317,7 @@ impl Element for EditorElement {
                     );
                 }
                 // 词级差异、选区与 run 背景共用行片段几何，逐段合成后绘制。
+                paint_text_highlights(&annotation_paints, &prepaint.layout, window);
                 paint_indent_guides(&prepaint.layout.indent_guides, window, cx);
                 // 选区片段在前、其余背景在后，维持原有绘制层级。
                 let line_height = prepaint.layout.line_height;
@@ -1851,9 +1457,6 @@ impl Element for EditorElement {
         });
     }
 }
-
-/// 空心差异块 gutter 状态竖条保留一半不透明度。
-const HOLLOW_STRIP_OPACITY: f32 = 0.5;
 
 struct VisibleViewport<'a> {
     display_snapshot: &'a DisplaySnapshot,

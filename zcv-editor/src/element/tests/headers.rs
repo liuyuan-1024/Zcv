@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{AppContext, Empty, TestAppContext};
+use gpui::{AppContext, Empty, MouseButton, TestAppContext};
 
 use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferOffset, MultiBufferRange};

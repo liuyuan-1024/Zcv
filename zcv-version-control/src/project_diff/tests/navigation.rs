@@ -227,10 +227,7 @@ fn open_diff_views_follow_active_repository(cx: &mut TestAppContext) {
                 .starts_with(&first)),
             "旧仓库的 diff 订阅应被释放"
         );
-        assert_eq!(
-            view.tab_content_text(cx),
-            format!("暂存区 · {second_name}")
-        );
+        assert_eq!(view.tab_content_text(cx), format!("暂存区 · {second_name}"));
     });
 }
 

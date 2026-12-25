@@ -705,6 +705,10 @@ impl Editor {
             self.context_menu.dismiss(window, cx);
             return;
         }
+        if self.has_annotation_draft() {
+            self.finish_annotation(false, window, cx);
+            return;
+        }
         let current = self.resolved_selections(cx);
         let primary = current.primary();
         if current.len() > 1 || !primary.is_caret() {

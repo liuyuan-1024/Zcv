@@ -19,8 +19,8 @@ use super::{
 };
 use crate::{
     display_map::{
-        DisplayRow, DisplayRowEvent, DisplaySnapshot, HighlightStyles, RenderedWhitespace,
-        SearchDecorationSnapshot, byte_for_display_column, chunk_to_run,
+        DisplayBlockKind, DisplayRow, DisplayRowEvent, DisplaySnapshot, HighlightStyles,
+        RenderedWhitespace, SearchDecorationSnapshot, byte_for_display_column, chunk_to_run,
     },
     gutter::{GutterLayout, GutterRow},
     view::{EditorPresentation, SoftWrap},
@@ -577,7 +577,11 @@ pub(super) fn layout_visible_lines_from_viewport(
                     row,
                     height,
                     origin: point(
-                        block_clip_bounds.left(),
+                        if block.kind == DisplayBlockKind::Annotation {
+                            text_bounds.left()
+                        } else {
+                            block_clip_bounds.left()
+                        },
                         text_bounds.top() + line_height * (row.get() as f32 - start as f32)
                             - scroll_offset.y,
                     ),

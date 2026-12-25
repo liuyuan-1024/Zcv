@@ -14,11 +14,17 @@ pub(crate) struct FileBlockProperties {
     pub anchor: MultiBufferAnchor,
     pub body_rows: usize,
     pub header: bool,
-    pub page: zcv_workspace::DefaultPage,
+    pub content: BlockContent,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FileBlock {
     pub(crate) id: FileBlockId,
     pub(crate) properties: FileBlockProperties,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BlockContent {
+    Page(zcv_workspace::DefaultPage),
+    Annotation { id: Option<String> },
 }

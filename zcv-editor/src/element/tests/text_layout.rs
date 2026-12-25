@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use gpui::{AppContext, Empty, Styled, TestAppContext, div};
+use gpui::{AppContext, AvailableSpace, Empty, IntoElement, Styled, TestAppContext, div};
 
 use zcv_multi_buffer::MultiBufferOffset;
 use zcv_settings::{SettingsStore, UserSettings};

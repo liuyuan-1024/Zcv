@@ -21,6 +21,7 @@ use crate::{
             resolved_hunks,
         },
     },
+    element::diff::deleted_hunk_triangle_points,
     view::EditorPresentation,
 };
 

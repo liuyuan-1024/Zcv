@@ -59,7 +59,27 @@ pub(super) struct GutterLayout {
     pub(super) crease_width: Pixels,
 }
 
+pub(super) const ANNOTATION_SLOT: f32 = 16.;
+pub(super) const ANNOTATION_SLOT_LEFT: f32 = 6.;
 impl GutterLayout {
+    pub(super) fn exact_row_line_for_position(&self, position: Point<Pixels>) -> Option<Line> {
+        if !self.bounds.contains(&position) {
+            return None;
+        }
+        self.rows
+            .iter()
+            .find(|r| position.y >= r.origin.y && position.y < r.origin.y + self.line_height)
+            .map(|r| r.logical_line)
+    }
+
+    pub(super) fn annotation_slot(&self, position: Point<Pixels>) -> Option<Line> {
+        let x = position.x - self.bounds.left() - gpui::px(ANNOTATION_SLOT_LEFT);
+        if x < Pixels::ZERO || x >= gpui::px(ANNOTATION_SLOT) {
+            return None;
+        }
+        self.exact_row_line_for_position(position)
+    }
+
     /// 将 gutter 中的像素位置映射到最近的可见逻辑行。
     pub(super) fn logical_line_for_position(&self, position: Point<Pixels>) -> Option<Line> {
         if !self.bounds.contains(&position) {

@@ -171,7 +171,11 @@ impl ProjectFindView {
         // 查找输入框共享 Project 持有的唯一语言注册表，不自建。
         let language_registry = project.read(cx).language_registry();
         let excerpts = cx.new(MultiBuffer::empty);
-        let results_editor = cx.new(|cx| Editor::for_multi_buffer(excerpts.clone(), cx));
+        let results_editor = cx.new(|cx| {
+            let mut editor = Editor::for_multi_buffer(excerpts.clone(), cx);
+            editor.bind_annotations(project.clone(), cx);
+            editor
+        });
         let subscriptions = vec![
             cx.observe(&results_editor, |_, _, cx| cx.notify()),
             cx.subscribe(

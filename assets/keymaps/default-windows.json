@@ -127,6 +127,11 @@
       "tab": "editor::Indent",
       "shift-tab": "editor::Outdent",
       "ctrl-/": "editor::ToggleComments",
+      "ctrl-alt-a": "editor::AddAnnotation",
+      "ctrl-alt-m": "editor::ToggleAnnotationAtCursor",
+      "ctrl-alt-shift-m": "editor::ToggleAllAnnotations",
+      "ctrl-alt-j": "editor::NextAnnotation",
+      "ctrl-alt-k": "editor::PrevAnnotation",
 
       // 打开摘录
       "alt-enter": "editor::OpenExcerpts"
@@ -186,6 +191,12 @@
 
   {
     // 提交信息编辑器是 auto_height：mode == full 分组的换行/缩进不适用，在此保留。
+    "context": "AnnotationDraft > Editor",
+    "bindings": {
+      "enter": "editor::Newline"
+    }
+  },
+  {
     "context": "CommitEditor > Editor",
     "bindings": {
       "enter": "editor::Newline",

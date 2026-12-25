@@ -4,6 +4,7 @@ use super::*;
 pub(super) mod test_support;
 
 mod actions_tests;
+mod annotation_tests;
 mod auto_pair_tests;
 mod comments_tests;
 mod conflict_hunk_tests;

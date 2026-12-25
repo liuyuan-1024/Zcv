@@ -28,7 +28,7 @@ use std::{
 };
 
 use crate::{
-    file_blocks::{FileBlock, FileBlockId},
+    file_blocks::{BlockContent, FileBlock, FileBlockId},
     scrollbar::{ScrollbarMarker, marker_geometry},
 };
 
@@ -688,6 +688,10 @@ impl DisplaySnapshot {
         start.min(end)..end.min(buffer.line_count())
     }
 
+    pub(super) fn is_rewrapping(&self) -> bool {
+        self.wrap_snapshot().is_interpolated()
+    }
+
     pub(super) fn is_wrapped(&self) -> bool {
         self.wrap_snapshot().is_wrapped()
     }
@@ -1086,6 +1090,7 @@ pub(crate) struct DisplayMap {
     /// 由 BufferHeader 控制的整文件折叠；BlockMap 在 WrapMap 之上隐藏对应文本行。
     folded_files: Arc<HashSet<PathBuf>>,
     file_blocks: Arc<[FileBlock]>,
+    projection_blocks: Arc<[FileBlock]>,
     /// 当前显示管线的持久派生快照；滚动和普通重绘只克隆快照，不重建 BlockSnapshot。
     snapshot: Option<DisplaySnapshot>,
     /// 组合文本源：DisplayMap 是组合文本变更与同步的唯一持有者。
@@ -1142,6 +1147,7 @@ impl DisplayMap {
             wrap_map,
             folded_files: Arc::new(HashSet::new()),
             file_blocks: Arc::from([]),
+            projection_blocks: Arc::from([]),
             snapshot: None,
             multi_buffer: None,
             buffer_subscription: None,
@@ -1211,6 +1217,40 @@ impl DisplayMap {
             return;
         }
         self.file_blocks = blocks;
+        let annotations = self
+            .projection_blocks
+            .iter()
+            .filter(|b| matches!(b.properties.content, BlockContent::Annotation { .. }))
+            .cloned()
+            .collect();
+        self.set_annotation_blocks(annotations, cx);
+    }
+
+    pub(crate) fn annotation_block_id(
+        &self,
+        path: &Path,
+        content: &BlockContent,
+    ) -> Option<FileBlockId> {
+        self.projection_blocks
+            .iter()
+            .find(|b| b.properties.path == path && b.properties.content == *content)
+            .map(|b| b.id)
+    }
+    pub(crate) fn set_annotation_blocks(
+        &mut self,
+        annotations: Vec<FileBlock>,
+        cx: &mut Context<Self>,
+    ) {
+        let blocks: Arc<[FileBlock]> = self
+            .file_blocks
+            .iter()
+            .cloned()
+            .chain(annotations)
+            .collect();
+        if blocks == self.projection_blocks {
+            return;
+        }
+        self.projection_blocks = blocks;
         let wrap_snapshot = self.wrap_map.read(cx).snapshot().clone();
         self.commit_snapshot(&wrap_snapshot, &[], cx);
         cx.notify();
@@ -1290,6 +1330,7 @@ impl DisplayMap {
                 let old_buffer = old.buffer_snapshot();
                 let new_buffer = wrap_snapshot.buffer_snapshot();
                 old.version() == wrap_snapshot.version()
+                    && old.is_interpolated() == wrap_snapshot.is_interpolated()
                     && old.tab_snapshot().version() == wrap_snapshot.tab_snapshot().version()
                     && old_buffer.version() == new_buffer.version()
                     && old_buffer.metadata_version() == new_buffer.metadata_version()
@@ -1298,7 +1339,9 @@ impl DisplayMap {
                     && previous
                         .block_snapshot
                         .folded_files_match(&self.folded_files)
-                    && previous.block_snapshot.file_blocks_match(&self.file_blocks)
+                    && previous
+                        .block_snapshot
+                        .file_blocks_match(&self.projection_blocks)
             })
         {
             return;
@@ -1491,11 +1534,13 @@ impl DisplayMap {
                 wrap_snapshot.clone(),
                 &self.folded_files,
                 wrap_edits,
-                &self.file_blocks,
+                &self.projection_blocks,
             ),
-            None => {
-                BlockSnapshot::new(wrap_snapshot.clone(), &self.folded_files, &self.file_blocks)
-            }
+            None => BlockSnapshot::new(
+                wrap_snapshot.clone(),
+                &self.folded_files,
+                &self.projection_blocks,
+            ),
         }
     }
 }

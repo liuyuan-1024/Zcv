@@ -188,6 +188,7 @@ impl DiffView {
         };
         let editor = cx.new(|cx| {
             let mut editor = Editor::for_multi_buffer(multi_buffer.clone(), cx);
+            editor.bind_annotations(project.clone(), cx);
             editor.set_diff_hunks_expanded_by_default(true, cx);
             editor.set_diff_hunk_delegate(
                 Some(Arc::new(ProjectDiffHunkDelegate {

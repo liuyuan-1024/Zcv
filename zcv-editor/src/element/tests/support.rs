@@ -5,6 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use gpui::AvailableSpace;
 use zcv_multi_buffer::MultiBufferOffset;
 use zcv_settings::UserSettings;
 

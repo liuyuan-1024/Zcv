@@ -1149,3 +1149,42 @@ fn scrolling_does_not_invalidate_outline_but_editing_does(cx: &mut TestAppContex
     assert_ne!(edited, before, "编辑必须推进大纲失效键");
     assert!(document_changes.get() >= 1, "编辑必须发布文档推进事件");
 }
+
+fn assert_long_input_visible(cx: &mut TestAppContext, auto_height: bool) {
+    cx.set_global(SettingsStore::new(UserSettings {
+        soft_wrap: SoftWrapMode::EditorWidth,
+        ..UserSettings::default()
+    }));
+    let buffer = test_buffer(cx, "");
+    let (editor, cx) = cx.add_window_view(move |_, cx| {
+        if auto_height {
+            Editor::auto_height(2, Some(4), crate::test_support::test_registry(), cx)
+        } else {
+            Editor::for_language_buffer(buffer, cx)
+        }
+    });
+    cx.simulate_resize(size(px(520.), px(160.)));
+    focus_editor(&editor, cx);
+    cx.run_until_parked();
+    let text = "这是一段连续的批注内容。".repeat(120);
+    cx.simulate_input(&text);
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, cx| {
+        assert_eq!(e.selections(cx).primary().head().get(), text.len());
+        assert!(e.max_scroll_top() > px(0.));
+        assert!(
+            (e.scroll_top() - e.max_scroll_top()).abs() < px(1.),
+            "滚动位置 {:?}，文末 {:?}",
+            e.scroll_top(),
+            e.max_scroll_top()
+        );
+    });
+}
+#[gpui::test]
+fn long_input_visible_after_wrap_in_full_editor(cx: &mut TestAppContext) {
+    assert_long_input_visible(cx, false);
+}
+#[gpui::test]
+fn long_input_visible_after_wrap_in_auto_height(cx: &mut TestAppContext) {
+    assert_long_input_visible(cx, true);
+}

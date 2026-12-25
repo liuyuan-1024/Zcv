@@ -11,13 +11,13 @@ use std::{
 use gpui::{
     AnyElement, App, Bounds, Context, CursorStyle, Entity, EventEmitter, FocusHandle, Font,
     IntoElement, KeyContext, Pixels, Point, Render, Styled, Subscription, Task, TextRun,
-    TouchPhase, Window, div, point, prelude::*, px,
+    TouchPhase, WeakEntity, Window, div, point, prelude::*, px,
 };
 use zcv_actions::{
-    Backspace, Copy, Cut, Delete, DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd,
-    DeleteToPreviousWordStart, DeployDocumentFind, DeployDocumentReplace, Indent, MoveLineDown,
-    MoveLineUp, Newline, OpenExcerpts, Outdent, Paste, Redo, SelectAll, ToggleComments, Undo,
-    UnfoldAll,
+    AddAnnotation, Backspace, Copy, Cut, Delete, DeleteToBeginningOfLine, DeleteToEndOfLine,
+    DeleteToNextWordEnd, DeleteToPreviousWordStart, DeployDocumentFind, DeployDocumentReplace,
+    Indent, MoveLineDown, MoveLineUp, Newline, OpenExcerpts, Outdent, Paste, Redo, SelectAll,
+    ToggleComments, Undo, UnfoldAll,
 };
 #[cfg(test)]
 use zcv_actions::{
@@ -38,7 +38,10 @@ use zcv_text::{
     TransactionSource,
 };
 use zcv_theme::{color, typography};
-use zcv_ui::{BlinkManager, ContextMenu, ContextMenuEntry, ContextMenuHost, DragAutoscroll};
+use zcv_ui::{
+    BlinkManager, ContextMenu, ContextMenuEntry, ContextMenuHost, DragAutoscroll, ScrollableHandle,
+    Scrollbar,
+};
 use zcv_workspace::{
     ResolvedFilePath, append_path_menu_entries, shortcut_label_entry, shortcut_menu_entry,
     typography_for_window,
@@ -60,6 +63,7 @@ use super::{
     },
 };
 
+mod annotations;
 mod comments;
 mod editing;
 mod file_blocks;
@@ -340,6 +344,29 @@ pub(crate) enum EditorMode {
     Full,
 }
 
+#[derive(Clone)]
+struct EditorScrollHandle(WeakEntity<Editor>);
+
+impl ScrollableHandle for EditorScrollHandle {
+    fn max_offset(&self, cx: &App) -> Point<Pixels> {
+        self.0
+            .read_with(cx, |editor, _| point(Pixels::ZERO, editor.max_scroll_top()))
+            .unwrap_or_default()
+    }
+
+    fn offset(&self, cx: &App) -> Point<Pixels> {
+        self.0
+            .read_with(cx, |editor, _| point(Pixels::ZERO, -editor.scroll_top()))
+            .unwrap_or_default()
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>, cx: &mut App) {
+        let _ = self.0.update(cx, |editor, cx| {
+            editor.scroll_to((-offset.y).max(Pixels::ZERO), cx);
+        });
+    }
+}
+
 /// 软换行模式；仅编辑器内部与测试使用，外部宿主通过设置决定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum SoftWrap {
@@ -395,8 +422,8 @@ pub struct Editor {
     blink_manager_initialized: bool,
     cursor_animation: CursorAnimation,
     cursor_animation_enabled: bool,
-    /// 全局设置驱动的换行模式（SettingsStore 变化时自动跟随）。
-    soft_wrap: SoftWrap,
+    /// 输入控件可指定自身换行方式，其余视图随全局设置。
+    soft_wrap_override: Option<SoftWrap>,
     cursor_shape: CursorShape,
     preferred_line_length: usize,
     file_diff_task: Option<Task<()>>,
@@ -406,6 +433,7 @@ pub struct Editor {
     hovered_diff_hunk: Option<usize>,
     /// 鼠标是否位于 gutter 内；只有进入或离开时需要刷新折叠指示。
     gutter_hovered: bool,
+    gutter_hovered_line: Option<Line>,
     /// 拖拽选择自动滚动的越界状态；由 16ms 定时器持续消费，与拖动事件频率解耦。
     drag_autoscroll: DragAutoscroll,
     /// 当前手势的自动滚动计时任务；手势结束或 Editor 销毁时取消。
@@ -432,7 +460,9 @@ pub struct Editor {
     line_width_cache: Option<LineWidthCache>,
     /// 滚动条慢标记缓存；由显示版本失效、后台计算（对齐 ScrollbarMarkerState）。
     scrollbar_marker_state: ScrollbarMarkerState,
+    auto_height_scrollbar: Option<Scrollbar<EditorScrollHandle>>,
     /// 正文与文件头右键菜单的浮层宿主；菜单状态归 Editor 所有。
+    annotations: annotations::AnnotationView,
     context_menu: ContextMenuHost,
 }
 
@@ -617,11 +647,12 @@ impl Editor {
 
     /// 生效的换行模式：SingleLine 恒为不换行——单行输入只有一行视口，换行会把文本切到可见范围外（光标跟随的是换行后的显示行，前段文字整体不可见）；
     /// 其余模式覆盖优先，否则跟随全局设置。
-    pub(crate) fn soft_wrap(&self) -> SoftWrap {
+    pub(crate) fn soft_wrap(&self, cx: &App) -> SoftWrap {
         if self.mode == EditorMode::SingleLine {
             return SoftWrap::None;
         }
-        self.soft_wrap
+        self.soft_wrap_override
+            .unwrap_or_else(|| SettingsStore::soft_wrap(cx).into())
     }
 
     pub(crate) fn cursor_shape(&self) -> CursorShape {
@@ -674,6 +705,9 @@ impl Editor {
         });
         if changed {
             self.advance_snapshots(cx);
+            if matches!(self.mode, EditorMode::AutoHeight { .. }) {
+                cx.notify();
+            }
         }
         changed || placeholder_changed
     }
@@ -822,9 +856,15 @@ impl Editor {
         }
     }
 
-    pub(crate) fn set_gutter_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        if self.gutter_hovered != hovered {
+    pub(crate) fn set_gutter_hover(
+        &mut self,
+        hovered: bool,
+        line: Option<Line>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.gutter_hovered != hovered || self.gutter_hovered_line != line {
             self.gutter_hovered = hovered;
+            self.gutter_hovered_line = line;
             cx.notify();
         }
     }
@@ -1123,7 +1163,7 @@ impl Editor {
             placeholder_display_snapshot: self.placeholder_snapshot_if_empty(cx),
             mode: self.mode().clone(),
             shows_gutter: self.shows_gutter(cx),
-            soft_wrap: self.soft_wrap(),
+            soft_wrap: self.soft_wrap(cx),
             preferred_line_length: self.preferred_line_length(),
             scroll_anchor: self.scroll_manager.anchor(),
             scroll_offset: self.scroll_manager.offset(),
@@ -1428,6 +1468,7 @@ impl Editor {
                     matches!(event, MultiBufferEvent::ProjectionAppended),
                     cx,
                 );
+                editor.sync_annotations(cx);
                 let dirty = editor.is_dirty(cx);
                 if editor.last_dirty != dirty {
                     editor.last_dirty = dirty;
@@ -1465,7 +1506,6 @@ impl Editor {
         let blink_manager = cx.new(|_| BlinkManager::new(cursor_blink));
         cx.observe(&blink_manager, |_, _, cx| cx.notify()).detach();
 
-        // 换行模式默认来自全局设置，与编辑器模式无关。
         let show_indent_guides = (mode == EditorMode::SingleLine).then_some(false);
         let focus = cx.focus_handle();
         let context_menu = ContextMenuHost::new(focus.clone(), cx.entity_id());
@@ -1474,6 +1514,8 @@ impl Editor {
             last_dirty,
             display_map,
             processed_display_version: display_snapshot.version(),
+            auto_height_scrollbar: matches!(mode, EditorMode::AutoHeight { .. })
+                .then(|| Scrollbar::vertical(EditorScrollHandle(cx.weak_entity()), cx.entity_id())),
             mode,
             show_indent_guides,
             active_indent_guides: indent_guides::ActiveIndentGuidesState::default(),
@@ -1506,16 +1548,18 @@ impl Editor {
             blink_manager_initialized: false,
             cursor_animation: CursorAnimation::default(),
             cursor_animation_enabled: settings.cursor_animation_enabled,
-            soft_wrap: settings.soft_wrap.into(),
+            soft_wrap_override: None,
             cursor_shape: settings.cursor_shape,
             preferred_line_length: settings.preferred_line_length,
             hovered_diff_hunk: None,
             gutter_hovered: false,
+            gutter_hovered_line: None,
             mouse_select_mode: MouseSelectMode::Character,
             pending_selection: None,
             autoclose_regions: Vec::new(),
             line_width_cache: None,
             scrollbar_marker_state: ScrollbarMarkerState::default(),
+            annotations: Default::default(),
             context_menu,
         };
         // DisplayMap 是显示投影的唯一权威：它变化后经唯一读取入口推进并刷新滚动模型。
@@ -1527,7 +1571,6 @@ impl Editor {
         // 设置变化时自动跟随。
         cx.observe_global::<SettingsStore>(|editor, cx| {
             let settings = SettingsStore::get(cx);
-            editor.soft_wrap = settings.soft_wrap.into();
             editor.cursor_shape = settings.cursor_shape;
             editor.cursor_animation_enabled = settings.cursor_animation_enabled;
             if !editor.cursor_animation_enabled {
@@ -1904,6 +1947,7 @@ impl Editor {
         } else {
             !is_empty
         };
+        let can_annotate = self.annotations.project.is_some();
         let can_cut = !read_only && can_copy;
         let can_paste = !read_only
             && cx
@@ -1924,11 +1968,30 @@ impl Editor {
             let paste_weak = weak.clone();
             let select_all_weak = weak.clone();
             let toggle_comments_weak = weak.clone();
+            let annotation_weak = weak.clone();
             let toggle_fold_weak = weak.clone();
             let unfold_weak = weak.clone();
 
+            let mut menu = menu.context(editor_focus);
+            if can_annotate {
+                menu = menu.entry(
+                    shortcut_label_entry(
+                        if has_selection {
+                            "添加标注"
+                        } else {
+                            "在此行添加标注"
+                        },
+                        &AddAnnotation,
+                        cx,
+                    )
+                    .handler(move |_, window, cx| {
+                        if let Some(editor) = annotation_weak.upgrade() {
+                            editor.update(cx, |e, cx| e.add_annotation(&AddAnnotation, window, cx));
+                        }
+                    }),
+                );
+            }
             let mut menu = menu
-                .context(editor_focus)
                 .entry(
                     shortcut_label_entry("剪切", &Cut, cx)
                         .disabled(!can_cut)
@@ -2148,6 +2211,7 @@ impl Render for Editor {
             cx,
         )
         .child(EditorElement::new(cx.entity()))
+        .children(self.auto_height_scrollbar.as_ref().map(Scrollbar::overlay))
         .children(self.context_menu.render_right_click(window))
         .into_any_element()
     }

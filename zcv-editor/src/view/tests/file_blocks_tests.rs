@@ -38,7 +38,9 @@ fn properties(path: &str, anchor: MultiBufferAnchor) -> FileBlockProperties {
         anchor,
         body_rows: 5,
         header: true,
-        page: zcv_workspace::DefaultPage::message("非文本文件"),
+        content: crate::file_blocks::BlockContent::Page(zcv_workspace::DefaultPage::message(
+            "非文本文件",
+        )),
     }
 }
 

@@ -59,6 +59,7 @@ enum PendingAutoscroll {
     /// 最小滚动：目标行进出视口才滚动（正常编辑跟随）。
     Fit(MultiBufferAnchor, DisplayBias),
     FileBlock(FileBlockId),
+    FitBlock(FileBlockId, usize),
     /// 顶部相对定位：目标行固定在视口顶部下方指定行数（导航跳转）。
     TopRelative {
         anchor: MultiBufferAnchor,
@@ -255,6 +256,9 @@ impl ScrollManager {
         });
     }
 
+    pub(super) fn reveal_block(&mut self, id: FileBlockId, height: usize) {
+        self.pending_autoscroll = Some(PendingAutoscroll::FitBlock(id, height));
+    }
     pub(crate) fn request_file_block(&mut self, id: FileBlockId) {
         self.pending_autoscroll = Some(PendingAutoscroll::FileBlock(id));
     }
@@ -262,6 +266,11 @@ impl ScrollManager {
     /// 应用待自动滚动的垂直部分；目标显示点由锚点按当前布局快照解析。
     fn apply_autoscroll(&mut self, pending: PendingAutoscroll, snapshot: &DisplaySnapshot) {
         match pending {
+            PendingAutoscroll::FitBlock(id, height) => {
+                if let Some(row) = snapshot.row_for_file_block(id) {
+                    self.ensure_rows_visible(row, height, snapshot);
+                }
+            }
             PendingAutoscroll::FileBlock(id) => {
                 if let (Some(viewport), Some(row)) =
                     (self.viewport, snapshot.row_for_file_block(id))
@@ -362,7 +371,7 @@ impl ScrollManager {
 
     /// 布局前调用：消费待自动滚动点并只应用垂直部分（光标行进出视口的锚点修正）。
     ///
-    /// 目标显示点按当前布局快照解析；软换行重排发生在布局前，因此这里换算出的行号与最终布局一致。
+    /// 异步折行期间先按临时快照定位，实测结果到达后再从同一锚点定位。
     /// 垂直部分只依赖光标行与视口几何，不依赖布局；在布局前应用可让首遍布局即为最终布局。
     pub(super) fn apply_pending_autoscroll_vertical(&mut self, snapshot: &DisplaySnapshot) -> bool {
         // 视口未就绪（首帧布局前）时保留请求，由布局时的 update_viewport 设置视口后再次应用；
@@ -370,9 +379,13 @@ impl ScrollManager {
         if self.viewport.is_none() {
             return false;
         }
-        let Some(pending) = self.pending_autoscroll.take() else {
+        let Some(pending) = self.pending_autoscroll else {
             return false;
         };
+        // 插值快照只保证行映射可用。用户主动滚动仍会取消尚未完成的请求。
+        if !snapshot.is_rewrapping() {
+            self.pending_autoscroll = None;
+        }
         // 本次请求的水平部分留给布局后钳制（需要光标像素坐标）。
         self.pending_horizontal_autoscroll = true;
         let old_anchor = self.anchor;
@@ -410,12 +423,16 @@ impl ScrollManager {
     }
 
     fn ensure_visible(&mut self, point: DisplayPoint, snapshot: &DisplaySnapshot) {
+        self.ensure_rows_visible(point.row(), 1, snapshot);
+    }
+    fn ensure_rows_visible(&mut self, row: DisplayRow, rows: usize, snapshot: &DisplaySnapshot) {
         let Some(viewport) = self.viewport else {
             return;
         };
         let scroll_top = self.scroll_top();
-        let row_top = viewport.line_height * point.row().get();
-        let row_bottom = row_top + viewport.line_height;
+        let row_top = viewport.line_height * row.get();
+        let row_bottom =
+            row_top + (viewport.line_height * rows).min(viewport.height - viewport.top_inset);
         let viewport_top = scroll_top + viewport.top_inset;
         let viewport_bottom = scroll_top + viewport.height;
 

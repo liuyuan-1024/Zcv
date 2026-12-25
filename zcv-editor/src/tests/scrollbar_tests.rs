@@ -35,7 +35,7 @@ fn marker_geometry_maps_rows_to_track_absolutely() {
 fn in_flight_marker_refresh_is_discarded_when_the_track_size_changed() {
     let size_a = size(px(15.), px(100.));
     let size_b = size(px(15.), px(200.));
-    let groups: [Option<Arc<[ScrollbarMarker]>>; 2] = [Some(Arc::from(Vec::new())), None];
+    let groups: [Option<Arc<[ScrollbarMarker]>>; 3] = [Some(Arc::from(Vec::new())), None, None];
 
     let mut state = ScrollbarMarkerState::default();
     state.observe_track_size(size_a);
@@ -47,7 +47,7 @@ fn in_flight_marker_refresh_is_discarded_when_the_track_size_changed() {
     // 窗口改变轨道尺寸后，为旧尺寸计算、显示版本仍匹配的在途结果必须丢弃。
     state.observe_track_size(size_b);
     assert!(state.should_refresh(), "轨道尺寸变化必须请求刷新");
-    state.finish_refresh(size_a, 7, 7, [None, None]);
+    state.finish_refresh(size_a, 7, 7, [None, None, None]);
     assert!(state.dirty, "尺寸过期的在途结果必须保持 dirty");
     assert_eq!(
         state.marker_groups[0].as_ref().map(|g| g.len()),
@@ -223,6 +223,7 @@ fn stale_marker_result_is_discarded_after_display_version_advances() {
             y_range: px(0.)..px(5.),
             kind: ScrollbarMarkerKind::Search,
         }])),
+        None,
         None,
     ];
 

@@ -617,3 +617,47 @@ fn diff_scrollbar_markers_render_from_diff_decorations(cx: &mut TestAppContext) 
         "持有 diff 装饰的文档必须投影注入 hunk 的滚动条标记"
     );
 }
+
+#[gpui::test]
+fn annotation_scrollbar_markers_render_and_clear_from_display_decorations(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let snapshot: MultiBufferSnapshot = Buffer::from_text(
+        "line0\nline1\nline2\nline3\n".to_owned(),
+        BufferConfig::default(),
+    )
+    .expect("测试 Buffer 应能创建")
+    .snapshot()
+    .into();
+    let map = new_display_map(cx, snapshot);
+    let range = MultiBufferRange::new(MultiBufferOffset::new(6), MultiBufferOffset::new(11))
+        .expect("标注范围应有效");
+    let color = gpui::rgba(0x336699ff);
+    cx.update_entity(&map, |map, cx| {
+        map.set_annotation_decorations(
+            Arc::from([crate::display_map::AnnotationDecoration {
+                range,
+                start_line: Line::new(1),
+                end_line: Line::new(1),
+                color,
+                expanded: false,
+            }]),
+            cx,
+        );
+    });
+    let display = cx.update_entity(&map, |map, cx| map.snapshot(cx));
+    let track = Bounds::new(point(px(0.), px(0.)), size(px(15.), px(200.)));
+    let groups = display.scrollbar_marker_groups(track, 1.0, px(20.));
+    let annotation_markers = groups[2].as_ref().expect("应存在滚动条标注标记分组");
+    assert_eq!(annotation_markers.len(), 1);
+    assert_eq!(
+        annotation_markers[0].kind,
+        ScrollbarMarkerKind::Annotation(color)
+    );
+
+    cx.update_entity(&map, |map, cx| {
+        map.set_annotation_decorations(Arc::from([]), cx);
+    });
+    let display = cx.update_entity(&map, |map, cx| map.snapshot(cx));
+    let groups = display.scrollbar_marker_groups(track, 1.0, px(20.));
+    assert!(groups[2].is_none(), "清空标注装饰后应移除滚动条标注分组");
+}

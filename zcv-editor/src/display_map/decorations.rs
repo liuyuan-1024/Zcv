@@ -129,6 +129,7 @@ pub(crate) struct DisplayDecorations {
     editor_hunks: Arc<[EditorHunk]>,
     diff_cache: Arc<OnceLock<Arc<DiffDecorationSnapshot>>>,
     search: Option<Arc<SearchDecorationSnapshot>>,
+    annotations: Option<Arc<AnnotationDecorationSnapshot>>,
 }
 
 impl fmt::Debug for DisplayDecorations {
@@ -144,6 +145,7 @@ impl DisplayDecorations {
             editor_hunks: Arc::from([]),
             diff_cache: Arc::new(OnceLock::new()),
             search: None,
+            annotations: None,
         }
     }
 
@@ -151,6 +153,7 @@ impl DisplayDecorations {
         search: Option<&SearchDecorationInput>,
         editor_hunks: Arc<[EditorHunk]>,
         cached_diff: Option<Arc<DiffDecorationSnapshot>>,
+        annotations: &Arc<[AnnotationDecoration]>,
     ) -> Self {
         let diff_cache = Arc::new(OnceLock::new());
         if let Some(cached_diff) = cached_diff {
@@ -162,10 +165,16 @@ impl DisplayDecorations {
                 input.active_index,
             ))
         });
+        let annotations = (!annotations.is_empty()).then(|| {
+            Arc::new(AnnotationDecorationSnapshot::from_entries(Arc::clone(
+                annotations,
+            )))
+        });
         Self {
             editor_hunks,
             diff_cache,
             search,
+            annotations,
         }
     }
 
@@ -202,21 +211,40 @@ impl DisplayDecorations {
         self.search.as_ref().map(Arc::clone)
     }
 
-    /// 只替换 diff 域，搜索域保持原快照。
+    pub(crate) fn annotations(&self) -> Option<Arc<AnnotationDecorationSnapshot>> {
+        self.annotations.as_ref().map(Arc::clone)
+    }
+
+    /// 只替换 diff 域，搜索域与标注域保持原快照。
     pub(crate) fn with_diff_inputs(&self, editor_hunks: Arc<[EditorHunk]>) -> Self {
         Self {
             editor_hunks,
             diff_cache: Arc::new(OnceLock::new()),
             search: self.search.clone(),
+            annotations: self.annotations.clone(),
         }
     }
 
-    /// 只替换搜索域，diff 域保持原快照。
+    /// 只替换搜索域，diff 域与标注域保持原快照。
     pub(crate) fn with_search(&self, search: Option<Arc<SearchDecorationSnapshot>>) -> Self {
         Self {
             editor_hunks: Arc::clone(&self.editor_hunks),
             diff_cache: Arc::clone(&self.diff_cache),
             search,
+            annotations: self.annotations.clone(),
+        }
+    }
+
+    /// 只替换标注域，diff 域与搜索域保持原快照。
+    pub(crate) fn with_annotations(
+        &self,
+        annotations: Option<Arc<AnnotationDecorationSnapshot>>,
+    ) -> Self {
+        Self {
+            editor_hunks: Arc::clone(&self.editor_hunks),
+            diff_cache: Arc::clone(&self.diff_cache),
+            search: self.search.clone(),
+            annotations,
         }
     }
 }
@@ -728,6 +756,72 @@ impl SearchDecorationSnapshot {
             .iter()
             .cloned()
             .map(|rows| (rows, ScrollbarMarkerKind::Search))
+    }
+}
+
+/// 行内标注的显示装饰输入：源锚点范围与视觉语义已由 Editor 解析到组合坐标。
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AnnotationDecoration {
+    pub(crate) range: MultiBufferRange,
+    pub(crate) start_line: Line,
+    pub(crate) end_line: Line,
+    pub(crate) color: gpui::Rgba,
+    pub(crate) expanded: bool,
+}
+
+impl AnnotationDecoration {
+    pub(crate) fn covers_line(&self, line: Line) -> bool {
+        self.start_line <= line && line <= self.end_line
+    }
+}
+
+type AnnotationProjectedRows = Arc<[(Range<usize>, gpui::Rgba)]>;
+
+/// 绑定标注状态与显示拓扑版本的不可变装饰快照。
+///
+/// 滚动条行投影按需惰性构建并随快照缓存。
+pub(crate) struct AnnotationDecorationSnapshot {
+    entries: Arc<[AnnotationDecoration]>,
+    projected_rows: OnceLock<AnnotationProjectedRows>,
+}
+
+impl AnnotationDecorationSnapshot {
+    pub(crate) fn from_entries(entries: Arc<[AnnotationDecoration]>) -> Self {
+        Self {
+            entries,
+            projected_rows: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn entries(&self) -> &[AnnotationDecoration] {
+        &self.entries
+    }
+
+    fn projected_rows(&self, display: &DisplaySnapshot) -> &AnnotationProjectedRows {
+        self.projected_rows.get_or_init(|| {
+            self.entries
+                .iter()
+                .flat_map(|entry| {
+                    let color = entry.color;
+                    display
+                        .project_text_range(entry.range)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(move |range| (projected_row_range(range), color))
+                })
+                .collect::<Arc<[_]>>()
+        })
+    }
+
+    /// 标注滚动条标记的显示行范围；由慢标记链按显示装饰消费。
+    pub(crate) fn scrollbar_marker_ranges<'a>(
+        &'a self,
+        display: &'a DisplaySnapshot,
+    ) -> impl Iterator<Item = (Range<usize>, ScrollbarMarkerKind)> + 'a {
+        self.projected_rows(display)
+            .iter()
+            .cloned()
+            .map(|(rows, color)| (rows, ScrollbarMarkerKind::Annotation(color)))
     }
 }
 

@@ -2,11 +2,19 @@
 //!
 //! Gutter 与正文共享垂直 DisplayRow 投影，但拥有独立的水平区域，不随正文横向滚动。
 
-use gpui::{Bounds, Pixels, Point, ShapedLine};
+use std::ops::Range;
+
+use gpui::{Bounds, Pixels, Point, ShapedLine, px};
 use zcv_text::Line;
 
 /// 至少预留四位行号，避免小文件增行时 gutter 频繁抖动。
 pub(super) const MIN_LINE_NUMBER_DIGITS: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GutterSlotKind {
+    Annotation,
+    FoldCrease,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct GutterDimensions {
@@ -41,6 +49,13 @@ impl GutterDimensions {
     pub(super) fn full_width(self) -> Pixels {
         self.width + self.margin
     }
+
+    pub(super) fn with_annotation_slot(mut self, enabled: bool) -> Self {
+        if enabled {
+            self.width += px(ANNOTATION_SLOT);
+        }
+        self
+    }
 }
 
 pub(super) struct GutterRow {
@@ -59,9 +74,22 @@ pub(super) struct GutterLayout {
     pub(super) crease_width: Pixels,
 }
 
-pub(super) const ANNOTATION_SLOT: f32 = 16.;
-pub(super) const ANNOTATION_SLOT_LEFT: f32 = 6.;
+const ANNOTATION_SLOT: f32 = 16.;
+const ANNOTATION_SLOT_LEFT: f32 = 6.;
+
 impl GutterLayout {
+    pub(super) fn slot_x_range(&self, kind: GutterSlotKind) -> Range<Pixels> {
+        match kind {
+            GutterSlotKind::Annotation => {
+                let left = self.bounds.left() + px(ANNOTATION_SLOT_LEFT);
+                left..left + px(ANNOTATION_SLOT)
+            }
+            GutterSlotKind::FoldCrease => {
+                (self.bounds.right() - self.crease_width)..self.bounds.right()
+            }
+        }
+    }
+
     pub(super) fn exact_row_line_for_position(&self, position: Point<Pixels>) -> Option<Line> {
         if !self.bounds.contains(&position) {
             return None;
@@ -73,8 +101,8 @@ impl GutterLayout {
     }
 
     pub(super) fn annotation_slot(&self, position: Point<Pixels>) -> Option<Line> {
-        let x = position.x - self.bounds.left() - gpui::px(ANNOTATION_SLOT_LEFT);
-        if x < Pixels::ZERO || x >= gpui::px(ANNOTATION_SLOT) {
+        let range = self.slot_x_range(GutterSlotKind::Annotation);
+        if position.x < range.start || position.x >= range.end {
             return None;
         }
         self.exact_row_line_for_position(position)

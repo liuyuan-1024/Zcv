@@ -1,20 +1,20 @@
 //! 行内标注的 gutter 胶囊与正文非空白圆角高亮布局和绘制。
 
-use std::{collections::BTreeSet, ops::Range, rc::Rc};
+use std::{collections::BTreeSet, rc::Rc};
 
 use gpui::{
     App, Bounds, DispatchPhase, Entity, MouseMoveEvent, Pixels, Rgba, Window, fill, point, px,
 };
-use zcv_multi_buffer::{MultiBufferOffset, MultiBufferRange};
+use zcv_multi_buffer::MultiBufferRange;
 use zcv_text::Line;
 use zcv_theme::color;
-use zcv_ui::{SelectionSegmentShape, paint_selection_segment, selection_corner_radius};
+use zcv_ui::SelectionSegmentShape;
 
-use super::{EditorLayout, selection};
-use crate::{
-    gutter::{ANNOTATION_SLOT, ANNOTATION_SLOT_LEFT},
-    view::Editor,
+use super::{
+    EditorLayout,
+    selection::{self, RangeHighlight},
 };
+use crate::{gutter::GutterSlotKind, view::Editor};
 
 const ANNOTATION_BAR_WIDTH: f32 = 3.;
 const ANNOTATION_CAP_INSET: f32 = 4.;
@@ -44,26 +44,15 @@ pub(super) fn layout_annotations(
             editor.read(cx).annotation_line_range(start, end, cx)
         })
         .or_else(|| editor.read(cx).annotation_new_draft_range(cx));
-    let marks = editor.read(cx).annotation_marks(cx);
-    let marked_lines = marks
+    let annotations = layout.display_snapshot.annotation_decorations();
+    let entries = annotations.as_deref().map_or(&[][..], |a| a.entries());
+    let marked_lines = entries
         .iter()
-        .flat_map(|m| (m.line.get()..=m.end_line.get()).map(Line::new))
+        .flat_map(|entry| (entry.start_line.get()..=entry.end_line.get()).map(Line::new))
         .collect::<BTreeSet<_>>();
 
-    let layout_annotation = |range: &Range<MultiBufferOffset>, start_line: Line, end_line: Line| {
-        let mut text_shapes = Vec::new();
-        if let Ok(multi_range) = MultiBufferRange::new(range.start, range.end)
-            && let Ok(ranges) = layout.display_snapshot.project_text_range(multi_range)
-        {
-            for part in ranges {
-                selection::layout_projected_non_whitespace_shapes(
-                    part,
-                    layout,
-                    layout.line_height,
-                    &mut text_shapes,
-                );
-            }
-        }
+    let layout_annotation = |range: MultiBufferRange, start_line: Line, end_line: Line| {
+        let text_shapes = selection::layout_non_whitespace_range_shapes(range, layout);
         let mut capsule = None;
         let mut gutter_hit = None;
         if let Some(gutter) = &layout.gutter {
@@ -92,16 +81,17 @@ pub(super) fn layout_annotations(
                     last_y + gutter.line_height
                 };
                 if bottom_y > top_y {
-                    let slot_left = gutter.bounds.left() + px(ANNOTATION_SLOT_LEFT);
+                    let slot_x = gutter.slot_x_range(GutterSlotKind::Annotation);
+                    let slot_width = slot_x.end - slot_x.start;
                     let bar_width = px(ANNOTATION_BAR_WIDTH);
-                    let bar_left = slot_left + (px(ANNOTATION_SLOT) - bar_width) / 2.;
+                    let bar_left = slot_x.start + (slot_width - bar_width) / 2.;
                     capsule = Some(Bounds::from_corners(
                         point(bar_left, top_y),
                         point(bar_left + bar_width, bottom_y),
                     ));
                     let hit = Bounds::from_corners(
-                        point(slot_left, top_y),
-                        point(slot_left + px(ANNOTATION_SLOT), bottom_y),
+                        point(slot_x.start, top_y),
+                        point(slot_x.end, bottom_y),
                     )
                     .intersect(&gutter.bounds);
                     if hit.size.width > Pixels::ZERO && hit.size.height > Pixels::ZERO {
@@ -113,13 +103,13 @@ pub(super) fn layout_annotations(
         (text_shapes, capsule, gutter_hit)
     };
 
-    let mut annotation_paints = Vec::with_capacity(marks.len() + usize::from(preview.is_some()));
+    let mut annotation_paints = Vec::with_capacity(entries.len() + usize::from(preview.is_some()));
     let mut annotation_hit_regions = Vec::new();
-    for mark in &marks {
+    for entry in entries {
         let (text_shapes, capsule, gutter_hit) =
-            layout_annotation(&mark.range, mark.line, mark.end_line);
+            layout_annotation(entry.range, entry.start_line, entry.end_line);
         let mut hovered = false;
-        if !mark.expanded {
+        if !entry.expanded {
             for shape in &text_shapes {
                 let y = layout.lines[shape.index].origin.y;
                 let bounds = Bounds::from_corners(
@@ -138,14 +128,16 @@ pub(super) fn layout_annotations(
             }
         }
         annotation_paints.push(AnnotationPaint {
-            color: mark.color,
-            active: mark.expanded || hovered,
+            color: entry.color,
+            active: entry.expanded || hovered,
             capsule,
             text_shapes,
         });
     }
-    if let Some((range, start_line, end_line)) = &preview {
-        let (text_shapes, capsule, _) = layout_annotation(range, *start_line, *end_line);
+    if let Some((range, start_line, end_line)) = &preview
+        && let Ok(multi_range) = MultiBufferRange::new(range.start, range.end)
+    {
+        let (text_shapes, capsule, _) = layout_annotation(multi_range, *start_line, *end_line);
         annotation_paints.push(AnnotationPaint {
             color: color::current(cx).accent,
             active: true,
@@ -183,23 +175,17 @@ pub(super) fn paint_text_highlights(
     layout: &EditorLayout,
     window: &mut Window,
 ) {
-    let line_height = layout.line_height;
-    let corner_radius = selection_corner_radius(line_height);
-    for paint in annotation_paints {
-        if !paint.active {
-            continue;
-        }
-        let mut fill_color = paint.color;
-        fill_color.a = 0.06;
-        for shape in &paint.text_shapes {
-            let y = layout.lines[shape.index].origin.y;
-            paint_selection_segment(
-                Bounds::from_corners(point(shape.start_x, y), point(shape.end_x, y + line_height)),
-                shape.corners,
-                corner_radius,
-                fill_color.into(),
-                window,
-            );
-        }
-    }
+    let highlights: Vec<RangeHighlight> = annotation_paints
+        .iter()
+        .filter(|paint| paint.active)
+        .map(|paint| {
+            let mut color = paint.color;
+            color.a = 0.06;
+            RangeHighlight {
+                color,
+                shapes: paint.text_shapes.clone(),
+            }
+        })
+        .collect();
+    selection::paint_range_highlights(&highlights, layout, window);
 }

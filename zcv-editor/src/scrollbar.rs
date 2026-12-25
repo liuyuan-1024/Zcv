@@ -36,7 +36,7 @@ pub(super) struct ScrollbarLayout {
     /// 当前三态（每帧由 ScrollManager 的跨帧状态填充，决定绘制颜色）。
     pub(super) thumb_state: ScrollbarThumbState,
     /// 按装饰来源共享的 marker 快照（prepaint 只换引用，paint 顺序消费）。
-    pub(super) marker_groups: [Option<Arc<[ScrollbarMarker]>>; 2],
+    pub(super) marker_groups: [Option<Arc<[ScrollbarMarker]>>; 3],
     /// 当前帧光标位置快速标记：满宽短标记，绘制在慢标记之上。
     /// 随帧从光标布局得到，不进入后台缓存，也不随文档规模增长。
     pub(super) cursor_markers: Vec<Bounds<Pixels>>,
@@ -53,6 +53,7 @@ pub(super) struct ScrollbarMarker {
 pub(super) enum ScrollbarMarkerKind {
     Git(EditorHunkMarkerKind),
     Search,
+    Annotation(gpui::Rgba),
 }
 
 /// 滚动条慢标记的 editor 拥有缓存（对齐 ScrollbarMarkerState）。
@@ -66,7 +67,7 @@ pub(crate) struct ScrollbarMarkerState {
     /// 最近一帧观测到的轨道尺寸；在途结果安装时按它校验。
     track_size: Size<Pixels>,
     dirty: bool,
-    pub(crate) marker_groups: [Option<Arc<[ScrollbarMarker]>>; 2],
+    pub(crate) marker_groups: [Option<Arc<[ScrollbarMarker]>>; 3],
     pub(crate) pending_refresh: Option<Task<()>>,
 }
 
@@ -97,7 +98,7 @@ impl ScrollbarMarkerState {
         scrollbar_size: Size<Pixels>,
         version: u64,
         current_version: u64,
-        marker_groups: [Option<Arc<[ScrollbarMarker]>>; 2],
+        marker_groups: [Option<Arc<[ScrollbarMarker]>>; 3],
     ) {
         self.pending_refresh = None;
         if version != current_version || scrollbar_size != self.track_size {
@@ -127,7 +128,7 @@ impl ScrollbarLayout {
             thumb_bounds,
             scroll_per_pixel,
             thumb_state,
-            marker_groups: [None, None],
+            marker_groups: [None, None, None],
             cursor_markers: Vec::new(),
         }
     }

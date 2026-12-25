@@ -9,7 +9,7 @@ use zcv_multi_buffer::{MultiBufferOffset, MultiBufferRange};
 use zcv_theme::color;
 use zcv_ui::{
     ALL_STRAIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, Corner, CornerStyle, SelectionContourLine,
-    SelectionSegmentShape, TOP_LEFT, TOP_RIGHT, selection_corner_radius,
+    SelectionSegmentShape, TOP_LEFT, TOP_RIGHT, paint_selection_segment, selection_corner_radius,
     selection_line_end_overshoot, selection_segment_shapes,
 };
 
@@ -496,4 +496,46 @@ pub(super) fn layout_projected_non_whitespace_shapes(
         previous_y = Some(line.origin.y);
     }
     out.extend(selection_segment_shapes(&contour, corner_radius));
+}
+
+/// 通用范围高亮绘制单元（标注、未来符号/引用高亮等共享同一套非空白圆角绘制原语）。
+pub(super) struct RangeHighlight {
+    pub(super) color: Rgba,
+    pub(super) shapes: Vec<SelectionSegmentShape>,
+}
+
+/// 把组合文本范围投影为非空白圆角轮廓形状。
+pub(super) fn layout_non_whitespace_range_shapes(
+    range: MultiBufferRange,
+    layout: &EditorLayout,
+) -> Vec<SelectionSegmentShape> {
+    let mut shapes = Vec::new();
+    if let Ok(ranges) = layout.display_snapshot.project_text_range(range) {
+        for part in ranges {
+            layout_projected_non_whitespace_shapes(part, layout, layout.line_height, &mut shapes);
+        }
+    }
+    shapes
+}
+
+/// 按统一圆角规则绘制一组范围高亮。
+pub(super) fn paint_range_highlights(
+    highlights: &[RangeHighlight],
+    layout: &EditorLayout,
+    window: &mut Window,
+) {
+    let line_height = layout.line_height;
+    let corner_radius = selection_corner_radius(line_height);
+    for highlight in highlights {
+        for shape in &highlight.shapes {
+            let y = layout.lines[shape.index].origin.y;
+            paint_selection_segment(
+                Bounds::from_corners(point(shape.start_x, y), point(shape.end_x, y + line_height)),
+                shape.corners,
+                corner_radius,
+                highlight.color.into(),
+                window,
+            );
+        }
+    }
 }

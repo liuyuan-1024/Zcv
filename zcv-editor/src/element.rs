@@ -38,7 +38,7 @@ use super::{
         DisplayPoint, DisplayRange, DisplayRow, DisplaySnapshot, EditorHunkMarkerKind,
         FILE_HEADER_HEIGHT, HighlightStyles, RenderedWhitespace, display_column_for_byte,
     },
-    gutter::{ANNOTATION_SLOT, ANNOTATION_SLOT_LEFT, GutterDimensions, GutterLayout},
+    gutter::{GutterDimensions, GutterLayout},
     scroll::ScrollbarThumbState,
     scrollbar::{
         SCROLLBAR_WIDTH, ScrollbarLayout, ScrollbarMarkerKind, cursor_marker_geometry,
@@ -51,9 +51,9 @@ use annotations::{layout_annotations, paint_text_highlights};
 use caret::layout_primary_caret;
 use diff::{
     build_diff_hunk_controls, diff_hunk_background_color, editor_hunk_background_color,
-    editor_hunk_marker_color, gutter_strip_width, paint_hollow_block_edges, visible_block_extent,
+    editor_hunk_marker_color, paint_hollow_block_edges,
 };
-use gutter::{build_gutter_controls, paint_gutter};
+use gutter::{GutterPaintData, GutterPrepaint, paint_gutter, prepaint_gutter};
 use header::{build_sticky_buffer_header, layout_block_elements, prepaint_block_elements};
 use indent_guides::{IndentGuideShaper, layout_indent_guides, paint_indent_guides};
 use scrollbar::layout_scrollbar;
@@ -545,14 +545,9 @@ pub(super) struct PrepaintState {
     carets: Vec<CursorPaint>,
     ime_caret_bounds: Option<Bounds<Pixels>>,
     hitbox: Hitbox,
-    gutter_hitbox: Option<Hitbox>,
-    annotation_slot_hitboxes: Vec<Hitbox>,
-    /// hunk 色带 hitbox（起点行可见时插入；点击切换折叠/展开；类型 + 展开态标志）。
-    deleted_hunk_hitboxes: Arc<Vec<HunkHitbox>>,
+    gutter: Option<GutterPrepaint>,
     /// 由宿主提供内容、Editor 定位到 hunk 右上角并按整块悬停显隐的操作栏。
     diff_hunk_controls: Vec<DiffHunkControls>,
-    /// 行号槽中的标注和折叠按钮。
-    gutter_controls: Vec<AnyElement>,
     /// 折叠占位符点击 hitbox（合并行占位符段；点击展开）。
     placeholder_hitboxes: Arc<Vec<(Hitbox, Line)>>,
     /// hunk 竖条范围与状态色（竖条色不随展开变化；已暂存仅描边，行背景按行状态另行绘制）。
@@ -567,9 +562,6 @@ pub(super) struct PrepaintState {
     /// 字符宽：行增量滚动的水平换算基准。
     em_advance: Pixels,
 }
-
-/// hunk 色带 hitbox：命中区域 + 点击目标范围 + 类型 + 展开态标志。
-type HunkHitbox = (Hitbox, usize, DiffHunkKind, bool);
 
 struct DiffHunkControls {
     hunk_index: usize,
@@ -679,11 +671,8 @@ impl Element for EditorElement {
             .editor
             .update(cx, |editor, cx| editor.matching_bracket_pair(cx));
         let gutter_dimensions = shows_gutter.then(|| {
-            let mut dimensions = gutter_dimensions(&display_snapshot, window);
-            if self.editor.read(cx).can_annotate() {
-                dimensions.width += px(ANNOTATION_SLOT);
-            }
-            dimensions
+            gutter_dimensions(&display_snapshot, window)
+                .with_annotation_slot(self.editor.read(cx).can_annotate())
         });
         let gutter_bounds = gutter_dimensions.map(|dimensions| Bounds {
             origin: bounds.origin,
@@ -1056,78 +1045,16 @@ impl Element for EditorElement {
         if let Some(pair) = matching_bracket_pair {
             layout_bracket_pair(pair, &layout, line_height, &mut bracket_matches, cx);
         }
-        let gutter_hitbox = layout
-            .gutter
-            .as_ref()
-            .map(|gutter| window.insert_hitbox(gutter.bounds, HitboxBehavior::Normal));
-        let mut annotation_slot_hitboxes = Vec::new();
-        if self.editor.read(cx).can_annotate()
-            && let Some(gutter) = &layout.gutter
-        {
-            let slot_left = gutter.bounds.left() + px(ANNOTATION_SLOT_LEFT);
-            let slot_right = slot_left + px(ANNOTATION_SLOT);
-            let mut span: Option<(Pixels, Pixels)> = None;
-            let mut push_span = |top_y: Pixels, bottom_y: Pixels| {
-                let bounds =
-                    Bounds::from_corners(point(slot_left, top_y), point(slot_right, bottom_y))
-                        .intersect(&gutter.bounds);
-                if bounds.size.width > Pixels::ZERO && bounds.size.height > Pixels::ZERO {
-                    annotation_slot_hitboxes
-                        .push(window.insert_hitbox(bounds, HitboxBehavior::Normal));
-                }
-            };
-            for row in &gutter.rows {
-                let top_y = row.origin.y;
-                let bottom_y = top_y + gutter.line_height;
-                match &mut span {
-                    Some((_, end_y)) if (top_y - *end_y).abs() < px(0.5) => {
-                        *end_y = bottom_y;
-                    }
-                    Some((start_y, end_y)) => {
-                        push_span(*start_y, *end_y);
-                        span = Some((top_y, bottom_y));
-                    }
-                    None => span = Some((top_y, bottom_y)),
-                }
-            }
-            if let Some((start_y, end_y)) = span {
-                push_span(start_y, end_y);
-            }
-        }
         // hunk 竖条范围与状态色（竖条不随展开变化；行背景按行状态另行绘制）。
         let hunk_strips = Arc::new(hunk_render.strips.clone());
-        // hunk 色带 hitbox：点击切换折叠/展开（hitbox 挂在色带区域，BlockMouse 不穿透）。
-        let deleted_hunk_hitboxes = Arc::new({
-            let mut hitboxes = Vec::new();
-            if let Some(gutter) = &layout.gutter {
-                let strip_width = gutter_strip_width(line_height);
-                for (rows, index, kind) in &hunk_render.hit_regions {
-                    // 与绘制侧一致：按当前视口内的可见行建 hitbox，
-                    // 起点滚出视口时可见部分仍可点击（不再要求起点行可见）。
-                    let Some((top, bottom, _, _)) =
-                        visible_block_extent(&layout.lines, rows, line_height)
-                    else {
-                        continue;
-                    };
-                    // 折叠的删除块是红色三角标记；其余是普通色带区域。
-                    let expanded = diff_decorations.is_expanded(*index);
-                    let width = strip_width;
-                    hitboxes.push((
-                        window.insert_hitbox(
-                            Bounds::from_corners(
-                                point(gutter.bounds.left(), top),
-                                point(gutter.bounds.left() + width, bottom),
-                            ),
-                            HitboxBehavior::BlockMouse,
-                        ),
-                        *index,
-                        *kind,
-                        expanded,
-                    ));
-                }
-            }
-            hitboxes
-        });
+        let gutter = prepaint_gutter(
+            &layout,
+            &diff_decorations,
+            &hunk_render,
+            &self.editor,
+            window,
+            cx,
+        );
         // 折叠占位符点击 hitbox：直接取占位符元素片段的实测像素范围。
         // 与元素绘制同源，水平窗口裁剪时不会再用整行合并字节去近似窗口文本。
         let placeholder_hitboxes = {
@@ -1154,7 +1081,6 @@ impl Element for EditorElement {
             }
             Arc::new(hitboxes)
         };
-        let gutter_controls = build_gutter_controls(&layout, &self.editor, window, cx);
         let diff_hunk_controls = build_diff_hunk_controls(
             &layout,
             &diff_decorations.visible_controls(&visible_rows),
@@ -1212,11 +1138,8 @@ impl Element for EditorElement {
             },
             ime_caret_bounds,
             hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
-            gutter_hitbox,
-            annotation_slot_hitboxes,
-            deleted_hunk_hitboxes,
+            gutter,
             diff_hunk_controls,
-            gutter_controls,
             placeholder_hitboxes,
             hunk_strips,
             hollow_blocks,
@@ -1256,7 +1179,25 @@ impl Element for EditorElement {
             window,
             cx,
         );
-        paint_gutter(prepaint, can_annotate, &annotation_paints, window, cx);
+        paint_gutter(
+            &mut prepaint.gutter,
+            GutterPaintData {
+                layout: &prepaint.layout,
+                hunk_strips: &prepaint.hunk_strips,
+                hollow_blocks: &prepaint.hollow_blocks,
+                editor_hunk_parts: &prepaint.editor_hunk_parts,
+                can_annotate,
+                annotation_paints: &annotation_paints,
+            },
+            window,
+            cx,
+        );
+        // 折叠占位符可点击：hover 时手型光标。
+        for (hitbox, _) in prepaint.placeholder_hitboxes.iter() {
+            if hitbox.is_hovered(window) {
+                window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+            }
+        }
         // 文件 header 与 excerpt 分隔块使用独立的整编辑器裁剪区，并在 gutter 之后绘制以覆盖行号区域。
         window.with_content_mask(
             Some(ContentMask {
@@ -1408,7 +1349,7 @@ impl Element for EditorElement {
                 scrollbar.hitbox.bounds,
                 colors.scrollbar_track_background,
             ));
-            // marker 图层位于 track 之上、thumb 之下；Git diff 与搜索结果分别占用独立列。
+            // marker 图层位于 track 之上、thumb 之下；Git diff、搜索结果与标注分别占用独立列。
             for marker in scrollbar
                 .marker_groups
                 .iter()
@@ -1420,6 +1361,7 @@ impl Element for EditorElement {
                     match marker.kind {
                         ScrollbarMarkerKind::Git(_) => 0,
                         ScrollbarMarkerKind::Search => 1,
+                        ScrollbarMarkerKind::Annotation(_) => 2,
                     },
                 );
                 let marker_color = match marker.kind {
@@ -1427,6 +1369,7 @@ impl Element for EditorElement {
                         editor_hunk_marker_color(colors, marker_kind)
                     }
                     ScrollbarMarkerKind::Search => colors.search_match_background,
+                    ScrollbarMarkerKind::Annotation(color) => color,
                 };
                 window.paint_quad(fill(
                     Bounds::from_corners(

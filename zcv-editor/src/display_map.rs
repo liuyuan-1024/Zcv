@@ -46,8 +46,9 @@ pub(crate) use chunk::{
 #[cfg(test)]
 pub(crate) use chunk::{ChunkSource, ChunkText, WrapChunks};
 pub(crate) use decorations::{
-    DiffDecorationSnapshot, DisplayDecorations, EditorHunk, EditorHunkMarkerKind,
-    HunkControlTarget, SearchDecorationInput, SearchDecorationSnapshot, is_hollow_hunk,
+    AnnotationDecoration, AnnotationDecorationSnapshot, DiffDecorationSnapshot, DisplayDecorations,
+    EditorHunk, EditorHunkMarkerKind, HunkControlTarget, SearchDecorationInput,
+    SearchDecorationSnapshot, is_hollow_hunk,
 };
 pub(crate) use display_width::DisplayColumn;
 use edit::ProjectionEdit;
@@ -332,17 +333,22 @@ impl DisplaySnapshot {
         self.decorations.search()
     }
 
+    /// 行内标注装饰；无标注时为空。
+    pub(crate) fn annotation_decorations(&self) -> Option<Arc<AnnotationDecorationSnapshot>> {
+        self.decorations.annotations()
+    }
+
     /// 滚动条慢标记的轨道几何；由 Editor 在后台按显示版本计算并缓存。
     ///
     /// 标记来源由当前显示装饰决定，不按文档形态分流：
-    /// 有 diff 装饰即投影 git 标记，有搜索装饰即投影搜索标记。
+    /// 有 diff 装饰即投影 git 标记，有搜索装饰即投影搜索标记，有标注装饰即投影标注标记。
     /// 组合文档与单文档共用同一条标记链，差异只体现在各自实际持有的装饰上。
     pub(crate) fn scrollbar_marker_groups(
         &self,
         track_bounds: Bounds<Pixels>,
         scroll_per_pixel: f32,
         line_height: Pixels,
-    ) -> [Option<Arc<[ScrollbarMarker]>>; 2] {
+    ) -> [Option<Arc<[ScrollbarMarker]>>; 3] {
         let diff_markers = Some(Arc::from(
             marker_geometry(
                 self.diff_decorations().scrollbar_marker_ranges(),
@@ -363,7 +369,18 @@ impl DisplaySnapshot {
                 .into_boxed_slice(),
             )
         });
-        [diff_markers, search_markers]
+        let annotation_markers = self.annotation_decorations().map(|annotations| {
+            Arc::from(
+                marker_geometry(
+                    annotations.scrollbar_marker_ranges(self),
+                    track_bounds,
+                    scroll_per_pixel,
+                    line_height,
+                )
+                .into_boxed_slice(),
+            )
+        });
+        [diff_markers, search_markers, annotation_markers]
     }
 
     /// 返回指定逻辑行的折叠候选。
@@ -1106,6 +1123,8 @@ pub(crate) struct DisplayMap {
     editor_hunks: Arc<[EditorHunk]>,
     /// 搜索命中的显示输入（显示装饰领域键之一）。
     search: Option<SearchDecorationInput>,
+    /// 行内标注的显示输入（显示装饰领域键之一）。
+    annotation_decorations: Arc<[AnnotationDecoration]>,
 }
 
 impl DisplayMap {
@@ -1160,6 +1179,7 @@ impl DisplayMap {
             buffer_subscription: None,
             editor_hunks: Arc::from([]),
             search: None,
+            annotation_decorations: Arc::from([]),
         };
         this.commit_snapshot(&wrap_snapshot, &[], cx);
         // 换行层自己拥有后台重排；
@@ -1325,6 +1345,35 @@ impl DisplayMap {
         self.refresh_search_decorations(cx);
     }
 
+    /// 替换行内标注的显示输入；范围已由 Editor 解析到组合坐标。
+    pub(crate) fn set_annotation_decorations(
+        &mut self,
+        decorations: Arc<[AnnotationDecoration]>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.annotation_decorations == decorations {
+            return;
+        }
+        self.annotation_decorations = decorations;
+        self.refresh_annotation_decorations(cx);
+    }
+
+    /// 只替换标注域装饰；diff 域与搜索域保持不变。
+    fn refresh_annotation_decorations(&mut self, cx: &mut Context<Self>) {
+        let Some(mut snapshot) = self.snapshot.take() else {
+            return;
+        };
+        let annotations = (!self.annotation_decorations.is_empty()).then(|| {
+            Arc::new(AnnotationDecorationSnapshot::from_entries(Arc::clone(
+                &self.annotation_decorations,
+            )))
+        });
+        snapshot.decorations = Arc::new(snapshot.decorations.with_annotations(annotations));
+        snapshot.version += 1;
+        self.snapshot = Some(snapshot);
+        cx.notify();
+    }
+
     /// 只替换宿主 hunk 影响的 diff 域装饰；搜索域与显示拓扑保持不变。
     fn refresh_editor_hunk_decorations(&mut self, cx: &mut Context<Self>) {
         let Some(mut snapshot) = self.snapshot.take() else {
@@ -1367,6 +1416,7 @@ impl DisplayMap {
             self.search.as_ref(),
             Arc::clone(&self.editor_hunks),
             cached_diff,
+            &self.annotation_decorations,
         )
     }
 

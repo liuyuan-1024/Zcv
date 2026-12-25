@@ -237,8 +237,37 @@ impl Editor {
             .update(cx, |map, cx| map.replace_blocks(&old_ids, blocks, cx));
         self.annotations.draft_block_id = has_draft.then(|| inserted.last().copied()).flatten();
         self.annotations.block_ids = inserted.into_iter().collect();
+        self.sync_annotation_decorations(cx);
         self.advance_snapshots(cx);
         cx.notify();
+    }
+
+    /// 把 Editor 拥有的标注锚点解析结果交给显示链投影；输入未变化时 DisplayMap 快速返回。
+    pub(super) fn sync_annotation_decorations(&mut self, cx: &mut Context<Self>) {
+        if !self.can_annotate() {
+            self.display_map.update(cx, |map, cx| {
+                map.set_annotation_decorations(Arc::from([]), cx)
+            });
+            return;
+        }
+        let decorations: Arc<[crate::display_map::AnnotationDecoration]> = self
+            .annotation_marks(cx)
+            .into_iter()
+            .filter_map(|m| {
+                let range =
+                    zcv_multi_buffer::MultiBufferRange::new(m.range.start, m.range.end).ok()?;
+                Some(crate::display_map::AnnotationDecoration {
+                    range,
+                    start_line: m.line,
+                    end_line: m.end_line,
+                    color: m.color,
+                    expanded: m.expanded,
+                })
+            })
+            .collect();
+        self.display_map.update(cx, |map, cx| {
+            map.set_annotation_decorations(decorations, cx)
+        });
     }
 
     fn toggle_marks(&mut self, marks: Vec<Mark>, cx: &mut Context<Self>) {

@@ -8,7 +8,11 @@ use gpui::{
 };
 use zcv_text::Line;
 
-use super::{EditorElement, PrepaintState, diff::contains_hunk_region};
+use super::{
+    EditorElement, PrepaintState,
+    diff::contains_hunk_region,
+    gutter::{handle_gutter_slot_mouse_down, handle_hunk_strip_mouse_down},
+};
 use crate::view::{Editor, EditorMode};
 
 impl EditorElement {
@@ -84,7 +88,11 @@ impl EditorElement {
         let editor = self.editor.clone();
         let event_layout = Rc::clone(&prepaint.layout);
         let hitbox = prepaint.hitbox.clone();
-        let deleted_hunk_hitboxes = prepaint.deleted_hunk_hitboxes.clone();
+        let deleted_hunk_hitboxes = prepaint
+            .gutter
+            .as_ref()
+            .map(|gutter| gutter.deleted_hunk_hitboxes())
+            .unwrap_or_default();
         let placeholder_hitboxes = prepaint.placeholder_hitboxes.clone();
         let mouse_focus = focus.clone();
         let hunk_hover_editor = self.editor.clone();
@@ -154,17 +162,14 @@ impl EditorElement {
             if event.button != MouseButton::Left {
                 return;
             }
-            // hunk 色带点击：切换折叠/展开（先于 gutter 行号选行命中）。
-            if let Some((_, index, _, _)) = deleted_hunk_hitboxes
-                .iter()
-                .find(|(hitbox, _, _, _)| hitbox.is_hovered(window))
-            {
-                editor.update(cx, |editor, cx| {
-                    editor.toggle_diff_hunk_at(*index, cx);
-                    cx.notify();
-                });
-                window.focus(&mouse_focus, cx);
-                cx.stop_propagation();
+            // hunk 色带点击：切换折叠/展开（先于折叠占位符与 gutter 行号选行命中）。
+            if handle_hunk_strip_mouse_down(
+                &deleted_hunk_hitboxes,
+                &editor,
+                &mouse_focus,
+                window,
+                cx,
+            ) {
                 return;
             }
             // 折叠占位符点击：展开该行（交互型，直接调 Entity 方法；先于 gutter 行号选行）。
@@ -178,33 +183,16 @@ impl EditorElement {
                 cx.stop_propagation();
                 return;
             }
-            if let Some(gutter) = &event_layout.gutter {
-                if can_annotate && let Some(line) = gutter.annotation_slot(event.position) {
-                    let has_mark = marked_lines.contains(&line);
-                    editor.update(cx, |e, cx| {
-                        if has_mark {
-                            e.toggle_line_annotations(line, cx);
-                        } else {
-                            e.begin_annotation_drag(line);
-                            cx.notify();
-                        }
-                    });
-                    window.focus(&mouse_focus, cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                if let Some(line) = gutter.logical_line_for_position(event.position) {
-                    editor.update(cx, |editor, cx| {
-                        editor.select_line(line, event.modifiers.shift, cx);
-                        cx.notify();
-                    });
-                    window.focus(&mouse_focus, cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                if gutter.bounds.contains(&event.position) {
-                    return;
-                }
+            if handle_gutter_slot_mouse_down(
+                &event_layout,
+                event,
+                can_annotate.then_some(&marked_lines),
+                &editor,
+                &mouse_focus,
+                window,
+                cx,
+            ) {
+                return;
             }
             let Some(display_point) = event_layout.display_point_for_position(event.position)
             else {

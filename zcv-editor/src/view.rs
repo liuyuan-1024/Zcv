@@ -1184,7 +1184,7 @@ impl Editor {
     }
 
     /// 当前缓存的滚动条标记分组（index 0 = diff，index 1 = search）。
-    pub(crate) fn scrollbar_marker_groups(&self) -> [Option<Arc<[ScrollbarMarker]>>; 2] {
+    pub(crate) fn scrollbar_marker_groups(&self) -> [Option<Arc<[ScrollbarMarker]>>; 3] {
         self.scrollbar_marker_state.marker_groups.clone()
     }
 
@@ -1819,13 +1819,14 @@ impl Editor {
             self.scroll_manager.refresh(&snapshot);
             self.processed_display_version = snapshot.version();
         }
-        // 搜索命中是独立于显示拓扑的装饰输入：查询、清空或活动匹配变化时
-        // 显示版本可能不变，但装饰必须同步，否则高亮与滚动条标记会陈旧。
+        // 搜索命中与行内标注都是独立于显示拓扑的装饰输入：
+        // 状态变化时显示版本可能不变，但装饰必须同步，否则高亮与滚动条标记会陈旧。
         self.sync_search_decorations(cx);
-        let after_search_version = self.display_snapshot(cx).version();
-        if after_search_version != self.processed_display_version {
+        self.sync_annotation_decorations(cx);
+        let after_decoration_version = self.display_snapshot(cx).version();
+        if after_decoration_version != self.processed_display_version {
             self.scrollbar_marker_state.invalidate();
-            self.processed_display_version = after_search_version;
+            self.processed_display_version = after_decoration_version;
         }
     }
 

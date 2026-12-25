@@ -106,3 +106,27 @@ fn exact_row_and_single_annotation_slot_hit_only_matching_row() {
     assert_eq!(layout.annotation_slot(point(px(22.), px(10.))), None);
     assert_eq!(layout.annotation_slot(point(px(14.), px(50.))), None);
 }
+
+#[test]
+fn gutter_dimensions_and_slot_ranges_share_single_geometry_source() {
+    let base = GutterDimensions::line_numbers_only(20, px(8.), px(2.));
+    let disabled = base.with_annotation_slot(false);
+    let enabled = base.with_annotation_slot(true);
+    assert_eq!(disabled.width, base.width);
+    assert_eq!(enabled.width, base.width + px(ANNOTATION_SLOT));
+
+    let layout = GutterLayout {
+        bounds: Bounds::new(point(px(10.), px(0.)), size(px(80.), px(60.))),
+        line_height: px(20.),
+        rows: Vec::new(),
+        crease_width: px(12.),
+    };
+    assert_eq!(
+        layout.slot_x_range(GutterSlotKind::Annotation),
+        px(10. + ANNOTATION_SLOT_LEFT)..px(10. + ANNOTATION_SLOT_LEFT + ANNOTATION_SLOT)
+    );
+    assert_eq!(
+        layout.slot_x_range(GutterSlotKind::FoldCrease),
+        px(78.)..px(90.)
+    );
+}

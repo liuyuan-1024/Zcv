@@ -16,7 +16,7 @@ use zcv_project::ProjectDiffKind;
 use zcv_theme::{color, scale, typography};
 use zcv_ui::{Button, ButtonSize, ButtonStyle, Checkbox, Surface, SvgIcon};
 
-use super::{DiffView, review::ReviewState};
+use super::DiffView;
 
 pub(super) const EXPAND_STEP: usize = 10;
 
@@ -225,81 +225,51 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
     fn render_file_header_end_controls(
         &self,
         path: &Path,
-        sticky: bool,
-        row: usize,
+        _sticky: bool,
+        _row: usize,
         _editor: &Entity<Editor>,
         _window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
         let view = self.view.upgrade()?;
-        let (kind, file_summary, path) = {
-            let view = view.read(cx);
-            let file_summary = view.review.file_summary(path, &view.document, cx);
-            (view.kind, file_summary, path.to_path_buf())
-        };
         let colors = *color::current(cx);
-        let reason = view
-            .read(cx)
-            .document
-            .auto_fold_reason(&path)
-            .map(|reason| {
+        let reason = view.read(cx).document.auto_fold_reason(path).map(|reason| {
+            div()
+                .text_size(typography::ui_sm(typography::ui_size(cx)))
+                .text_color(colors.text_muted)
+                .whitespace_nowrap()
+                .child(format!("{reason} · 已自动折叠"))
+        });
+        let summary = view.read(cx).file_annotation_summary(path, cx);
+        let badge = if summary.pending > 0 || summary.needs_review > 0 {
+            let (text, tint) = match (summary.pending, summary.needs_review) {
+                (p, r) if p > 0 && r > 0 => {
+                    (format!("待处理 {p} · 待验收 {r}"), colors.status_warning)
+                }
+                (_, r) if r > 0 => (format!("待验收 {r}"), colors.status_warning),
+                (p, _) => (format!("待处理 {p}"), colors.accent),
+            };
+            Some(
                 div()
+                    .debug_selector(|| "project-diff-header-annotations".into())
                     .text_size(typography::ui_sm(typography::ui_size(cx)))
-                    .text_color(colors.text_muted)
+                    .text_color(tint)
                     .whitespace_nowrap()
-                    .child(format!("{reason} · 已自动折叠"))
-            });
-        if kind == ProjectDiffKind::Conflict || file_summary.total_hunks == 0 {
-            return reason.map(|label| label.into_any_element());
-        }
-        let (icon, text, label, tint) = match file_summary.file_state() {
-            ReviewState::Reviewed => (
-                "icons/check_double.svg",
-                "已审",
-                "取消文件已审状态",
-                colors.status_success,
-            ),
-            ReviewState::Stale => (
-                "icons/warning.svg",
-                "待复审",
-                "文件含待复审变更块，点击标记全部已审",
-                colors.status_warning,
-            ),
-            ReviewState::Unreviewed => (
-                "icons/check.svg",
-                "标为已审",
-                "标记文件全部变更块为已审",
-                colors.text_muted,
-            ),
+                    .child(text),
+            )
+        } else {
+            None
         };
-        let view_for_review = self.view.clone();
+        if reason.is_none() && badge.is_none() {
+            return None;
+        }
         Some(
             div()
                 .flex()
                 .items_center()
                 .gap(scale::S2)
                 .children(reason)
-                .child(
-                    Button::icon_text(
-                        format!(
-                            "project-diff-header-reviewed-{sticky}-{row}-{}",
-                            path.display()
-                        ),
-                        icon,
-                        text,
-                    )
-                    .style(ButtonStyle::Ghost)
-                    .size(ButtonSize::Compact)
-                    .color(tint)
-                    .label(label)
-                    .on_click(move |_, _, cx| {
-                        if let Some(view) = view_for_review.upgrade() {
-                            view.update(cx, |view, cx| {
-                                view.toggle_file_reviewed(&path, cx);
-                            });
-                        }
-                    }),
-                )
+                .children(badge)
                 .into_any_element(),
         )
     }
@@ -352,37 +322,6 @@ impl ProjectDiffHunkDelegate {
         )
     }
 
-    fn render_review_button(
-        &self,
-        row: usize,
-        hunk_source: &DiffHunkSource,
-        review_state: ReviewState,
-        button_height: Pixels,
-        cx: &App,
-    ) -> Button {
-        let colors = *color::current(cx);
-        let (text, label, text_color) = match review_state {
-            ReviewState::Reviewed => ("已审", "取消此变更块的已审状态", colors.status_success),
-            ReviewState::Stale => (
-                "待复审",
-                "内容已变更，点击重新标记为已审",
-                colors.status_warning,
-            ),
-            ReviewState::Unreviewed => ("标为已审", "标记此变更块为已审", colors.text_muted),
-        };
-        let review_view = self.view.clone();
-        let review_hunk = hunk_source.clone();
-        Button::text(("review-hunk", row), text)
-            .inline_height(button_height)
-            .color(text_color)
-            .label(label)
-            .on_click(move |_event, _window, cx| {
-                let _ = review_view.update(cx, |view, cx| {
-                    view.toggle_hunk_reviewed(review_hunk.clone(), cx);
-                });
-            })
-    }
-
     fn render_diff_hunk_controls(
         &self,
         row: usize,
@@ -393,22 +332,15 @@ impl ProjectDiffHunkDelegate {
         let Some(view) = self.view.upgrade() else {
             return Empty.into_any_element();
         };
-        let (kind, is_created_file, review_state) = {
+        let (kind, is_created_file) = {
             let view = view.read(cx);
             let Some(subscription) = view.document.diff_for_buffer(hunk_source.buffer_id, cx)
             else {
                 return Empty.into_any_element();
             };
-            let review_state = view.review.hunk_state(hunk_source, &view.document, cx);
-            (
-                view.kind,
-                subscription.diff.read(cx).is_created(),
-                review_state,
-            )
+            (view.kind, subscription.diff.read(cx).is_created())
         };
         let (controls, button_height) = inline_action_bar(height, cx);
-        let review_button =
-            self.render_review_button(row, hunk_source, review_state, button_height, cx);
         let action_button = |id: &'static str,
                              text: &'static str,
                              label: &'static str,
@@ -427,30 +359,41 @@ impl ProjectDiffHunkDelegate {
 
         match kind {
             ProjectDiffKind::Conflict => Empty.into_any_element(),
-            ProjectDiffKind::Unstaged => controls
-                .child(review_button)
-                .child(action_button(
-                    "stage-hunk",
-                    "暂存",
-                    "暂存此变更块",
-                    GitHunkOperation::Stage,
-                ))
-                .child(
-                    action_button(
-                        "restore-hunk",
-                        "重做",
-                        if is_created_file {
-                            "新建文件不能重做单个变更块"
-                        } else {
-                            "用暂存区内容重做此变更块"
-                        },
-                        GitHunkOperation::Restore,
+            ProjectDiffKind::Unstaged => {
+                let annotate_view = self.view.clone();
+                let annotate_hunk = hunk_source.clone();
+                let annotate_button = Button::text(("annotate-hunk", row), "标注")
+                    .inline_height(button_height)
+                    .label("为此变更块添加标注")
+                    .on_click(move |_event, window, cx| {
+                        let _ = annotate_view.update(cx, |view, cx| {
+                            view.annotate_hunk(annotate_hunk.clone(), window, cx);
+                        });
+                    });
+                controls
+                    .child(annotate_button)
+                    .child(action_button(
+                        "stage-hunk",
+                        "暂存",
+                        "暂存此变更块",
+                        GitHunkOperation::Stage,
+                    ))
+                    .child(
+                        action_button(
+                            "restore-hunk",
+                            "重做",
+                            if is_created_file {
+                                "新建文件不能重做单个变更块"
+                            } else {
+                                "用暂存区内容重做此变更块"
+                            },
+                            GitHunkOperation::Restore,
+                        )
+                        .disabled(is_created_file),
                     )
-                    .disabled(is_created_file),
-                )
-                .into_any_element(),
+                    .into_any_element()
+            }
             ProjectDiffKind::Staged => controls
-                .child(review_button)
                 .child(action_button(
                     "unstage-hunk",
                     "取消暂存",

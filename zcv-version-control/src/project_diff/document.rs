@@ -460,7 +460,7 @@ impl DiffDocument {
                     cx,
                 );
             });
-            view.reconcile_review_progress(cx);
+            cx.notify();
             view.document.publish_display(cx);
         });
         record.diff = Some(DiffFileSubscription {

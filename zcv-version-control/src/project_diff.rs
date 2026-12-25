@@ -17,8 +17,7 @@ use gpui::{
 use serde_json::{Value, json};
 use zcv_actions::{
     DeployDocumentFind, DeployDocumentReplace, ExpandExcerpts, ExpandExcerptsDown,
-    ExpandExcerptsUp, NextHunk, NextUnreviewedHunk, PrevHunk, PrevUnreviewedHunk,
-    ToggleFileReviewed, ToggleHunkReviewed,
+    ExpandExcerptsUp, NextHunk, PrevHunk,
 };
 use zcv_editor::{Editor, EditorEvent, FileDisplay};
 use zcv_find::{FindBar, FindBarConfig, FindBarPresentation};
@@ -27,10 +26,10 @@ use zcv_language::LanguageBuffer;
 use zcv_multi_buffer::{DiffHunkSource, ExcerptLocation, MultiBuffer, PathOrder, ResolvedDiffHunk};
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{
-    DiffGrouping, FileSaveConflictPolicy, GitStoreEvent, Project, ProjectDiffKind,
-    ProjectDiffSource,
+    AnnotationStatus, Attachment, DiffGrouping, FileSaveConflictPolicy, GitStoreEvent, Project,
+    ProjectDiffKind, ProjectDiffSource, ProjectEvent,
 };
-use zcv_text::{Line, Snapshot};
+use zcv_text::{ByteOffset, Line, Snapshot};
 use zcv_theme::color;
 use zcv_workspace::{
     DefaultPage, Item, ItemEvent, ItemHandle, SearchableItemHandle, SerializedItemProvider,
@@ -40,13 +39,11 @@ pub(crate) mod classify;
 mod controls;
 mod delegate;
 mod document;
-mod review;
 pub(crate) use controls::ProjectDiffControls;
 #[cfg(test)]
 use delegate::scope_expansion;
 use delegate::{EXPAND_STEP, ProjectDiffHunkDelegate};
 use document::{DiffDocument, FileContent};
-use review::{ReviewProgress, ReviewState};
 
 const PROJECT_DIFF_SERIALIZED_KIND: &str = "project-diff";
 
@@ -108,6 +105,14 @@ struct PendingNavigation {
     repository: Option<PathBuf>,
 }
 
+/// 由项目标注实时派生的差异视图统计摘要（不保存影子副本）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct DiffAnnotationSummary {
+    pub(super) total: usize,
+    pub(super) pending: usize,
+    pub(super) needs_review: usize,
+}
+
 struct DiffView {
     kind: ProjectDiffKind,
     project: Entity<Project>,
@@ -115,7 +120,6 @@ struct DiffView {
     editor: Entity<Editor>,
     multi_buffer: Entity<MultiBuffer>,
     document: DiffDocument,
-    review: ReviewProgress,
     pending_navigation: Option<PendingNavigation>,
     /// 本差异视图的搜索会话：查询、匹配选项、可见性与替换开关由它唯一持有。
     find_bar: Entity<FindBar>,
@@ -207,6 +211,11 @@ impl DiffView {
                 view.document.set_grouping(*grouping.read(cx), cx);
             }),
             cx.subscribe(&source, |view, _, _, cx| view.refresh_files(cx)),
+            cx.subscribe(&project, |_, _, event, cx| {
+                if matches!(event, ProjectEvent::AnnotationsChanged) {
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&own, |view, _, event, cx| {
                 if matches!(event, DiffViewEvent::DocumentChanged) {
                     view.sync_file_display(cx);
@@ -272,7 +281,6 @@ impl DiffView {
                 multi_buffer.clone(),
                 cx,
             ),
-            review: ReviewProgress::default(),
             pending_navigation: None,
             find_bar: cx.new(move |cx| {
                 FindBar::new(
@@ -295,53 +303,123 @@ impl DiffView {
     }
 
     fn refresh_files(&mut self, cx: &mut Context<Self>) {
-        let previous_repository = self.document.file_list().repository.clone();
         self.document.refresh_files(cx);
-        if self.document.file_list().repository != previous_repository {
-            self.review.clear();
-        }
-        self.reconcile_review_progress(cx);
         self.reconcile_pending_navigation(cx);
         self.sync_file_display(cx);
-    }
-
-    fn reconcile_review_progress(&mut self, cx: &mut Context<Self>) {
-        if self.kind == ProjectDiffKind::Conflict {
-            return;
-        }
-        self.review.reconcile(&self.document, cx);
-        // diff 计算完成或变更块集合变化时通知观察者（如工具栏审查进度与按钮）刷新。
         cx.notify();
     }
 
-    fn toggle_hunk_reviewed(&mut self, source: DiffHunkSource, cx: &mut Context<Self>) {
-        if self.kind == ProjectDiffKind::Conflict {
+    fn file_annotation_summary(&self, path: &Path, cx: &App) -> DiffAnnotationSummary {
+        if self.kind == ProjectDiffKind::Staged {
+            return DiffAnnotationSummary::default();
+        }
+        let mut summary = DiffAnnotationSummary::default();
+        for annotation in self.project.read(cx).annotations_for_path(path) {
+            if annotation.attachment == Attachment::Detached {
+                continue;
+            }
+            summary.total += 1;
+            if annotation.attachment == Attachment::NeedsReview {
+                summary.needs_review += 1;
+            } else if annotation.status == AnnotationStatus::Pending {
+                summary.pending += 1;
+            }
+        }
+        summary
+    }
+
+    fn overall_annotation_summary(&self, cx: &App) -> DiffAnnotationSummary {
+        if self.kind == ProjectDiffKind::Staged {
+            return DiffAnnotationSummary::default();
+        }
+        let mut total = DiffAnnotationSummary::default();
+        for file in &self.document.file_list().files {
+            let file_summary = self.file_annotation_summary(&file.path, cx);
+            total.total += file_summary.total;
+            total.pending += file_summary.pending;
+            total.needs_review += file_summary.needs_review;
+        }
+        total
+    }
+
+    fn annotate_hunk(
+        &mut self,
+        source: DiffHunkSource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.kind != ProjectDiffKind::Unstaged {
             return;
         }
-        let current = self.review.hunk_state(&source, &self.document, cx);
-        let mark_reviewed = current != ReviewState::Reviewed;
-        if self
-            .review
-            .set_hunk_reviewed(&source, mark_reviewed, &self.document, cx)
-        {
-            cx.notify();
+        let Some(subscription) = self.document.diff_for_buffer(source.buffer_id, cx) else {
+            return;
+        };
+        let (owner, path, working_text) = {
+            let diff = subscription.diff.read(cx);
+            let working = diff.working();
+            (
+                working.entity_id(),
+                diff.path().clone(),
+                working.read(cx).text_snapshot(),
+            )
+        };
+        let snapshot = self
+            .multi_buffer
+            .update(cx, |buffer, cx| buffer.snapshot(cx));
+        let range = match source.range.as_ref() {
+            Some(anchors) => {
+                // BufferDiff 的 hunk 起点使用 anchor_before，紧邻 DeletedHunk 时会落入只读删除区；
+                // 改用 anchor_after 跳过删除变换，定位到工作区实际代码行。
+                let Ok(start) = anchors.start.resolve_in(&working_text) else {
+                    return;
+                };
+                let Ok(mut end) = anchors.end.resolve_in(&working_text) else {
+                    return;
+                };
+                if start < end && matches!(working_text.byte_to_point(end), Ok((_, 0))) {
+                    end = ByteOffset::new(end.get().saturating_sub(1));
+                }
+                let start_anchor = working_text.anchor_after(start);
+                let end_anchor = if start < end {
+                    working_text.anchor_before(end)
+                } else {
+                    start_anchor
+                };
+                snapshot.project_source_anchors(
+                    source.buffer_id,
+                    owner,
+                    &(start_anchor..end_anchor),
+                )
+            }
+            None => snapshot
+                .excerpts()
+                .find(|excerpt| excerpt.file_path() == path)
+                .and_then(|excerpt| {
+                    let (lines, _) = snapshot.excerpt_lines(&excerpt);
+                    snapshot.line_content_byte_range(Line::new(lines.start))
+                }),
+        };
+        if let Some(range) = range {
+            self.editor.update(cx, |editor, cx| {
+                editor.start_annotation_for_range(range, window, cx);
+            });
         }
     }
 
-    fn toggle_file_reviewed(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if self.kind == ProjectDiffKind::Conflict {
-            return;
+    fn navigate_annotation(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        if self.kind == ProjectDiffKind::Staged {
+            return false;
         }
-        let summary = self.review.file_summary(path, &self.document, cx);
-        let mark_reviewed = summary.file_state() != ReviewState::Reviewed;
-        if self
-            .review
-            .set_file_reviewed(path, mark_reviewed, &self.document, cx)
-        {
+        let jumped = self
+            .editor
+            .update(cx, |editor, cx| editor.navigate_annotation(forward, cx));
+        if jumped {
             cx.notify();
         }
+        jumped
     }
 
+    #[cfg(test)]
     fn current_cursor_line(&self, cx: &mut Context<Self>) -> Option<usize> {
         let anchor = self.editor.read(cx).cursor_anchor();
         let snapshot = self
@@ -351,40 +429,7 @@ impl DiffView {
         snapshot.byte_to_line(offset).ok().map(Line::get)
     }
 
-    fn toggle_current_hunk_reviewed(&mut self, cx: &mut Context<Self>) {
-        let Some(cursor_line) = self.current_cursor_line(cx) else {
-            return;
-        };
-        let resolved = self
-            .multi_buffer
-            .update(cx, |buffer, cx| buffer.snapshot(cx))
-            .resolved_diff_hunks();
-        let target = resolved.into_iter().find_map(|(_, item)| {
-            let lines = resolved_hunk_visual_lines(&item);
-            let contains = if lines.is_empty() {
-                cursor_line == lines.start
-            } else {
-                lines.contains(&cursor_line)
-            };
-            contains.then_some(item.source)
-        });
-        if let Some(source) = target {
-            self.toggle_hunk_reviewed(source, cx);
-        }
-    }
-
-    fn toggle_active_file_reviewed(&mut self, cx: &mut Context<Self>) {
-        if let Some(path) = self.active_path(cx) {
-            self.toggle_file_reviewed(&path, cx);
-        }
-    }
-
-    fn navigate_hunk(
-        &mut self,
-        forward: bool,
-        unreviewed_only: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    fn navigate_hunk(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
         if self.kind == ProjectDiffKind::Conflict {
             return false;
         }
@@ -394,21 +439,19 @@ impl DiffView {
         let mut targets: Vec<(Range<usize>, DiffHunkSource)> = snapshot
             .resolved_diff_hunks()
             .into_iter()
-            .filter_map(|(_, item)| {
-                if unreviewed_only
-                    && self.review.hunk_state(&item.source, &self.document, cx)
-                        == ReviewState::Reviewed
-                {
-                    return None;
-                }
-                Some((resolved_hunk_visual_lines(&item), item.source))
-            })
+            .map(|(_, item)| (resolved_hunk_visual_lines(&item), item.source))
             .collect();
         if targets.is_empty() {
             return false;
         }
         targets.sort_by_key(|(lines, _)| lines.start);
-        let cursor_line = self.current_cursor_line(cx).unwrap_or(0);
+        let anchor = self.editor.read(cx).cursor_anchor();
+        let cursor_line = snapshot
+            .projected_anchor_offset(&anchor)
+            .ok()
+            .flatten()
+            .and_then(|offset| snapshot.byte_to_line(offset).ok())
+            .map_or(0, Line::get);
         let chosen = if forward {
             targets
                 .iter()
@@ -680,22 +723,10 @@ impl Render for DiffView {
                 view.expand_current(false, true, cx)
             }))
             .on_action(cx.listener(|view, _: &NextHunk, _, cx| {
-                view.navigate_hunk(true, false, cx);
+                view.navigate_hunk(true, cx);
             }))
             .on_action(cx.listener(|view, _: &PrevHunk, _, cx| {
-                view.navigate_hunk(false, false, cx);
-            }))
-            .on_action(cx.listener(|view, _: &NextUnreviewedHunk, _, cx| {
-                view.navigate_hunk(true, true, cx);
-            }))
-            .on_action(cx.listener(|view, _: &PrevUnreviewedHunk, _, cx| {
-                view.navigate_hunk(false, true, cx);
-            }))
-            .on_action(cx.listener(|view, _: &ToggleHunkReviewed, _, cx| {
-                view.toggle_current_hunk_reviewed(cx);
-            }))
-            .on_action(cx.listener(|view, _: &ToggleFileReviewed, _, cx| {
-                view.toggle_active_file_reviewed(cx);
+                view.navigate_hunk(false, cx);
             }))
             .size_full()
             .bg(color::current(cx).editor_background)

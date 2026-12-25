@@ -134,8 +134,8 @@ impl Editor {
                 }
                 None => {
                     let title = match range_label {
-                        Some(range) => format!("新建批注 · {range}"),
-                        None => "新建批注".to_owned(),
+                        Some(range) => format!("新建标注 · {range}"),
+                        None => "新建标注".to_owned(),
                     };
                     (color::current(cx).accent, title)
                 }

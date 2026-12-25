@@ -7,6 +7,8 @@ use std::ops::Range;
 use gpui::{Bounds, Pixels, Point, ShapedLine, px};
 use zcv_text::Line;
 
+use crate::display_map::DisplayRow;
+
 /// 至少预留四位行号，避免小文件增行时 gutter 频繁抖动。
 pub(super) const MIN_LINE_NUMBER_DIGITS: usize = 4;
 
@@ -58,11 +60,19 @@ impl GutterDimensions {
     }
 }
 
+pub(super) struct GutterLineNumber {
+    pub(super) x: Pixels,
+    pub(super) shaped: ShapedLine,
+}
+
+/// 与正文共享垂直 `DisplayRow` 投影；每条可见源文本视觉行（含软换行续行）对应一条等高记录。
 pub(super) struct GutterRow {
+    pub(super) display_row: DisplayRow,
     pub(super) logical_line: Line,
-    pub(super) origin: Point<Pixels>,
-    pub(super) shaped_line_number: ShapedLine,
-    /// 折叠指示：None 不可折叠；Some(folded) 可折叠（已折叠时显示展开箭头）。
+    pub(super) y: Pixels,
+    /// 仅逻辑行首视觉行（`fragment_index == 0`）存在行号；软换行续行为 `None`。
+    pub(super) line_number: Option<GutterLineNumber>,
+    /// 折叠指示（仅首视觉行存在）：`None` 不可折叠，`Some(true)` 已折叠，`Some(false)` 可折叠。
     pub(super) crease: Option<bool>,
 }
 
@@ -90,14 +100,13 @@ impl GutterLayout {
         }
     }
 
-    pub(super) fn exact_row_line_for_position(&self, position: Point<Pixels>) -> Option<Line> {
+    pub(super) fn row_at(&self, position: Point<Pixels>) -> Option<&GutterRow> {
         if !self.bounds.contains(&position) {
             return None;
         }
         self.rows
             .iter()
-            .find(|r| position.y >= r.origin.y && position.y < r.origin.y + self.line_height)
-            .map(|r| r.logical_line)
+            .find(|r| position.y >= r.y && position.y < r.y + self.line_height)
     }
 
     pub(super) fn annotation_slot(&self, position: Point<Pixels>) -> Option<Line> {
@@ -105,7 +114,7 @@ impl GutterLayout {
         if position.x < range.start || position.x >= range.end {
             return None;
         }
-        self.exact_row_line_for_position(position)
+        self.row_at(position).map(|r| r.logical_line)
     }
 
     /// 将 gutter 中的像素位置映射到最近的可见逻辑行。
@@ -115,15 +124,15 @@ impl GutterLayout {
         }
         let first = self.rows.first()?;
         let last = self.rows.last()?;
-        if position.y <= first.origin.y {
+        if position.y <= first.y {
             return Some(first.logical_line);
         }
-        if position.y >= last.origin.y + self.line_height {
+        if position.y >= last.y + self.line_height {
             return Some(last.logical_line);
         }
         self.rows
             .iter()
-            .find(|row| position.y < row.origin.y + self.line_height)
+            .find(|row| position.y < row.y + self.line_height)
             .map(|row| row.logical_line)
     }
 }

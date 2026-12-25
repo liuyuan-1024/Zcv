@@ -1166,7 +1166,7 @@ fn assert_long_input_visible(cx: &mut TestAppContext, auto_height: bool) {
     cx.simulate_resize(size(px(520.), px(160.)));
     focus_editor(&editor, cx);
     cx.run_until_parked();
-    let text = "这是一段连续的批注内容。".repeat(120);
+    let text = "这是一段连续的标注内容。".repeat(120);
     cx.simulate_input(&text);
     cx.run_until_parked();
     cx.read_entity(&editor, |e, cx| {

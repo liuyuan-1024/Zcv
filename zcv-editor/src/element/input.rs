@@ -124,13 +124,13 @@ impl EditorElement {
                     .gutter
                     .as_ref()
                     .is_some_and(|gutter| gutter.bounds.contains(&event.position));
-                let gutter_hovered_line = fold_hover_layout
+                let gutter_hovered_row = fold_hover_layout
                     .gutter
                     .as_ref()
-                    .and_then(|gutter| gutter.exact_row_line_for_position(event.position));
+                    .and_then(|gutter| gutter.row_at(event.position).map(|row| row.display_row));
                 hunk_hover_editor.update(cx, |editor, cx| {
                     editor.set_hovered_diff_hunk(hovered_hunk, cx);
-                    editor.set_gutter_hover(gutter_hovered, gutter_hovered_line, cx);
+                    editor.set_gutter_hover(gutter_hovered, gutter_hovered_row, cx);
                 });
             }
         });

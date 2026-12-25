@@ -375,7 +375,7 @@ impl EditorLayout {
         }
         if let Some(gutter) = &mut self.gutter {
             for row in &mut gutter.rows {
-                row.origin += delta;
+                row.y += delta.y;
             }
         }
     }
@@ -868,7 +868,7 @@ impl Element for EditorElement {
         };
         if let Some(gutter) = &mut layout.gutter {
             for row in &mut gutter.rows {
-                if row.crease != Some(true) {
+                if row.line_number.is_some() && row.crease != Some(true) {
                     row.crease = foldable_lines.contains(&row.logical_line).then_some(false);
                 }
             }

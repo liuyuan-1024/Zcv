@@ -4,8 +4,8 @@ use std::{collections::BTreeSet, ops::Range, sync::Arc};
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, CursorStyle, Entity, FocusHandle, Hitbox,
-    HitboxBehavior, IntoElement, MouseDownEvent, PathBuilder, Pixels, TextAlign, Window, fill,
-    point, size,
+    HitboxBehavior, InteractiveElement, IntoElement, MouseDownEvent, ParentElement, PathBuilder,
+    Pixels, TextAlign, Window, div, fill, point, size,
 };
 use zcv_buffer_diff::{DiffHunkKind, DiffHunkStaging};
 use zcv_text::Line;
@@ -72,7 +72,7 @@ pub(super) fn prepaint_gutter(
             }
         };
         for row in &gutter.rows {
-            let top_y = row.origin.y;
+            let top_y = row.y;
             let bottom_y = top_y + gutter.line_height;
             match &mut span {
                 Some((_, end_y)) if (top_y - *end_y).abs() < gpui::px(0.5) => {
@@ -203,11 +203,22 @@ fn build_gutter_controls(
         AvailableSpace::MinContent,
         AvailableSpace::Definite(layout.line_height * 0.55),
     );
-    let can_annotate = editor.read(cx).can_annotate();
-    let hovered_line = can_annotate
-        .then(|| gutter.exact_row_line_for_position(window.mouse_position()))
+    let (can_annotate, dragging_annotation, draft_lines) = {
+        let editor = editor.read(cx);
+        (
+            editor.can_annotate(),
+            editor.annotation_drag().is_some(),
+            editor.annotation_draft_lines(cx),
+        )
+    };
+    let hovered_row = (can_annotate && !dragging_annotation)
+        .then(|| {
+            gutter
+                .row_at(window.mouse_position())
+                .map(|row| row.display_row)
+        })
         .flatten();
-    let annotations = hovered_line
+    let annotations = hovered_row
         .is_some()
         .then(|| layout.display_snapshot.annotation_decorations())
         .flatten();
@@ -218,26 +229,33 @@ fn build_gutter_controls(
     let crease_width = crease_x.end - crease_x.start;
 
     for row in &gutter.rows {
-        if hovered_line == Some(row.logical_line)
+        if hovered_row == Some(row.display_row)
+            && !draft_lines
+                .as_ref()
+                .is_some_and(|range| range.contains(&row.logical_line))
             && !entries
                 .iter()
                 .any(|entry| entry.covers_line(row.logical_line))
         {
             let side = annotation_width.min(gutter.line_height);
-            let mut add = Button::icon(
-                ("gutter-add-annotation", row.logical_line.get()),
-                "icons/plus.svg",
-            )
-            .inline_height(side)
-            .label("添加标注（上下拖动可选择多行）")
-            .into_any_element();
+            let mut add = div()
+                .debug_selector(|| "gutter-add-annotation".into())
+                .child(
+                    Button::icon(
+                        ("gutter-add-annotation", row.logical_line.get()),
+                        "icons/plus.svg",
+                    )
+                    .inline_height(side)
+                    .label("添加标注（上下拖动可选择多行）"),
+                )
+                .into_any_element();
             let space = size(
                 AvailableSpace::Definite(side),
                 AvailableSpace::Definite(side),
             );
             let origin = point(
                 annotation_x.start + (annotation_width - side) / 2.,
-                row.origin.y + (gutter.line_height - side) / 2.,
+                row.y + (gutter.line_height - side) / 2.,
             );
             add.layout_as_root(space, window, cx);
             add.prepaint_as_root(origin, space, window, cx);
@@ -264,7 +282,7 @@ fn build_gutter_controls(
         let toggle_size = toggle.layout_as_root(available_space, window, cx);
         let origin = point(
             crease_x.start + (crease_width - toggle_size.width) / 2.0,
-            row.origin.y + (layout.line_height - toggle_size.height) / 2.0,
+            row.y + (layout.line_height - toggle_size.height) / 2.0,
         );
         toggle.prepaint_as_root(origin, available_space, window, cx);
         toggles.push(toggle);
@@ -430,10 +448,13 @@ pub(super) fn paint_gutter(
         annotations::paint_gutter_capsules(data.annotation_paints, window);
     }
     for row in &gutter.rows {
-        if row
-            .shaped_line_number
+        let Some(number) = &row.line_number else {
+            continue;
+        };
+        if number
+            .shaped
             .paint(
-                row.origin,
+                point(number.x, row.y),
                 gutter.line_height,
                 TextAlign::Left,
                 None,

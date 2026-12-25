@@ -307,12 +307,14 @@ fn gutter_and_text_share_vertical_rows_but_only_text_scrolls_horizontally(cx: &m
             let gutter = layout.gutter.as_ref().expect("Full Editor 应布局 gutter");
 
             assert_eq!(layout.lines[0].origin.x, px(39.));
-            assert_eq!(gutter.rows[0].shaped_line_number.text.as_ref(), "1");
-            assert_eq!(gutter.rows[1].shaped_line_number.text.as_ref(), "2");
+            let first = gutter.rows[0].line_number.as_ref().expect("首行应有行号");
+            let second = gutter.rows[1].line_number.as_ref().expect("次行应有行号");
+            assert_eq!(first.shaped.text.as_ref(), "1");
+            assert_eq!(second.shaped.text.as_ref(), "2");
             assert!(!layout.lines[0].active);
             assert!(layout.lines[1].active);
-            assert_eq!(gutter.rows[0].origin.y, layout.lines[0].origin.y);
-            assert!(gutter.rows[0].origin.x > gutter_bounds.left());
+            assert_eq!(gutter.rows[0].y, layout.lines[0].origin.y);
+            assert!(first.x > gutter_bounds.left());
             assert_eq!(layout.text_clip_bounds.left(), gutter_bounds.right());
         })
         .expect("测试窗口应保持可用");

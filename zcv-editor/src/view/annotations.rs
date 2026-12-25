@@ -314,7 +314,7 @@ impl Editor {
         self.toggle_marks(self.annotation_marks(cx), cx);
     }
 
-    fn navigate_annotation(&mut self, forward: bool, cx: &mut Context<Self>) {
+    pub fn navigate_annotation(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
         let head = self.resolved_selections(cx).primary().head();
         let marks = self.annotation_marks(cx);
         let target = if forward {
@@ -329,13 +329,18 @@ impl Editor {
                 .find(|m| m.range.start < head)
                 .or(marks.last())
         };
-        if let Some(m) = target {
-            self.annotations.expanded.insert(m.key());
-            self.sync_annotations(cx);
-            let at = m.range.start.get();
-            self.select_byte_range(at..at, cx);
-            self.request_autoscroll(cx);
+        let Some(m) = target else {
+            return false;
+        };
+        if self.is_file_folded(&m.path, cx) {
+            self.set_file_folded(&m.path, false, cx);
         }
+        self.annotations.expanded.insert(m.key());
+        self.sync_annotations(cx);
+        let at = m.range.start.get();
+        self.select_byte_range(at..at, cx);
+        self.request_autoscroll(cx);
+        true
     }
 
     pub(crate) fn next_annotation(
@@ -344,7 +349,7 @@ impl Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.navigate_annotation(true, cx)
+        let _ = self.navigate_annotation(true, cx);
     }
 
     pub(crate) fn prev_annotation(
@@ -353,7 +358,7 @@ impl Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.navigate_annotation(false, cx)
+        let _ = self.navigate_annotation(false, cx);
     }
 
     pub(crate) fn annotation_line_range(

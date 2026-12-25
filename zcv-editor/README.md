@@ -126,7 +126,7 @@ cargo test -p zcv-editor <相关测试过滤条件>
 
 ## 行内标注
 
-普通文件、分屏、项目差异与搜索结果的 Editor 通过 `bind_annotations` 连接 Project。各视图独立维护展开项、原文显示和草稿。标注默认收起，正文淡色标示与行号槽状态点使用同一源范围。单击状态点切换该行标注，悬停行号槽的 `+` 按钮可查看操作提示，单击标注当前行，上下拖动选择多行。也可以从右键菜单标注选区或当前行。
+普通文件、分屏、项目差异与搜索结果的 Editor 通过 `bind_annotations` 连接 Project。各视图独立维护展开项、原文显示和草稿。标注默认收起，正文非空白圆角高亮与行号槽单列圆角胶囊条使用同一源范围（单行与多行统一为带上下留白的胶囊条）。悬停行号槽时仅当前命中行显示 `+` 按钮，单击标注当前行，上下拖动选择多行；点击胶囊条直接切换该行标注的展开或收起。也可以从右键菜单标注选区或当前行。
 
 | 操作 | macOS | Windows |
 | --- | --- | --- |
@@ -136,6 +136,15 @@ cargo test -p zcv-editor <相关测试过滤条件>
 | 下一条 / 上一条 | Cmd+Option+J / K | Ctrl+Alt+J / K |
 | 提交 | Cmd+Enter | Ctrl+Enter |
 
-从拖选到编辑草稿，行号槽与正文持续高亮目标行，草稿左下角显示源文件行号。草稿中 Enter 换行，Esc 取消，提交成功或取消后焦点归还宿主 Editor。范围必须对应同一工作区源中的连续代码。组合层负责源锚点投影和选区反向映射。标注卡片作为 BlockMap 虚拟块显示在目标末行下方，左缘与代码正文对齐，右缘延伸至主滚动条前，保留行号槽。已保存的卡片按可用宽度测量正文和展开的原代码，高度向上取整到完整显示行。悬停卡片时显示解决、更多和收起按钮，编辑、转为说明、查看原代码、重新打开和删除按状态收纳在「···」菜单。批注输入独立按可用宽度自动换行，输入区从两行增高到四行，含操作栏的草稿总高度从四行增至六行。超过上限后输入区内部滚动，操作栏保持可见。游离提示位于所属文件首个窗口顶部。块只改变显示行，源码和选区坐标保持不变。
+从拖选到编辑草稿，行号槽与正文持续高亮目标行，草稿顶栏显示目标源文件行号，底栏提供「取消」与「提交」。草稿中 Enter 换行，Esc 取消（通过 `zcv_actions::Cancel` 在 `Workspace` 下逐层收口），提交成功或取消后焦点归还宿主 Editor。处于干净草稿时打开新目标会自动切换，有未提交修改时保留焦点并提示用户先提交或取消。范围必须对应同一工作区源中的连续代码；组合层负责源锚点投影和选区反向映射。
 
-运行 `cargo test -p zcv-editor --lib annotation_tests` 验证交互、焦点、跨视图与片段投影。用 `cargo test -p zcv-editor --lib` 检查编辑器回归。
+已保存卡片与草稿共用顶栏与正文字号，双击已保存卡片正文可直接进入编辑；状态操作统一收纳在「···」菜单中（「编辑」「标为说明」「标为待处理」「标为已解决」「查看原代码 / 隐藏原代码」「删除」）。标注输入独立按可用宽度自动换行，输入区高度在两行到四行之间自适应，超出后内部滚动并由显式 `ScrollPolicy` 吸收垂直边界滚轮、挂载按需叠层滚动条。
+
+架构上，行内标注由四套通用底座原语承载：
+
+- **通用 `CustomBlock`（`custom_blocks.rs`）**：卡片作为 `BlockStyle::AlignedToText` 的自适应自定义块挂载在 `BlockMap` 末行下方，不再混入 `FileBlock`。`EditorElement` 在 `prepaint` 中以 GPUI `(Definite(max_width), MinContent)` 实测真实像素高度，并通过 `DisplayMap::resize_blocks` 同帧回写收敛，不手工推算卡片像素高度。
+- **显示装饰投影与 `RangeHighlight`**：标注范围与语义色作为 `AnnotationDecoration` 接入 `DisplayDecorations` / `DisplaySnapshot`，渲染层（`element/annotations.rs`、`element/gutter.rs`）单向消费快照而不回查 `Editor` 业务状态；正文高亮复用 `element/selection.rs` 的通用 `RangeHighlight` 非空白圆角原语，同时自动投影至滚动条第 2 列慢标记。
+- **Gutter 槽位协议**：`gutter.rs` 的 `GutterSlotKind`、`GutterDimensions::with_annotation_slot` 和 `GutterLayout::slot_x_range` 作为槽位几何单一数据源，`element/gutter.rs` 统一收口 `GutterPrepaint`、控件构建、绘制与点击分发。
+- **显式滚动策略与浮层取消**：`scroll.rs` 的 `ScrollPolicy`（`OverscrollBehavior` + `overlay_scrollbar`）替代对 `EditorMode::AutoHeight` 的隐式特判；`view/navigation.rs` 的 `dismiss_active_overlay` 按「右键菜单 → 标注拖拽 → 标注草稿」优先级统一处理 `Cancel`。
+
+块只改变显示行，源码和选区坐标保持不变；编辑器不渲染游离（`Attachment::Detached`）标注卡片。运行 `cargo test -p zcv-editor --lib annotation_tests` 验证交互、焦点、跨视图与片段投影，运行 `cargo test -p zcv-editor --lib` 检查编辑器回归。

@@ -332,7 +332,7 @@ fn long_draft_wraps_grows_and_scrolls_inside_card(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let input = cx.read_entity(&editor, |e, _| e.annotations.input().unwrap().clone());
     let initial = cx.debug_bounds("annotation-draft").unwrap();
-    cx.simulate_input(&"这是一段连续的批注内容。".repeat(250));
+    cx.simulate_input(&"这是一段连续的标注内容。".repeat(250));
     cx.run_until_parked();
     let expanded = cx.debug_bounds("annotation-draft").unwrap();
     let ui_line = cx.update(|window, cx| typography_for_window(window, cx).ui_line());
@@ -463,17 +463,17 @@ fn gutter_hover_tracks_single_hovered_line(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(point(px(14.), height * 0.5), None, Modifiers::default());
     cx.run_until_parked();
     cx.read_entity(&editor, |e, _| {
-        assert_eq!(e.gutter_hovered_line, Some(Line::new(0)));
+        assert_eq!(e.gutter_hovered_row, Some(DisplayRow::new(0)));
     });
     cx.simulate_mouse_move(point(px(14.), height * 1.5), None, Modifiers::default());
     cx.run_until_parked();
     cx.read_entity(&editor, |e, _| {
-        assert_eq!(e.gutter_hovered_line, Some(Line::new(1)));
+        assert_eq!(e.gutter_hovered_row, Some(DisplayRow::new(1)));
     });
     cx.simulate_mouse_move(point(px(14.), height * 10.), None, Modifiers::default());
     cx.run_until_parked();
     cx.read_entity(&editor, |e, _| {
-        assert_eq!(e.gutter_hovered_line, None);
+        assert_eq!(e.gutter_hovered_row, None);
     });
 }
 
@@ -537,7 +537,7 @@ fn draft_switches_when_clean_and_warns_when_dirty(cx: &mut TestAppContext) {
     });
     assert_eq!(
         errors.lock().unwrap().as_slice(),
-        ["请先提交或取消当前编辑中的批注"]
+        ["请先提交或取消当前编辑中的标注"]
     );
 }
 
@@ -625,4 +625,134 @@ fn cancel_clears_active_annotation_drag(cx: &mut TestAppContext) {
     cx.dispatch_action(zcv_actions::Cancel);
     cx.run_until_parked();
     assert_eq!(editor.read_with(cx, |e, _| e.annotation_drag()), None);
+}
+
+#[gpui::test]
+fn gutter_add_button_hides_during_drag_and_on_draft_lines(cx: &mut TestAppContext) {
+    let (_dir, _path, p, b) = setup(cx);
+    let (editor, cx) = cx.add_window_view(move |_, cx| bound(b, p, cx));
+    focus_editor(&editor, cx);
+    cx.run_until_parked();
+    let (origin, height) = cx.read_entity(&editor, |e, _| {
+        let layout = e.input_layout.as_ref().unwrap();
+        (
+            layout
+                .caret_position_for_offset(MultiBufferOffset::ZERO)
+                .unwrap(),
+            layout.line_height(),
+        )
+    });
+    let slot_x = px(14.);
+    let line0 = point(slot_x, origin.y + height * 0.5);
+    let line1 = point(slot_x, origin.y + height * 1.5);
+
+    // 悬停未标注行时应显示“+”按钮。
+    cx.simulate_mouse_move(line0, None, Modifiers::default());
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    assert!(
+        cx.debug_bounds("gutter-add-annotation").is_some(),
+        "悬停未标注行时应显示添加标注按钮"
+    );
+
+    // 按下开始拖拽至第二行：预览标注条存在期间不得显示“+”按钮。
+    cx.simulate_mouse_down(line0, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(line1, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    assert!(
+        cx.debug_bounds("gutter-add-annotation").is_none(),
+        "拖拽预览标注条期间不得叠画添加标注按钮"
+    );
+
+    // 释放打开新建标注草稿：悬停草稿覆盖行不得显示“+”按钮，悬停未覆盖行仍正常显示。
+    cx.simulate_mouse_up(line1, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(line1, None, Modifiers::default());
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    assert!(cx.debug_bounds("annotation-draft").is_some());
+    assert!(
+        cx.debug_bounds("gutter-add-annotation").is_none(),
+        "新建草稿覆盖的行不得叠画添加标注按钮"
+    );
+
+    // 草稿卡片插在第 2 行下方，用布局读取第 3 行真实屏幕位置。
+    let line2_y = cx.read_entity(&editor, |e, cx| {
+        let line_start = e.text_snapshot(cx).line_start_byte(Line::new(2)).unwrap();
+        let layout = e.input_layout.as_ref().unwrap();
+        layout.caret_position_for_offset(line_start).unwrap().y
+    });
+    let uncovered = point(slot_x, line2_y + height * 0.5);
+    cx.simulate_mouse_move(uncovered, None, Modifiers::default());
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    assert!(
+        cx.debug_bounds("gutter-add-annotation").is_some(),
+        "悬停草稿未覆盖的其他行仍应显示添加标注按钮"
+    );
+}
+
+#[gpui::test]
+fn gutter_add_button_follows_wrapped_visual_rows(cx: &mut TestAppContext) {
+    let (_dir, _path, p, b) = setup(cx);
+    b.update(cx, |buffer, cx| {
+        let end = buffer.text_snapshot().len_bytes();
+        let long_line = "wrapped_segment ".repeat(40);
+        buffer
+            .edit(
+                [zcv_text::Edit::replace(
+                    TextRange::new(ByteOffset::ZERO, end).unwrap(),
+                    long_line,
+                )],
+                TransactionMetadata::default(),
+                cx,
+            )
+            .unwrap();
+    });
+    let (editor, cx) = cx.add_window_view(move |_, cx| {
+        let mut editor = bound(b, p, cx);
+        editor.soft_wrap_override = Some(SoftWrap::EditorWidth);
+        editor
+    });
+    focus_editor(&editor, cx);
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+
+    let (origin, height, line_count) = cx.read_entity(&editor, |e, cx| {
+        let layout = e.input_layout.as_ref().unwrap();
+        (
+            layout
+                .caret_position_for_offset(MultiBufferOffset::ZERO)
+                .unwrap(),
+            layout.line_height(),
+            e.display_snapshot(cx).line_count(),
+        )
+    });
+    assert!(line_count >= 2, "软换行测试应将单行折成至少两行视觉行");
+
+    let second_visual_row = point(px(14.), origin.y + height * 1.5);
+    cx.simulate_mouse_move(second_visual_row, None, Modifiers::default());
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    let add_bounds = cx
+        .debug_bounds("gutter-add-annotation")
+        .expect("悬停软换行第 2 个视觉行时应显示添加标注按钮");
+    let expected_center_y = origin.y + height * 1.5;
+    assert!(
+        (add_bounds.center().y - expected_center_y).abs() < px(1.),
+        "添加标注按钮应垂直对齐第 2 个视觉行，实际 {add_bounds:?}，期望中心 y={expected_center_y:?}"
+    );
+
+    cx.simulate_click(second_visual_row, Modifiers::default());
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    assert!(
+        cx.debug_bounds("annotation-draft").is_some(),
+        "点击软换行第 2 个视觉行的添加标注按钮应打开草稿"
+    );
+    assert_eq!(
+        editor.read_with(cx, |e, cx| e.annotation_draft_lines(cx)),
+        Some(Line::new(0)..=Line::new(0))
+    );
 }

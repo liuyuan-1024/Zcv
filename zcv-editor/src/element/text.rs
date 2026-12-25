@@ -23,7 +23,7 @@ use crate::{
         DisplayBlockSource, DisplayRow, DisplayRowEvent, DisplaySnapshot, HighlightStyles,
         RenderedWhitespace, SearchDecorationSnapshot, byte_for_display_column, chunk_to_run,
     },
-    gutter::{GutterLayout, GutterRow},
+    gutter::{GutterLayout, GutterLineNumber, GutterRow},
     view::{EditorPresentation, SoftWrap},
 };
 
@@ -517,44 +517,49 @@ pub(super) fn layout_visible_lines_from_viewport(
             is_placeholder: placeholder_mode,
         });
         if let (Some(logical_line), Some((gutter_bounds, dimensions))) =
-            (gutter_line, gutter_geometry)
+            (logical_line, gutter_geometry)
         {
-            let number = gutter_number
-                .unwrap_or_else(|| logical_line.get() + 1)
-                .to_string();
-            let active = active_lines.contains(&logical_line);
-            // 行号按 diff 状态着色（只取行级类型，暂存状态不改变行号色）。
-            let number_color = match (active, git_diff.map(|status| status.kind)) {
-                (_, Some(DiffHunkKind::Added)) => colors.version_control_added,
-                (_, Some(DiffHunkKind::Deleted)) => colors.version_control_deleted,
-                (_, Some(DiffHunkKind::Modified)) => colors.version_control_modified,
-                (true, None) => colors.editor_active_line_number,
-                (false, None) => colors.editor_line_number,
+            let row_y = text_bounds.top() + line_height * (row - start) - scroll_offset.y;
+            let (line_number, crease) = if let Some(gutter_line) = gutter_line {
+                let number = gutter_number
+                    .unwrap_or_else(|| gutter_line.get() + 1)
+                    .to_string();
+                let active = active_lines.contains(&gutter_line);
+                // 行号按 diff 状态着色（只取行级类型，暂存状态不改变行号色）。
+                let number_color = match (active, git_diff.map(|status| status.kind)) {
+                    (_, Some(DiffHunkKind::Added)) => colors.version_control_added,
+                    (_, Some(DiffHunkKind::Deleted)) => colors.version_control_deleted,
+                    (_, Some(DiffHunkKind::Modified)) => colors.version_control_modified,
+                    (true, None) => colors.editor_active_line_number,
+                    (false, None) => colors.editor_line_number,
+                };
+                let run = TextRun {
+                    len: number.len(),
+                    font: text_style.font(),
+                    color: number_color.into(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let shaped =
+                    window
+                        .text_system()
+                        .shape_line(number.into(), font_size, &[run], None);
+                let x = gutter_bounds.right()
+                    - dimensions.right_padding
+                    - dimensions.crease_width
+                    - shaped.width;
+                // 折叠入口行始终显示展开指示；其余折叠按钮来自光标行或悬停视口查询。
+                let crease = fold_anchor_lines.contains(&gutter_line).then_some(true);
+                (Some(GutterLineNumber { x, shaped }), crease)
+            } else {
+                (None, None)
             };
-            let run = TextRun {
-                len: number.len(),
-                font: text_style.font(),
-                color: number_color.into(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let shaped_line_number =
-                window
-                    .text_system()
-                    .shape_line(number.into(), font_size, &[run], None);
-            // 折叠入口行始终显示展开指示；其余折叠按钮来自光标行或悬停视口查询。
-            let crease = fold_anchor_lines.contains(&logical_line).then_some(true);
             gutter_rows.push(GutterRow {
+                display_row: DisplayRow::new(row),
                 logical_line,
-                origin: point(
-                    gutter_bounds.right()
-                        - dimensions.right_padding
-                        - dimensions.crease_width
-                        - shaped_line_number.width,
-                    text_bounds.top() + line_height * (row - start) - scroll_offset.y,
-                ),
-                shaped_line_number,
+                y: row_y,
+                line_number,
                 crease,
             });
         }
@@ -645,21 +650,28 @@ pub(super) fn layout_visible_lines_from_viewport(
                     }
                 }
                 flush_text_piece(&mut pieces, &mut pending_text, &mut pending_runs);
-                let gutter_line = (row.fragment_index == 0).then_some(Line::new(row.source_line));
-                let (gutter_line, gutter_number) = match gutter_line {
-                    Some(line) => match row.excerpt {
-                        Some(excerpt) => excerpt
-                            .source_line_for_output_line(line.get())
-                            .map(|number| (Some(line), Some(number)))
-                            .unwrap_or((None, None)),
-                        None => (Some(line), Some(line.get() + 1)),
-                    },
-                    None => (None, None),
+                let source_line = Line::new(row.source_line);
+                let is_source_line = match row.excerpt {
+                    Some(excerpt) => excerpt
+                        .source_line_for_output_line(source_line.get())
+                        .is_some(),
+                    None => true,
+                };
+                let (gutter_line, gutter_number) = if row.fragment_index == 0 && is_source_line {
+                    match row.excerpt {
+                        Some(excerpt) => (
+                            Some(source_line),
+                            excerpt.source_line_for_output_line(source_line.get()),
+                        ),
+                        None => (Some(source_line), Some(source_line.get() + 1)),
+                    }
+                } else {
+                    (None, None)
                 };
                 push_line(
                     row.row.get(),
                     row.diff_status,
-                    Some(Line::new(row.source_line)),
+                    is_source_line.then_some(source_line),
                     gutter_line,
                     gutter_number,
                     pieces,

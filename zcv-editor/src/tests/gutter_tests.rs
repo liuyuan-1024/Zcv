@@ -23,25 +23,25 @@ fn grows_after_the_reserved_digit_count_is_exceeded() {
     assert_eq!(five_digits.margin, px(3.));
 }
 
+fn test_row(display_row: usize, logical_line: usize, y: f32, has_number: bool) -> GutterRow {
+    GutterRow {
+        display_row: DisplayRow::new(display_row),
+        logical_line: Line::new(logical_line),
+        y: px(y),
+        line_number: has_number.then_some(GutterLineNumber {
+            x: px(30.),
+            shaped: ShapedLine::default(),
+        }),
+        crease: None,
+    }
+}
+
 #[test]
 fn position_maps_to_the_nearest_visible_gutter_row() {
     let layout = GutterLayout {
         bounds: Bounds::new(point(px(0.), px(0.)), size(px(48.), px(100.))),
         line_height: px(20.),
-        rows: vec![
-            GutterRow {
-                logical_line: Line::new(10),
-                origin: point(px(20.), px(-5.)),
-                shaped_line_number: ShapedLine::default(),
-                crease: None,
-            },
-            GutterRow {
-                logical_line: Line::new(11),
-                origin: point(px(20.), px(15.)),
-                shaped_line_number: ShapedLine::default(),
-                crease: None,
-            },
-        ],
+        rows: vec![test_row(0, 10, -5., true), test_row(1, 11, 15., true)],
         crease_width: px(8.),
     };
 
@@ -64,35 +64,23 @@ fn exact_row_and_single_annotation_slot_hit_only_matching_row() {
     let layout = GutterLayout {
         bounds: Bounds::new(point(px(0.), px(0.)), size(px(72.), px(100.))),
         line_height: px(20.),
-        rows: vec![
-            GutterRow {
-                logical_line: Line::new(10),
-                origin: point(px(30.), px(0.)),
-                shaped_line_number: ShapedLine::default(),
-                crease: None,
-            },
-            GutterRow {
-                logical_line: Line::new(11),
-                origin: point(px(30.), px(20.)),
-                shaped_line_number: ShapedLine::default(),
-                crease: None,
-            },
-        ],
+        rows: vec![test_row(0, 10, 0., true), test_row(1, 11, 20., true)],
         crease_width: px(8.),
     };
 
     assert_eq!(
-        layout.exact_row_line_for_position(point(px(10.), px(10.))),
-        Some(Line::new(10))
+        layout
+            .row_at(point(px(10.), px(10.)))
+            .map(|r| (r.display_row, r.logical_line)),
+        Some((DisplayRow::new(0), Line::new(10)))
     );
     assert_eq!(
-        layout.exact_row_line_for_position(point(px(10.), px(25.))),
-        Some(Line::new(11))
+        layout
+            .row_at(point(px(10.), px(25.)))
+            .map(|r| (r.display_row, r.logical_line)),
+        Some((DisplayRow::new(1), Line::new(11)))
     );
-    assert_eq!(
-        layout.exact_row_line_for_position(point(px(10.), px(50.))),
-        None
-    );
+    assert!(layout.row_at(point(px(10.), px(50.))).is_none());
     // 单列槽位于 [ANNOTATION_SLOT_LEFT, ANNOTATION_SLOT_LEFT + ANNOTATION_SLOT) = [6, 22)
     assert_eq!(layout.annotation_slot(point(px(5.), px(10.))), None);
     assert_eq!(
@@ -129,4 +117,53 @@ fn gutter_dimensions_and_slot_ranges_share_single_geometry_source() {
         layout.slot_x_range(GutterSlotKind::FoldCrease),
         px(78.)..px(90.)
     );
+}
+
+#[test]
+fn wrapped_display_rows_hit_every_visual_row_for_same_logical_line() {
+    let layout = GutterLayout {
+        bounds: Bounds::new(point(px(0.), px(0.)), size(px(72.), px(120.))),
+        line_height: px(20.),
+        rows: vec![
+            test_row(0, 3, 0., true),
+            test_row(1, 3, 20., false),
+            test_row(2, 3, 40., false),
+            test_row(3, 4, 60., true),
+        ],
+        crease_width: px(8.),
+    };
+
+    assert_eq!(
+        layout
+            .row_at(point(px(14.), px(5.)))
+            .map(|r| (r.display_row, r.logical_line, r.line_number.is_some())),
+        Some((DisplayRow::new(0), Line::new(3), true))
+    );
+    assert_eq!(
+        layout
+            .row_at(point(px(14.), px(25.)))
+            .map(|r| (r.display_row, r.logical_line, r.line_number.is_some())),
+        Some((DisplayRow::new(1), Line::new(3), false))
+    );
+    assert_eq!(
+        layout
+            .row_at(point(px(14.), px(45.)))
+            .map(|r| (r.display_row, r.logical_line, r.line_number.is_some())),
+        Some((DisplayRow::new(2), Line::new(3), false))
+    );
+    assert_eq!(
+        layout
+            .row_at(point(px(14.), px(65.)))
+            .map(|r| (r.display_row, r.logical_line, r.line_number.is_some())),
+        Some((DisplayRow::new(3), Line::new(4), true))
+    );
+    assert_eq!(
+        layout.annotation_slot(point(px(14.), px(45.))),
+        Some(Line::new(3))
+    );
+    assert_eq!(
+        layout.logical_line_for_position(point(px(14.), px(45.))),
+        Some(Line::new(3))
+    );
+    assert!(layout.row_at(point(px(14.), px(85.))).is_none());
 }

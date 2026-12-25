@@ -435,7 +435,7 @@ pub struct Editor {
     hovered_diff_hunk: Option<usize>,
     /// 鼠标是否位于 gutter 内；只有进入或离开时需要刷新折叠指示。
     gutter_hovered: bool,
-    gutter_hovered_line: Option<Line>,
+    gutter_hovered_row: Option<DisplayRow>,
     /// 拖拽选择自动滚动的越界状态；由 16ms 定时器持续消费，与拖动事件频率解耦。
     drag_autoscroll: DragAutoscroll,
     /// 当前手势的自动滚动计时任务；手势结束或 Editor 销毁时取消。
@@ -874,12 +874,12 @@ impl Editor {
     pub(crate) fn set_gutter_hover(
         &mut self,
         hovered: bool,
-        line: Option<Line>,
+        row: Option<DisplayRow>,
         cx: &mut Context<Self>,
     ) {
-        if self.gutter_hovered != hovered || self.gutter_hovered_line != line {
+        if self.gutter_hovered != hovered || self.gutter_hovered_row != row {
             self.gutter_hovered = hovered;
-            self.gutter_hovered_line = line;
+            self.gutter_hovered_row = row;
             cx.notify();
         }
     }
@@ -1571,7 +1571,7 @@ impl Editor {
             preferred_line_length: settings.preferred_line_length,
             hovered_diff_hunk: None,
             gutter_hovered: false,
-            gutter_hovered_line: None,
+            gutter_hovered_row: None,
             mouse_select_mode: MouseSelectMode::Character,
             pending_selection: None,
             autoclose_regions: Vec::new(),

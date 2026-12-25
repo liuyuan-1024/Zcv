@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, OpenOptions},
+    fs,
     io::{ErrorKind, Write},
     ops::Range,
     path::{Component, Path, PathBuf},
@@ -215,18 +215,10 @@ impl Root {
             })?;
             bytes.push(b'\n');
             fs::create_dir_all(&dir)?;
-            let tmp = dir.join(unique());
-            let mut file = OpenOptions::new().create_new(true).write(true).open(&tmp)?;
-            let result = (|| {
-                file.write_all(&bytes)?;
-                file.sync_all()?;
-                drop(file);
-                fs::rename(&tmp, path)
-            })();
-            if let Err(e) = result {
-                fs::remove_file(tmp).context("清理标注临时文件失败")?;
-                return Err(e.into());
-            }
+            let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+            tmp.write_all(&bytes)?;
+            tmp.as_file().sync_all()?;
+            tmp.persist(path).map_err(|e| e.error)?;
             self.disk = Some(bytes);
         }
         Ok(())

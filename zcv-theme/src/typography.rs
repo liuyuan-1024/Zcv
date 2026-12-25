@@ -23,10 +23,6 @@ use crate::scale::DEFAULT_UI_SIZE;
 /// 文件头占用的内容行数；共享文件头与编辑器块投影使用同一布局契约。
 pub const FILE_HEADER_LINES: usize = 2;
 
-/// 编译期嵌入的内置设置文件（与 zcv-assets 运行时嵌入为同一文件）：
-/// 排版默认值（字号/行高倍数）的唯一数据源，不重复硬编码。
-const INITIAL_SETTINGS: &str = include_str!("../../assets/settings/initial_user_settings.jsonc");
-
 /// 内置设置文件的排版默认值；命名字段杜绝位置索引取错。
 #[derive(Clone, Copy, Deserialize)]
 struct Defaults {
@@ -38,11 +34,13 @@ struct Defaults {
     content_line_height: f32,
 }
 
-/// 内置默认值（唯一数据源：编译期嵌入的设置文件），只解析一次。
+/// 内置默认值（唯一数据源：`zcv-assets` 嵌入的设置文件），只解析一次。
 fn defaults() -> Defaults {
     static DEFAULTS: OnceLock<Defaults> = OnceLock::new();
     *DEFAULTS.get_or_init(|| {
-        serde_json_lenient::from_str(INITIAL_SETTINGS).expect("内置排版设置应完整且合法")
+        let settings = zcv_assets::text("settings/initial_user_settings.jsonc")
+            .expect("内置排版设置文件应存在");
+        serde_json_lenient::from_str(&settings).expect("内置排版设置应完整且合法")
     })
 }
 

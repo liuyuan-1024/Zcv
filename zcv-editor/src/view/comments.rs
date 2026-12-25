@@ -8,12 +8,9 @@ use gpui::{Context, Window};
 use zcv_actions::ToggleComments;
 use zcv_language::CommentTogglePolicy;
 use zcv_multi_buffer::{MultiBufferOffset, MultiBufferRange, MultiBufferSnapshot};
-use zcv_text::{Line, TextResult};
+use zcv_text::{CoordinateError, Line, TextResult};
 
-use super::{
-    Editor, edit_metadata,
-    editing::{line_content_end, touched_lines},
-};
+use super::{Editor, edit_metadata, editing::touched_lines};
 use crate::selection::{Selection, SelectionSet, apply_targeted_edits};
 
 impl Editor {
@@ -105,10 +102,13 @@ fn collect_line_infos(
     let touched = touched_lines(snapshot, selections)?;
     let mut infos = Vec::with_capacity(touched.len());
     for line in touched {
-        let start = snapshot.line_start_byte(line)?;
-        let end = line_content_end(snapshot, line.get())?;
-        let text = snapshot
-            .text_for_range(MultiBufferRange::new(start, end).expect("逻辑行范围必须合法"))?;
+        let range = snapshot
+            .line_content_byte_range(line)
+            .ok_or(CoordinateError::LineOutOfBounds(line))?;
+        let start = range.start;
+        let text = snapshot.text_for_range(
+            MultiBufferRange::new(range.start, range.end).expect("逻辑行范围必须合法"),
+        )?;
         let leading_ws = text.len() - text.trim_start_matches([' ', '\t']).len();
         let scope_offset = MultiBufferOffset::new(start.get() + leading_ws);
         let policy = snapshot

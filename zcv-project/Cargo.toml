@@ -18,6 +18,7 @@ futures.workspace = true
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 trash.workspace = true
 zcv-text.workspace = true
@@ -30,7 +31,6 @@ zcv-path.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-tempfile.workspace = true
 
 [lints]
 workspace = true

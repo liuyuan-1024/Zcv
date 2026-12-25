@@ -1,5 +1,6 @@
 use std::{env, fs, path::Path, slice};
 
+use crate::persistence::tests::block_file_write;
 use zcv_path::AbsolutePathBuf;
 
 use super::{
@@ -121,9 +122,10 @@ fn failed_recent_replacement_preserves_previous_file() {
     let path = directory.path().join("recent.json");
     replace_recent_project_at(&path, &[], slice::from_ref(&old)).unwrap();
     let before = fs::read(&path).unwrap();
-    // 阻止临时文件写入，验证替换失败时旧记录尚未被删除。
-    fs::create_dir(path.with_extension("json.tmp")).unwrap();
+    // 阻止写入目标路径，验证替换失败时旧记录尚未被删除。
+    let _blocked = block_file_write(&path);
     assert!(replace_recent_project_at(&path, &[old], &[new]).is_err());
+    drop(_blocked);
     assert_eq!(fs::read(&path).unwrap(), before);
 }
 

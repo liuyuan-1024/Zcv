@@ -25,11 +25,6 @@ pub fn prepare_helper(_: &Path) -> Result<()> {
     bail!("当前平台尚不支持应用自动更新")
 }
 
-pub(crate) fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
-    std::fs::rename(temporary, destination)?;
-    Ok(())
-}
-
 pub fn verify_app(_: &Path, _: &Version) -> Result<()> {
     bail!("当前平台尚不支持应用自动更新")
 }

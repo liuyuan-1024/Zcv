@@ -60,8 +60,7 @@ pub(crate) fn backend() -> impl ApplyBackend {
 }
 
 pub(crate) use native::{
-    APP_DIRECTORY_NAME, archive_entry_is_allowed, extract_archive, replace_file,
-    validate_extracted_app,
+    APP_DIRECTORY_NAME, archive_entry_is_allowed, extract_archive, validate_extracted_app,
 };
 pub use native::{prepare_helper, verify_app};
 

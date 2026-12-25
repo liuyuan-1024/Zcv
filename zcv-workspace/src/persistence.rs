@@ -4,14 +4,13 @@
 
 use std::{
     fs,
+    io::Write as _,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context as _, Result};
 use gpui::{App, Global};
 use zcv_path::stable_identity;
-
-mod platform;
 
 /// 应用级工作区存储位置；由宿主在创建工作区前显式安装。
 /// 最近项目、布局与窗口边界共享此目录，生命周期与当前 App 一致。
@@ -51,18 +50,23 @@ pub(crate) fn workspace_identity(roots: &[PathBuf]) -> String {
     format!("{hash:016x}")
 }
 
-/// 原子写盘：先写临时文件再重命名提交，避免中断留下半截文件。
-/// 目录按需创建；平台后端直接覆盖提交，不提前删除旧文件。
+/// 原子写盘：在目标目录通过 `tempfile::NamedTempFile` 写入并同步后覆盖提交，避免中断留下半截文件。
+/// 目录按需创建；不提前删除旧文件。
 pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
     let parent = path.parent().context("持久化路径没有父目录")?;
     fs::create_dir_all(parent)
         .with_context(|| format!("无法创建持久化目录 {}", parent.display()))?;
-    let temporary = path.with_extension("json.tmp");
-    fs::write(&temporary, content)
-        .with_context(|| format!("无法写入临时文件 {}", temporary.display()))?;
-    platform::replace_file(&temporary, path)
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)
+        .with_context(|| format!("无法在 {} 中创建临时文件", parent.display()))?;
+    temporary.write_all(content).context("无法写入临时文件")?;
+    temporary.as_file().sync_all().context("无法同步临时文件")?;
+    temporary
+        .persist(path)
+        .map_err(|error| error.error)
+        .with_context(|| format!("无法提交文件 {}", path.display()))?;
+    Ok(())
 }
 
 #[cfg(test)]
 #[path = "persistence/tests/persistence_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -266,3 +266,22 @@ fn plain_text_and_single_line_editor_ignore_toggle_comments(cx: &mut TestAppCont
         "let x = 1;"
     );
 }
+
+#[gpui::test]
+fn toggle_comments_handles_crlf_source_without_stray_cr(cx: &mut TestAppContext) {
+    let (buffer, editor, cx) = language_editor(cx, "main.rs", "let a = 1;\r\nlet b = 2;\r\n");
+    cx.update_entity(&editor, |editor, cx| {
+        let len = editor.text(cx).len();
+        editor.set_selections(
+            SelectionSet::new(vec![Selection::new(
+                MultiBufferOffset::new(0),
+                MultiBufferOffset::new(len),
+            )]),
+            cx,
+        );
+    });
+    cx.dispatch_action(ToggleComments);
+    assert_eq!(buffer_text(&buffer, cx), "// let a = 1;\n// let b = 2;\n");
+    cx.dispatch_action(ToggleComments);
+    assert_eq!(buffer_text(&buffer, cx), "let a = 1;\nlet b = 2;\n");
+}

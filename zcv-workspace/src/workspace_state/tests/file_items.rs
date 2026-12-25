@@ -11,7 +11,8 @@ use std::{
 };
 
 use crate::{
-    Item, ItemProvider, LoadedFile, OpenOptions, register_item_provider, test_support::QuietWatcher,
+    Item, ItemProvider, LoadedFile, OpenOptions, persistence::tests::block_file_write,
+    register_item_provider, test_support::QuietWatcher,
 };
 use gpui::{EventEmitter, Focusable, Modifiers, TestAppContext};
 use zcv_language::LanguageRegistry;
@@ -758,8 +759,7 @@ fn partial_restoration_preserves_original_layout_until_user_resets_it(cx: &mut T
         assert_eq!(workspace.flush_layout(cx).unwrap(), LayoutCommit::Preserved);
     });
     assert_eq!(fs::read(&path).unwrap(), original);
-    let blocked_commit = path.with_extension("json.tmp");
-    fs::create_dir(&blocked_commit).unwrap();
+    let blocked_commit = block_file_write(&path);
     let action = visual
         .debug_bounds("toast-action-0-0")
         .expect("应提供重置布局操作");
@@ -773,7 +773,7 @@ fn partial_restoration_preserves_original_layout_until_user_resets_it(cx: &mut T
         original,
         "重置写入失败不能提前解除保护"
     );
-    fs::remove_dir(blocked_commit).unwrap();
+    drop(blocked_commit);
     let retry = visual
         .debug_bounds("toast-action-1-0")
         .expect("重置失败后应能重试");

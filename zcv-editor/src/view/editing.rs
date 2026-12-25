@@ -8,7 +8,7 @@ use gpui::{App, ClipboardItem, Context, Window};
 use zcv_language::InputScope;
 use zcv_multi_buffer::{MultiBufferOffset, MultiBufferRange, MultiBufferSnapshot};
 use zcv_settings::AutoIndentMode;
-use zcv_text::{Line, MovementDirection, MovementUnit, TextError, TextResult};
+use zcv_text::{CoordinateError, Line, MovementDirection, MovementUnit, TextError, TextResult};
 
 use super::*;
 use crate::selection::{Selection, SelectionSet, apply_targeted_edits, replace_selections};
@@ -1011,17 +1011,13 @@ fn line_block_end(snapshot: &MultiBufferSnapshot, end: usize) -> TextResult<Mult
     }
 }
 
-/// 行内容末尾的字节偏移（不含换行符）。
-pub(super) fn line_content_end(
-    snapshot: &MultiBufferSnapshot,
-    line: usize,
-) -> TextResult<MultiBufferOffset> {
-    let end = line_block_end(snapshot, line)?;
-    if line + 1 < snapshot.line_count() {
-        Ok(MultiBufferOffset::new(end.get().saturating_sub(1)))
-    } else {
-        Ok(end)
-    }
+/// 行内容末尾的字节偏移（不含行尾 `\r`/`\n`）。
+fn line_content_end(snapshot: &MultiBufferSnapshot, line: usize) -> TextResult<MultiBufferOffset> {
+    let line = Line::new(line);
+    Ok(snapshot
+        .line_content_byte_range(line)
+        .ok_or(CoordinateError::LineOutOfBounds(line))?
+        .end)
 }
 
 /// 生成行移动的编辑目标。

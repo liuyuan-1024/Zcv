@@ -33,10 +33,10 @@ semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
 miniz_oxide.workspace = true
-tempfile.workspace = true
 
 # helper 的 macOS 后端使用 removexattr / renamex_np / kill；macOS 测试同样依赖 libc。
 [target.'cfg(target_os = "macos")'.dependencies]

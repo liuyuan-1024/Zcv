@@ -13,7 +13,6 @@ use windows_sys::Win32::{
         CloseHandle, ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, ERROR_SUCCESS, GetLastError,
         WAIT_OBJECT_0,
     },
-    Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW},
     System::{
         RestartManager::{
             CCH_RM_SESSION_KEY, RmEndSession, RmGetList, RmRegisterResources, RmShutdown,
@@ -152,34 +151,6 @@ fn release_file_handles(app: &Path) -> Result<()> {
     })();
     unsafe { RmEndSession(session) };
     result
-}
-
-pub(crate) fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
-    let temporary = temporary
-        .as_os_str()
-        .encode_wide()
-        .chain(iter::once(0))
-        .collect::<Vec<_>>();
-    let destination_path = destination.to_path_buf();
-    let destination = destination
-        .as_os_str()
-        .encode_wide()
-        .chain(iter::once(0))
-        .collect::<Vec<_>>();
-    let replaced = unsafe {
-        MoveFileExW(
-            temporary.as_ptr(),
-            destination.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-    ensure!(
-        replaced != 0,
-        "无法原子提交文件 {}：Windows 错误码 {}",
-        destination_path.display(),
-        unsafe { GetLastError() }
-    );
-    Ok(())
 }
 
 pub fn verify_app(app: &Path, expected_version: &Version) -> Result<()> {

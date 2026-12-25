@@ -63,21 +63,18 @@ fn atomic_json_write_replaces_existing_content() {
         std::fs::read_to_string(&path).unwrap(),
         "{\n  \"status\": \"new\"\n}"
     );
-    assert!(!path.with_extension("json.tmp").exists());
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
 }
 
-#[cfg(target_os = "windows")]
 #[test]
-fn windows_replace_failure_preserves_existing_destination() {
+fn atomic_json_write_failure_preserves_existing_destination() {
     let directory = tempfile::tempdir().unwrap();
-    let temporary = directory.path().join("state.json.tmp");
     let destination = directory.path().join("state.json");
-    std::fs::write(&temporary, b"new").unwrap();
     std::fs::create_dir(&destination).unwrap();
 
-    assert!(platform::replace_file(&temporary, &destination).is_err());
+    assert!(atomic_write_json(&destination, &serde_json::json!({"status": "new"})).is_err());
     assert!(destination.is_dir());
-    assert!(temporary.is_file());
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
 }
 
 #[test]

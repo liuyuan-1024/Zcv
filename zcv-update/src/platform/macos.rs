@@ -71,12 +71,6 @@ pub fn prepare_helper(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
-    fs::rename(temporary, destination)
-        .with_context(|| format!("无法提交文件 {}", destination.display()))?;
-    Ok(())
-}
-
 pub fn verify_app(app: &Path, expected_version: &Version) -> Result<()> {
     ensure!(
         app.join(APP_EXECUTABLE_RELATIVE_PATH).is_file(),

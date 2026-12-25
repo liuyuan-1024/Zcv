@@ -75,38 +75,50 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
             return None;
         }
         let n = gap.end - gap.start;
-        let button = |id: &'static str, title: &str, lines: Range<usize>| {
-            let view = self.view.clone();
-            let excerpt = excerpt.clone();
-            let upwards = gap.end < gap.total && lines.end >= gap.end;
-            Button::text((id, row), title)
-                .style(ButtonStyle::Ghost)
-                .size(ButtonSize::Inline)
-                .keyboard_focusable()
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    if let Some(view) = view.upgrade() {
-                        view.update(cx, |view, cx| {
-                            view.document.expand(&excerpt, lines.clone(), upwards, cx);
-                            window.focus(&view.editor.read(cx).focus_handle(), cx);
-                        });
-                    }
-                })
-        };
+        let button =
+            |id: &'static str, icon: Option<&'static str>, title: String, lines: Range<usize>| {
+                let view = self.view.clone();
+                let excerpt = excerpt.clone();
+                let upwards = gap.end < gap.total && lines.end >= gap.end;
+                let button = match icon {
+                    Some(icon) => Button::icon_text((id, row), icon, title),
+                    None => Button::text((id, row), title),
+                };
+                button
+                    .style(ButtonStyle::Ghost)
+                    .size(ButtonSize::Inline)
+                    .keyboard_focusable()
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        if let Some(view) = view.upgrade() {
+                            view.update(cx, |view, cx| {
+                                view.document.expand(&excerpt, lines.clone(), upwards, cx);
+                                window.focus(&view.editor.read(cx).focus_handle(), cx);
+                            });
+                        }
+                    })
+            };
         let mut bar = div()
             .debug_selector(|| "excerpt-context-controls".into())
             .flex()
             .items_center()
             .gap(scale::S2);
         let compact = n <= EXPAND_STEP;
-        let title = if !compact && gap.start == 0 {
-            "展开至顶部"
-        } else if !compact && gap.end == gap.total {
-            "展开至末尾"
+        let title = if compact {
+            format!("展开 {n} 行")
+        } else if gap.start == 0 {
+            format!("展开至顶部 ({n} 行)")
+        } else if gap.end == gap.total {
+            format!("展开至末尾 ({n} 行)")
         } else {
-            "↕ 展开全部"
+            format!("展开全部 ({n} 行)")
         };
-        let all = button("expand-all", title, gap.start..gap.end);
+        let all = button(
+            "expand-all",
+            Some("icons/expand_vertical.svg"),
+            title,
+            gap.start..gap.end,
+        );
         let hint = format!("展开隐藏的 {n} 行");
         if compact {
             let all = match display_shortcut(&ExpandExcerpts, cx) {
@@ -122,17 +134,27 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
         if gap.start > 0 {
             let down = gap.start..gap.start + EXPAND_STEP;
             bar = bar.child(
-                button("expand-down", "↓ 向下展开", down)
-                    .label(format!("向下展开 {EXPAND_STEP} 行"))
-                    .shortcut(display_shortcut(&ExpandExcerptsDown, cx)),
+                button(
+                    "expand-down",
+                    Some("icons/expand_down.svg"),
+                    format!("向下 {EXPAND_STEP} 行"),
+                    down,
+                )
+                .label(format!("向下展开 {EXPAND_STEP} 行"))
+                .shortcut(display_shortcut(&ExpandExcerptsDown, cx)),
             );
         }
         if gap.end < gap.total {
             let up = gap.end - EXPAND_STEP..gap.end;
             bar = bar.child(
-                button("expand-up", "↑ 向上展开", up)
-                    .label(format!("向上展开 {EXPAND_STEP} 行"))
-                    .shortcut(display_shortcut(&ExpandExcerptsUp, cx)),
+                button(
+                    "expand-up",
+                    Some("icons/expand_up.svg"),
+                    format!("向上 {EXPAND_STEP} 行"),
+                    up,
+                )
+                .label(format!("向上展开 {EXPAND_STEP} 行"))
+                .shortcut(display_shortcut(&ExpandExcerptsUp, cx)),
             );
         }
         let (scope, found) = scope_expansion(snapshot, excerpt, gap);
@@ -142,9 +164,11 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
             format!("没有可用的语法作用域，将展开 {EXPAND_STEP} 行")
         };
         Some(
-            bar.child(button("expand-scope", "展开至作用域", scope).label(scope_hint))
-                .child(all.label(hint))
-                .into_any_element(),
+            bar.child(
+                button("expand-scope", None, "补齐作用域".to_owned(), scope).label(scope_hint),
+            )
+            .child(all.label(hint))
+            .into_any_element(),
         )
     }
 

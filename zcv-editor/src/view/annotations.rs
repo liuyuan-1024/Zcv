@@ -7,7 +7,7 @@ use super::*;
 use crate::custom_blocks::{BlockPlacement, BlockStyle, CustomBlockId, CustomBlockProperties};
 use card::annotation_color;
 use draft::Draft;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use zcv_actions::{NextAnnotation, PrevAnnotation, ToggleAllAnnotations, ToggleAnnotationAtCursor};
 use zcv_project::{AnnotationId, AnnotationStatus, Attachment, Project, ProjectEvent};
 
@@ -15,7 +15,7 @@ use zcv_project::{AnnotationId, AnnotationStatus, Attachment, Project, ProjectEv
 pub(super) struct AnnotationView {
     pub(super) project: Option<Entity<Project>>,
     subscription: Option<Subscription>,
-    expanded: HashSet<(PathBuf, AnnotationId)>,
+    expansion_overrides: HashMap<(PathBuf, AnnotationId), bool>,
     originals: HashSet<(PathBuf, AnnotationId)>,
     draft: Option<Draft>,
     drag: Option<Line>,
@@ -74,15 +74,20 @@ impl Editor {
                 editor.sync_annotations(cx);
             }
             if let ProjectEvent::PathChanged { from, to } = event {
-                for set in [
-                    &mut editor.annotations.expanded,
-                    &mut editor.annotations.originals,
-                ] {
-                    *set = set
-                        .drain()
-                        .map(|(path, id)| (zcv_project::translate_path(&path, from, to), id))
-                        .collect();
-                }
+                editor.annotations.expansion_overrides = editor
+                    .annotations
+                    .expansion_overrides
+                    .drain()
+                    .map(|((path, id), expanded)| {
+                        ((zcv_project::translate_path(&path, from, to), id), expanded)
+                    })
+                    .collect();
+                editor.annotations.originals = editor
+                    .annotations
+                    .originals
+                    .drain()
+                    .map(|(path, id)| (zcv_project::translate_path(&path, from, to), id))
+                    .collect();
                 if let Some(d) = editor.annotations.draft.as_mut() {
                     d.path = zcv_project::translate_path(&d.path, from, to);
                 }
@@ -143,12 +148,19 @@ impl Editor {
                     .draft
                     .as_ref()
                     .is_some_and(|d| d.path == key.0 && d.id.as_ref() == Some(&key.1));
+                let expanded = editing
+                    || self
+                        .annotations
+                        .expansion_overrides
+                        .get(&key)
+                        .copied()
+                        .unwrap_or(a.status == AnnotationStatus::Pending);
                 marks.push(Mark {
                     range,
                     line,
                     end_line,
                     color,
-                    expanded: self.annotations.expanded.contains(&key) || editing,
+                    expanded,
                     path: key.0.clone(),
                     id: key.1.clone(),
                 });
@@ -273,11 +285,7 @@ impl Editor {
     fn toggle_marks(&mut self, marks: Vec<Mark>, cx: &mut Context<Self>) {
         let expand = marks.iter().any(|m| !m.expanded);
         for m in marks {
-            if expand {
-                self.annotations.expanded.insert(m.key());
-            } else {
-                self.annotations.expanded.remove(&m.key());
-            }
+            self.annotations.expansion_overrides.insert(m.key(), expand);
         }
         self.sync_annotations(cx);
     }
@@ -335,7 +343,7 @@ impl Editor {
         if self.is_file_folded(&m.path, cx) {
             self.set_file_folded(&m.path, false, cx);
         }
-        self.annotations.expanded.insert(m.key());
+        self.annotations.expansion_overrides.insert(m.key(), true);
         self.sync_annotations(cx);
         let at = m.range.start.get();
         self.select_byte_range(at..at, cx);
@@ -408,12 +416,15 @@ impl Editor {
                 }
             }
             Operation::Status(status) => {
+                self.annotations.expansion_overrides.remove(&key);
                 project.update(cx, |p, cx| p.set_annotation_status(path, id, status, cx));
             }
             Operation::Accept => {
                 project.update(cx, |p, cx| p.accept_updated_code(path, id, cx));
             }
             Operation::Delete => {
+                self.annotations.expansion_overrides.remove(&key);
+                self.annotations.originals.remove(&key);
                 project.update(cx, |p, cx| p.delete_annotation(path, id, cx));
             }
         }

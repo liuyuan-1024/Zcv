@@ -292,7 +292,9 @@ impl Editor {
                 p.create_annotation(&d.path, range, body, cx)
             });
             let Some(id) = id else { return };
-            self.annotations.expanded.insert((d.path.clone(), id));
+            self.annotations
+                .expansion_overrides
+                .insert((d.path.clone(), id), true);
         }
         self.annotations.draft = None;
         self.sync_annotations(cx);

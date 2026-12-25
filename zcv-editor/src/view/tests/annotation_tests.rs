@@ -74,7 +74,7 @@ fn keyboard_draft_focus_and_shared_projection(cx: &mut TestAppContext) {
         assert_eq!(a.body, "核对\n第二行");
         assert_eq!(a.anchor.quote.as_deref(), Some("first"));
         assert_eq!(second.read(cx).annotation_marks(cx).len(), 1);
-        assert_eq!(second.read(cx).display_snapshot(cx).line_count(), 3);
+        assert!(second.read(cx).display_snapshot(cx).line_count() > 3);
     });
     let before = cx.read_entity(&editor, |e, cx| {
         (e.selections(cx), e.scroll_anchor(), e.text(cx))
@@ -84,6 +84,9 @@ fn keyboard_draft_focus_and_shared_projection(cx: &mut TestAppContext) {
     cx.read_entity(&editor, |e, cx| {
         assert_eq!(e.display_snapshot(cx).line_count(), 3);
         assert_eq!(before, (e.selections(cx), e.scroll_anchor(), e.text(cx)));
+    });
+    cx.update(|_, cx| {
+        assert!(second.read(cx).display_snapshot(cx).line_count() > 3);
     });
     cx.simulate_keystrokes(TOGGLE);
     cx.run_until_parked();
@@ -182,8 +185,8 @@ fn excerpt_uses_source_coordinates_and_tracks_removal(cx: &mut TestAppContext) {
             marks[0].range,
             MultiBufferOffset::ZERO..MultiBufferOffset::new(6)
         );
+        assert!(marks[0].expanded);
     });
-    editor.update(cx, |e, cx| e.toggle_line_annotations(Line::new(0), cx));
     let rows = cx.read_entity(&editor, |e, cx| e.display_snapshot(cx).line_count());
     p.update(cx, |p, cx| assert!(p.delete_annotation(&path, &id, cx)));
     cx.read_entity(&editor, |e, cx| {
@@ -198,13 +201,15 @@ fn navigation_expands_last_line_and_toggle_all_preserves_text(cx: &mut TestAppCo
     let (_dir, path, p, b) = setup(cx);
     p.update(cx, |p, cx| {
         for (start, end) in [(2, 7), (17, 22)] {
-            p.create_annotation(
-                &path,
-                TextRange::new(ByteOffset::new(start), ByteOffset::new(end)).unwrap(),
-                "跳转".into(),
-                cx,
-            )
-            .unwrap();
+            let id = p
+                .create_annotation(
+                    &path,
+                    TextRange::new(ByteOffset::new(start), ByteOffset::new(end)).unwrap(),
+                    "跳转".into(),
+                    cx,
+                )
+                .unwrap();
+            p.set_annotation_status(&path, &id, zcv_project::AnnotationStatus::Note, cx);
         }
     });
     let (editor, cx) = cx.add_window_view(move |_, cx| bound(b, p, cx));
@@ -754,5 +759,97 @@ fn gutter_add_button_follows_wrapped_visual_rows(cx: &mut TestAppContext) {
     assert_eq!(
         editor.read_with(cx, |e, cx| e.annotation_draft_lines(cx)),
         Some(Line::new(0)..=Line::new(0))
+    );
+}
+
+#[gpui::test]
+fn pending_annotations_expand_by_default_and_follow_status_changes(cx: &mut TestAppContext) {
+    use zcv_project::AnnotationStatus;
+    let (_dir, path, p, b) = setup(cx);
+    p.update(cx, |p, cx| {
+        p.create_annotation(
+            &path,
+            TextRange::new(ByteOffset::new(2), ByteOffset::new(7)).unwrap(),
+            "待处理".into(),
+            cx,
+        )
+        .unwrap();
+        let note = p
+            .create_annotation(
+                &path,
+                TextRange::new(ByteOffset::new(10), ByteOffset::new(16)).unwrap(),
+                "笔记".into(),
+                cx,
+            )
+            .unwrap();
+        let resolved = p
+            .create_annotation(
+                &path,
+                TextRange::new(ByteOffset::new(17), ByteOffset::new(22)).unwrap(),
+                "已解决".into(),
+                cx,
+            )
+            .unwrap();
+        p.set_annotation_status(&path, &note, AnnotationStatus::Note, cx);
+        p.set_annotation_status(&path, &resolved, AnnotationStatus::Resolved, cx);
+    });
+    let (editor, cx) = cx.add_window_view(move |_, cx| bound(b, p, cx));
+    focus_editor(&editor, cx);
+    cx.run_until_parked();
+    let expanded_on = |editor: &Entity<Editor>, line: usize, cx: &mut gpui::VisualTestContext| {
+        editor.read_with(cx, |e, cx| {
+            e.annotation_marks(cx)
+                .into_iter()
+                .find(|m| m.line == Line::new(line))
+                .unwrap()
+                .expanded
+        })
+    };
+    assert!(expanded_on(&editor, 0, cx), "Pending 标注应默认展开");
+    assert!(!expanded_on(&editor, 1, cx), "Note 标注应默认折叠");
+    assert!(!expanded_on(&editor, 2, cx), "Resolved 标注应默认折叠");
+
+    // 手动收起 Pending 后，再次同步仍保持收起。
+    editor.update(cx, |e, cx| {
+        e.toggle_line_annotations(Line::new(0), cx);
+        e.sync_annotations(cx);
+    });
+    cx.run_until_parked();
+    assert!(
+        !expanded_on(&editor, 0, cx),
+        "手动收起的 Pending 应保持收起"
+    );
+
+    // 重新显式展开 Pending，然后通过卡片菜单切换为 Note，应清除覆盖并自动折叠。
+    editor.update(cx, |e, cx| e.toggle_line_annotations(Line::new(0), cx));
+    cx.run_until_parked();
+    assert!(expanded_on(&editor, 0, cx));
+    let more = cx.debug_bounds("annotation-more").unwrap().center();
+    cx.simulate_mouse_move(more, None, Modifiers::default());
+    cx.simulate_click(more, Modifiers::default());
+    cx.run_until_parked();
+    let mark_note = cx.debug_bounds("context-menu-item-1").unwrap().center();
+    cx.simulate_mouse_move(mark_note, None, Modifiers::default());
+    cx.simulate_click(mark_note, Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        !expanded_on(&editor, 0, cx),
+        "切换为 Note 后应清除覆盖并自动收起"
+    );
+
+    // 重新展开该 Note 标注并切换回 Pending，应保持 Pending 默认展开态。
+    editor.update(cx, |e, cx| e.toggle_line_annotations(Line::new(0), cx));
+    cx.run_until_parked();
+    let more = cx.debug_bounds("annotation-more").unwrap().center();
+    cx.simulate_mouse_move(more, None, Modifiers::default());
+    cx.simulate_click(more, Modifiers::default());
+    cx.run_until_parked();
+    let mark_pending = cx.debug_bounds("context-menu-item-1").unwrap().center();
+    cx.simulate_mouse_move(mark_pending, None, Modifiers::default());
+    cx.simulate_click(mark_pending, Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        expanded_on(&editor, 0, cx),
+        "切换回 Pending 后应跟随默认状态保持展开"
     );
 }

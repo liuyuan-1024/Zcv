@@ -109,7 +109,8 @@ impl MultiBufferSnapshot {
         snapshot.output_end_line = self
             .byte_to_line(MultiBufferOffset::new(end))
             .expect("excerpt 输出终点必须有效")
-            .get();
+            .get()
+            + usize::from(!excerpt.adds_newline);
         snapshot
     }
 
@@ -273,9 +274,6 @@ impl MultiBufferSnapshot {
             line,
         )?;
         let excerpt = entry.entry.to_snapshot(at);
-        ((excerpt.output_start_line <= line && line < excerpt.output_end_line)
-            || (excerpt.output_start_line == excerpt.output_end_line
-                && line == excerpt.output_start_line))
-            .then_some(excerpt)
+        (excerpt.output_start_line <= line && line < excerpt.output_end_line).then_some(excerpt)
     }
 }

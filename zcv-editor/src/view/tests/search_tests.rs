@@ -749,8 +749,8 @@ fn query_suggestion_seeds_search_from_composite_selection(cx: &mut TestAppContex
         editor.update(cx, |editor, cx| {
             editor.set_selections(
                 SelectionSet::new(vec![Selection::new(
-                    MultiBufferOffset::new(7),
-                    MultiBufferOffset::new(11),
+                    MultiBufferOffset::new(6),
+                    MultiBufferOffset::new(10),
                 )]),
                 cx,
             );

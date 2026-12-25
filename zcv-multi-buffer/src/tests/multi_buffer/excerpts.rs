@@ -741,3 +741,20 @@ fn project_path_keys_order_by_stable_root_id_before_relative_path() {
         )
     );
 }
+
+#[gpui::test]
+fn trailing_excerpt_without_newline_maps_all_output_lines(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let source = singleton("src/a.rs", "a0\na1\na2\na3\na4\na5\na6\n", cx);
+    let combined = cx.new(MultiBuffer::empty);
+    let snapshot = combined.update(cx, |combined, cx| {
+        combined.set_excerpts_for_path(vec![ExcerptRange::line_range(source, 5..7, cx)], cx);
+        combined.snapshot(cx)
+    });
+    let excerpt = snapshot.excerpts().next().expect("应存在一个 excerpt");
+    assert_eq!(excerpt.output_start_line(), 0);
+    assert_eq!(excerpt.output_end_line(), 2);
+    assert_eq!(snapshot.display_source_line(Line::ZERO), Some(6));
+    assert_eq!(snapshot.display_source_line(Line::new(1)), Some(7));
+    assert!(snapshot.excerpt_for_output_line(2).is_none());
+}

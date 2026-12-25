@@ -719,7 +719,7 @@ impl OutputRegion {
             .expect("组合片段输出范围必须正序"),
             source_range: self.source_range.range(),
             output_start_line: at.lines,
-            output_end_line: at.lines + output.lines,
+            output_end_line: at.lines + output.lines + usize::from(!self.adds_newline),
             source_start_line: self.source_start_line,
             source_index: self.source_index,
             editable: self.editable,

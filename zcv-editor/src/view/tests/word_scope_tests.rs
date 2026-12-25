@@ -447,7 +447,9 @@ fn composite_excerpt_word_movement_stops_at_source_boundary(cx: &mut TestAppCont
     });
     caret(&editor, cx, 0);
     cx.dispatch_action(MoveToNextWord);
-    // 原始词终点是 7；结构分隔换行不可停靠，Editor 锚点落到下一源起点 8。
+    // 词终点 7 位于当前源片段合法末尾，不再强行推进到下一源起点 8。
+    assert_eq!(head(&editor, cx), 7);
+    cx.dispatch_action(MoveToNextWord);
     assert_eq!(head(&editor, cx), 8);
     cx.dispatch_action(MoveToNextWord);
     assert_eq!(head(&editor, cx), 11);

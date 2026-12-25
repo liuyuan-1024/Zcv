@@ -499,11 +499,10 @@ fn viewport_ending_on_excerpt_end_keeps_diff_hunk_controls_and_strips(cx: &mut T
         let display = editor.display_snapshot(cx);
         let mut rows = display.rows(DisplayRow::ZERO, display.line_count());
         let end_row = std::iter::from_fn(|| rows.next())
-            .enumerate()
-            .find_map(|(index, row)| {
+            .find_map(|row| {
                 row.block()
                     .is_some_and(|block| block.kind == DisplayBlockKind::ExcerptEnd)
-                    .then(|| DisplayRow::new(index))
+                    .then(|| row.index())
             })
             .expect("带未展示尾部的 excerpt 必须生成 ExcerptEnd 块");
         let excerpt_end = display

@@ -1053,7 +1053,7 @@ fn newline_at_composite_excerpt_boundary_does_not_borrow_next_scope(cx: &mut Tes
         let combined = combined.clone();
         move |_, cx| {
             let mut editor = Editor::for_multi_buffer(combined, cx);
-            editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(6)), cx);
+            editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(7)), cx);
             editor
         }
     });

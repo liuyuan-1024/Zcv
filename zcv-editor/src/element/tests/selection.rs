@@ -250,7 +250,7 @@ fn multibuffer_excerpt_uses_the_same_text_selection_geometry_as_a_single_buffer(
     });
     let combined = cx.new(MultiBuffer::empty);
     cx.update_entity(&combined, |combined, cx| {
-        combined.set_excerpts_for_path(vec![ExcerptRange::line_range(source, 0..3, cx)], cx)
+        combined.set_excerpts_for_path(vec![ExcerptRange::line_range(source, 0..4, cx)], cx)
     });
     cx.run_until_parked();
 

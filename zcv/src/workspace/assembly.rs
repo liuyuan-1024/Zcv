@@ -127,7 +127,8 @@ pub(super) fn assemble_workspace(
         window,
         cx,
     );
-    // 预览类工具项排在文件搜索按钮之前。
+    // 预览类工具项排在标注与文件搜索按钮之前。
+    zcv_editor::install_toolbar_items(workspace, window, cx);
     zcv_find::install(workspace, window, cx);
     let project = workspace.project().clone();
     let version_control = zcv_version_control::install(workspace, window, cx);

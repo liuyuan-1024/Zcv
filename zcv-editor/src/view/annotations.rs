@@ -30,12 +30,75 @@ impl AnnotationView {
     }
 }
 
+/// 由编辑器当前可见标注派生的统计摘要（不保存影子副本）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AnnotationSummary {
+    pub(crate) total: usize,
+    pub(crate) pending: usize,
+    pub(crate) needs_review: usize,
+    pub(crate) note: usize,
+    pub(crate) resolved: usize,
+}
+
+/// 标注导航的筛选范围。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AnnotationNavigationScope {
+    /// 全部可见标注。
+    All,
+    /// 未收口标注（待处理或待验收）。
+    Actionable,
+    /// 仅待处理（不含待验收）。
+    Pending,
+    /// 仅待验收。
+    NeedsReview,
+    /// 仅备注。
+    Note,
+    /// 仅已解决。
+    Resolved,
+}
+
+impl AnnotationNavigationScope {
+    /// 根据统计摘要决定工具栏标签对应的默认跳转范围。
+    pub(crate) fn for_summary(summary: AnnotationSummary) -> Self {
+        match (summary.pending > 0, summary.needs_review > 0) {
+            (true, true) => Self::Actionable,
+            (false, true) => Self::NeedsReview,
+            (true, false) => Self::Pending,
+            (false, false) => Self::All,
+        }
+    }
+
+    pub(crate) fn count(self, summary: AnnotationSummary) -> usize {
+        match self {
+            Self::All => summary.total,
+            Self::Actionable => summary.pending + summary.needs_review,
+            Self::Pending => summary.pending,
+            Self::NeedsReview => summary.needs_review,
+            Self::Note => summary.note,
+            Self::Resolved => summary.resolved,
+        }
+    }
+
+    fn matches(self, mark: &Mark) -> bool {
+        match self {
+            Self::All => true,
+            Self::Actionable => mark.needs_review || mark.status == AnnotationStatus::Pending,
+            Self::Pending => !mark.needs_review && mark.status == AnnotationStatus::Pending,
+            Self::NeedsReview => mark.needs_review,
+            Self::Note => !mark.needs_review && mark.status == AnnotationStatus::Note,
+            Self::Resolved => !mark.needs_review && mark.status == AnnotationStatus::Resolved,
+        }
+    }
+}
+
 pub(crate) struct Mark {
     pub(crate) range: Range<MultiBufferOffset>,
     pub(crate) line: Line,
     pub(crate) end_line: Line,
     pub(crate) color: gpui::Rgba,
     pub(crate) expanded: bool,
+    status: AnnotationStatus,
+    needs_review: bool,
     path: PathBuf,
     id: AnnotationId,
 }
@@ -161,6 +224,8 @@ impl Editor {
                     end_line,
                     color,
                     expanded,
+                    status: a.status,
+                    needs_review: a.attachment == Attachment::NeedsReview,
                     path: key.0.clone(),
                     id: key.1.clone(),
                 });
@@ -169,6 +234,23 @@ impl Editor {
         }
         marks.sort_by_key(|m| m.range.start);
         marks
+    }
+
+    pub(crate) fn annotation_summary(&self, cx: &App) -> AnnotationSummary {
+        let mut summary = AnnotationSummary::default();
+        for mark in self.annotation_marks(cx) {
+            summary.total += 1;
+            if mark.needs_review {
+                summary.needs_review += 1;
+            } else {
+                match mark.status {
+                    AnnotationStatus::Pending => summary.pending += 1,
+                    AnnotationStatus::Note => summary.note += 1,
+                    AnnotationStatus::Resolved => summary.resolved += 1,
+                }
+            }
+        }
+        summary
     }
 
     pub(super) fn sync_annotations(&mut self, cx: &mut Context<Self>) {
@@ -322,9 +404,18 @@ impl Editor {
         self.toggle_marks(self.annotation_marks(cx), cx);
     }
 
-    pub fn navigate_annotation(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn navigate_annotation_in_scope(
+        &mut self,
+        forward: bool,
+        scope: AnnotationNavigationScope,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let head = self.resolved_selections(cx).primary().head();
-        let marks = self.annotation_marks(cx);
+        let marks: Vec<Mark> = self
+            .annotation_marks(cx)
+            .into_iter()
+            .filter(|m| scope.matches(m))
+            .collect();
         let target = if forward {
             marks
                 .iter()
@@ -357,7 +448,7 @@ impl Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let _ = self.navigate_annotation(true, cx);
+        let _ = self.navigate_annotation_in_scope(true, AnnotationNavigationScope::All, cx);
     }
 
     pub(crate) fn prev_annotation(
@@ -366,7 +457,7 @@ impl Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let _ = self.navigate_annotation(false, cx);
+        let _ = self.navigate_annotation_in_scope(false, AnnotationNavigationScope::All, cx);
     }
 
     pub(crate) fn annotation_line_range(

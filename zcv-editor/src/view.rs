@@ -90,6 +90,7 @@ pub(super) use input::EditorComposition;
 
 pub(super) use presentation::EditorPresentation;
 
+pub(crate) use annotations::{AnnotationNavigationScope, AnnotationSummary};
 pub use syntax::{OutlineSource, OutlineVersion};
 
 pub use zcv_multi_buffer::OutlineEntry;

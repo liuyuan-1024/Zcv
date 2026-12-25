@@ -257,43 +257,13 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
     ) -> Option<AnyElement> {
         let view = self.view.upgrade()?;
         let colors = *color::current(cx);
-        let reason = view.read(cx).document.auto_fold_reason(path).map(|reason| {
+        let reason = view.read(cx).document.auto_fold_reason(path)?;
+        Some(
             div()
                 .text_size(typography::ui_sm(typography::ui_size(cx)))
                 .text_color(colors.text_muted)
                 .whitespace_nowrap()
                 .child(format!("{reason} · 已自动折叠"))
-        });
-        let summary = view.read(cx).file_annotation_summary(path, cx);
-        let badge = if summary.pending > 0 || summary.needs_review > 0 {
-            let (text, tint) = match (summary.pending, summary.needs_review) {
-                (p, r) if p > 0 && r > 0 => {
-                    (format!("待处理 {p} · 待验收 {r}"), colors.status_warning)
-                }
-                (_, r) if r > 0 => (format!("待验收 {r}"), colors.status_warning),
-                (p, _) => (format!("待处理 {p}"), colors.accent),
-            };
-            Some(
-                div()
-                    .debug_selector(|| "project-diff-header-annotations".into())
-                    .text_size(typography::ui_sm(typography::ui_size(cx)))
-                    .text_color(tint)
-                    .whitespace_nowrap()
-                    .child(text),
-            )
-        } else {
-            None
-        };
-        if reason.is_none() && badge.is_none() {
-            return None;
-        }
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap(scale::S2)
-                .children(reason)
-                .children(badge)
                 .into_any_element(),
         )
     }
@@ -383,40 +353,27 @@ impl ProjectDiffHunkDelegate {
 
         match kind {
             ProjectDiffKind::Conflict => Empty.into_any_element(),
-            ProjectDiffKind::Unstaged => {
-                let annotate_view = self.view.clone();
-                let annotate_hunk = hunk_source.clone();
-                let annotate_button = Button::text(("annotate-hunk", row), "标注")
-                    .inline_height(button_height)
-                    .label("为此变更块添加标注")
-                    .on_click(move |_event, window, cx| {
-                        let _ = annotate_view.update(cx, |view, cx| {
-                            view.annotate_hunk(annotate_hunk.clone(), window, cx);
-                        });
-                    });
-                controls
-                    .child(annotate_button)
-                    .child(action_button(
-                        "stage-hunk",
-                        "暂存",
-                        "暂存此变更块",
-                        GitHunkOperation::Stage,
-                    ))
-                    .child(
-                        action_button(
-                            "restore-hunk",
-                            "重做",
-                            if is_created_file {
-                                "新建文件不能重做单个变更块"
-                            } else {
-                                "用暂存区内容重做此变更块"
-                            },
-                            GitHunkOperation::Restore,
-                        )
-                        .disabled(is_created_file),
+            ProjectDiffKind::Unstaged => controls
+                .child(action_button(
+                    "stage-hunk",
+                    "暂存",
+                    "暂存此变更块",
+                    GitHunkOperation::Stage,
+                ))
+                .child(
+                    action_button(
+                        "restore-hunk",
+                        "重做",
+                        if is_created_file {
+                            "新建文件不能重做单个变更块"
+                        } else {
+                            "用暂存区内容重做此变更块"
+                        },
+                        GitHunkOperation::Restore,
                     )
-                    .into_any_element()
-            }
+                    .disabled(is_created_file),
+                )
+                .into_any_element(),
             ProjectDiffKind::Staged => controls
                 .child(action_button(
                     "unstage-hunk",

@@ -191,13 +191,20 @@ impl Render for PaneToolbar {
                 );
             }
             if has_right {
-                row = row.child(
-                    zcv_ui::Bar::actions()
-                        .justify_end()
-                        .when(has_left, |this| this.flex_none())
-                        .when(!has_left, |this| this.flex_1())
-                        .children(right),
-                );
+                let mut actions = zcv_ui::Bar::actions()
+                    .justify_end()
+                    .when(has_left, |this| this.flex_none())
+                    .when(!has_left, |this| this.flex_1());
+                for (index, item) in right.enumerate() {
+                    if index > 0 {
+                        actions = actions.child(
+                            Divider::vertical_subtle(cx)
+                                .debug_selector(|| "pane-toolbar-group-divider".into()),
+                        );
+                    }
+                    actions = actions.child(item);
+                }
+                row = row.child(actions);
             }
             container = container.child(row);
         }

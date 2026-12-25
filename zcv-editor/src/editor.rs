@@ -7,6 +7,7 @@ use gpui::{AnyElement, App, AppContext, Entity, IntoElement, Subscription, Windo
 use zcv_language::LanguageRegistry;
 use zcv_ui::{EditorFactory, ErasedEditor, ErasedEditorEvent};
 
+mod annotation_controls;
 mod cursor_animation;
 mod custom_blocks;
 mod display_map;
@@ -22,6 +23,7 @@ mod status_items;
 mod view;
 mod workspace_item;
 
+pub use annotation_controls::install_toolbar_items;
 pub use display_map::decorations::{EditorHunk, HunkControlTarget};
 pub(crate) use file_blocks::FileBlockId;
 pub use file_display::{FileDisplay, FileDisplayContent, FileDisplayEntry};

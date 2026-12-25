@@ -169,3 +169,79 @@ fn single_row_pane_toolbar_aligns_with_bar_height_and_keeps_input_breathing(
         "26px 输入框在单行工具栏中上下应保有充足呼吸空间：top_gap={top_gap}, bottom_gap={bottom_gap}"
     );
 }
+
+#[gpui::test]
+fn primary_right_inserts_divider_only_between_multiple_visible_groups(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+
+    struct FixedLocationItem {
+        selector: &'static str,
+        location: PaneToolbarItemLocation,
+    }
+
+    impl EventEmitter<PaneToolbarItemEvent> for FixedLocationItem {}
+
+    impl Render for FixedLocationItem {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .debug_selector({
+                    let selector = self.selector;
+                    move || selector.into()
+                })
+                .w(gpui::px(24.0))
+                .h(gpui::px(20.0))
+        }
+    }
+
+    impl PaneToolbarItemView for FixedLocationItem {
+        fn set_active_pane_item(
+            &mut self,
+            _active_pane_item: Option<&dyn ItemHandle>,
+            _window: &mut Window,
+            _cx: &mut Context<Self>,
+        ) -> PaneToolbarItemLocation {
+            self.location
+        }
+    }
+
+    let second = cx.new(|_| FixedLocationItem {
+        selector: "right-second",
+        location: PaneToolbarItemLocation::Hidden,
+    });
+    let second_for_view = second.clone();
+    let (_, visual) = cx.add_window_view(|window, cx| {
+        let pane_toolbar = cx.new(|_| PaneToolbar::new());
+        let first = cx.new(|_| FixedLocationItem {
+            selector: "right-first",
+            location: PaneToolbarItemLocation::PrimaryRight,
+        });
+        pane_toolbar.update(cx, |pane_toolbar, cx| {
+            pane_toolbar.add_item(first, window, cx);
+            pane_toolbar.add_item(second_for_view, window, cx);
+        });
+        PaneToolbarHost { pane_toolbar }
+    });
+    assert!(
+        visual.debug_bounds("pane-toolbar-group-divider").is_none(),
+        "只有一个可见右侧工具项时不应渲染分隔线"
+    );
+
+    second.update(visual, |item, cx| {
+        item.location = PaneToolbarItemLocation::PrimaryRight;
+        cx.emit(PaneToolbarItemEvent::ChangeLocation(
+            PaneToolbarItemLocation::PrimaryRight,
+        ));
+    });
+    visual.run_until_parked();
+    visual.refresh().unwrap();
+
+    let first = visual.debug_bounds("right-first").unwrap();
+    let second = visual.debug_bounds("right-second").unwrap();
+    let divider = visual
+        .debug_bounds("pane-toolbar-group-divider")
+        .expect("存在两个可见右侧工具项时应渲染组间分隔线");
+    assert!(
+        divider.left() >= first.right() && divider.right() <= second.left(),
+        "分隔线应位于两个右侧工具组之间：first={first:?}, divider={divider:?}, second={second:?}"
+    );
+}

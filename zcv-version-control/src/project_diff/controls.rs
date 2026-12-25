@@ -2,12 +2,8 @@ use gpui::{
     App, Context, Empty, Entity, EventEmitter, ParentElement, Render, Styled, Subscription, Window,
     div, prelude::*,
 };
-use zcv_actions::{NextAnnotation, PrevAnnotation};
 use zcv_find::FindBarBinding;
-use zcv_keymap::display_shortcut;
-use zcv_project::ProjectDiffKind;
-use zcv_theme::{color, scale, typography};
-use zcv_ui::{Button, ButtonSize, Divider};
+use zcv_theme::scale;
 use zcv_workspace::{
     Item, ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView,
 };
@@ -87,102 +83,20 @@ impl Render for ProjectDiffControls {
         let Some(view) = self.non_empty_view(cx).cloned() else {
             return Empty.into_any_element();
         };
-        let (folding, find_bar, kind, summary) = {
+        let (folding, find_bar) = {
             let view = view.read(cx);
             let folding =
                 zcv_editor::file_folding_button("project-diff-expansion", &view.editor, cx);
-            let summary = view.overall_annotation_summary(cx);
-            (folding, view.find_bar.clone(), view.kind, summary)
-        };
-        let annotation_controls =
-            (kind != ProjectDiffKind::Staged && summary.total > 0).then(|| {
-                let colors = *color::current(cx);
-                let (progress_text, text_color) = if summary.needs_review > 0 && summary.pending > 0
-                {
-                    (
-                        format!(
-                            "待处理 {} · 待验收 {}",
-                            summary.pending, summary.needs_review
-                        ),
-                        colors.status_warning,
-                    )
-                } else if summary.needs_review > 0 {
-                    (
-                        format!("待验收 {}", summary.needs_review),
-                        colors.status_warning,
-                    )
-                } else if summary.pending > 0 {
-                    (format!("待处理 {}", summary.pending), colors.accent)
-                } else {
-                    (format!("标注 {}", summary.total), colors.text_muted)
-                };
-                let nav_button = |id: &'static str,
-                                  icon: &'static str,
-                                  tooltip: &'static str,
-                                  shortcut,
-                                  forward| {
-                    let nav_view = view.downgrade();
-                    Button::icon(id, icon)
-                        .size(ButtonSize::Compact)
-                        .label(tooltip)
-                        .shortcut(shortcut)
-                        .on_click(move |_, _, cx| {
-                            if let Some(view) = nav_view.upgrade() {
-                                view.update(cx, |view, cx| {
-                                    view.navigate_annotation(forward, cx);
-                                });
-                            }
-                        })
-                };
-                div()
-                    .debug_selector(|| "project-diff-annotation-controls".into())
-                    .flex()
-                    .items_center()
-                    .gap(scale::S2)
-                    .child(
-                        div()
-                            .px(scale::S2)
-                            .text_size(typography::ui_sm(typography::ui_size(cx)))
-                            .text_color(text_color)
-                            .whitespace_nowrap()
-                            .child(progress_text),
-                    )
-                    .child(nav_button(
-                        "project-diff-prev-annotation",
-                        "icons/chevron_up.svg",
-                        "上一条标注",
-                        display_shortcut(&PrevAnnotation, cx),
-                        false,
-                    ))
-                    .child(nav_button(
-                        "project-diff-next-annotation",
-                        "icons/chevron_down.svg",
-                        "下一条标注",
-                        display_shortcut(&NextAnnotation, cx),
-                        true,
-                    ))
-            });
-        let separator = |cx: &App| {
-            div()
-                .h(scale::S16)
-                .flex()
-                .items_center()
-                .child(Divider::vertical_subtle(cx))
+            (folding, view.find_bar.clone())
         };
         div()
             .debug_selector(|| "project-diff-file-tools".into())
             .flex()
             .items_center()
-            .w_full()
+            .flex_1()
             .min_w_0()
             .gap(scale::S4)
             .child(folding)
-            .when_some(annotation_controls, |container, controls| {
-                container
-                    .child(separator(cx))
-                    .child(controls)
-                    .child(separator(cx))
-            })
             .child(
                 div()
                     .flex_1()

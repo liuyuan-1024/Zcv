@@ -32,7 +32,7 @@
 
 `panel/tree.rs` 持有变更树纯数据模型（`GitSections`、`GitSection`、`GitRow`、`GitTreeRow`、`GitTreeNode`）以及分组建树、自动折叠压缩、按角色平铺和行扁平化函数；`panel.rs` 协调面板实体状态与交互，`panel/render.rs` 与 `panel/context_menu.rs` 分别负责渲染和右键菜单。
 
-`project_diff/document.rs` 的私有 `DiffDocument` 作为差异 Item 的组成部分，拥有每文件装配记录、加载任务、BufferDiff／ConflictSet 订阅、组合投影与退出投影的脏源保活。它与宿主具有相同生命周期，使用宿主的 GPUI 上下文调度弱引用任务；不另建拥有选择、滚动或搜索状态的实体。`project_diff/delegate.rs` 承载差异块内联操作条（含未暂存块的快捷标注入口）、冲突解决按钮、上下文间隙展开控件以及文件头暂存/未解决标注提示/自动折叠标识渲染；`project_diff/controls.rs` 承载 Pane 工具栏中的折叠、当前变更集标注汇总导航与集合搜索；`project_diff/classify.rs` 提供确定性的噪音文件与语义角色判定。宿主 `project_diff.rs` 保留 Item 接入、快捷键导航、搜索会话和待定位请求，并薄集成项目标注摘要（`Staged` 视图基于只读 Index 快照，不展示工作区标注入口与计数），所有文本交互仍经过同一个 Editor。
+`project_diff/document.rs` 的私有 `DiffDocument` 作为差异 Item 的组成部分，拥有每文件装配记录、加载任务、BufferDiff／ConflictSet 订阅、组合投影与退出投影的脏源保活。它与宿主具有相同生命周期，使用宿主的 GPUI 上下文调度弱引用任务；不另建拥有选择、滚动或搜索状态的实体。`project_diff/delegate.rs` 承载差异块内联操作条、冲突解决按钮、上下文间隙展开控件以及文件头暂存/自动折叠标识渲染；`project_diff/controls.rs` 承载 Pane 工具栏中的折叠与集合搜索；`project_diff/classify.rs` 提供确定性的噪音文件与语义角色判定。宿主 `project_diff.rs` 保留 Item 接入、快捷键导航、搜索会话和待定位请求（当前暂不在差异视图集成标注），所有文本交互仍经过同一个 Editor。
 
 集合刷新保留未变化的装配记录；成员移除只撤销对应记录，仓库切换释放旧范围的任务与投影。工作树路径输入失效时只核对覆盖的文件；修订内容由 GitStore 更新共享 BufferDiff，文本支持变化只使相关记录失效。每会话最多同时装配 16 个文件，完成结果校验请求身份、修订源实体及文本版本、文本支持状态，过期结果重新调度。关闭宿主即取消其持有的任务。
 

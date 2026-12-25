@@ -111,7 +111,7 @@ fn project_diff_control_render_cost(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn hunk_actions_fit_one_code_line_and_annotate_is_clickable(cx: &mut TestAppContext) {
+fn hunk_actions_fit_one_code_line(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     for kind in [ProjectDiffKind::Unstaged, ProjectDiffKind::Staged] {
         let (_directory, root) = repository_with_files(&[("demo.rs", b"old\n")]);
@@ -120,7 +120,7 @@ fn hunk_actions_fit_one_code_line_and_annotate_is_clickable(cx: &mut TestAppCont
             run_in(&root, &["git", "add", "."]);
         }
         let project = test_project(root, cx);
-        let (view, visual) = cx.add_window_view(move |_, cx| DiffView::new(kind, project, cx));
+        let (_view, visual) = cx.add_window_view(move |_, cx| DiffView::new(kind, project, cx));
         visual.run_until_parked();
         visual.refresh().unwrap();
         let header = visual.debug_bounds("file-header").unwrap();
@@ -139,22 +139,6 @@ fn hunk_actions_fit_one_code_line_and_annotate_is_clickable(cx: &mut TestAppCont
             bar.top() == header.bottom() && bar.size.height == line,
             "操作条应与首行等高且对齐，标题 {header:?}，行高 {line:?}，操作条 {bar:?}"
         );
-        if kind == ProjectDiffKind::Unstaged {
-            visual.simulate_click(
-                point(bar.left() + bar.size.width / 5., bar.bottom() - px(2.)),
-                Modifiers::default(),
-            );
-            visual.run_until_parked();
-            visual.refresh().unwrap();
-            assert!(
-                visual.debug_bounds("annotation-draft").is_some(),
-                "点击标注按钮应打开行内标注草稿"
-            );
-            assert!(
-                view.read_with(visual, |view, cx| view.overall_annotation_summary(cx).total) == 0,
-                "未提交草稿不应计入已保存标注"
-            );
-        }
     }
 }
 

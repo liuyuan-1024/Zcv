@@ -11,7 +11,7 @@ pub(super) fn annotation_color(a: &Annotation, cx: &App) -> gpui::Rgba {
     let colors = color::current(cx);
     match (a.attachment, a.status) {
         (Attachment::NeedsReview, _) => colors.status_warning,
-        (_, AnnotationStatus::Pending) => colors.accent,
+        (_, AnnotationStatus::Pending) => colors.icon_accent,
         (_, AnnotationStatus::Note) => colors.status_info,
         (_, AnnotationStatus::Resolved) => colors.status_success,
     }
@@ -47,7 +47,7 @@ fn annotation_title(a: &Annotation) -> String {
     let state = match (a.attachment, a.status) {
         (Attachment::NeedsReview, _) => "待验收",
         (_, AnnotationStatus::Pending) => "待处理",
-        (_, AnnotationStatus::Note) => "说明",
+        (_, AnnotationStatus::Note) => "备注",
         (_, AnnotationStatus::Resolved) => "已解决",
     };
     match a.author.as_deref() {
@@ -137,7 +137,7 @@ impl Editor {
                         Some(range) => format!("新建标注 · {range}"),
                         None => "新建标注".to_owned(),
                     };
-                    (color::current(cx).accent, title)
+                    (color::current(cx).icon_accent, title)
                 }
             };
             let owner = editor.clone();
@@ -215,7 +215,7 @@ impl Editor {
         };
         let mut menu_items = vec![("编辑", Operation::Edit)];
         if a.status != AnnotationStatus::Note {
-            menu_items.push(("标为说明", Operation::Status(AnnotationStatus::Note)));
+            menu_items.push(("标为备注", Operation::Status(AnnotationStatus::Note)));
         }
         let mut actions = div().flex().flex_none().items_center().gap(scale::S2);
         if a.attachment == Attachment::NeedsReview {

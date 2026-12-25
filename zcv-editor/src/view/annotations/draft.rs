@@ -164,15 +164,6 @@ impl Editor {
         self.start_annotation(range, None, window, cx);
     }
 
-    pub fn start_annotation_for_range(
-        &mut self,
-        range: Range<MultiBufferOffset>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.start_annotation(range, None, window, cx);
-    }
-
     pub(super) fn start_annotation(
         &mut self,
         r: Range<MultiBufferOffset>,

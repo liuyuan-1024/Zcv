@@ -347,7 +347,7 @@ fn moving_caret_beyond_viewport_scrolls_it_back_into_view(cx: &mut TestAppContex
     cx.read_entity(&editor, |editor, cx| {
         let caret = editor.selections(cx).primary().head();
         let caret_row = editor
-            .render_snapshot(cx)
+            .text_snapshot(cx)
             .byte_to_position(caret)
             .expect("caret 应保持有效")
             .line()
@@ -379,7 +379,7 @@ fn vertical_movement_preserves_goal_column_across_short_rows(cx: &mut TestAppCon
     cx.run_until_parked();
     let (short_row_column, goal) = cx.read_entity(&editor, |editor, cx| {
         let position = editor
-            .render_snapshot(cx)
+            .text_snapshot(cx)
             .byte_to_position(editor.selections(cx).primary().head())
             .expect("caret 应有效");
         (
@@ -395,7 +395,7 @@ fn vertical_movement_preserves_goal_column_across_short_rows(cx: &mut TestAppCon
     cx.run_until_parked();
     cx.read_entity(&editor, |editor, cx| {
         let position = editor
-            .render_snapshot(cx)
+            .text_snapshot(cx)
             .byte_to_position(editor.selections(cx).primary().head())
             .expect("caret 应有效");
         assert_eq!(position.column().get(), 10);
@@ -455,7 +455,7 @@ fn navigation_before_wrap_layout_lands_on_target_row(cx: &mut TestAppContext) {
     let target_line = 100;
     let target_offset = cx.read_entity(&editor, |editor, cx| {
         editor
-            .render_snapshot(cx)
+            .text_snapshot(cx)
             .position_to_byte(Position::new(Line::new(target_line), LogicalColumn::ZERO))
             .expect("目标行应有效")
     });

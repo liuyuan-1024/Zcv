@@ -11,7 +11,7 @@ use std::{
 use gpui::{Context, Entity, EntityId, Subscription};
 use zcv_project::{ImageDocument, ImageDocumentEvent, Project};
 
-use crate::document::{Block, BlockKind};
+use crate::document::{Block, BlockKind, visit_blocks};
 
 use super::MarkdownPreviewView;
 
@@ -80,23 +80,11 @@ impl PreviewImageStore {
 
 /// 收集预览中所有图片的源字符串（去重）。
 fn collect_image_sources(blocks: &[Block], sources: &mut Vec<String>) {
-    fn visit(blocks: &[Block], sources: &mut Vec<String>) {
-        for block in blocks {
-            match &block.kind {
-                BlockKind::Image { source, .. } => {
-                    if !sources.iter().any(|existing| existing == source) {
-                        sources.push(source.clone());
-                    }
-                }
-                BlockKind::Quote(children) => visit(children, sources),
-                BlockKind::List { items, .. } => {
-                    for item in items {
-                        visit(item, sources);
-                    }
-                }
-                _ => {}
-            }
+    visit_blocks(blocks, &mut |block| {
+        if let BlockKind::Image { source, .. } = &block.kind
+            && !sources.iter().any(|existing| existing == source)
+        {
+            sources.push(source.clone());
         }
-    }
-    visit(blocks, sources);
+    });
 }

@@ -465,7 +465,7 @@ fn element_style_pipeline_backgrounds_all_matches(cx: &mut TestAppContext) {
         editor.update(cx, |editor, cx| {
             editor.search(&query("abc"), window, cx);
         });
-        let engine_snapshot = editor.read(cx).render_snapshot(cx);
+        let engine_snapshot = editor.read(cx).text_snapshot(cx);
         let display = project_display_snapshot(cx, engine_snapshot.clone());
         let mut cursor = display.rows(DisplayRow::new(0), 1);
         let viewport: Vec<_> = iter::from_fn(|| cursor.next()).collect();
@@ -528,7 +528,7 @@ fn backgrounds_render_across_multiple_lines(cx: &mut TestAppContext) {
         editor.update(cx, |editor, cx| {
             editor.search(&query("abc"), window, cx);
         });
-        let engine_snapshot = editor.read(cx).render_snapshot(cx);
+        let engine_snapshot = editor.read(cx).text_snapshot(cx);
         let display = project_display_snapshot(cx, engine_snapshot.clone());
         // 渲染全部 4 行，统计带背景的 chunk。
         let search_highlights = editor.read(cx).search_highlights().unwrap();
@@ -625,7 +625,7 @@ zcv final
             editor.search(&query("zcv"), window, cx);
         });
         // 用 zcv-text 快照构造 DisplayMap（与 element 渲染相同路径）。
-        let snapshot = editor.read(cx).render_snapshot(cx);
+        let snapshot = editor.read(cx).text_snapshot(cx);
         let display = project_display_snapshot(cx, snapshot.clone());
         let line_count = display.line_count();
         let search_highlights = editor.read(cx).search_highlights().unwrap();

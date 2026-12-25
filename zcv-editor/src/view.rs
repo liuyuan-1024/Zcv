@@ -1079,7 +1079,7 @@ impl Editor {
         column: usize,
         cx: &mut Context<Self>,
     ) -> bool {
-        let snapshot = self.render_snapshot(cx);
+        let snapshot = self.text_snapshot(cx);
         let Some(offset) = Self::navigation_offset(&snapshot, line, column) else {
             return false;
         };
@@ -1149,11 +1149,7 @@ impl Editor {
         self.input_layout = None;
     }
 
-    pub(crate) fn render_snapshot(&self, cx: &App) -> MultiBufferSnapshot {
-        self.display_snapshot(cx).buffer_snapshot().clone()
-    }
-
-    pub(super) fn text_snapshot(&self, cx: &App) -> MultiBufferSnapshot {
+    pub(crate) fn text_snapshot(&self, cx: &App) -> MultiBufferSnapshot {
         self.display_snapshot(cx).buffer_snapshot().clone()
     }
 

@@ -210,7 +210,7 @@ pub(super) fn layout_block_elements(
                     unreachable!("间隙必须属于文本窗口")
                 };
                 let controls = editor.read(cx).diff_hunk_delegate().and_then(|delegate| {
-                    let snapshot = editor.read(cx).render_snapshot(cx);
+                    let snapshot = editor.read(cx).text_snapshot(cx);
                     let gap = block.block.excerpt_gap(&snapshot)?;
                     delegate.render_excerpt_controls(excerpt, gap, block.row.get(), &snapshot, cx)
                 });

@@ -70,6 +70,22 @@ pub(crate) enum BlockKind {
     Rule,
 }
 
+/// 前序遍历块树（含引用与列表中的嵌套块）。
+pub(crate) fn visit_blocks(blocks: &[Block], visitor: &mut impl FnMut(&Block)) {
+    for block in blocks {
+        visitor(block);
+        match &block.kind {
+            BlockKind::Quote(children) => visit_blocks(children, visitor),
+            BlockKind::List { items, .. } => {
+                for item in items {
+                    visit_blocks(item, visitor);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 enum ActiveBlock {
     Heading {
         level: u8,

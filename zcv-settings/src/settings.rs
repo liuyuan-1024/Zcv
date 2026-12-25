@@ -21,6 +21,7 @@ mod store;
 
 pub use file::ensure_user_settings_file;
 pub use merge::UserSettings;
+pub use paths::home_dir;
 pub use reload::init;
 pub use schema::{
     AutoIndentMode, AutosaveSetting, CursorAnimationSettingsContent, CursorShape, DarkThemeId,

@@ -8,7 +8,7 @@ use gpui::{Context, Task};
 use zcv_multi_buffer::{MultiBufferAnchor, MultiBufferSnapshot};
 use zcv_text::Affinity;
 
-use crate::document::{Block, BlockKind, parse};
+use crate::document::{Block, BlockKind, parse, visit_blocks};
 
 use super::MarkdownPreviewView;
 
@@ -69,30 +69,16 @@ fn collect_heading_anchors(
     blocks: &[Block],
     snapshot: &MultiBufferSnapshot,
 ) -> HashMap<String, MultiBufferAnchor> {
-    fn visit(
-        blocks: &[Block],
-        snapshot: &MultiBufferSnapshot,
-        anchors: &mut HashMap<String, MultiBufferAnchor>,
-    ) {
-        for block in blocks {
-            match &block.kind {
-                BlockKind::Heading { slug, .. } if !slug.is_empty() => {
-                    anchors.insert(
-                        slug.clone(),
-                        snapshot.anchor_at(block.source.start, Affinity::Before),
-                    );
-                }
-                BlockKind::Quote(children) => visit(children, snapshot, anchors),
-                BlockKind::List { items, .. } => {
-                    for item in items {
-                        visit(item, snapshot, anchors);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
     let mut anchors = HashMap::new();
-    visit(blocks, snapshot, &mut anchors);
+    visit_blocks(blocks, &mut |block| {
+        if let BlockKind::Heading { slug, .. } = &block.kind
+            && !slug.is_empty()
+        {
+            anchors.insert(
+                slug.clone(),
+                snapshot.anchor_at(block.source.start, Affinity::Before),
+            );
+        }
+    });
     anchors
 }

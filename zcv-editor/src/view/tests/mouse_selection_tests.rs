@@ -677,7 +677,7 @@ fn mouse_events_drive_double_click_through_the_element(cx: &mut TestAppContext) 
     assert!(clicked_offset > b(0), "点击应命中文本区而非 gutter");
     let clicked_column = cx.read_entity(&editor, |editor, cx| {
         editor
-            .render_snapshot(cx)
+            .text_snapshot(cx)
             .byte_to_position(clicked_offset)
             .expect("光标应有效")
             .column()
@@ -736,13 +736,13 @@ fn mouse_dragging_expands_selection_across_rows(cx: &mut TestAppContext) {
         let range = selection.range();
         assert!(range.start() < range.end(), "拖拽应产生非空选区");
         let start_row = editor
-            .render_snapshot(cx)
+            .text_snapshot(cx)
             .byte_to_position(range.start())
             .expect("选区起点应有效")
             .line()
             .get();
         let end_row = editor
-            .render_snapshot(cx)
+            .text_snapshot(cx)
             .byte_to_position(range.end())
             .expect("选区终点应有效")
             .line()

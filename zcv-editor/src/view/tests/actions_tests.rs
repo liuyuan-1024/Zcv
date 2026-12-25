@@ -66,11 +66,11 @@ fn editors_share_buffer_but_keep_view_state_independent(cx: &mut TestAppContext)
             Some(buffer.clone())
         );
         assert_eq!(
-            editor.render_snapshot(cx).len_bytes(),
+            editor.text_snapshot(cx).len_bytes(),
             MultiBufferOffset::new(4)
         );
         assert_eq!(
-            editor.render_snapshot(cx).len_bytes(),
+            editor.text_snapshot(cx).len_bytes(),
             MultiBufferOffset::new(4)
         );
         assert_eq!(
@@ -447,7 +447,7 @@ fn breadcrumb_symbols_follow_cursor_and_navigate_after_unicode_edit(cx: &mut Tes
             ["数据"]
         );
 
-        let end = editor.render_snapshot(cx).len_bytes().get();
+        let end = editor.text_snapshot(cx).len_bytes().get();
         editor.select_byte_range(end..end, cx);
         assert!(
             editor.breadcrumb_symbols(cx).is_empty(),
@@ -811,7 +811,7 @@ fn editor_element_renders_multiline_unicode_text(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_click(point(px(1000.), px(12.)), Modifiers::default());
     cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(editor.render_snapshot(cx).line_count(), 2);
+        assert_eq!(editor.text_snapshot(cx).line_count(), 2);
         assert_eq!(
             editor.selections(cx).primary().head(),
             MultiBufferOffset::new(4)
@@ -1304,7 +1304,7 @@ fn page_actions_move_selection_and_viewport_together(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.read_entity(&editor, |editor, cx| {
         let caret_row = editor
-            .render_snapshot(cx)
+            .text_snapshot(cx)
             .byte_to_position(editor.selections(cx).primary().head())
             .expect("翻页后的光标应有效")
             .line()

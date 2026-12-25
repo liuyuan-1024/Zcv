@@ -106,18 +106,16 @@ pub(crate) fn open_project_with(
     .detach();
 }
 
-/// 将用户家目录前缀缩写为 `~`，兼容 Unix `HOME` 与 Windows `USERPROFILE`。
+/// 将用户家目录前缀缩写为 `~`。
 pub(crate) fn compact_home_path(path: &Path) -> String {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
-    if let Some(home) = home {
-        let home = PathBuf::from(home);
-        if let Ok(rest) = path.strip_prefix(&home) {
-            return if rest.as_os_str().is_empty() {
-                "~".to_owned()
-            } else {
-                format!("~/{}", rest.display())
-            };
-        }
+    if let Some(home) = zcv_settings::home_dir()
+        && let Ok(rest) = path.strip_prefix(&home)
+    {
+        return if rest.as_os_str().is_empty() {
+            "~".to_owned()
+        } else {
+            format!("~/{}", rest.display())
+        };
     }
     path.display().to_string()
 }

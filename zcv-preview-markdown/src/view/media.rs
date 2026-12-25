@@ -10,7 +10,7 @@ use zcv_language::{
     LanguageRegistry, SnippetHighlightCancellation, highlight_snippet_with_cancellation,
 };
 
-use crate::document::{Block, BlockKind, Inline};
+use crate::document::{Block, BlockKind, Inline, visit_blocks};
 
 use super::MarkdownPreviewView;
 
@@ -209,36 +209,25 @@ pub(super) fn collect_math_sources(blocks: &[Block]) -> HashMap<String, bool> {
             }
         }
     }
-    fn visit(blocks: &[Block], sources: &mut HashMap<String, bool>) {
-        for block in blocks {
-            match &block.kind {
-                BlockKind::Math { source, display } => {
-                    sources.entry(source.clone()).or_insert(*display);
+    visit_blocks(blocks, &mut |block| match &block.kind {
+        BlockKind::Math { source, display } => {
+            sources.entry(source.clone()).or_insert(*display);
+        }
+        BlockKind::Heading { content, .. } | BlockKind::Paragraph(content) => {
+            collect_inline(content, &mut sources);
+        }
+        BlockKind::Table { header, rows, .. } => {
+            for cell in header {
+                collect_inline(cell, &mut sources);
+            }
+            for row in rows {
+                for cell in row {
+                    collect_inline(cell, &mut sources);
                 }
-                BlockKind::Heading { content, .. } | BlockKind::Paragraph(content) => {
-                    collect_inline(content, sources);
-                }
-                BlockKind::Table { header, rows, .. } => {
-                    for cell in header {
-                        collect_inline(cell, sources);
-                    }
-                    for row in rows {
-                        for cell in row {
-                            collect_inline(cell, sources);
-                        }
-                    }
-                }
-                BlockKind::Quote(children) => visit(children, sources),
-                BlockKind::List { items, .. } => {
-                    for item in items {
-                        visit(item, sources);
-                    }
-                }
-                _ => {}
             }
         }
-    }
-    visit(blocks, &mut sources);
+        _ => {}
+    });
     sources
 }
 
@@ -282,24 +271,14 @@ pub(super) fn render_math(
 }
 
 pub(super) fn collect_mermaid_sources(blocks: &[Block]) -> Vec<String> {
-    fn visit(blocks: &[Block], sources: &mut Vec<String>) {
-        for block in blocks {
-            match &block.kind {
-                BlockKind::Mermaid { source } if !sources.contains(source) => {
-                    sources.push(source.clone())
-                }
-                BlockKind::Quote(children) => visit(children, sources),
-                BlockKind::List { items, .. } => {
-                    for item in items {
-                        visit(item, sources);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
     let mut sources = Vec::new();
-    visit(blocks, &mut sources);
+    visit_blocks(blocks, &mut |block| {
+        if let BlockKind::Mermaid { source } = &block.kind
+            && !sources.contains(source)
+        {
+            sources.push(source.clone());
+        }
+    });
     sources
 }
 

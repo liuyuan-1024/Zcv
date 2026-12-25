@@ -1330,52 +1330,50 @@ impl DisplayMap {
         self.refresh_annotation_decorations(cx);
     }
 
-    /// 只替换标注域装饰；diff 域与搜索域保持不变。
-    fn refresh_annotation_decorations(&mut self, cx: &mut Context<Self>) {
+    fn update_decorations(
+        &mut self,
+        cx: &mut Context<Self>,
+        update: impl FnOnce(&Self, &DisplayDecorations) -> DisplayDecorations,
+    ) {
         let Some(mut snapshot) = self.snapshot.take() else {
             return;
         };
-        let annotations = (!self.annotation_decorations.is_empty()).then(|| {
-            Arc::new(AnnotationDecorationSnapshot::from_entries(Arc::clone(
-                &self.annotation_decorations,
-            )))
-        });
-        snapshot.decorations = Arc::new(snapshot.decorations.with_annotations(annotations));
+        snapshot.decorations = Arc::new(update(self, &snapshot.decorations));
         snapshot.version += 1;
         self.snapshot = Some(snapshot);
         cx.notify();
+    }
+
+    /// 只替换标注域装饰；diff 域与搜索域保持不变。
+    fn refresh_annotation_decorations(&mut self, cx: &mut Context<Self>) {
+        self.update_decorations(cx, |map, decorations| {
+            let annotations = (!map.annotation_decorations.is_empty()).then(|| {
+                Arc::new(AnnotationDecorationSnapshot::from_entries(Arc::clone(
+                    &map.annotation_decorations,
+                )))
+            });
+            decorations.with_annotations(annotations)
+        });
     }
 
     /// 只替换宿主 hunk 影响的 diff 域装饰；搜索域与显示拓扑保持不变。
     fn refresh_editor_hunk_decorations(&mut self, cx: &mut Context<Self>) {
-        let Some(mut snapshot) = self.snapshot.take() else {
-            return;
-        };
-        snapshot.decorations = Arc::new(
-            snapshot
-                .decorations
-                .with_diff_inputs(Arc::clone(&self.editor_hunks)),
-        );
-        snapshot.version += 1;
-        self.snapshot = Some(snapshot);
-        cx.notify();
+        self.update_decorations(cx, |map, decorations| {
+            decorations.with_diff_inputs(Arc::clone(&map.editor_hunks))
+        });
     }
 
     /// 只替换搜索域装饰；diff 域与显示拓扑保持不变。
     fn refresh_search_decorations(&mut self, cx: &mut Context<Self>) {
-        let Some(mut snapshot) = self.snapshot.take() else {
-            return;
-        };
-        let search = self.search.as_ref().map(|input| {
-            Arc::new(SearchDecorationSnapshot::from_ranges(
-                Arc::clone(&input.ranges),
-                input.active_index,
-            ))
+        self.update_decorations(cx, |map, decorations| {
+            let search = map.search.as_ref().map(|input| {
+                Arc::new(SearchDecorationSnapshot::from_ranges(
+                    Arc::clone(&input.ranges),
+                    input.active_index,
+                ))
+            });
+            decorations.with_search(search)
         });
-        snapshot.decorations = Arc::new(snapshot.decorations.with_search(search));
-        snapshot.version += 1;
-        self.snapshot = Some(snapshot);
-        cx.notify();
     }
 
     /// 按当前显示拓扑和装饰输入投影出一份完整装饰。

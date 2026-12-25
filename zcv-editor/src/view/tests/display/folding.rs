@@ -533,7 +533,7 @@ fn folded_rows_keep_the_following_line_clickable_and_editable(cx: &mut TestAppCo
             "折叠后的下一行应能通过向下移动到达；显示行数={}，光标位置={:?}",
             editor.display_snapshot(cx).line_count(),
             editor
-                .render_snapshot(cx)
+                .text_snapshot(cx)
                 .byte_to_position(editor.selections(cx).primary().head())
         );
     });

@@ -28,7 +28,7 @@ pub(super) struct PendingSelection {
 
 impl Editor {
     pub(crate) fn select_line(&mut self, line: Line, extend: bool, cx: &mut Context<Self>) {
-        let snapshot = self.render_snapshot(cx);
+        let snapshot = self.text_snapshot(cx);
         let Ok(start) = snapshot.line_start_byte(line) else {
             return;
         };

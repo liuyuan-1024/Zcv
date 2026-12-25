@@ -468,7 +468,7 @@ fn empty_diff_projection_keeps_selection_at_the_structural_boundary(cx: &mut Tes
             "退出投影的选区必须定位到空投影的唯一结构边界"
         );
         assert!(
-            editor.render_snapshot(cx).len_bytes() == MultiBufferOffset::ZERO,
+            editor.text_snapshot(cx).len_bytes() == MultiBufferOffset::ZERO,
             "渲染读取空投影时不得再触发选区 Anchor panic"
         );
     });

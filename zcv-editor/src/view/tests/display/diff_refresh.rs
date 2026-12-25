@@ -1047,7 +1047,7 @@ fn display_map_expanding_up_keeps_reference_y_and_selection(cx: &mut TestAppCont
         editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(12)), cx);
         let cursor = editor.cursor_anchor();
         assert!(editor.scroll_to(px(25.), cx));
-        let snapshot = editor.render_snapshot(cx);
+        let snapshot = editor.text_snapshot(cx);
         let reference = snapshot.excerpts().next().unwrap().output_range().start();
         editor.expand_diff_context(&path, windows(20), Some(reference), cx);
         assert_eq!(editor.scroll_top(), px(425.));

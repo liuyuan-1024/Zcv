@@ -1,7 +1,6 @@
 use super::*;
 use crate::{
-    FileDisplay, FileDisplayContent,
-    file_blocks::{BlockContent, FileBlockProperties},
+    FileDisplay, FileDisplayContent, file_blocks::FileBlockProperties,
     file_display::FileDisplayLayout,
 };
 use std::collections::HashMap;
@@ -46,7 +45,7 @@ impl Editor {
                     anchor: next,
                     body_rows: DEFAULT_PAGE_BODY_ROWS,
                     header: !single,
-                    content: BlockContent::Page(page.clone()),
+                    page: page.clone(),
                 }),
             }
         }

@@ -1,6 +1,6 @@
 //! Editor 视图滚动状态。
 
-use crate::{FileBlockId, file_blocks::FileBlock};
+use crate::{FileBlockId, custom_blocks::CustomBlockId, file_blocks::FileBlock};
 use zcv_multi_buffer::MultiBufferAnchor;
 
 use gpui::{OngoingScroll, Pixels, Point, TouchPhase, point, px};
@@ -59,7 +59,7 @@ enum PendingAutoscroll {
     /// 最小滚动：目标行进出视口才滚动（正常编辑跟随）。
     Fit(MultiBufferAnchor, DisplayBias),
     FileBlock(FileBlockId),
-    FitBlock(FileBlockId, usize),
+    FitCustomBlock(CustomBlockId),
     /// 顶部相对定位：目标行固定在视口顶部下方指定行数（导航跳转）。
     TopRelative {
         anchor: MultiBufferAnchor,
@@ -256,8 +256,8 @@ impl ScrollManager {
         });
     }
 
-    pub(super) fn reveal_block(&mut self, id: FileBlockId, height: usize) {
-        self.pending_autoscroll = Some(PendingAutoscroll::FitBlock(id, height));
+    pub(super) fn reveal_custom_block(&mut self, id: CustomBlockId) {
+        self.pending_autoscroll = Some(PendingAutoscroll::FitCustomBlock(id));
     }
     pub(crate) fn request_file_block(&mut self, id: FileBlockId) {
         self.pending_autoscroll = Some(PendingAutoscroll::FileBlock(id));
@@ -266,9 +266,12 @@ impl ScrollManager {
     /// 应用待自动滚动的垂直部分；目标显示点由锚点按当前布局快照解析。
     fn apply_autoscroll(&mut self, pending: PendingAutoscroll, snapshot: &DisplaySnapshot) {
         match pending {
-            PendingAutoscroll::FitBlock(id, height) => {
-                if let Some(row) = snapshot.row_for_file_block(id) {
+            PendingAutoscroll::FitCustomBlock(id) => {
+                if let Some((row, height, measured)) = snapshot.custom_block_info(id) {
                     self.ensure_rows_visible(row, height, snapshot);
+                    if !measured {
+                        self.pending_autoscroll = Some(PendingAutoscroll::FitCustomBlock(id));
+                    }
                 }
             }
             PendingAutoscroll::FileBlock(id) => {

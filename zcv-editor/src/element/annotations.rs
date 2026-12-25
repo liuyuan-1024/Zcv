@@ -2,7 +2,9 @@
 
 use std::{collections::BTreeSet, ops::Range, rc::Rc};
 
-use gpui::{App, Bounds, DispatchPhase, Entity, MouseMoveEvent, Pixels, Rgba, Window, fill, point, px};
+use gpui::{
+    App, Bounds, DispatchPhase, Entity, MouseMoveEvent, Pixels, Rgba, Window, fill, point, px,
+};
 use zcv_multi_buffer::{MultiBufferOffset, MultiBufferRange};
 use zcv_text::Line;
 use zcv_theme::color;
@@ -192,10 +194,7 @@ pub(super) fn paint_text_highlights(
         for shape in &paint.text_shapes {
             let y = layout.lines[shape.index].origin.y;
             paint_selection_segment(
-                Bounds::from_corners(
-                    point(shape.start_x, y),
-                    point(shape.end_x, y + line_height),
-                ),
+                Bounds::from_corners(point(shape.start_x, y), point(shape.end_x, y + line_height)),
                 shape.corners,
                 corner_radius,
                 fill_color.into(),

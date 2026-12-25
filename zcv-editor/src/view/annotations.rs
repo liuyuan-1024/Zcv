@@ -4,14 +4,12 @@ mod card;
 mod draft;
 
 use super::*;
-use crate::file_blocks::{BlockContent, FileBlock, FileBlockId, FileBlockProperties};
-use card::{CARD_MAX_WIDTH, CardMetrics, annotation_color, card_body, card_header_height};
-use draft::{Draft, draft_rows};
-use gpui::{AvailableSpace, size};
+use crate::custom_blocks::{BlockPlacement, BlockStyle, CustomBlockId, CustomBlockProperties};
+use card::annotation_color;
+use draft::Draft;
 use std::collections::HashSet;
 use zcv_actions::{NextAnnotation, PrevAnnotation, ToggleAllAnnotations, ToggleAnnotationAtCursor};
 use zcv_project::{AnnotationId, AnnotationStatus, Attachment, Project, ProjectEvent};
-use zcv_theme::scale;
 
 #[derive(Default)]
 pub(super) struct AnnotationView {
@@ -21,7 +19,8 @@ pub(super) struct AnnotationView {
     originals: HashSet<(PathBuf, AnnotationId)>,
     draft: Option<Draft>,
     drag: Option<Line>,
-    measured_at: Option<CardMetrics>,
+    block_ids: HashSet<CustomBlockId>,
+    draft_block_id: Option<CustomBlockId>,
 }
 
 #[cfg(test)]
@@ -61,9 +60,9 @@ fn last_line(s: &MultiBufferSnapshot, range: &Range<MultiBufferOffset>) -> Line 
     }
 }
 
-fn after_line(s: &MultiBufferSnapshot, range: Range<MultiBufferOffset>) -> MultiBufferAnchor {
-    let line = last_line(s, &range);
-    s.line_start_byte(Line::new(line.get() + 1))
+fn line_anchor(s: &MultiBufferSnapshot, range: &Range<MultiBufferOffset>) -> MultiBufferAnchor {
+    let line = last_line(s, range);
+    s.line_start_byte(line)
         .map(|p| s.anchor_at(p, Affinity::Before))
         .unwrap_or(MultiBufferAnchor::Max)
 }
@@ -161,45 +160,14 @@ impl Editor {
     }
 
     pub(super) fn sync_annotations(&mut self, cx: &mut Context<Self>) {
-        self.annotations.measured_at = None;
-        self.project_annotations(None, cx);
-        cx.notify();
-    }
-
-    fn project_annotations(
-        &mut self,
-        mut layout: Option<(&mut Window, CardMetrics)>,
-        cx: &mut Context<Self>,
-    ) {
         if !self.can_annotate() {
             return;
         }
         let s = self.text_snapshot(cx);
         let marks = self.annotation_marks(cx);
-        let mut blocks = vec![];
-        let mut push = |cx: &App, path: PathBuf, id: Option<String>, anchor, body_rows| {
-            let content = BlockContent::Annotation { id };
-            let block_id = self
-                .display_map
-                .read(cx)
-                .annotation_block_id(&path, &content)
-                .unwrap_or_else(|| {
-                    let id = FileBlockId(self.next_file_block_id);
-                    self.next_file_block_id += 1;
-                    id
-                });
-            blocks.push(FileBlock {
-                id: block_id,
-                properties: FileBlockProperties {
-                    display_path: path.clone(),
-                    path,
-                    content,
-                    header: false,
-                    anchor,
-                    body_rows,
-                },
-            });
-        };
+        let mut blocks = Vec::new();
+        let mut has_draft = false;
+
         for m in marks {
             if !m.expanded {
                 continue;
@@ -212,56 +180,65 @@ impl Editor {
             {
                 continue;
             }
-            let anchor = after_line(&s, m.range.clone());
-            let mut rows = 2;
-            if let Some((window, metrics)) = layout.as_mut() {
-                let outer_py = scale::to_pixels(scale::S4, window) * 2.;
-                let inner_py = scale::to_pixels(scale::S6, window) * 2.;
-                let border = px(2.);
-                let project = self.annotations.project.as_ref().unwrap().read(cx);
-                let Some(a) = project.annotations_for_path(&m.path).find(|a| a.id == m.id) else {
-                    continue;
-                };
-                let original = self.annotations.originals.contains(&m.key());
-                let mut body = card_body(a, original, window, cx).into_any_element();
-                let card_width = (metrics.width - scale::to_pixels(scale::S12, window))
-                    .max(px(0.))
-                    .min(px(CARD_MAX_WIDTH));
-                let inner_width =
-                    (card_width - border - scale::to_pixels(scale::S10, window) * 2.).max(px(1.));
-                let body_height = body
-                    .layout_as_root(
-                        size(
-                            AvailableSpace::Definite(inner_width),
-                            AvailableSpace::MinContent,
-                        ),
+            let anchor = line_anchor(&s, &m.range);
+            let path = m.path;
+            let id = m.id;
+            let render_path = path.clone();
+            blocks.push(CustomBlockProperties {
+                anchor,
+                placement: BlockPlacement::Below,
+                priority: 0,
+                height: None,
+                style: BlockStyle::AlignedToText,
+                file_path: Some(path),
+                render: Arc::new(move |ctx, window, cx| {
+                    Editor::annotation_card(
+                        ctx.editor,
+                        ctx.block_id,
+                        &render_path,
+                        Some(&id),
                         window,
                         cx,
                     )
-                    .height;
-                let total_height = outer_py
-                    + border
-                    + inner_py
-                    + metrics.header
-                    + scale::to_pixels(scale::S4, window)
-                    + body_height;
-                rows = (total_height / metrics.line).ceil().max(1.) as usize;
-            }
-            push(cx, m.path, Some(m.id), anchor, rows);
+                }),
+            });
         }
+
         if let Some(d) = &self.annotations.draft
             && let Some(range) = d.range(&s)
         {
-            let input_rows = Draft::input_rows(&d.input, cx);
-            let rows = if let Some((window, metrics)) = layout.as_ref() {
-                draft_rows(input_rows, metrics.ui_line, metrics.line, window, cx)
-            } else {
-                input_rows
-            };
-            push(cx, d.path.clone(), None, after_line(&s, range), rows);
+            has_draft = true;
+            let anchor = line_anchor(&s, &range);
+            let path = d.path.clone();
+            let render_path = path.clone();
+            blocks.push(CustomBlockProperties {
+                anchor,
+                placement: BlockPlacement::Below,
+                priority: 1,
+                height: None,
+                style: BlockStyle::AlignedToText,
+                file_path: Some(path),
+                render: Arc::new(move |ctx, window, cx| {
+                    Editor::annotation_card(
+                        ctx.editor,
+                        ctx.block_id,
+                        &render_path,
+                        None,
+                        window,
+                        cx,
+                    )
+                }),
+            });
         }
-        self.display_map
-            .update(cx, |map, cx| map.set_annotation_blocks(blocks, cx));
+
+        let old_ids = std::mem::take(&mut self.annotations.block_ids);
+        let inserted = self
+            .display_map
+            .update(cx, |map, cx| map.replace_blocks(&old_ids, blocks, cx));
+        self.annotations.draft_block_id = has_draft.then(|| inserted.last().copied()).flatten();
+        self.annotations.block_ids = inserted.into_iter().collect();
+        self.advance_snapshots(cx);
+        cx.notify();
     }
 
     fn toggle_marks(&mut self, marks: Vec<Mark>, cx: &mut Context<Self>) {

@@ -4,6 +4,7 @@
 //! 这样搜索、diff、诊断等宿主只负责提供 excerpts，滚动、命中测试、选区和通用文件标题都由 Editor 复用同一条管线。
 
 use crate::ExcerptGap;
+use crate::custom_blocks::{BlockPlacement, CustomBlock, CustomBlockId};
 use crate::file_blocks::{FileBlock, FileBlockId};
 
 use std::{
@@ -37,7 +38,7 @@ pub(crate) enum DisplayBlockKind {
     ExcerptBoundary,
     ExcerptEnd,
     FileBody,
-    Annotation,
+    Custom,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +51,7 @@ pub(crate) struct DisplayBlock {
 pub(crate) enum DisplayBlockSource {
     Text(ExcerptSnapshot),
     File(Arc<FileBlock>),
+    Custom(Arc<CustomBlock>),
 }
 
 impl DisplayBlock {
@@ -84,6 +86,7 @@ impl DisplayBlockSource {
         match self {
             Self::Text(excerpt) => excerpt.file_path(),
             Self::File(file) => &file.properties.path,
+            Self::Custom(block) => block.file_path.as_deref().unwrap_or_else(|| Path::new("")),
         }
     }
 
@@ -91,6 +94,7 @@ impl DisplayBlockSource {
         match self {
             Self::Text(excerpt) => excerpt.display_path(),
             Self::File(file) => &file.properties.display_path,
+            Self::Custom(block) => block.file_path.as_deref().unwrap_or_else(|| Path::new("")),
         }
     }
 }
@@ -109,18 +113,19 @@ pub(crate) struct StickyBufferHeader {
 /// 显示行由所在变换在输出行空间的位置决定；片段身份使用源 Anchor。
 /// 当前片段元数据在消费时从对应快照解析，不把整份 excerpt 表复制进块投影。
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct BlockPlacement {
+struct PlacedBlock {
     height: usize,
     kind: DisplayBlockKind,
     anchor: MultiBufferAnchor,
     file: Option<Arc<FileBlock>>,
+    custom: Option<Arc<CustomBlock>>,
     folded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum TransformKind {
     Text,
-    Block(Arc<BlockPlacement>),
+    Block(Arc<PlacedBlock>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -196,8 +201,10 @@ type OutputToInput = Dimensions<OutputRows, InputRows>;
 struct BlockSpec {
     wrap_row: usize,
     hidden_end: usize,
-    placement: Arc<BlockPlacement>,
+    placement: Arc<PlacedBlock>,
 }
+
+type CustomRowMap = HashMap<CustomBlockId, (DisplayRow, usize, bool)>;
 
 #[derive(Debug, Clone)]
 pub(super) struct BlockSnapshot {
@@ -207,6 +214,8 @@ pub(super) struct BlockSnapshot {
     geometry_epoch: u64,
     file_blocks: Arc<[FileBlock]>,
     file_rows: Arc<HashMap<FileBlockId, DisplayRow>>,
+    custom_blocks: Arc<[CustomBlock]>,
+    custom_rows: Arc<CustomRowMap>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -414,7 +423,7 @@ impl<'a> BlockRows<'a> {
 
 enum RowMapping<'a> {
     Text(WrapRow),
-    Block(&'a BlockPlacement),
+    Block(&'a PlacedBlock),
 }
 
 /// 块在换行投影中吞掉的行区间终点。
@@ -525,9 +534,10 @@ fn compute_specs_in_range(
             specs.push(BlockSpec {
                 wrap_row: row,
                 hidden_end,
-                placement: Arc::new(BlockPlacement {
+                placement: Arc::new(PlacedBlock {
                     anchor,
                     file: None,
+                    custom: None,
                     folded,
                     height: FILE_HEADER_HEIGHT,
                     kind: DisplayBlockKind::BufferHeader,
@@ -568,9 +578,10 @@ fn append_gap(
     specs.push(BlockSpec {
         wrap_row: row,
         hidden_end: row,
-        placement: Arc::new(BlockPlacement {
+        placement: Arc::new(PlacedBlock {
             anchor,
             file: None,
+            custom: None,
             folded: false,
             height: EXCERPT_BOUNDARY_HEIGHT,
             kind,
@@ -625,11 +636,49 @@ fn append_transforms(transforms: &mut SumTree<Transform>, mut suffix: SumTree<Tr
     transforms.append(suffix, ());
 }
 
+fn custom_block_wrap_row(snapshot: &WrapSnapshot, block: &CustomBlock) -> usize {
+    if block.anchor == MultiBufferAnchor::Max {
+        return snapshot.line_count();
+    }
+    let buffer = snapshot.buffer_snapshot();
+    let offset = buffer
+        .anchor_offset(&block.anchor)
+        .expect("自定义块锚点必须可解析");
+    let line = buffer
+        .byte_to_line(offset)
+        .expect("自定义块锚点必须位于有效行");
+    match block.placement {
+        #[cfg(test)]
+        BlockPlacement::Above => {
+            let line_start = buffer
+                .line_start_byte(line)
+                .expect("自定义块所在行必须有效");
+            snapshot
+                .offset_to_wrap_point(line_start, DisplayBias::Right)
+                .expect("自定义块边界必须可投影")
+                .row()
+                .get()
+        }
+        BlockPlacement::Below => {
+            let next_line = Line::new(line.get() + 1);
+            match buffer.line_start_byte(next_line) {
+                Ok(next_start) => snapshot
+                    .offset_to_wrap_point(next_start, DisplayBias::Right)
+                    .expect("自定义块边界必须可投影")
+                    .row()
+                    .get(),
+                Err(_) => snapshot.line_count(),
+            }
+        }
+    }
+}
+
 fn materialize_range(
     snapshot: &WrapSnapshot,
     folded: &HashSet<PathBuf>,
     rows: Range<usize>,
     files: &[FileBlock],
+    custom_blocks: &[CustomBlock],
 ) -> SumTree<Transform> {
     let mut transforms = SumTree::new(());
     let mut row = rows.start;
@@ -654,15 +703,7 @@ fn materialize_range(
         {
             continue;
         }
-        let sections = if matches!(
-            file.properties.content,
-            crate::file_blocks::BlockContent::Annotation { .. }
-        ) {
-            if folded.contains(&file.properties.path) {
-                continue;
-            }
-            vec![(DisplayBlockKind::Annotation, file.properties.body_rows)]
-        } else if file.properties.header && folded.contains(&file.properties.path) {
+        let sections = if file.properties.header && folded.contains(&file.properties.path) {
             vec![(DisplayBlockKind::BufferHeader, FILE_HEADER_HEIGHT)]
         } else if file.properties.header {
             vec![
@@ -679,26 +720,62 @@ fn materialize_range(
             specs.push(BlockSpec {
                 wrap_row: row,
                 hidden_end: row,
-                placement: Arc::new(BlockPlacement {
+                placement: Arc::new(PlacedBlock {
                     height,
                     kind,
                     anchor: file.properties.anchor,
                     file: Some(Arc::new(file.clone())),
+                    custom: None,
                     folded: folded.contains(&file.properties.path),
                 }),
             });
         }
     }
+    for custom in custom_blocks {
+        if custom.height == 0 {
+            continue;
+        }
+        if custom
+            .file_path
+            .as_ref()
+            .is_some_and(|path| folded.contains(path))
+        {
+            continue;
+        }
+        let wrap_row = custom_block_wrap_row(snapshot, custom);
+        if wrap_row < rows.start
+            || wrap_row > rows.end
+            || (wrap_row == rows.end && rows.end != snapshot.line_count())
+        {
+            continue;
+        }
+        specs.push(BlockSpec {
+            wrap_row,
+            hidden_end: wrap_row,
+            placement: Arc::new(PlacedBlock {
+                height: custom.height,
+                kind: DisplayBlockKind::Custom,
+                anchor: custom.anchor,
+                file: None,
+                custom: Some(Arc::new(custom.clone())),
+                folded: false,
+            }),
+        });
+    }
     specs.sort_by_key(|spec| {
-        (
-            spec.wrap_row,
-            match spec.placement.kind {
-                DisplayBlockKind::Annotation => 0,
-                DisplayBlockKind::ExcerptEnd => 1,
-                _ if spec.placement.file.is_some() => 1,
-                _ => 2,
+        let (group, priority, id) = match &spec.placement.custom {
+            Some(custom) => match custom.placement {
+                BlockPlacement::Below => (0, custom.priority, custom.id.0),
+                #[cfg(test)]
+                BlockPlacement::Above => (3, custom.priority, custom.id.0),
             },
-        )
+            None => match spec.placement.kind {
+                DisplayBlockKind::ExcerptEnd => (1, 0, 0),
+                _ if spec.placement.file.is_some() => (1, 0, 0),
+                _ => (2, 0, 0),
+            },
+        };
+        (spec.wrap_row, group, priority, id)
     });
     // 组合文档没有任何真实文本片段且完全由文件块承载时，底层空 MultiBuffer 的占位行不属于任何文本，由末尾文件块吸收，不投影为空文本行。
     if !files.is_empty()
@@ -809,6 +886,33 @@ fn map_patch_rows(rows: Range<usize>, edits: &[WrapEdit], reverse: bool) -> Rang
     map(rows.start, false)..map(rows.end, true)
 }
 
+fn custom_rows(transforms: &SumTree<Transform>) -> Arc<CustomRowMap> {
+    let mut result = HashMap::new();
+    let mut cursor = transforms.cursor::<OutputRows>(());
+    cursor.next();
+    while let Some(transform) = cursor.item() {
+        if let TransformKind::Block(block) = &transform.kind
+            && let Some(custom) = &block.custom
+        {
+            result.insert(
+                custom.id,
+                (
+                    DisplayRow::new(cursor.start().0),
+                    custom.height,
+                    custom.measured,
+                ),
+            );
+        }
+        cursor.next();
+    }
+    Arc::new(result)
+}
+
+fn custom_block_patch(snapshot: &WrapSnapshot, block: &CustomBlock) -> Range<usize> {
+    let row = custom_block_wrap_row(snapshot, block);
+    row.min(snapshot.line_count().saturating_sub(1))..(row + 1).min(snapshot.line_count())
+}
+
 fn file_block_patch(snapshot: &WrapSnapshot, file: &FileBlock) -> Range<usize> {
     let offset = snapshot
         .buffer_snapshot()
@@ -847,14 +951,17 @@ impl BlockSnapshot {
         wrap_snapshot: WrapSnapshot,
         folded_files: &Arc<HashSet<PathBuf>>,
         file_blocks: &Arc<[FileBlock]>,
+        custom_blocks: &Arc<[CustomBlock]>,
     ) -> Self {
         let transforms = materialize_range(
             &wrap_snapshot,
             folded_files,
             0..wrap_snapshot.line_count(),
             file_blocks,
+            custom_blocks,
         );
         let file_rows = file_rows(&transforms);
+        let custom_rows = custom_rows(&transforms);
         let snapshot = Self {
             wrap_snapshot,
             transforms,
@@ -862,6 +969,8 @@ impl BlockSnapshot {
             geometry_epoch: 0,
             file_blocks: file_blocks.clone(),
             file_rows,
+            custom_blocks: custom_blocks.clone(),
+            custom_rows,
         };
         snapshot.check_invariants();
         snapshot
@@ -875,7 +984,10 @@ impl BlockSnapshot {
         self.transforms.summary().expanded_headers > 0
     }
 
-    fn source_for_placement(&self, placement: &BlockPlacement) -> Option<DisplayBlockSource> {
+    fn source_for_placement(&self, placement: &PlacedBlock) -> Option<DisplayBlockSource> {
+        if let Some(custom) = &placement.custom {
+            return Some(DisplayBlockSource::Custom(custom.clone()));
+        }
         if let Some(file) = &placement.file {
             return Some(DisplayBlockSource::File(file.clone()));
         }
@@ -885,6 +997,14 @@ impl BlockSnapshot {
 
     pub(super) fn file_blocks_match(&self, files: &Arc<[FileBlock]>) -> bool {
         Arc::ptr_eq(&self.file_blocks, files)
+    }
+
+    pub(super) fn custom_blocks_match(&self, blocks: &Arc<[CustomBlock]>) -> bool {
+        Arc::ptr_eq(&self.custom_blocks, blocks)
+    }
+
+    pub(super) fn custom_block_info(&self, id: CustomBlockId) -> Option<(DisplayRow, usize, bool)> {
+        self.custom_rows.get(&id).copied()
     }
 
     pub(super) fn row_for_file_block(&self, id: FileBlockId) -> Option<DisplayRow> {
@@ -901,7 +1021,7 @@ impl BlockSnapshot {
         let TransformKind::Block(block) = &transform?.kind else {
             return None;
         };
-        if block.kind == DisplayBlockKind::Annotation {
+        if block.kind == DisplayBlockKind::Custom {
             return None;
         }
         let file = block.file.as_ref()?;
@@ -913,7 +1033,7 @@ impl BlockSnapshot {
         Some((file.id, DisplayRow::new(header), block.anchor))
     }
 
-    fn excerpt_for_placement(&self, placement: &BlockPlacement) -> Option<ExcerptSnapshot> {
+    fn excerpt_for_placement(&self, placement: &PlacedBlock) -> Option<ExcerptSnapshot> {
         let buffer = self.wrap_snapshot.buffer_snapshot();
         let offset = buffer
             .anchor_offset(&placement.anchor)
@@ -928,6 +1048,7 @@ impl BlockSnapshot {
         folded_files: &Arc<HashSet<PathBuf>>,
         wrap_edits: &[WrapEdit],
         file_blocks: &Arc<[FileBlock]>,
+        custom_blocks: &Arc<[CustomBlock]>,
     ) -> Self {
         let mut edits = wrap_edits.to_vec();
         let files_changed = !Arc::ptr_eq(&self.file_blocks, file_blocks);
@@ -973,11 +1094,51 @@ impl BlockSnapshot {
                 }
             }
         }
+        let custom_changed = !Arc::ptr_eq(&self.custom_blocks, custom_blocks);
+        let mut custom_geometry_changed = false;
+        if custom_changed {
+            let old_custom = self
+                .custom_blocks
+                .iter()
+                .map(|block| (block.id, block))
+                .collect::<HashMap<_, _>>();
+            let new_custom = custom_blocks
+                .iter()
+                .map(|block| (block.id, block))
+                .collect::<HashMap<_, _>>();
+            let ids = old_custom
+                .keys()
+                .chain(new_custom.keys())
+                .copied()
+                .collect::<HashSet<_>>();
+            for id in ids {
+                let old = old_custom.get(&id).copied();
+                let new = new_custom.get(&id).copied();
+                if let (Some(old_block), Some(new_block)) = (old, new)
+                    && old_block.geometry_eq(new_block)
+                {
+                    continue;
+                }
+                custom_geometry_changed = true;
+                if let Some(old_block) = old {
+                    let rows = custom_block_patch(&self.wrap_snapshot, old_block);
+                    let new_rows = map_patch_rows(rows.clone(), wrap_edits, false);
+                    edits.push(WrapEdit::new(rows, new_rows));
+                }
+                if let Some(new_block) = new {
+                    let rows = custom_block_patch(&wrap_snapshot, new_block);
+                    let old_rows = map_patch_rows(rows.clone(), wrap_edits, true);
+                    edits.push(WrapEdit::new(old_rows, rows));
+                }
+            }
+        }
         let boundary_change = wrap_snapshot
             .buffer_snapshot()
             .excerpt_boundary_change(self.wrap_snapshot.buffer_snapshot());
-        let mut geometry_changed =
-            files_changed || !wrap_edits.is_empty() || boundary_change.is_some();
+        let mut geometry_changed = files_changed
+            || custom_geometry_changed
+            || !wrap_edits.is_empty()
+            || boundary_change.is_some();
         if let Some((old, new)) = boundary_change {
             edits.push(WrapEdit::new(
                 with_following_boundary(&self.wrap_snapshot, old),
@@ -994,6 +1155,16 @@ impl BlockSnapshot {
                 {
                     let old = file_block_patch(&self.wrap_snapshot, file);
                     let new = file_block_patch(&wrap_snapshot, file);
+                    edits.push(WrapEdit::new(old, new));
+                }
+                for block in self
+                    .custom_blocks
+                    .iter()
+                    .chain(custom_blocks.iter())
+                    .filter(|block| block.file_path.as_ref() == Some(id))
+                {
+                    let old = custom_block_patch(&self.wrap_snapshot, block);
+                    let new = custom_block_patch(&wrap_snapshot, block);
                     edits.push(WrapEdit::new(old, new));
                 }
 
@@ -1038,6 +1209,17 @@ impl BlockSnapshot {
             }
         }
         if merged.is_empty() {
+            let custom_rows = if custom_changed {
+                let mut rows = (*self.custom_rows).clone();
+                for block in custom_blocks.iter() {
+                    if let Some((row, _, _)) = rows.get(&block.id).copied() {
+                        rows.insert(block.id, (row, block.height, block.measured));
+                    }
+                }
+                Arc::new(rows)
+            } else {
+                self.custom_rows.clone()
+            };
             let snapshot = Self {
                 wrap_snapshot,
                 transforms: self.transforms.clone(),
@@ -1045,6 +1227,8 @@ impl BlockSnapshot {
                 geometry_epoch: self.geometry_epoch,
                 file_blocks: file_blocks.clone(),
                 file_rows: self.file_rows.clone(),
+                custom_blocks: custom_blocks.clone(),
+                custom_rows,
             };
             snapshot.check_invariants();
             return snapshot;
@@ -1113,6 +1297,7 @@ impl BlockSnapshot {
                 folded_files,
                 new_start..new_end,
                 file_blocks,
+                custom_blocks,
             );
             geometry_changed |= geometry_in_range(&self.transforms, old_start..old_end)
                 != geometry_in_range(&rebuilt, 0..new_end - new_start);
@@ -1124,6 +1309,11 @@ impl BlockSnapshot {
         } else {
             self.file_rows.clone()
         };
+        let custom_rows = if geometry_changed || custom_changed {
+            custom_rows(&transforms)
+        } else {
+            self.custom_rows.clone()
+        };
         let snapshot = Self {
             wrap_snapshot,
             transforms,
@@ -1131,6 +1321,8 @@ impl BlockSnapshot {
             geometry_epoch: self.geometry_epoch + u64::from(geometry_changed),
             file_blocks: file_blocks.clone(),
             file_rows,
+            custom_blocks: custom_blocks.clone(),
+            custom_rows,
         };
         snapshot.check_invariants();
         snapshot
@@ -1175,7 +1367,7 @@ impl BlockSnapshot {
                     placement.kind,
                     DisplayBlockKind::ExcerptStart
                         | DisplayBlockKind::ExcerptEnd
-                        | DisplayBlockKind::Annotation
+                        | DisplayBlockKind::Custom
                 )
             {
                 if placement

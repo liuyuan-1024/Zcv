@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use zcv_multi_buffer::MultiBufferAnchor;
+use zcv_workspace::DefaultPage;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FileBlockId(pub(crate) u64);
@@ -14,17 +15,11 @@ pub(crate) struct FileBlockProperties {
     pub anchor: MultiBufferAnchor,
     pub body_rows: usize,
     pub header: bool,
-    pub content: BlockContent,
+    pub page: DefaultPage,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FileBlock {
     pub(crate) id: FileBlockId,
     pub(crate) properties: FileBlockProperties,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum BlockContent {
-    Page(zcv_workspace::DefaultPage),
-    Annotation { id: Option<String> },
 }

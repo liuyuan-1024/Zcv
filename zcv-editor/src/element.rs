@@ -19,9 +19,9 @@ use std::{
 
 use gpui::{
     AnyElement, App, Bounds, ContentMask, CursorStyle, Element, ElementId, ElementInputHandler,
-    Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId,
-    PaintQuad, Pixels, Point, Rgba, ShapedLine, Size, Style, TextAlign, TextRun, Window, fill,
-    point, px, relative, size,
+    Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, PaintQuad,
+    Pixels, Point, Rgba, ShapedLine, Size, Style, TextAlign, TextRun, Window, fill, point, px,
+    relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -54,7 +54,7 @@ use diff::{
     editor_hunk_marker_color, gutter_strip_width, paint_hollow_block_edges, visible_block_extent,
 };
 use gutter::{build_gutter_controls, paint_gutter};
-use header::{build_block_elements, build_sticky_buffer_header};
+use header::{build_sticky_buffer_header, layout_block_elements, prepaint_block_elements};
 use indent_guides::{IndentGuideShaper, layout_indent_guides, paint_indent_guides};
 use scrollbar::layout_scrollbar;
 use selection::{
@@ -68,24 +68,24 @@ use text::{
 
 const CARET_WIDTH: Pixels = px(2.);
 
-/// 实测宽度回写后重跑 prepaint 的最大次数。
+/// 实测宽度或块高度回写后重跑 prepaint 的最大次数。
 ///
-/// 元素实测宽度是元素与占位符文本的纯函数，正常一次回写即收敛；
-/// 该上限只保证极端情况下（例如回写同时触发水平自动滚动、改变了裁剪窗口）
+/// 元素实测宽度与自适应块高度在正常一次回写后即收敛；
+/// 该上限只保证极端情况下（例如回写同时触发滚动、改变了可见窗口）
 /// 不会无限递归，与 prepaint 深度上限同义。
-const MAX_WIDTH_WRITEBACK_PASSES: usize = 2;
+const MAX_LAYOUT_WRITEBACK_PASSES: usize = 2;
 
 pub(super) struct EditorElement {
     editor: Entity<Editor>,
-    /// 本次元素实例已因实测宽度回写重跑 prepaint 的次数。
-    width_writeback_pass: usize,
+    /// 本次元素实例已因实测宽度或自适应块高度回写重跑 prepaint 的次数。
+    layout_writeback_pass: usize,
 }
 
 impl EditorElement {
     pub(super) fn new(editor: Entity<Editor>) -> Self {
         Self {
             editor,
-            width_writeback_pass: 0,
+            layout_writeback_pass: 0,
         }
     }
 }
@@ -742,12 +742,6 @@ impl Element for EditorElement {
         let display_snapshot = self.editor.update(cx, |editor, cx| {
             editor.set_wrap_width(wrap_width, font.clone(), font_size, cx);
             editor.resize_single_default_page(bounds.size.height, line_height, cx);
-            editor.measure_annotation_cards(
-                (text_right - text_left).max(px(0.)),
-                line_height,
-                window,
-                cx,
-            );
             render_snapshot = editor.snapshot(window, cx);
             render_snapshot.display_snapshot().clone()
         });
@@ -929,16 +923,27 @@ impl Element for EditorElement {
         let widths_changed = self
             .editor
             .update(cx, |editor, cx| editor.update_renderer_widths(widths, cx));
-        if widths_changed && self.width_writeback_pass < MAX_WIDTH_WRITEBACK_PASSES {
-            self.width_writeback_pass += 1;
+        if widths_changed && self.layout_writeback_pass < MAX_LAYOUT_WRITEBACK_PASSES {
+            self.layout_writeback_pass += 1;
             return self.prepaint(None, _inspector_id, bounds, _request_layout, window, cx);
         }
         let sticky_buffer_header = display_snapshot.sticky_buffer_header(start_row);
         let sticky_source_row = sticky_buffer_header
             .as_ref()
             .map(|header| header.source_row);
-        let block_elements =
-            build_block_elements(&layout, sticky_source_row, &self.editor, window, cx);
+        let (laid_out_blocks, resized_blocks) =
+            layout_block_elements(&layout, sticky_source_row, &self.editor, window, cx);
+        let block_height_changed = if resized_blocks.is_empty() {
+            false
+        } else {
+            self.editor
+                .update(cx, |editor, cx| editor.resize_blocks(resized_blocks, cx))
+        };
+        if block_height_changed && self.layout_writeback_pass < MAX_LAYOUT_WRITEBACK_PASSES {
+            self.layout_writeback_pass += 1;
+            return self.prepaint(None, _inspector_id, bounds, _request_layout, window, cx);
+        }
+        let block_elements = prepaint_block_elements(laid_out_blocks, window, cx);
         let (sticky_buffer_header, sticky_header_bottom) =
             if let Some(sticky) = sticky_buffer_header {
                 let (element, origin_y) = build_sticky_buffer_header(

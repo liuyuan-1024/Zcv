@@ -730,6 +730,18 @@ impl Editor {
         changed
     }
 
+    pub(crate) fn resize_blocks(
+        &mut self,
+        heights: std::collections::HashMap<crate::custom_blocks::CustomBlockId, usize>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let changed = self
+            .display_map
+            .update(cx, |map, cx| map.resize_blocks(heights, cx));
+        self.advance_snapshots(cx);
+        changed
+    }
+
     pub fn file_path(&self, cx: &App) -> Option<PathBuf> {
         if self.is_single_default_page(cx) {
             return Some(

@@ -1,21 +1,11 @@
-//! 行内标注卡片渲染与高度度量。
+//! 行内标注卡片渲染（高度由 CustomBlock 通过 GPUI 实测并自动回写）。
 
 use super::*;
-use crate::file_blocks::{BlockContent, FileBlock};
 use zcv_project::{Annotation, AnnotationStatus, Attachment};
 use zcv_theme::{radius, scale};
 use zcv_ui::{Button, ButtonSize, ButtonStyle, Surface, Text, TextSize, TextTone};
 
-pub(super) const CARD_MAX_WIDTH: f32 = 720.;
-
-#[derive(Clone, Copy, PartialEq)]
-pub(super) struct CardMetrics {
-    pub(super) width: Pixels,
-    pub(super) line: Pixels,
-    pub(super) rem: Pixels,
-    pub(super) ui_line: Pixels,
-    pub(super) header: Pixels,
-}
+const CARD_MAX_WIDTH: f32 = 720.;
 
 pub(super) fn annotation_color(a: &Annotation, cx: &App) -> gpui::Rgba {
     let colors = color::current(cx);
@@ -27,7 +17,7 @@ pub(super) fn annotation_color(a: &Annotation, cx: &App) -> gpui::Rgba {
     }
 }
 
-pub(super) fn card_body(a: &Annotation, original: bool, window: &Window, cx: &App) -> gpui::Div {
+fn card_body(a: &Annotation, original: bool, window: &Window, cx: &App) -> gpui::Div {
     let base = typography_for_window(window, cx).ui_size();
     let mut body = div()
         .w_full()
@@ -48,7 +38,7 @@ pub(super) fn card_body(a: &Annotation, original: bool, window: &Window, cx: &Ap
     body
 }
 
-pub(super) fn card_header_height(ui_line: Pixels, window: &Window, cx: &App) -> Pixels {
+fn card_header_height(ui_line: Pixels, window: &Window, cx: &App) -> Pixels {
     ui_line.max(typography::ui_line_at(window.rem_size(), cx))
         + scale::to_pixels(scale::S2, window) * 2.
 }
@@ -98,43 +88,16 @@ fn card_header_bar(
 }
 
 impl Editor {
-    pub(crate) fn measure_annotation_cards(
-        &mut self,
-        width: Pixels,
-        line: Pixels,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.can_annotate() || width <= px(0.) {
-            return;
-        }
-        let ui_line = typography_for_window(window, cx).ui_line();
-        let header = card_header_height(ui_line, window, cx);
-        let metrics = CardMetrics {
-            width,
-            line,
-            rem: window.rem_size(),
-            ui_line,
-            header,
-        };
-        if self.annotations.measured_at != Some(metrics) {
-            self.project_annotations(Some((window, metrics)), cx);
-            self.annotations.measured_at = Some(metrics);
-        }
-    }
-
-    pub(crate) fn annotation_card(
+    pub(super) fn annotation_card(
         editor: &Entity<Editor>,
-        file: &FileBlock,
+        block_id: CustomBlockId,
+        path: &Path,
+        id: Option<&str>,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         let view = editor.read(cx);
-        let BlockContent::Annotation { id } = &file.properties.content else {
-            unreachable!()
-        };
-        let path = &file.properties.path;
-        let wrapper = div().size_full().py(scale::S4).pr(scale::S12);
+        let wrapper = div().w_full().py(scale::S4).pr(scale::S12);
         let shell = Surface::inline(cx)
             .shell(radius::R6)
             .w_full()
@@ -230,15 +193,15 @@ impl Editor {
         let Some(a) = project
             .read(cx)
             .annotations_for_path(path)
-            .find(|a| a.id == *id)
+            .find(|a| a.id == id)
         else {
             return wrapper.child(shell).into_any_element();
         };
-        let key = (path.clone(), id.clone());
+        let key = (path.to_path_buf(), id.to_owned());
         let original = view.annotations.originals.contains(&key);
         let title = annotation_title(a);
         let accent = annotation_color(a, cx);
-        let index = file.id.0 as usize;
+        let index = block_id.0 as usize;
         let mut bar = card_header_bar(accent, title, header_height, window, cx);
         let button = |label: &'static str, icon: &'static str, op: Operation| {
             let editor = editor.clone();

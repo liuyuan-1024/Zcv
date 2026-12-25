@@ -18,8 +18,9 @@ use super::{
     flush_text_piece,
 };
 use crate::{
+    custom_blocks::BlockStyle,
     display_map::{
-        DisplayBlockKind, DisplayRow, DisplayRowEvent, DisplaySnapshot, HighlightStyles,
+        DisplayBlockSource, DisplayRow, DisplayRowEvent, DisplaySnapshot, HighlightStyles,
         RenderedWhitespace, SearchDecorationSnapshot, byte_for_display_column, chunk_to_run,
     },
     gutter::{GutterLayout, GutterRow},
@@ -577,7 +578,11 @@ pub(super) fn layout_visible_lines_from_viewport(
                     row,
                     height,
                     origin: point(
-                        if block.kind == DisplayBlockKind::Annotation {
+                        if matches!(
+                            &block.source,
+                            DisplayBlockSource::Custom(custom)
+                                if custom.style == BlockStyle::AlignedToText
+                        ) {
                             text_bounds.left()
                         } else {
                             block_clip_bounds.left()

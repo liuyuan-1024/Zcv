@@ -1,7 +1,6 @@
 //! 行内标注草稿与 gutter 拖拽的生命周期管理。
 
 use super::*;
-use crate::file_blocks::BlockContent;
 use std::ops::RangeInclusive;
 use zcv_project::{AnnotationId, Attachment, ProjectEvent};
 
@@ -34,30 +33,13 @@ impl Draft {
         }
     }
 
-    pub(super) fn input_rows(input: &Entity<Editor>, cx: &App) -> usize {
+    fn input_rows(input: &Entity<Editor>, cx: &App) -> usize {
         input
             .read(cx)
             .display_snapshot(cx)
             .line_count()
             .clamp(MIN_INPUT_ROWS, MAX_INPUT_ROWS)
     }
-}
-
-pub(super) fn draft_rows(
-    input_rows: usize,
-    ui_line: Pixels,
-    line_height: Pixels,
-    window: &Window,
-    cx: &App,
-) -> usize {
-    let outer_py = scale::to_pixels(scale::S4, window) * 2.;
-    let inner_py = scale::to_pixels(scale::S6, window) * 2.;
-    let border = px(2.);
-    let gap = scale::to_pixels(scale::S4, window);
-    let bar_height = card_header_height(ui_line, window, cx);
-    let total_height =
-        outer_py + border + inner_py + bar_height * 2. + gap * 2. + ui_line * input_rows as f32;
-    (total_height / line_height).ceil().max(1.) as usize
 }
 
 impl Editor {
@@ -196,24 +178,8 @@ impl Editor {
             && d.is_dirty(cx)
         {
             window.focus(&d.input.read(cx).focus_handle(), cx);
-            if let Some(block_id) = self
-                .display_map
-                .read(cx)
-                .annotation_block_id(&d.path, &BlockContent::Annotation { id: None })
-            {
-                let input_rows = Draft::input_rows(&d.input, cx);
-                let rows = if window.line_height() > px(0.) {
-                    draft_rows(
-                        input_rows,
-                        typography_for_window(window, cx).ui_line(),
-                        window.line_height(),
-                        window,
-                        cx,
-                    )
-                } else {
-                    input_rows
-                };
-                self.scroll_manager.reveal_block(block_id, rows);
+            if let Some(block_id) = self.annotations.draft_block_id {
+                self.scroll_manager.reveal_custom_block(block_id);
             }
             project.update(cx, |_, cx| {
                 cx.emit(ProjectEvent::AnnotationError(
@@ -261,13 +227,13 @@ impl Editor {
             None => (None, String::new()),
         };
         window.focus(&input.read(cx).focus_handle(), cx);
-        // 宽度变化和异步折行也会改变显示行数，输入焦点和光标闪烁不触发布局更新。
+        // 宽度变化和异步折行会改变显示行数，通知外层重绘后由 CustomBlock 自动实测高度并回写。
         let mut rows = Draft::input_rows(&input, cx);
-        let subscription = cx.observe(&input, move |editor, input, cx| {
+        let subscription = cx.observe(&input, move |_, input, cx| {
             let next = Draft::input_rows(&input, cx);
             if next != rows {
                 rows = next;
-                editor.sync_annotations(cx);
+                cx.notify();
             }
         });
         self.annotations.draft = Some(Draft {
@@ -279,25 +245,8 @@ impl Editor {
             input,
         });
         self.sync_annotations(cx);
-        if let Some(d) = &self.annotations.draft
-            && let Some(id) = self
-                .display_map
-                .read(cx)
-                .annotation_block_id(&d.path, &BlockContent::Annotation { id: None })
-        {
-            let input_rows = Draft::input_rows(&d.input, cx);
-            let rows = if window.line_height() > px(0.) {
-                draft_rows(
-                    input_rows,
-                    typography_for_window(window, cx).ui_line(),
-                    window.line_height(),
-                    window,
-                    cx,
-                )
-            } else {
-                input_rows
-            };
-            self.scroll_manager.reveal_block(id, rows);
+        if let Some(block_id) = self.annotations.draft_block_id {
+            self.scroll_manager.reveal_custom_block(block_id);
         }
     }
 

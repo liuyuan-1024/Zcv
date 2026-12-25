@@ -86,6 +86,7 @@ impl TextBlockSource for crate::display_map::DisplayBlockSource {
         match self {
             Self::Text(excerpt) => excerpt,
             Self::File(_) => panic!("该测试只应出现文本文件块"),
+            Self::Custom(_) => panic!("该测试只应出现文本文件块"),
         }
     }
 }

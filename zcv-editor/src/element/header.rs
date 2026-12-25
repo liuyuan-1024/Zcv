@@ -1,8 +1,10 @@
 //! 文件头、粘性标题与文件块元素。
 
+use std::collections::HashMap;
+
 use gpui::{
     AnyElement, App, AvailableSpace, Context, ElementId, Entity, InteractiveElement, IntoElement,
-    Pixels, Point, Window, div, point, prelude::*, size,
+    Pixels, Point, Size, Window, div, point, prelude::*, size,
 };
 
 use zcv_actions::OpenExcerpts;
@@ -12,12 +14,19 @@ use zcv_ui::{Button, ButtonStyle, Divider, FileHeader, MouseInteraction};
 
 use super::EditorLayout;
 use crate::{
+    custom_blocks::{BlockContext, CustomBlockId},
     display_map::{
         DisplayBlock, DisplayBlockKind, DisplayBlockSource, DisplayRow, FILE_HEADER_HEIGHT,
         StickyBufferHeader,
     },
     view::Editor,
 };
+
+pub(super) struct LaidOutBlock {
+    element: AnyElement,
+    origin: Point<Pixels>,
+    available_space: Size<AvailableSpace>,
+}
 
 /// 普通文件标题与悬浮文件标题共用的唯一渲染入口。
 fn buffer_header_element(
@@ -72,7 +81,7 @@ fn buffer_header_element(
         );
     let start = match &block.source {
         DisplayBlockSource::Text(excerpt) => excerpt.source_range().start(),
-        DisplayBlockSource::File(_) => zcv_text::ByteOffset::ZERO,
+        DisplayBlockSource::File(_) | DisplayBlockSource::Custom(_) => zcv_text::ByteOffset::ZERO,
     };
     let open = move |cx: &mut Context<Editor>| {
         cx.emit(crate::EditorEvent::OpenExcerptsRequested {
@@ -136,8 +145,8 @@ fn buffer_header_element(
     };
     header = header.end_slot(end_slot);
     let file_id = match &block.source {
-        DisplayBlockSource::Text(_) => None,
         DisplayBlockSource::File(file) => Some(file.id),
+        DisplayBlockSource::Text(_) | DisplayBlockSource::Custom(_) => None,
     };
     let controls = delegate.and_then(|delegate| {
         delegate.render_file_header_controls(
@@ -172,17 +181,17 @@ fn buffer_header_element(
         .into_any_element()
 }
 
-/// 把 BlockMap 的虚拟块布局成真实 GPUI 元素。
-/// 文件标题属于 Editor 基础设施；
-/// 搜索、diff 等宿主只通过 MultiBuffer 元数据参与。
-pub(super) fn build_block_elements(
+/// 把 BlockMap 的虚拟块布局成真实 GPUI 元素（不执行 prepaint，以便实测高度变化时安全重排）。
+/// 文件标题属于 Editor 基础设施；搜索、diff 等宿主只通过 MultiBuffer 元数据参与。
+pub(super) fn layout_block_elements(
     layout: &EditorLayout,
     sticky_source_row: Option<DisplayRow>,
     editor: &Entity<Editor>,
     window: &mut Window,
     cx: &mut App,
-) -> Vec<AnyElement> {
-    let mut elements = Vec::with_capacity(layout.blocks.len());
+) -> (Vec<LaidOutBlock>, HashMap<CustomBlockId, usize>) {
+    let mut blocks = Vec::with_capacity(layout.blocks.len());
+    let mut resized_blocks = HashMap::new();
 
     for block in &layout.blocks {
         if block.block.kind == DisplayBlockKind::BufferHeader
@@ -190,7 +199,9 @@ pub(super) fn build_block_elements(
         {
             continue;
         }
+        let max_width = (layout.block_clip_bounds.right() - block.origin.x).max(Pixels::ZERO);
         let height = layout.line_height * block.height as f32;
+        let mut auto_height_custom = None;
         let mut element = match block.block.kind {
             DisplayBlockKind::ExcerptStart
             | DisplayBlockKind::ExcerptBoundary
@@ -220,21 +231,25 @@ pub(super) fn build_block_elements(
             DisplayBlockKind::BufferHeader => {
                 buffer_header_element(&block.block, block.row, false, editor, window, cx)
             }
-            DisplayBlockKind::Annotation => {
-                let DisplayBlockSource::File(file) = &block.block.source else {
-                    unreachable!()
+            DisplayBlockKind::Custom => {
+                let DisplayBlockSource::Custom(custom) = &block.block.source else {
+                    unreachable!("自定义块必须携带 CustomBlock 数据")
                 };
-                Editor::annotation_card(editor, file, window, cx)
+                if custom.auto_height {
+                    auto_height_custom = Some((custom.id, custom.measured));
+                }
+                let context = BlockContext {
+                    block_id: custom.id,
+                    editor,
+                };
+                (custom.render)(&context, window, cx)
             }
             DisplayBlockKind::FileBody => {
                 let DisplayBlockSource::File(file) = &block.block.source else {
                     unreachable!("文件正文块必须有文件身份")
                 };
                 let file = file.clone();
-                let crate::file_blocks::BlockContent::Page(body) = file.properties.content.clone()
-                else {
-                    unreachable!()
-                };
+                let body = file.properties.page.clone();
                 let editor = editor.clone();
                 div()
                     .size_full()
@@ -249,17 +264,51 @@ pub(super) fn build_block_elements(
             }
         };
 
-        let available_space = size(
-            AvailableSpace::Definite(
-                (layout.block_clip_bounds.right() - block.origin.x).max(Pixels::ZERO),
-            ),
-            AvailableSpace::Definite(height),
-        );
-        element.layout_as_root(available_space, window, cx);
-        element.prepaint_as_root(block.origin, available_space, window, cx);
-        elements.push(element);
+        let available_space = if let Some((id, was_measured)) = auto_height_custom {
+            let measure_space = size(
+                AvailableSpace::Definite(max_width),
+                AvailableSpace::MinContent,
+            );
+            let measured = element.layout_as_root(measure_space, window, cx);
+            let measured_rows = (measured.height / layout.line_height).ceil().max(1.) as usize;
+            if measured_rows != block.height || !was_measured {
+                resized_blocks.insert(id, measured_rows);
+            }
+            size(
+                AvailableSpace::Definite(max_width),
+                AvailableSpace::Definite(layout.line_height * measured_rows as f32),
+            )
+        } else {
+            let space = size(
+                AvailableSpace::Definite(max_width),
+                AvailableSpace::Definite(height),
+            );
+            element.layout_as_root(space, window, cx);
+            space
+        };
+        blocks.push(LaidOutBlock {
+            element,
+            origin: block.origin,
+            available_space,
+        });
     }
-    elements
+    (blocks, resized_blocks)
+}
+
+pub(super) fn prepaint_block_elements(
+    blocks: Vec<LaidOutBlock>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    blocks
+        .into_iter()
+        .map(|mut block| {
+            block
+                .element
+                .prepaint_as_root(block.origin, block.available_space, window, cx);
+            block.element
+        })
+        .collect()
 }
 
 /// 把当前文件标题固定在视口顶部；

@@ -20,7 +20,7 @@ mod tab_map;
 mod wrap_map;
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     num::NonZeroUsize,
     ops::Range,
     path::{Path, PathBuf},
@@ -28,7 +28,8 @@ use std::{
 };
 
 use crate::{
-    file_blocks::{BlockContent, FileBlock, FileBlockId},
+    custom_blocks::{CustomBlock, CustomBlockId, CustomBlockProperties},
+    file_blocks::{FileBlock, FileBlockId},
     scrollbar::{ScrollbarMarker, marker_geometry},
 };
 
@@ -301,6 +302,10 @@ impl DisplaySnapshot {
 
     pub(crate) fn row_for_file_block(&self, id: FileBlockId) -> Option<DisplayRow> {
         self.block_snapshot.row_for_file_block(id)
+    }
+
+    pub(crate) fn custom_block_info(&self, id: CustomBlockId) -> Option<(DisplayRow, usize, bool)> {
+        self.block_snapshot.custom_block_info(id)
     }
     pub(crate) fn file_block_at_row(
         &self,
@@ -1090,7 +1095,8 @@ pub(crate) struct DisplayMap {
     /// 由 BufferHeader 控制的整文件折叠；BlockMap 在 WrapMap 之上隐藏对应文本行。
     folded_files: Arc<HashSet<PathBuf>>,
     file_blocks: Arc<[FileBlock]>,
-    projection_blocks: Arc<[FileBlock]>,
+    custom_blocks: Arc<[CustomBlock]>,
+    next_custom_block_id: u64,
     /// 当前显示管线的持久派生快照；滚动和普通重绘只克隆快照，不重建 BlockSnapshot。
     snapshot: Option<DisplaySnapshot>,
     /// 组合文本源：DisplayMap 是组合文本变更与同步的唯一持有者。
@@ -1147,7 +1153,8 @@ impl DisplayMap {
             wrap_map,
             folded_files: Arc::new(HashSet::new()),
             file_blocks: Arc::from([]),
-            projection_blocks: Arc::from([]),
+            custom_blocks: Arc::from([]),
+            next_custom_block_id: 0,
             snapshot: None,
             multi_buffer: None,
             buffer_subscription: None,
@@ -1217,43 +1224,83 @@ impl DisplayMap {
             return;
         }
         self.file_blocks = blocks;
-        let annotations = self
-            .projection_blocks
-            .iter()
-            .filter(|b| matches!(b.properties.content, BlockContent::Annotation { .. }))
-            .cloned()
-            .collect();
-        self.set_annotation_blocks(annotations, cx);
-    }
-
-    pub(crate) fn annotation_block_id(
-        &self,
-        path: &Path,
-        content: &BlockContent,
-    ) -> Option<FileBlockId> {
-        self.projection_blocks
-            .iter()
-            .find(|b| b.properties.path == path && b.properties.content == *content)
-            .map(|b| b.id)
-    }
-    pub(crate) fn set_annotation_blocks(
-        &mut self,
-        annotations: Vec<FileBlock>,
-        cx: &mut Context<Self>,
-    ) {
-        let blocks: Arc<[FileBlock]> = self
-            .file_blocks
-            .iter()
-            .cloned()
-            .chain(annotations)
-            .collect();
-        if blocks == self.projection_blocks {
-            return;
-        }
-        self.projection_blocks = blocks;
         let wrap_snapshot = self.wrap_map.read(cx).snapshot().clone();
         self.commit_snapshot(&wrap_snapshot, &[], cx);
         cx.notify();
+    }
+
+    pub(crate) fn replace_blocks(
+        &mut self,
+        remove: &HashSet<CustomBlockId>,
+        insert: Vec<CustomBlockProperties>,
+        cx: &mut Context<Self>,
+    ) -> Vec<CustomBlockId> {
+        let mut next = Vec::with_capacity(self.custom_blocks.len() + insert.len());
+        let mut changed = false;
+        for block in self.custom_blocks.iter() {
+            if remove.contains(&block.id) {
+                changed = true;
+            } else {
+                next.push(block.clone());
+            }
+        }
+        let mut inserted_ids = Vec::with_capacity(insert.len());
+        for properties in insert {
+            let id = CustomBlockId(self.next_custom_block_id);
+            self.next_custom_block_id += 1;
+            inserted_ids.push(id);
+            next.push(CustomBlock::new(id, properties));
+            changed = true;
+        }
+        if !changed {
+            return inserted_ids;
+        }
+        self.custom_blocks = next.into();
+        let wrap_snapshot = self.wrap_map.read(cx).snapshot().clone();
+        self.commit_snapshot(&wrap_snapshot, &[], cx);
+        cx.notify();
+        inserted_ids
+    }
+
+    /// 回写自适应自定义块的实测行数；仅当实际行数改变时返回 `true`（触发同帧重排）。
+    pub(crate) fn resize_blocks(
+        &mut self,
+        heights: HashMap<CustomBlockId, usize>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if heights.is_empty() {
+            return false;
+        }
+        let mut next = self.custom_blocks.to_vec();
+        let mut height_changed = false;
+        let mut measured_changed = false;
+        for block in &mut next {
+            if !block.auto_height {
+                continue;
+            }
+            let Some(&rows) = heights.get(&block.id) else {
+                continue;
+            };
+            let rows = rows.max(1);
+            if block.height != rows {
+                block.height = rows;
+                height_changed = true;
+            }
+            if !block.measured {
+                block.measured = true;
+                measured_changed = true;
+            }
+        }
+        if !height_changed && !measured_changed {
+            return false;
+        }
+        self.custom_blocks = next.into();
+        let wrap_snapshot = self.wrap_map.read(cx).snapshot().clone();
+        self.commit_snapshot(&wrap_snapshot, &[], cx);
+        if height_changed {
+            cx.notify();
+        }
+        height_changed
     }
 
     /// 宿主注入的 hunk 显示输入；只替换显示链上的装饰，不影响显示拓扑。
@@ -1339,9 +1386,10 @@ impl DisplayMap {
                     && previous
                         .block_snapshot
                         .folded_files_match(&self.folded_files)
+                    && previous.block_snapshot.file_blocks_match(&self.file_blocks)
                     && previous
                         .block_snapshot
-                        .file_blocks_match(&self.projection_blocks)
+                        .custom_blocks_match(&self.custom_blocks)
             })
         {
             return;
@@ -1534,12 +1582,14 @@ impl DisplayMap {
                 wrap_snapshot.clone(),
                 &self.folded_files,
                 wrap_edits,
-                &self.projection_blocks,
+                &self.file_blocks,
+                &self.custom_blocks,
             ),
             None => BlockSnapshot::new(
                 wrap_snapshot.clone(),
                 &self.folded_files,
-                &self.projection_blocks,
+                &self.file_blocks,
+                &self.custom_blocks,
             ),
         }
     }

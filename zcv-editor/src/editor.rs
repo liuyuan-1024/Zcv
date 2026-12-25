@@ -8,6 +8,7 @@ use zcv_language::LanguageRegistry;
 use zcv_ui::{EditorFactory, ErasedEditor, ErasedEditorEvent};
 
 mod cursor_animation;
+mod custom_blocks;
 mod display_map;
 mod element;
 mod file_blocks;

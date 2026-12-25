@@ -38,7 +38,7 @@ fn language_buffer(
 /// 按显示顺序收集每个块变换携带的身份。
 ///
 /// 身份是当前块快照中虚拟块的稳定描述，可用于验证块类型和数量。
-fn block_placements(snapshot: &BlockSnapshot) -> Vec<Arc<BlockPlacement>> {
+fn block_placements(snapshot: &BlockSnapshot) -> Vec<Arc<PlacedBlock>> {
     let mut cursor = snapshot.transforms.cursor::<InputToOutput>(());
     cursor.seek(&InputRows(0), Bias::Left);
     let mut placements = Vec::new();
@@ -56,6 +56,7 @@ fn assert_current_projection(snapshot: &BlockSnapshot) {
         snapshot.wrap_snapshot.clone(),
         &snapshot.folded_files,
         &snapshot.file_blocks,
+        &snapshot.custom_blocks,
     );
     let rows = |snapshot: &BlockSnapshot| {
         let mut cursor = snapshot.rows(DisplayRow::ZERO, snapshot.line_count());
@@ -325,6 +326,7 @@ fn folding_a_middle_buffer_rebuilds_an_exact_current_block_projection(cx: &mut T
         wrap_snapshot.clone(),
         &Arc::new(HashSet::new()),
         &Arc::from([]),
+        &Arc::from([]),
     );
     let mut folded_files = HashSet::new();
     folded_files.insert(std::path::PathBuf::from("src/b.rs"));
@@ -332,6 +334,7 @@ fn folding_a_middle_buffer_rebuilds_an_exact_current_block_projection(cx: &mut T
         wrap_snapshot.clone(),
         &Arc::new(folded_files),
         &[],
+        &Arc::from([]),
         &Arc::from([]),
     );
 
@@ -379,6 +382,7 @@ fn folding_a_buffer_with_multiple_excerpts_keeps_input_coverage(cx: &mut TestApp
         wrap_snapshot.clone(),
         &Arc::new(HashSet::new()),
         &Arc::from([]),
+        &Arc::from([]),
     );
     let middle_gaps = |blocks: &BlockSnapshot| {
         let mut rows = blocks.rows(DisplayRow::ZERO, blocks.line_count());
@@ -409,6 +413,7 @@ fn folding_a_buffer_with_multiple_excerpts_keeps_input_coverage(cx: &mut TestApp
         &Arc::new(folded_files),
         &[],
         &Arc::from([]),
+        &Arc::from([]),
     );
 
     assert_eq!(
@@ -433,6 +438,7 @@ fn out_of_range_wrap_row_fails_explicitly(cx: &mut TestAppContext) {
     let block = BlockSnapshot::new(
         wrap_snapshot.clone(),
         &Arc::new(HashSet::new()),
+        &Arc::from([]),
         &Arc::from([]),
     );
 
@@ -576,6 +582,7 @@ fn block_patch_preserves_unaffected_headers_after_edit_and_removal(cx: &mut Test
         removed.wrap_snapshot().clone(),
         &Arc::new(HashSet::new()),
         &Arc::from([]),
+        &Arc::from([]),
     );
     let rows = |snapshot: &BlockSnapshot| {
         let mut cursor = snapshot.rows(DisplayRow::ZERO, snapshot.line_count());
@@ -639,6 +646,7 @@ fn block_patches_cover_disjoint_edits_wraps_and_window_changes(cx: &mut TestAppC
             snapshot.wrap_snapshot().clone(),
             &current.folded_files,
             &current.file_blocks,
+            &current.custom_blocks,
         );
         let rows = |snapshot: &BlockSnapshot| {
             let mut cursor = snapshot.rows(DisplayRow::ZERO, snapshot.line_count());
@@ -737,9 +745,7 @@ fn file_block_edits_share_incremental_projection_with_text_edits(cx: &mut TestAp
             anchor,
             body_rows,
             header: true,
-            content: crate::file_blocks::BlockContent::Page(zcv_workspace::DefaultPage::message(
-                "默认文件内容",
-            )),
+            page: zcv_workspace::DefaultPage::message("默认文件内容"),
         },
     };
     for blocks in [
@@ -775,4 +781,106 @@ fn file_block_edits_share_incremental_projection_with_text_edits(cx: &mut TestAp
         let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
         assert_current_projection(&snapshot.block_snapshot);
     }
+}
+
+#[gpui::test]
+fn custom_blocks_support_above_below_priority_resize_and_file_folding(cx: &mut TestAppContext) {
+    use crate::custom_blocks::{BlockPlacement, BlockStyle, CustomBlockProperties};
+    use gpui::{Empty, IntoElement};
+    use std::collections::{HashMap, HashSet};
+
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let source = language_buffer("a.txt", "line0\nline1\nline2\n", cx);
+    let multi = cx.new(MultiBuffer::empty_tree_ordered);
+    multi.update(cx, |buffer, cx| {
+        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(source, 0..3, cx)], cx);
+    });
+    let (subscription, snapshot) = multi.update(cx, MultiBuffer::subscribe_and_snapshot);
+    let line1_start = snapshot.line_start_byte(Line::new(1)).unwrap();
+    let line1_anchor = snapshot.anchor_at(line1_start, zcv_text::Affinity::Before);
+    let display = cx.new(|cx| {
+        let mut map = DisplayMap::new(snapshot, cx);
+        map.set_multi_buffer(multi.clone(), subscription, cx);
+        map
+    });
+
+    let make_block = |placement, priority, height| CustomBlockProperties {
+        anchor: line1_anchor,
+        placement,
+        priority,
+        height,
+        style: BlockStyle::AlignedToText,
+        file_path: Some(PathBuf::from("a.txt")),
+        render: Arc::new(|_, _, _| Empty.into_any_element()),
+    };
+    let ids = display.update(cx, |map, cx| {
+        map.replace_blocks(
+            &HashSet::new(),
+            vec![
+                make_block(BlockPlacement::Above, 2, Some(1)),
+                make_block(BlockPlacement::Above, 1, Some(1)),
+                make_block(BlockPlacement::Below, 1, None),
+            ],
+            cx,
+        )
+    });
+    let (above_late, above_first, below_auto) = (ids[0], ids[1], ids[2]);
+
+    let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
+    assert_current_projection(&snapshot.block_snapshot);
+    assert_eq!(
+        snapshot.custom_block_info(above_first),
+        Some((DisplayRow::new(3), 1, true))
+    );
+    assert_eq!(
+        snapshot.custom_block_info(above_late),
+        Some((DisplayRow::new(4), 1, true))
+    );
+    assert_eq!(
+        snapshot.custom_block_info(below_auto),
+        Some((DisplayRow::new(6), 1, false))
+    );
+    // MultiBuffer 含 2 行 BufferHeader + 3 行正文 + 末尾空行 = 6 行，叠加 3 个 1 行自定义块共 9 行。
+    assert_eq!(snapshot.line_count(), 9);
+
+    let changed = display.update(cx, |map, cx| {
+        map.resize_blocks(HashMap::from([(below_auto, 3)]), cx)
+    });
+    assert!(changed);
+    let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
+    assert_current_projection(&snapshot.block_snapshot);
+    assert_eq!(
+        snapshot.custom_block_info(below_auto),
+        Some((DisplayRow::new(6), 3, true))
+    );
+    assert_eq!(snapshot.line_count(), 11);
+
+    // 关联文件折叠时自定义块随之隐藏，展开后恢复原高度与位置。
+    display.update(cx, |map, cx| {
+        map.set_files_folded([PathBuf::from("a.txt")], true, cx);
+    });
+    let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
+    assert_current_projection(&snapshot.block_snapshot);
+    assert_eq!(snapshot.custom_block_info(below_auto), None);
+
+    display.update(cx, |map, cx| {
+        map.set_files_folded([PathBuf::from("a.txt")], false, cx);
+    });
+    let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
+    assert_current_projection(&snapshot.block_snapshot);
+    assert_eq!(
+        snapshot.custom_block_info(below_auto),
+        Some((DisplayRow::new(6), 3, true))
+    );
+
+    display.update(cx, |map, cx| {
+        map.replace_blocks(
+            &HashSet::from([above_first, above_late, below_auto]),
+            Vec::new(),
+            cx,
+        );
+    });
+    let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
+    assert_current_projection(&snapshot.block_snapshot);
+    assert_eq!(snapshot.line_count(), 6);
 }

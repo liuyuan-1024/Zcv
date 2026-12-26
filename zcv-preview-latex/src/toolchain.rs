@@ -12,6 +12,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
+use gpui_util::new_std_command;
 
 pub(super) struct CompiledPdf {
     // 先关闭 PDF，再清理编译目录。
@@ -71,7 +72,7 @@ impl Toolchain {
         pdf_name: &Path,
     ) -> Result<CompiledPdf> {
         let version = run(
-            Command::new(&self.xelatex)
+            new_std_command(&self.xelatex)
                 .env("PATH", &self.search_path)
                 .current_dir(parent)
                 .arg("--version"),
@@ -118,7 +119,7 @@ impl Toolchain {
         };
         let mut outdir = OsString::from("-outdir=");
         outdir.push(relative_staging);
-        let mut command = Command::new(&self.latexmk);
+        let mut command = new_std_command(&self.latexmk);
         command
             .env("PATH", &self.search_path)
             .current_dir(parent)
@@ -139,7 +140,7 @@ impl Toolchain {
 }
 
 fn run(command: &mut Command, operation: &str) -> Result<Output> {
-    platform::output(command).with_context(|| {
+    command.output().with_context(|| {
         format!(
             "{operation}失败（{}）",
             Path::new(command.get_program()).display()

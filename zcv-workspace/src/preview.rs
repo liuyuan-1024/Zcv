@@ -7,9 +7,10 @@ use std::{
     sync::Arc,
 };
 
+use anyhow::Context as _;
 use gpui::{App, Context, Entity, EntityId, FocusHandle, Subscription, Window};
 use zcv_multi_buffer::MultiBuffer;
-use zcv_project::Project;
+use zcv_project::{FileSaveConflictPolicy, Project};
 
 use crate::{
     Item, ItemEvent, ItemHandle, LoadedFile, OpenOptions, Pane, SplitDirection, Workspace,
@@ -109,7 +110,7 @@ fn source_provider_for(path: &Path, cx: &App) -> Option<Arc<dyn PreviewProvider>
 
 /// 用户显式触发的外部源码预览，例如通过系统阅读器或默认浏览器打开。
 pub trait ExternalPreviewProvider: Send + Sync + 'static {
-    fn supports(&self, item: &dyn ItemHandle, path: &Path, cx: &App) -> bool;
+    fn supports(&self, path: &Path, cx: &App) -> bool;
 
     fn label(&self) -> &'static str;
 
@@ -143,6 +144,24 @@ pub(crate) enum PreviewAction {
     },
 }
 
+impl Workspace {
+    /// 外部预览只消费已落盘的源码，发生冲突时禁止覆盖。
+    pub fn save_preview_source(
+        &self,
+        item: &dyn ItemHandle,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl Future<Output = anyhow::Result<()>> + use<> {
+        let save = item.save(
+            self.project().clone(),
+            FileSaveConflictPolicy::Reject,
+            window,
+            cx,
+        );
+        async move { save.await.context("保存预览源文件失败") }
+    }
+}
+
 impl PreviewAction {
     pub(crate) fn for_item(item: &dyn ItemHandle, cx: &App) -> Option<Self> {
         if let Some(preview) = item.as_preview_item(cx) {
@@ -158,7 +177,12 @@ impl PreviewAction {
                     path: path.clone(),
                 })
             }
-            RegisteredPreview::External(provider) if provider.supports(item, &path, cx) => {
+            RegisteredPreview::External(provider)
+                if provider.supports(&path, cx)
+                    && item
+                        .multi_buffer(cx)
+                        .is_some_and(|mb| mb.read(cx).singleton_source().is_some()) =>
+            {
                 Some(Self::External {
                     provider: Arc::clone(provider),
                     path: path.clone(),

@@ -4,10 +4,7 @@ mod platform;
 
 use std::path::{Path, PathBuf};
 
-use anyhow::Context as _;
 use gpui::{App, AppContext as _, Context, Window};
-use zcv_editor::Editor;
-use zcv_project::FileSaveConflictPolicy;
 use zcv_ui::ToastKind;
 use zcv_workspace::{ExternalPreviewProvider, ItemHandle, Workspace, register_external_preview};
 
@@ -26,17 +23,8 @@ fn is_html_path(path: &Path) -> bool {
 struct HtmlPreviewProvider;
 
 impl ExternalPreviewProvider for HtmlPreviewProvider {
-    fn supports(&self, item: &dyn ItemHandle, path: &Path, cx: &App) -> bool {
+    fn supports(&self, path: &Path, _cx: &App) -> bool {
         is_html_path(path)
-            && item.act_as::<Editor>(cx).is_some_and(|editor| {
-                editor.entity_id() == item.item_id()
-                    && editor
-                        .read(cx)
-                        .multi_buffer()
-                        .read(cx)
-                        .singleton_source()
-                        .is_some()
-            })
     }
 
     fn label(&self) -> &'static str {
@@ -51,53 +39,35 @@ impl ExternalPreviewProvider for HtmlPreviewProvider {
         window: &mut Window,
         cx: &mut Context<Workspace>,
     ) {
-        open_preview(workspace, item, path, window, cx);
-    }
-}
-
-fn open_preview(
-    workspace: &mut Workspace,
-    item: Box<dyn ItemHandle>,
-    path: PathBuf,
-    window: &mut Window,
-    cx: &mut Context<Workspace>,
-) {
-    let save = item.is_dirty(cx).then(|| {
-        item.save(
-            workspace.project().clone(),
-            FileSaveConflictPolicy::Reject,
-            window,
-            cx,
-        )
-    });
-    cx.spawn(async move |workspace, cx| {
-        let save_result = match save {
-            Some(task) => task.await.context("保存 HTML 文件失败"),
-            None => Ok(()),
-        };
-        let result = match save_result {
-            Ok(()) => {
+        let save = item
+            .is_dirty(cx)
+            .then(|| workspace.save_preview_source(item.as_ref(), window, cx));
+        cx.spawn(async move |workspace, cx| {
+            let result = async {
+                if let Some(task) = save {
+                    task.await?;
+                }
                 cx.background_spawn(async move { platform::open_in_default_browser(&path) })
                     .await
             }
-            Err(error) => Err(error),
-        };
-        if let Err(error) = result
-            && let Some(workspace) = workspace.upgrade()
-        {
-            workspace.update(cx, |workspace, cx| {
-                log::error!("event=浏览器预览HTML失败 error={error:#}");
-                workspace.show_toast(
-                    ToastKind::Error,
-                    format!("在默认浏览器中预览 HTML 失败：{error:#}"),
-                    vec![],
-                    None,
-                    cx,
-                );
-            });
-        }
-    })
-    .detach();
+            .await;
+            if let Err(error) = result
+                && let Some(workspace) = workspace.upgrade()
+            {
+                workspace.update(cx, |workspace, cx| {
+                    log::error!("event=浏览器预览HTML失败 error={error:#}");
+                    workspace.show_toast(
+                        ToastKind::Error,
+                        format!("在默认浏览器中预览 HTML 失败：{error:#}"),
+                        vec![],
+                        None,
+                        cx,
+                    );
+                });
+            }
+        })
+        .detach();
+    }
 }
 
 #[cfg(test)]

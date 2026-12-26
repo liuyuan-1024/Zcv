@@ -81,6 +81,7 @@ Item 事件的订阅由消费方持有，通过 App 观察事件，不把源 Ite
 - `ItemProvider::load` 只加载文档并返回 `LoadedFile`，其中的构造器持有文档模型。预览编排在加载完成后先按路径查找已有源码或预览持有的源码，只有确实需要新 Item 时才调用构造器。正常打开与布局恢复共用同一加载入口；并发打开同一路径不会重复创建视图。
 - `OpenOptions` 分别表达是否取得焦点、是否允许临时标签。浏览面板通过 `OpenOptions::from_file_click` 统一解释文件点击。单击保留面板焦点并允许临时标签，双击聚焦并固定打开的文件。变更树复用焦点规则，差异视图使用固定标签。文件菜单、快速访问和布局恢复使用固定标签策略。
 - `PreviewProvider` 只从已有源码创建派生预览，输入为 `PreviewDocument`。具体视图负责流式或画布排版，画布视图组合共享视口。
+- 工作区先识别预览项，再以路径和 `MultiBuffer::singleton_source` 限定外部预览宿主。格式提供方只按路径匹配，自行决定保存时机。`Workspace::save_preview_source` 统一拒绝覆盖冲突并附加保存错误上下文。
 - `ExternalPreviewProvider` 为活动源码提供显式预览行为，例如将 LaTeX 编译结果交给系统 PDF 阅读器。两类 Provider 共用注册表、文档工具栏的预览按钮和快捷键。显式触发时按注册顺序的逆序选取适用能力，自动打开与布局恢复只选择标签页预览。
 - 画布预览组合 `zcv_ui::CanvasViewport`。具体视图读取窗口内容缩放并显式传入，画布只根据逻辑尺寸、缩放和视口计算显示尺寸、居中与双向滚动；不查询 Workspace、Project 或文件格式。
 - 源码派生预览通过 `PreviewItem` 暴露其持有的源码 Item，右侧的 `PreviewControls` 提供「源码」按钮。独立图片是普通文件 Item，面包屑读取其文件路径，不显示「源码」按钮。

@@ -1110,7 +1110,7 @@ fn external_preview_opens_only_on_explicit_toggle(cx: &mut TestAppContext) {
     struct ExternalPreview(Arc<OnceLock<PathBuf>>);
 
     impl crate::ExternalPreviewProvider for ExternalPreview {
-        fn supports(&self, _: &dyn ItemHandle, path: &Path, _: &App) -> bool {
+        fn supports(&self, path: &Path, _: &App) -> bool {
             path.extension().is_some_and(|extension| extension == "svg")
         }
 
@@ -1133,6 +1133,9 @@ fn external_preview_opens_only_on_explicit_toggle(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let opened = Arc::new(OnceLock::new());
     cx.update(|cx| crate::register_external_preview(ExternalPreview(opened.clone()), cx));
+    let composite = cx.new(MultiBuffer::empty);
+    let source = cx.new(|cx| TestSourceItem::new(composite, "paper.svg".into(), cx));
+    cx.update(|cx| assert!(crate::preview::PreviewAction::for_item(&source, cx).is_none()));
     with_transient_file(cx, "paper.svg", |workspace, window, cx| {
         assert!(opened.get().is_none());
         let pane = workspace.active_pane().clone();

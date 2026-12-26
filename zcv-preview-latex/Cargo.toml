@@ -13,8 +13,7 @@ zcv-activity.workspace = true
 anyhow.workspace = true
 gpui.workspace = true
 tempfile.workspace = true
-zcv-editor.workspace = true
-zcv-project.workspace = true
+gpui_util.workspace = true
 zcv-ui.workspace = true
 zcv-workspace.workspace = true
 

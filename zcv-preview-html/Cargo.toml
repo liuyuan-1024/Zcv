@@ -11,8 +11,6 @@ path = "src/preview_html.rs"
 anyhow.workspace = true
 gpui.workspace = true
 log.workspace = true
-zcv-editor.workspace = true
-zcv-project.workspace = true
 zcv-ui.workspace = true
 zcv-workspace.workspace = true
 

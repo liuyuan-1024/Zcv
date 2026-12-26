@@ -10,8 +10,7 @@ use gpui::{
     App, Bounds, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Font,
     InteractiveElement, IntoElement, IsZero, MouseButton, PathBuilder, Pixels, Point, Render, Rgba,
     ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    Task, TextRun, UniformListScrollHandle, WeakEntity, Window, canvas, div, point, prelude::*, px,
-    uniform_list,
+    Task, TextRun, WeakEntity, Window, canvas, div, point, prelude::*, px, uniform_list,
 };
 use zcv_actions::{
     Backtab, DeployDocumentFind, FindNext, FindPrevious, Tab, ToggleCaseSensitive, ToggleRegex,
@@ -29,7 +28,7 @@ use zcv_theme::{
 };
 use zcv_ui::{
     Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, DividerTone, ListItem,
-    MouseInteraction, Scrollbar, TextSize, TooltipSpec,
+    MouseInteraction, Scrollbar, TextSize, TooltipSpec, UniformListScroll,
 };
 use zcv_workspace::{
     Direction, Item, ItemHandle, SearchEvent, SearchableItem, SearchableItemHandle,
@@ -109,8 +108,7 @@ pub(crate) struct GitGraphView {
     selected: Option<usize>,
     search_matches: Vec<usize>,
     active_search_match: Option<usize>,
-    scroll_handle: UniformListScrollHandle,
-    scrollbar: Scrollbar<UniformListScrollHandle>,
+    scroll: UniformListScroll,
     horizontal_scroll_handle: ScrollHandle,
     horizontal_scrollbar: Scrollbar<ScrollHandle>,
     column_widths: [Pixels; COLUMN_COUNT],
@@ -136,9 +134,7 @@ impl FindToolbarHost for GitGraphView {
 impl GitGraphView {
     fn new(project: Entity<Project>, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
-        let scroll_handle = UniformListScrollHandle::default();
         let owner = cx.entity_id();
-        let scrollbar = Scrollbar::vertical(scroll_handle.clone(), owner);
         let git_store = project.read(cx).git_store();
         let language_registry = project.read(cx).language_registry();
         let find_bar = cx.new(move |cx| {
@@ -179,8 +175,7 @@ impl GitGraphView {
             selected: None,
             search_matches: Vec::new(),
             active_search_match: None,
-            scroll_handle,
-            scrollbar,
+            scroll: UniformListScroll::new(cx.entity_id()),
             horizontal_scroll_handle: horizontal_scroll_handle.clone(),
             horizontal_scrollbar: Scrollbar::horizontal(horizontal_scroll_handle, owner),
             column_widths: [COLUMN_MIN_WIDTH; COLUMN_COUNT],
@@ -529,39 +524,40 @@ impl Render for GitGraphView {
             graph_content_width,
             weak: weak.clone(),
         };
-        let mut list = uniform_list(
-            "git-graph-list",
-            len,
-            cx.processor(move |view, range: std::ops::Range<usize>, _window, cx| {
-                // 渲染到接近末尾时预加载下一批（load_more 内部对 loading/reached_end 幂等）。
-                if range.end >= len.saturating_sub(PRELOAD_ROWS) {
-                    view.load_more(cx);
-                }
-                range
-                    .filter_map(|display_index| {
-                        let index = if !has_query {
-                            display_index
-                        } else {
-                            *view.search_matches.get(display_index)?
-                        };
-                        let row = view.rows.get(index)?;
-                        Some(
-                            render_graph_row(
-                                row,
-                                index,
-                                view.selected == Some(index),
-                                row_context.clone(),
-                                cx,
+        let (mut list, vertical_bar) = self.scroll.bind_with_overlay(
+            uniform_list(
+                "git-graph-list",
+                len,
+                cx.processor(move |view, range: std::ops::Range<usize>, _window, cx| {
+                    // 渲染到接近末尾时预加载下一批（load_more 内部对 loading/reached_end 幂等）。
+                    if range.end >= len.saturating_sub(PRELOAD_ROWS) {
+                        view.load_more(cx);
+                    }
+                    range
+                        .filter_map(|display_index| {
+                            let index = if !has_query {
+                                display_index
+                            } else {
+                                *view.search_matches.get(display_index)?
+                            };
+                            let row = view.rows.get(index)?;
+                            Some(
+                                render_graph_row(
+                                    row,
+                                    index,
+                                    view.selected == Some(index),
+                                    row_context.clone(),
+                                    cx,
+                                )
+                                .into_any_element(),
                             )
-                            .into_any_element(),
-                        )
-                    })
-                    .collect()
-            }),
-        )
-        .flex_1()
-        .min_h_0()
-        .track_scroll(&self.scroll_handle);
+                        })
+                        .collect()
+                }),
+            )
+            .flex_1()
+            .min_h_0(),
+        );
         list.interactivity().base_style.restrict_scroll_to_axis = Some(true);
 
         let content = div()
@@ -594,7 +590,7 @@ impl Render for GitGraphView {
                 .relative()
                 .size_full()
                 .child(horizontal_scroll)
-                .child(self.scrollbar.overlay())
+                .child(vertical_bar)
                 .child(self.horizontal_scrollbar.overlay()),
         )
         .children(self.context_menu.render_right_click(window))
@@ -722,7 +718,7 @@ impl GitGraphView {
         if let Some(match_index) = self.active_search_match
             && let Some(row_index) = self.search_matches.get(match_index)
         {
-            self.scroll_handle
+            self.scroll
                 .scroll_to_item(*row_index, ScrollStrategy::Center);
         }
     }

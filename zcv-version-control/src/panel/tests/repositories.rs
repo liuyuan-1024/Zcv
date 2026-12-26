@@ -12,7 +12,7 @@ use crate::{
 fn panel_entries(
     cx: &VisualTestContext,
     panel: &Entity<VersionControlPanel>,
-) -> Vec<(GitSection, String)> {
+) -> Vec<(ProjectDiffKind, String)> {
     cx.read_entity(panel, |panel, _| section_entries(panel))
 }
 
@@ -110,7 +110,7 @@ fn active_tree_only_contains_paths_owned_by_the_active_repository() {
             &HashSet::new(),
             None
         )),
-        vec![(GitSection::Unstaged, "lib.rs".into())]
+        vec![(ProjectDiffKind::Unstaged, "lib.rs".into())]
     );
 }
 
@@ -133,7 +133,7 @@ fn switching_active_repository_switches_tree_contents() {
     );
     assert_eq!(
         entry_keys(&first_rows),
-        vec![(GitSection::Unstaged, "README.md".into())]
+        vec![(ProjectDiffKind::Unstaged, "README.md".into())]
     );
 
     let second_rows = flatten_rows(
@@ -144,7 +144,7 @@ fn switching_active_repository_switches_tree_contents() {
     );
     assert_eq!(
         entry_keys(&second_rows),
-        vec![(GitSection::Unstaged, "lib.rs".into())]
+        vec![(ProjectDiffKind::Unstaged, "lib.rs".into())]
     );
 }
 
@@ -458,7 +458,7 @@ fn empty_state_initializes_repository_and_builds_section_tree(cx: &mut TestAppCo
         let headers: Vec<_> = rows
             .iter()
             .filter_map(|row| match row {
-                GitRow::Header { section, .. } => Some(section.label()),
+                GitRow::Header { section, .. } => Some(crate::project_diff::diff_title(*section)),
                 GitRow::Empty(_) | GitRow::Entry(_) => None,
             })
             .collect();

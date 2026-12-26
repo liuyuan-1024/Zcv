@@ -114,7 +114,7 @@ impl VersionControlPanel {
 }
 
 /// 行列表 → (分组, 显示名) 序列。
-pub(super) fn entry_keys(rows: &[GitRow]) -> Vec<(GitSection, String)> {
+pub(super) fn entry_keys(rows: &[GitRow]) -> Vec<(ProjectDiffKind, String)> {
     rows.iter()
         .filter_map(|row| match row {
             GitRow::Entry(entry) => Some((entry.section, entry.name.clone())),
@@ -157,7 +157,7 @@ pub(super) fn init_test_context(cx: &mut TestAppContext) {
 }
 
 /// 面板行模型中各条目的 (分组, 显示名) 序列。
-pub(super) fn section_entries(panel: &VersionControlPanel) -> Vec<(GitSection, String)> {
+pub(super) fn section_entries(panel: &VersionControlPanel) -> Vec<(ProjectDiffKind, String)> {
     panel
         .state
         .borrow()

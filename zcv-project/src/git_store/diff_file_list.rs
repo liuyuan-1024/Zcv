@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use zcv_git::{FileStatus, GitRevision, StatusCode};
 use zcv_path::compare_tree_entries;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ProjectDiffKind {
     Staged,
     Unstaged,

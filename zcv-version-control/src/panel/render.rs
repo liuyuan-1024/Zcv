@@ -4,31 +4,36 @@ use std::{cell::RefCell, path::Path, rc::Rc};
 
 use gpui::{
     AnyElement, App, AvailableSpace, Context, Div, ElementId, Entity, FocusHandle, Pixels, Render,
-    SharedString, UniformListScrollHandle, WeakEntity, Window, div, prelude::*, size, uniform_list,
+    SharedString, WeakEntity, Window, div, prelude::*, size, uniform_list,
 };
 use zcv_actions::{Commit, ToggleStaged, Uncommit};
 use zcv_activity::ActivityPhase;
 use zcv_editor::Editor;
-use zcv_git::{DiffStat, FileStatus, FileStatusTone};
+use zcv_git::{DiffStat, FileStatus};
 use zcv_keymap::display_shortcut;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{DiffGrouping, GitOperationKind, GitScanState, RemoteOperationState};
 use zcv_theme::{color, radius, scale};
 use zcv_ui::{
     Bar, Button, ButtonSize, ButtonStyle, Checkbox, Clickable, Divider, DividerTone, IconFrame,
-    MouseInteraction, Scrollbar, Surface, SvgIcon, Text, TooltipSpec, TreeDisclosure, TreeNodeRow,
-    TreeRowFrame, TreeState, content_inset, control_inset, selection_border, tree_row_label,
-    tree_vertical_inset,
+    MouseInteraction, Surface, SvgIcon, Text, TooltipSpec, TreeDisclosure, TreeNodeRow,
+    TreeRowFrame, TreeState, UniformListScroll, content_inset, control_inset, selection_border,
+    tree_row_label, tree_vertical_inset,
 };
 use zcv_workspace::OpenOptions;
 
-use super::{COMMIT_LINES, GitRow, GitSection, Role, VersionControlPanel, row_entry_key};
-use crate::{branch_picker::BranchPicker, repository_picker::RepositoryPicker};
+use super::{
+    COMMIT_LINES, GitRow, ProjectDiffKind, Role, VersionControlPanel, row_entry_key,
+    section_empty_message,
+};
+use crate::{
+    branch_picker::BranchPicker, project_diff::diff_title, repository_picker::RepositoryPicker,
+};
 
 #[derive(Clone)]
 struct GitPanelRenderContext {
     grouped: bool,
-    state: Rc<RefCell<TreeState<(GitSection, AbsolutePathBuf), GitRow>>>,
+    state: Rc<RefCell<TreeState<(ProjectDiffKind, AbsolutePathBuf), GitRow>>>,
     rows: Rc<[GitRow]>,
     focus: FocusHandle,
     /// 条目点击直接调用 Entity 方法。
@@ -53,8 +58,7 @@ impl Render for VersionControlPanel {
                     weak: cx.weak_entity(),
                 };
                 render_list(
-                    &self.scroll_handle,
-                    &self.scrollbar,
+                    &self.scroll,
                     render_context,
                     self.changes_tree_focus.is_focused(window),
                     window,
@@ -290,6 +294,21 @@ fn remote_operation_label(state: &RemoteOperationState) -> Option<&'static str> 
     })
 }
 
+fn render_diff_stat(stat: DiffStat, cx: &App) -> Option<[Div; 2]> {
+    if stat.added == 0 && stat.deleted == 0 {
+        return None;
+    }
+    let colors = color::current(cx);
+    Some([
+        div()
+            .text_color(colors.version_control_added)
+            .child(format!("+{}", stat.added)),
+        div()
+            .text_color(colors.version_control_deleted)
+            .child(format!("−{}", stat.deleted)),
+    ])
+}
+
 /// 面板统计行：活动仓库的新增/删除行数，右侧是版本控制图入口。
 fn render_stats_row(
     total: DiffStat,
@@ -298,7 +317,6 @@ fn render_stats_row(
     window: &Window,
     cx: &App,
 ) -> Div {
-    let colors = color::current(cx);
     let grouped = *grouping.read(cx) == DiffGrouping::Role;
     let toggle = Button::icon(
         "version-control-grouping",
@@ -342,7 +360,7 @@ fn render_stats_row(
                 .id(ElementId::Name("version-control-total-diff".into()))
                 .label("变更行数统计"),
         )
-        .when(total.added > 0 || total.deleted > 0, |counts| {
+        .when_some(render_diff_stat(total, cx), |counts, numbers| {
             // 复用 IconFrame 单侧透明留白作为数字间距，使 `±` 到 `+N` 与 `+N` 到 `−M` 等距。
             let number_gap = content_inset(window) - control_inset(window, cx);
             counts.child(
@@ -352,16 +370,7 @@ fn render_stats_row(
                     .items_center()
                     .gap_x(number_gap)
                     .gap_y(scale::S2)
-                    .child(
-                        div()
-                            .text_color(colors.version_control_added)
-                            .child(format!("+{}", total.added)),
-                    )
-                    .child(
-                        div()
-                            .text_color(colors.version_control_deleted)
-                            .child(format!("−{}", total.deleted)),
-                    ),
+                    .children(numbers),
             )
         });
 
@@ -396,60 +405,63 @@ fn render_stats_row(
 }
 
 fn render_list(
-    scroll_handle: &UniformListScrollHandle,
-    scrollbar: &Scrollbar<UniformListScrollHandle>,
+    scroll: &UniformListScroll,
     render_context: GitPanelRenderContext,
     changes_tree_focused: bool,
     window: &Window,
     cx: &App,
 ) -> gpui::UniformList {
-    let handle = scroll_handle.clone();
     let len = render_context.rows.len();
-    uniform_list("version-control-list", len, move |range, window, cx| {
-        let state = render_context.state.borrow();
-        let rows = &render_context.rows;
-        let selected = state.selected().cloned();
-        range
-            .filter_map(|index| {
-                rows.get(index).map(|row| {
-                    let sel = row_entry_key(row) == selected;
-                    div()
-                        .id(("version-control-context-row", index))
-                        .debug_selector(move || format!("version-control-list-row-{index}"))
-                        .on_context_press({
-                            let weak = render_context.weak.clone();
-                            let target = row.clone();
-                            move |event, window, cx| {
-                                let _ = weak.update(cx, |panel, cx| {
-                                    panel.deploy_context_menu(&target, event.position, window, cx)
-                                });
-                            }
-                        })
-                        .child(render_row(
-                            row,
-                            sel,
-                            changes_tree_focused,
-                            &render_context,
-                            window,
-                            cx,
-                        ))
-                        .into_any_element()
+    scroll.bind(
+        uniform_list("version-control-list", len, move |range, window, cx| {
+            let state = render_context.state.borrow();
+            let rows = &render_context.rows;
+            let selected = state.selected().cloned();
+            range
+                .filter_map(|index| {
+                    rows.get(index).map(|row| {
+                        let sel = row_entry_key(row) == selected;
+                        div()
+                            .id(("version-control-context-row", index))
+                            .debug_selector(move || format!("version-control-list-row-{index}"))
+                            .on_context_press({
+                                let weak = render_context.weak.clone();
+                                let target = row.clone();
+                                move |event, window, cx| {
+                                    let _ = weak.update(cx, |panel, cx| {
+                                        panel.deploy_context_menu(
+                                            &target,
+                                            event.position,
+                                            window,
+                                            cx,
+                                        )
+                                    });
+                                }
+                            })
+                            .child(render_row(
+                                row,
+                                sel,
+                                changes_tree_focused,
+                                &render_context,
+                                window,
+                                cx,
+                            ))
+                            .into_any_element()
+                    })
                 })
-            })
-            .collect()
-    })
-    .size_full()
-    .py(tree_vertical_inset(window, cx))
-    .track_scroll(&handle)
-    .with_decoration(scrollbar.clone())
+                .collect()
+        })
+        .size_full()
+        .py(tree_vertical_inset(window, cx)),
+    )
 }
 
 fn group_checkbox(
-    section: GitSection,
+    section: ProjectDiffKind,
     role: Option<Role>,
     weak: WeakEntity<VersionControlPanel>,
 ) -> Checkbox {
-    let staged = section == GitSection::Staged;
+    let staged = section == ProjectDiffKind::Staged;
     let action = if staged { "取消暂存" } else { "暂存" };
     let (id, tooltip) = match role {
         Some(role) => (
@@ -505,7 +517,7 @@ fn render_row(
                     !collapsed,
                     toggle.clone(),
                 ))
-                .content(role.map_or_else(|| section.label(), Role::label));
+                .content(role.map_or_else(|| diff_title(section), Role::label));
             if role.is_some() {
                 frame = frame.tree_depth(1);
             }
@@ -517,7 +529,7 @@ fn render_row(
                         .px(scale::S4)
                         .child(Text::xs_muted(window, cx).child(file_count.to_string())),
                 );
-                if section != GitSection::Conflict {
+                if section != ProjectDiffKind::Conflict {
                     frame =
                         frame.trailing(group_checkbox(section, role, render_context.weak.clone()));
                 }
@@ -529,7 +541,7 @@ fn render_row(
         }
         // 空分组提示只是树内容的一部分，不参与选择、焦点或鼠标交互。
         GitRow::Empty(section) => TreeRowFrame::default()
-            .content(section.empty_message())
+            .content(section_empty_message(*section))
             .render(window, cx)
             .text_color(color::current(cx).text_placeholder)
             .into_any_element(),
@@ -546,18 +558,9 @@ fn render_row(
                     .into_owned(),
                 None => entry.name.clone(),
             };
-            let status_color = entry.status.and_then(|status| {
-                let colors = color::current(cx);
-                status.display_tone().map(|tone| match tone {
-                    FileStatusTone::Conflict => colors.status_conflict,
-                    FileStatusTone::Deleted => colors.version_control_deleted,
-                    FileStatusTone::Modified => colors.version_control_modified,
-                    FileStatusTone::Added => colors.version_control_added,
-                    FileStatusTone::Ignored => colors.text_placeholder,
-                })
-            });
+            let status_color = zcv_workspace::git_status_color(entry.status, cx);
             // 删除线只作用于文件行。
-            let is_deleted = !is_dir && entry.status.is_some_and(|status| status.is_deleted());
+            let is_deleted = !is_dir && entry.status.is_deleted();
             // 文件名按 git 状态着色（删除文件加删除线）。
             let content = tree_row_label(name)
                 .when_some(status_color, |label, label_color| {
@@ -602,12 +605,8 @@ fn render_row(
             } else {
                 content.into_any_element()
             };
-            let diff_stat = entry.diff_stat;
-            // 行尾改动计数（目录行为子项求和；全零不显示，如 untracked 文件）。
-            // 加减分别用 git 状态色：+ 新增色、− 删除色。
-            let colors = color::current(cx);
             // 行尾暂存复选框（在改动计数之后）。
-            let checkbox = if entry.status == Some(FileStatus::Unmerged) {
+            let checkbox = if entry.status == FileStatus::Unmerged {
                 None
             } else {
                 Some(
@@ -617,9 +616,9 @@ fn render_row(
                             format!("version-control-checkbox-{:?}-{}", section, path.display())
                                 .into(),
                         ),
-                        section == GitSection::Staged,
+                        section == ProjectDiffKind::Staged,
                     )
-                    .tooltip(if section == GitSection::Staged {
+                    .tooltip(if section == ProjectDiffKind::Staged {
                         "取消暂存"
                     } else {
                         "暂存"
@@ -644,18 +643,8 @@ fn render_row(
             };
             let mut node =
                 TreeNodeRow::new(entry.depth, &entry.path, is_dir, entry.expanded, content);
-            if diff_stat.added > 0 || diff_stat.deleted > 0 {
-                node = node
-                    .trailing(
-                        div()
-                            .text_color(colors.version_control_added)
-                            .child(format!("+{}", diff_stat.added)),
-                    )
-                    .trailing(
-                        div()
-                            .text_color(colors.version_control_deleted)
-                            .child(format!("−{}", diff_stat.deleted)),
-                    );
+            if let Some([added, deleted]) = render_diff_stat(entry.diff_stat, cx) {
+                node = node.trailing(added).trailing(deleted);
             }
             if let Some(checkbox) = checkbox {
                 node = node.trailing(checkbox);

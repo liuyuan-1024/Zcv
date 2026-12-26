@@ -1,6 +1,6 @@
 # zcv-project
 
-`git_store::ProjectDiffSource` 拥有项目差异的文件成员、加载任务和发布结果。它在工作区失效时取消相关任务，仓库刷新完成后协调成员；加载并发、修订版本校验及过期结果丢弃统一留在项目层。`ProjectDiffContent` 区分加载中、可用、不支持和失败，可用结果必须携带源文档。工作区 Buffer 的身份与重命名由 Project/BufferStore 维护，修订文档由 GitStore 维护，显示层只消费模型状态。
+`git_store::ProjectDiffSource` 拥有项目差异的文件成员、加载任务和发布结果。它在工作区失效时取消相关任务，仓库刷新完成后协调成员；加载并发、修订版本校验及过期结果丢弃统一留在项目层。`ProjectDiffContent` 区分加载中、可用、不支持和失败，可用结果必须携带源文档。`ProjectDiffKind` 统一标识暂存、未暂存和冲突分组，可直接作为变更树与选择集的键。工作区 Buffer 的身份与重命名由 Project/BufferStore 维护，修订文档由 GitStore 维护，显示层只消费模型状态。
 
 项目数据层：仓库发现、git 状态编排、文件 Buffer 与图片文档生命周期、项目级搜索。
 

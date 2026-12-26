@@ -1,16 +1,21 @@
 //! 变更树菜单：固定仓库、分组与文件清单，并交给共享宿主部署。
-use super::*;
-use gpui::{Pixels, Point};
-use zcv_git::FileStatus;
-use zcv_keymap::display_shortcut;
-use zcv_ui::{ContextMenu, ContextMenuEntry};
+use std::path::{Path, PathBuf};
 
+use gpui::{App, Context, Pixels, Point, Window};
+use zcv_actions::{CopyPath, CopyRelativePath, DiscardChanges};
+use zcv_git::FileStatus;
+use zcv_path::AbsolutePathBuf;
+use zcv_project::ProjectDiffKind;
+use zcv_ui::{ContextMenu, ContextMenuEntry};
+use zcv_workspace::{ResolvedFilePath, append_path_menu_entries, shortcut_label_entry};
+
+use super::{GitRow, VersionControlEvent, VersionControlPanel};
 use crate::project_diff::classify::role;
 
 #[derive(Clone)]
 struct MenuTarget {
     workdir: PathBuf,
-    section: GitSection,
+    section: ProjectDiffKind,
     path: Option<AbsolutePathBuf>,
     is_dir: bool,
     is_section: bool,
@@ -23,27 +28,18 @@ enum MenuCommand {
     Unstage,
     Discard,
     TrashNewFile,
-    RevealSystem,
-    CopyRelative,
-    CopyAbsolute,
 }
 
-fn collect_files(
-    nodes: &[GitTreeNode],
-    prefix: Option<&Path>,
-    files: &mut Vec<(AbsolutePathBuf, FileStatus)>,
-) {
-    for node in nodes {
-        if node.is_dir {
-            collect_files(&node.children, prefix, files);
-        } else if prefix.is_none_or(|prefix| node.path.starts_with(prefix))
-            && let Some(status) = node.status
-        {
-            files.push((node.path.clone(), status));
-        }
-    }
+fn repository_path(path: &AbsolutePathBuf, workdir: &Path) -> Option<ResolvedFilePath> {
+    let path = path.as_path();
+    ResolvedFilePath::from_parts(path, path.strip_prefix(workdir).ok()?)
 }
+
 impl MenuTarget {
+    fn resolved_path(&self) -> Option<ResolvedFilePath> {
+        repository_path(self.path.as_ref()?, &self.workdir)
+    }
+
     fn tracked_paths(&self) -> Vec<AbsolutePathBuf> {
         self.files
             .iter()
@@ -52,7 +48,7 @@ impl MenuTarget {
             .collect()
     }
     fn discard_entry(&self) -> Option<(&'static str, MenuCommand, bool)> {
-        if self.section != GitSection::Unstaged {
+        if self.section != ProjectDiffKind::Unstaged {
             return None;
         }
         if !self.is_dir && matches!(self.files.as_slice(), [(_, FileStatus::Untracked)]) {
@@ -83,7 +79,7 @@ impl MenuTarget {
         }
         let group = self.is_section;
         match self.section {
-            GitSection::Staged => entries.push((
+            ProjectDiffKind::Staged => entries.push((
                 if group {
                     "全部取消暂存"
                 } else {
@@ -92,7 +88,7 @@ impl MenuTarget {
                 MenuCommand::Unstage,
                 self.files.is_empty(),
             )),
-            GitSection::Unstaged => {
+            ProjectDiffKind::Unstaged => {
                 entries.push((
                     if group {
                         "全部暂存"
@@ -103,17 +99,10 @@ impl MenuTarget {
                     self.files.is_empty(),
                 ));
             }
-            GitSection::Conflict => {}
+            ProjectDiffKind::Conflict => {}
         }
         if let Some(entry) = self.discard_entry() {
             entries.push(entry);
-        }
-        if self.path.is_some() {
-            entries.extend([
-                ("复制绝对路径", MenuCommand::CopyAbsolute, false),
-                ("复制相对路径", MenuCommand::CopyRelative, false),
-                ("在系统文件管理器中打开", MenuCommand::RevealSystem, false),
-            ]);
         }
         entries
     }
@@ -136,26 +125,35 @@ impl VersionControlPanel {
         let store = self.project.read(cx).git_store();
         let store = store.read(cx);
         let workdir = store.active_repository_workdir()?;
-        let trees = build_section_trees(
+        let files = zcv_project::diff_file_list(
+            section,
             Some(workdir),
             store
                 .repositories()
                 .map(|(path, status)| (path, status.ready())),
-        );
-        let mut files = Vec::new();
-        collect_files(
-            trees.get(section),
-            path.as_ref().map(AbsolutePathBuf::as_path),
-            &mut files,
-        );
-        if let Some(group_role) = group_role {
-            files.retain(|(file_path, _)| {
-                file_path
-                    .as_path()
-                    .strip_prefix(workdir)
-                    .is_ok_and(|rel| role(rel) == group_role)
-            });
-        }
+        )
+        .files
+        .into_iter()
+        .filter(|file| {
+            path.as_ref()
+                .is_none_or(|prefix| file.path.starts_with(prefix.as_path()))
+        })
+        .filter(|file| {
+            group_role.is_none_or(|group| {
+                role(
+                    file.path
+                        .strip_prefix(workdir)
+                        .expect("变更文件属于活动仓库"),
+                ) == group
+            })
+        })
+        .map(|file| {
+            (
+                AbsolutePathBuf::new(file.path).expect("变更文件使用绝对路径"),
+                file.status,
+            )
+        })
+        .collect();
         Some(MenuTarget {
             workdir: workdir.to_path_buf(),
             section,
@@ -205,24 +203,26 @@ impl VersionControlPanel {
     }
 
     fn copy_selected_path(&mut self, relative: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let row = {
-            let state = self.state.borrow();
-            state
-                .selected_idx()
-                .map(|index| state.rows()[index].clone())
-        };
-        let Some(target) = row.as_ref().and_then(|row| self.menu_target(row, cx)) else {
+        let Some(workdir) = self.active_workdir(cx) else {
             return;
         };
-        if target.path.is_none() {
+        let state = self.state.borrow();
+        let Some(GitRow::Entry(entry)) = state.selected_idx().map(|index| &state.rows()[index])
+        else {
             return;
-        }
-        let command = if relative {
-            MenuCommand::CopyRelative
+        };
+        let Some(path) = repository_path(&entry.path, workdir.as_path()) else {
+            return;
+        };
+        let selected = if relative {
+            path.relative
         } else {
-            MenuCommand::CopyAbsolute
+            Some(path.absolute)
         };
-        self.run_context_command(target, command, window, cx);
+        if let Some(selected) = selected {
+            self.context_menu.dismiss(window, cx);
+            zcv_workspace::copy_path_to_clipboard(&selected, cx);
+        }
     }
 
     pub(super) fn deploy_context_menu(
@@ -242,7 +242,9 @@ impl VersionControlPanel {
             return;
         };
         let entries = target.entries();
-        if entries.is_empty() {
+        let path = target.resolved_path();
+        let has_commands = !entries.is_empty();
+        if !has_commands && path.is_none() {
             self.context_menu.dismiss(window, cx);
             return;
         }
@@ -251,31 +253,18 @@ impl VersionControlPanel {
         let menu = ContextMenu::build(window, cx, move |mut menu, _, cx| {
             menu = menu.context(focus);
             for (index, (label, command, disabled)) in entries.into_iter().enumerate() {
-                if index > 0
-                    && matches!(
-                        command,
-                        MenuCommand::Stage
-                            | MenuCommand::Unstage
-                            | MenuCommand::CopyAbsolute
-                            | MenuCommand::RevealSystem
-                    )
-                {
+                if index > 0 && matches!(command, MenuCommand::Stage | MenuCommand::Unstage) {
                     menu = menu.separator();
                 }
                 let target = target.clone();
                 let weak = weak.clone();
-                let mut entry = ContextMenuEntry::new(label).disabled(disabled);
-                let shortcut = match command {
+                let entry = match command {
                     MenuCommand::Discard | MenuCommand::TrashNewFile => {
-                        display_shortcut(&DiscardChanges, cx)
+                        shortcut_label_entry(label, &DiscardChanges, cx)
                     }
-                    MenuCommand::CopyAbsolute => display_shortcut(&CopyPath, cx),
-                    MenuCommand::CopyRelative => display_shortcut(&CopyRelativePath, cx),
-                    _ => None,
-                };
-                if let Some(shortcut) = shortcut {
-                    entry = entry.end_slot_text(shortcut);
+                    _ => ContextMenuEntry::new(label),
                 }
+                .disabled(disabled);
                 menu = menu.entry(entry.handler(move |_, window, cx| {
                     let weak = weak.clone();
                     let target = target.clone();
@@ -285,6 +274,12 @@ impl VersionControlPanel {
                         });
                     });
                 }));
+            }
+            if let Some(path) = path {
+                if has_commands {
+                    menu = menu.separator();
+                }
+                menu = append_path_menu_entries(menu, path, cx);
             }
             menu
         });
@@ -325,26 +320,6 @@ impl VersionControlPanel {
                     _ => store.unstage_paths(paths, cx),
                 });
             }
-            MenuCommand::CopyAbsolute | MenuCommand::CopyRelative => {
-                if let Some(path) = target.path {
-                    let target_path = if command == MenuCommand::CopyRelative {
-                        path.as_path()
-                            .strip_prefix(&target.workdir)
-                            .expect("菜单路径属于仓库")
-                    } else {
-                        path.as_path()
-                    };
-                    zcv_workspace::copy_path_to_clipboard(target_path, cx);
-                }
-            }
-            MenuCommand::RevealSystem => {
-                if let Some(path) = target.path
-                    && let Err(error) =
-                        zcv_workspace::reveal_existing_in_file_manager(path.as_path(), cx)
-                {
-                    self.context_error(format!("在系统文件管理器中打开失败：{error:#}"), cx);
-                }
-            }
             MenuCommand::TrashNewFile => self.trash_new_files(target, cx),
             MenuCommand::Discard => self.confirm_discard(target, cx),
         }
@@ -353,17 +328,6 @@ impl VersionControlPanel {
     fn trash_new_files(&mut self, target: MenuTarget, cx: &mut Context<Self>) {
         let paths: Vec<AbsolutePathBuf> = target.files.into_iter().map(|(path, _)| path).collect();
         if paths.is_empty() {
-            return;
-        }
-        let valid_repo = self
-            .project
-            .read(cx)
-            .git_store()
-            .read(cx)
-            .active_repository_workdir()
-            == Some(target.workdir.as_path());
-        if !valid_repo {
-            self.context_error("操作已取消：活动仓库已改变".into(), cx);
             return;
         }
         let still_untracked = {

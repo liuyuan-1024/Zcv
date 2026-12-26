@@ -4,7 +4,7 @@ use gpui::{
     KeyBinding, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, point,
     px, size,
 };
-use zcv_actions::menu;
+use zcv_actions::{DiscardChanges, menu};
 
 use super::{super::*, support::*};
 use crate::test_support::test_project;
@@ -136,7 +136,7 @@ fn collapsed_section_keeps_header_checkbox_and_select_all(cx: &mut TestAppContex
     cx.run_until_parked();
 
     cx.update_entity(&panel, |panel, cx| {
-        panel.toggle_group_collapsed(GitSection::Unstaged, None, cx);
+        panel.toggle_group_collapsed(ProjectDiffKind::Unstaged, None, cx);
     });
     cx.run_until_parked();
 
@@ -145,14 +145,14 @@ fn collapsed_section_keeps_header_checkbox_and_select_all(cx: &mut TestAppContex
 
     // 折叠态下整组操作也必须生效（不能因条目不可见而找不到路径）。
     cx.update_entity(&panel, |panel, cx| {
-        panel.toggle_group_all(GitSection::Unstaged, None, cx);
+        panel.toggle_group_all(ProjectDiffKind::Unstaged, None, cx);
     });
     cx.run_until_parked();
     cx.run_until_parked();
     let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
     assert_eq!(
         entries,
-        vec![(GitSection::Staged, "tracked.txt".into())],
+        vec![(ProjectDiffKind::Staged, "tracked.txt".into())],
         "折叠态标题行全选应把该组文件全部暂存"
     );
 }
@@ -175,14 +175,14 @@ fn header_checkbox_selects_all_entries_in_section(cx: &mut TestAppContext) {
     assert_eq!(
         entries
             .iter()
-            .filter(|(s, _)| *s == GitSection::Unstaged)
+            .filter(|(s, _)| *s == ProjectDiffKind::Unstaged)
             .count(),
         2,
         "两个文件都在未暂存组"
     );
 
     cx.update_entity(&panel, |panel, cx| {
-        panel.toggle_group_all(GitSection::Unstaged, None, cx);
+        panel.toggle_group_all(ProjectDiffKind::Unstaged, None, cx);
     });
     cx.run_until_parked(); // stage job 完成
     cx.run_until_parked(); // 其触发的重扫落地
@@ -190,19 +190,19 @@ fn header_checkbox_selects_all_entries_in_section(cx: &mut TestAppContext) {
     assert_eq!(
         entries
             .iter()
-            .filter(|(s, _)| *s == GitSection::Staged)
+            .filter(|(s, _)| *s == ProjectDiffKind::Staged)
             .count(),
         2,
         "全选后两个文件都应进入已暂存组"
     );
     assert!(
-        entries.iter().all(|(s, _)| *s == GitSection::Staged),
+        entries.iter().all(|(s, _)| *s == ProjectDiffKind::Staged),
         "未暂存组应清空"
     );
 
     // 已暂存组 header 全选：全部取消暂存，回到未暂存组。
     cx.update_entity(&panel, |panel, cx| {
-        panel.toggle_group_all(GitSection::Staged, None, cx);
+        panel.toggle_group_all(ProjectDiffKind::Staged, None, cx);
     });
     cx.run_until_parked();
     cx.run_until_parked();
@@ -210,7 +210,7 @@ fn header_checkbox_selects_all_entries_in_section(cx: &mut TestAppContext) {
     assert_eq!(
         entries
             .iter()
-            .filter(|(s, _)| *s == GitSection::Unstaged)
+            .filter(|(s, _)| *s == ProjectDiffKind::Unstaged)
             .count(),
         2,
         "取消全选后两个文件都应回到未暂存组"
@@ -242,7 +242,10 @@ fn space_toggles_staging_and_moves_row_between_sections(cx: &mut TestAppContext)
     cx.run_until_parked(); // stage job 完成
     cx.run_until_parked(); // 其触发的重扫落地
     let sections = cx.read_entity(&panel, |panel, _| section_entries(panel));
-    assert_eq!(sections, vec![(GitSection::Staged, "tracked.txt".into())]);
+    assert_eq!(
+        sections,
+        vec![(ProjectDiffKind::Staged, "tracked.txt".into())]
+    );
 
     // 再 space：取消暂存 → 回到未暂存组。
     // 只有一行时没有相邻行，重绘后由 ensure_selected 选择唯一的文件行。
@@ -253,7 +256,10 @@ fn space_toggles_staging_and_moves_row_between_sections(cx: &mut TestAppContext)
     cx.run_until_parked();
     cx.run_until_parked();
     let sections = cx.read_entity(&panel, |panel, _| section_entries(panel));
-    assert_eq!(sections, vec![(GitSection::Unstaged, "tracked.txt".into())]);
+    assert_eq!(
+        sections,
+        vec![(ProjectDiffKind::Unstaged, "tracked.txt".into())]
+    );
 }
 
 #[gpui::test]
@@ -322,7 +328,7 @@ fn checkbox_click_stages_file_without_opening_it(cx: &mut TestAppContext) {
     let sections = cx.read_entity(&panel, |panel, _| section_entries(panel));
     assert_eq!(
         sections,
-        vec![(GitSection::Staged, "tracked.txt".into())],
+        vec![(ProjectDiffKind::Staged, "tracked.txt".into())],
         "点击复选框应暂存文件"
     );
     assert_eq!(
@@ -470,7 +476,7 @@ fn discard_shortcut_requires_tree_focus_and_keeps_confirmation(cx: &mut TestAppC
                 .iter()
                 .find_map(|row| match row {
                     GitRow::Entry(entry)
-                        if entry.section == GitSection::Unstaged && !entry.is_dir =>
+                        if entry.section == ProjectDiffKind::Unstaged && !entry.is_dir =>
                     {
                         Some((entry.section, entry.path.clone()))
                     }
@@ -542,23 +548,23 @@ fn role_checkbox_stages_and_unstages_only_matching_files(cx: &mut TestAppContext
         (Role::Source, vec!["a.rs", "b.rs"]),
         (Role::Test, vec!["a_test.rs"]),
     ] {
-        click(GitSection::Unstaged, role, 100., cx);
+        click(ProjectDiffKind::Unstaged, role, 100., cx);
         panel.read_with(cx, |panel, _| {
             let state = panel.state.borrow();
             assert_eq!(section_entries(panel).len(), original.len() - names.len());
             assert!(state.rows().iter().any(|row| matches!(row, GitRow::Header {
-                section:GitSection::Unstaged,role:Some(current),collapsed:true,file_count,..
+                section:ProjectDiffKind::Unstaged,role:Some(current),collapsed:true,file_count,..
             } if *current==role && *file_count==names.len())));
             assert!(state.rows().iter().any(|row| matches!(row, GitRow::Header {
-                section:GitSection::Unstaged,role:None,file_count,..
+                section:ProjectDiffKind::Unstaged,role:None,file_count,..
             } if *file_count==original.len())));
         });
-        click(GitSection::Unstaged, role, 1907., cx);
+        click(ProjectDiffKind::Unstaged, role, 1907., cx);
         let staged = panel
             .read_with(cx, |panel, _| section_entries(panel))
             .into_iter()
             .filter_map(|(section, name)| {
-                (section == GitSection::Staged).then_some(PathBuf::from(name))
+                (section == ProjectDiffKind::Staged).then_some(PathBuf::from(name))
             })
             .collect::<Vec<_>>();
         assert_eq!(
@@ -568,8 +574,8 @@ fn role_checkbox_stages_and_unstages_only_matching_files(cx: &mut TestAppContext
                 .map(|name| PathBuf::from("src").join(name))
                 .collect::<Vec<_>>()
         );
-        click(GitSection::Staged, role, 1907., cx);
-        click(GitSection::Unstaged, role, 100., cx);
+        click(ProjectDiffKind::Staged, role, 1907., cx);
+        click(ProjectDiffKind::Unstaged, role, 100., cx);
         assert_eq!(
             panel.read_with(cx, |panel, _| section_entries(panel)),
             original

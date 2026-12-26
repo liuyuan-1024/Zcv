@@ -8,11 +8,8 @@ use zcv_project::RepositorySnapshot;
 use super::{super::*, support::*};
 use crate::test_support::test_project;
 
-fn build_rows(_root: &Path, repos: &[(&Path, &RepositorySnapshot)]) -> Vec<GitRow> {
-    let trees = build_section_trees(
-        repos.first().map(|(path, _)| *path),
-        repos.iter().map(|&(path, snapshot)| (path, Some(snapshot))),
-    );
+fn build_rows(root: &Path, snapshot: &RepositorySnapshot) -> Vec<GitRow> {
+    let trees = build_section_trees(Some(root), std::iter::once((root, Some(snapshot))));
     flatten_rows(&trees, &HashSet::new(), &HashSet::new(), None)
 }
 
@@ -24,12 +21,12 @@ fn headers_always_appear_and_partially_staged_entries_duplicate_across_sections(
         worktree_status: StatusCode::Modified,
     };
     let snapshot = snapshot(&[("src/a.rs", partial)]);
-    let rows = build_rows(&root, &[(root.as_path(), &snapshot)]);
+    let rows = build_rows(&root, &snapshot);
 
     let headers: Vec<_> = rows
         .iter()
         .filter_map(|row| match row {
-            GitRow::Header { section, .. } => Some(section.label()),
+            GitRow::Header { section, .. } => Some(crate::project_diff::diff_title(*section)),
             GitRow::Empty(_) | GitRow::Entry(_) => None,
         })
         .collect();
@@ -40,17 +37,17 @@ fn headers_always_appear_and_partially_staged_entries_duplicate_across_sections(
     assert_eq!(
         entries,
         vec![
-            (GitSection::Staged, "src".into()),
-            (GitSection::Unstaged, "src".into())
+            (ProjectDiffKind::Staged, "src".into()),
+            (ProjectDiffKind::Unstaged, "src".into())
         ]
     );
     // 两组各带对应视角的 diff 统计（目录聚合 = 子项求和）。
     let staged = rows.iter().find_map(|row| match row {
-        GitRow::Entry(e) if e.section == GitSection::Staged => Some(e),
+        GitRow::Entry(e) if e.section == ProjectDiffKind::Staged => Some(e),
         _ => None,
     });
     let unstaged = rows.iter().find_map(|row| match row {
-        GitRow::Entry(e) if e.section == GitSection::Unstaged => Some(e),
+        GitRow::Entry(e) if e.section == ProjectDiffKind::Unstaged => Some(e),
         _ => None,
     });
     assert_eq!(
@@ -71,57 +68,63 @@ fn headers_always_appear_and_partially_staged_entries_duplicate_across_sections(
 
 #[test]
 fn expanded_empty_sections_show_unselectable_prompt_rows() {
-    let trees = GitSections::default();
+    let trees = build_section_trees(None, std::iter::empty());
     let rows = flatten_rows(&trees, &HashSet::new(), &HashSet::new(), None);
 
-    assert_eq!(GitSection::Staged.empty_message(), "暂存区没有更改");
-    assert_eq!(GitSection::Unstaged.empty_message(), "工作区没有更改");
+    assert_eq!(
+        section_empty_message(ProjectDiffKind::Staged),
+        "暂存区没有更改"
+    );
+    assert_eq!(
+        section_empty_message(ProjectDiffKind::Unstaged),
+        "工作区没有更改"
+    );
     assert_eq!(rows.len(), 6);
     assert!(matches!(
         rows[0],
         GitRow::Header {
-            section: GitSection::Conflict,
+            section: ProjectDiffKind::Conflict,
             file_count: 0,
             ..
         }
     ));
-    assert!(matches!(rows[1], GitRow::Empty(GitSection::Conflict)));
+    assert!(matches!(rows[1], GitRow::Empty(ProjectDiffKind::Conflict)));
     assert!(matches!(
         rows[2],
         GitRow::Header {
-            section: GitSection::Staged,
+            section: ProjectDiffKind::Staged,
             file_count: 0,
             ..
         }
     ));
-    assert!(matches!(rows[3], GitRow::Empty(GitSection::Staged)));
+    assert!(matches!(rows[3], GitRow::Empty(ProjectDiffKind::Staged)));
     assert!(matches!(
         rows[4],
         GitRow::Header {
-            section: GitSection::Unstaged,
+            section: ProjectDiffKind::Unstaged,
             file_count: 0,
             ..
         }
     ));
-    assert!(matches!(rows[5], GitRow::Empty(GitSection::Unstaged)));
+    assert!(matches!(rows[5], GitRow::Empty(ProjectDiffKind::Unstaged)));
     assert!(rows.iter().all(|row| row_entry_key(row).is_none()));
 
-    let collapsed = HashSet::from([(GitSection::Staged, None)]);
+    let collapsed = HashSet::from([(ProjectDiffKind::Staged, None)]);
     let rows = flatten_rows(&trees, &HashSet::new(), &collapsed, None);
     assert_eq!(rows.len(), 5);
     assert!(matches!(
         rows[0],
         GitRow::Header {
-            section: GitSection::Conflict,
+            section: ProjectDiffKind::Conflict,
             file_count: 0,
             ..
         }
     ));
-    assert!(matches!(rows[1], GitRow::Empty(GitSection::Conflict)));
+    assert!(matches!(rows[1], GitRow::Empty(ProjectDiffKind::Conflict)));
     assert!(matches!(
         rows[2],
         GitRow::Header {
-            section: GitSection::Staged,
+            section: ProjectDiffKind::Staged,
             file_count: 0,
             ..
         }
@@ -129,12 +132,12 @@ fn expanded_empty_sections_show_unselectable_prompt_rows() {
     assert!(matches!(
         rows[3],
         GitRow::Header {
-            section: GitSection::Unstaged,
+            section: ProjectDiffKind::Unstaged,
             file_count: 0,
             ..
         }
     ));
-    assert!(matches!(rows[4], GitRow::Empty(GitSection::Unstaged)));
+    assert!(matches!(rows[4], GitRow::Empty(ProjectDiffKind::Unstaged)));
 }
 
 #[test]
@@ -157,14 +160,14 @@ fn section_header_counts_files_inside_collapsed_directories_and_sections() {
     let rows = flatten_rows(
         &trees,
         &HashSet::new(),
-        &HashSet::from([(GitSection::Unstaged, None)]),
+        &HashSet::from([(ProjectDiffKind::Unstaged, None)]),
         None,
     );
 
     assert!(rows.iter().any(|row| matches!(
         row,
         GitRow::Header {
-            section: GitSection::Staged,
+            section: ProjectDiffKind::Staged,
             file_count: 1,
             ..
         }
@@ -172,7 +175,7 @@ fn section_header_counts_files_inside_collapsed_directories_and_sections() {
     assert!(rows.iter().any(|row| matches!(
         row,
         GitRow::Header {
-            section: GitSection::Unstaged,
+            section: ProjectDiffKind::Unstaged,
             file_count: 2,
             ..
         }
@@ -187,15 +190,15 @@ fn statuses_are_filtered_into_their_sections() {
         ("new.txt", FileStatus::Untracked),
         ("ignored.log", FileStatus::Ignored),
     ]);
-    let rows = build_rows(&root, &[(root.as_path(), &snapshot)]);
+    let rows = build_rows(&root, &snapshot);
 
     // Ignored 过滤；冲突进入独立分组并排在普通变更之前，untracked 归未暂存组。
     let entries = entry_keys(&rows);
     assert_eq!(
         entries,
         vec![
-            (GitSection::Conflict, "conflict.txt".into()),
-            (GitSection::Unstaged, "new.txt".into())
+            (ProjectDiffKind::Conflict, "conflict.txt".into()),
+            (ProjectDiffKind::Unstaged, "new.txt".into())
         ]
     );
 }
@@ -220,7 +223,7 @@ fn directories_aggregate_status_and_diff_and_respect_expansion() {
     let rows = flatten_rows(&trees, &HashSet::new(), &HashSet::new(), None);
     assert_eq!(
         entry_keys(&rows),
-        vec![(GitSection::Unstaged, "src".into())]
+        vec![(ProjectDiffKind::Unstaged, "src".into())]
     );
     let src = rows.iter().find_map(|row| match row {
         GitRow::Entry(e) if e.name == "src" => Some(e),
@@ -231,7 +234,7 @@ fn directories_aggregate_status_and_diff_and_respect_expansion() {
     assert!(!src.expanded);
     // 聚合：modified 的 priority 高于 untracked；
     // diff 取该分组视角的 unstaged 统计求和（每条 0 增 1 删，共 2 条）。
-    assert_eq!(src.status, Some(modified));
+    assert_eq!(src.status, modified);
     assert_eq!(
         src.diff_stat,
         DiffStat {
@@ -242,27 +245,30 @@ fn directories_aggregate_status_and_diff_and_respect_expansion() {
 
     // 展开 src：sub（目录优先）与 a.rs 都出现，sub 未展开时其子项不可见。
     let mut expanded = HashSet::new();
-    expanded.insert((GitSection::Unstaged, absolute(root.join("src"))));
+    expanded.insert((ProjectDiffKind::Unstaged, absolute(root.join("src"))));
     let rows = flatten_rows(&trees, &expanded, &HashSet::new(), None);
     assert_eq!(
         entry_keys(&rows),
         vec![
-            (GitSection::Unstaged, "src".into()),
-            (GitSection::Unstaged, "sub".into()),
-            (GitSection::Unstaged, "a.rs".into())
+            (ProjectDiffKind::Unstaged, "src".into()),
+            (ProjectDiffKind::Unstaged, "sub".into()),
+            (ProjectDiffKind::Unstaged, "a.rs".into())
         ]
     );
 
     // 再展开 sub：叶子出现，目录优先排序（sub 子树在 a.rs 之前）。
-    expanded.insert((GitSection::Unstaged, absolute(root.join("src").join("sub"))));
+    expanded.insert((
+        ProjectDiffKind::Unstaged,
+        absolute(root.join("src").join("sub")),
+    ));
     let rows = flatten_rows(&trees, &expanded, &HashSet::new(), None);
     assert_eq!(
         entry_keys(&rows),
         vec![
-            (GitSection::Unstaged, "src".into()),
-            (GitSection::Unstaged, "sub".into()),
-            (GitSection::Unstaged, "b.rs".into()),
-            (GitSection::Unstaged, "a.rs".into())
+            (ProjectDiffKind::Unstaged, "src".into()),
+            (ProjectDiffKind::Unstaged, "sub".into()),
+            (ProjectDiffKind::Unstaged, "b.rs".into()),
+            (ProjectDiffKind::Unstaged, "a.rs".into())
         ]
     );
 }
@@ -272,6 +278,8 @@ fn change_tree_uses_same_directory_and_name_order_as_file_tree() {
     let root = absolute(PathBuf::from("/project")).into_path_buf();
     let snapshot = snapshot(&[
         ("Zeta/child.rs", FileStatus::Untracked),
+        ("dir2/z.rs", FileStatus::Untracked),
+        ("dir02/a.rs", FileStatus::Untracked),
         ("file10.rs", FileStatus::Untracked),
         ("File2.rs", FileStatus::Untracked),
         ("file2.rs", FileStatus::Untracked),
@@ -290,6 +298,8 @@ fn change_tree_uses_same_directory_and_name_order_as_file_tree() {
     // 直接对照文件树共用的 `compare_tree_entries` 顺序，不硬编码各平台中英文脚本的相对位置。
     let mut expected_entries = vec![
         ("Zeta", true),
+        ("dir2", true),
+        ("dir02", true),
         ("file10.rs", false),
         ("File2.rs", false),
         ("file2.rs", false),
@@ -303,12 +313,12 @@ fn change_tree_uses_same_directory_and_name_order_as_file_tree() {
     });
     let expected: Vec<_> = expected_entries
         .into_iter()
-        .map(|(name, _)| (GitSection::Unstaged, name.to_owned()))
+        .map(|(name, _)| (ProjectDiffKind::Unstaged, name.to_owned()))
         .collect();
     assert_eq!(actual, expected);
 
     // 额外校验目录优先、中文拼音自然序与英文数字自然序本身成立。
-    assert_eq!(actual[0], (GitSection::Unstaged, "Zeta".into()));
+    assert!(actual[..3].iter().all(|(_, name)| !name.ends_with(".rs")));
     let chinese: Vec<_> = actual
         .iter()
         .filter(|(_, name)| matches!(name.as_str(), "啊.rs" | "波2.rs" | "波10.rs" | "中.rs"))
@@ -332,10 +342,13 @@ fn consecutive_single_change_directories_are_display_compressed() {
         [(root.as_path(), Some(&snapshot))].into_iter(),
     );
     let expanded = HashSet::from([
-        (GitSection::Unstaged, absolute(root.join("src"))),
-        (GitSection::Unstaged, absolute(root.join("src/components"))),
+        (ProjectDiffKind::Unstaged, absolute(root.join("src"))),
         (
-            GitSection::Unstaged,
+            ProjectDiffKind::Unstaged,
+            absolute(root.join("src/components")),
+        ),
+        (
+            ProjectDiffKind::Unstaged,
             absolute(root.join("src/components/editor")),
         ),
     ]);
@@ -402,9 +415,9 @@ fn directories_expand_by_default(cx: &mut TestAppContext) {
     assert_eq!(
         entries,
         vec![
-            (GitSection::Unstaged, "src".into()),
-            (GitSection::Unstaged, "a.txt".into()),
-            (GitSection::Unstaged, "tracked.txt".into())
+            (ProjectDiffKind::Unstaged, "src".into()),
+            (ProjectDiffKind::Unstaged, "a.txt".into()),
+            (ProjectDiffKind::Unstaged, "tracked.txt".into())
         ],
         "首次构建后目录应默认展开"
     );
@@ -425,20 +438,23 @@ fn new_directories_expand_by_default_while_manually_collapsed_stay(cx: &mut Test
 
     // 首次：src 默认展开，子文件可见。
     let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
-    assert!(entries.contains(&(GitSection::Unstaged, "a.txt".into())));
+    assert!(entries.contains(&(ProjectDiffKind::Unstaged, "a.txt".into())));
 
     // 用户折叠 src（模拟点击目录行折叠）；树键用 canonicalize 后的根（macOS /var → /private/var）。
     let canonical_root = AbsolutePathBuf::canonicalize(&root)
         .expect("仓库根应可规范化")
         .into_path_buf();
     cx.update_entity(&panel, |panel, cx| {
-        let key = (GitSection::Unstaged, absolute(canonical_root.join("src")));
+        let key = (
+            ProjectDiffKind::Unstaged,
+            absolute(canonical_root.join("src")),
+        );
         panel.state.borrow_mut().collapse(&key);
         panel.rebuild_rows(cx);
     });
     let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
     assert!(
-        !entries.contains(&(GitSection::Unstaged, "a.txt".into())),
+        !entries.contains(&(ProjectDiffKind::Unstaged, "a.txt".into())),
         "用户折叠的目录应保持折叠"
     );
 
@@ -454,13 +470,13 @@ fn new_directories_expand_by_default_while_manually_collapsed_stay(cx: &mut Test
     cx.run_until_parked(); // 增量扫描落地
     cx.run_until_parked(); // Statuses 事件触发的面板重建落地
     let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
-    assert!(entries.contains(&(GitSection::Unstaged, "src2".into())));
+    assert!(entries.contains(&(ProjectDiffKind::Unstaged, "src2".into())));
     assert!(
-        entries.contains(&(GitSection::Unstaged, "b.txt".into())),
+        entries.contains(&(ProjectDiffKind::Unstaged, "b.txt".into())),
         "新出现的目录应默认展开"
     );
     assert!(
-        !entries.contains(&(GitSection::Unstaged, "a.txt".into())),
+        !entries.contains(&(ProjectDiffKind::Unstaged, "a.txt".into())),
         "用户折叠的 src 在重建后仍保持折叠"
     );
 }
@@ -481,30 +497,30 @@ fn staging_a_collapsed_directory_opens_new_section_by_default(cx: &mut TestAppCo
         .into_path_buf();
     let directory = absolute(root.join("src"));
     cx.update_entity(&panel, |panel, cx| {
-        let key = (GitSection::Unstaged, directory.clone());
+        let key = (ProjectDiffKind::Unstaged, directory.clone());
         panel.state.borrow_mut().collapse(&key);
         panel.rebuild_rows(cx);
-        panel.toggle_staged_for(GitSection::Unstaged, &directory, cx);
+        panel.toggle_staged_for(ProjectDiffKind::Unstaged, &directory, cx);
     });
     cx.run_until_parked();
     cx.run_until_parked();
 
     let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
-    assert!(entries.contains(&(GitSection::Staged, "src".into())));
+    assert!(entries.contains(&(ProjectDiffKind::Staged, "src".into())));
     assert!(
-        entries.contains(&(GitSection::Staged, "a.txt".into())),
+        entries.contains(&(ProjectDiffKind::Staged, "a.txt".into())),
         "目标分区中新出现的目录应默认展开"
     );
 
     cx.update_entity(&panel, |panel, cx| {
-        panel.toggle_staged_for(GitSection::Staged, &directory, cx);
+        panel.toggle_staged_for(ProjectDiffKind::Staged, &directory, cx);
     });
     cx.run_until_parked();
     cx.run_until_parked();
     let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
-    assert!(entries.contains(&(GitSection::Unstaged, "src".into())));
+    assert!(entries.contains(&(ProjectDiffKind::Unstaged, "src".into())));
     assert!(
-        entries.contains(&(GitSection::Unstaged, "a.txt".into())),
+        entries.contains(&(ProjectDiffKind::Unstaged, "a.txt".into())),
         "源分区目录消失后再次出现应默认展开"
     );
 }
@@ -526,8 +542,8 @@ fn same_directory_in_staged_and_unstaged_expands_independently(cx: &mut TestAppC
     let root = AbsolutePathBuf::canonicalize(&root)
         .expect("仓库根应可规范化")
         .into_path_buf();
-    let staged = (GitSection::Staged, absolute(root.join("src")));
-    let unstaged = (GitSection::Unstaged, staged.1.clone());
+    let staged = (ProjectDiffKind::Staged, absolute(root.join("src")));
+    let unstaged = (ProjectDiffKind::Unstaged, staged.1.clone());
     cx.update(|_, cx| {
         panel.update(cx, |panel, cx| {
             panel.state.borrow_mut().select(unstaged.clone());
@@ -535,8 +551,8 @@ fn same_directory_in_staged_and_unstaged_expands_independently(cx: &mut TestAppC
         });
     });
     let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
-    assert!(entries.contains(&(GitSection::Staged, "a.txt".into())));
-    assert!(!entries.contains(&(GitSection::Unstaged, "a.txt".into())));
+    assert!(entries.contains(&(ProjectDiffKind::Staged, "a.txt".into())));
+    assert!(!entries.contains(&(ProjectDiffKind::Unstaged, "a.txt".into())));
 
     cx.update(|_, cx| {
         panel.update(cx, |panel, cx| {
@@ -545,8 +561,8 @@ fn same_directory_in_staged_and_unstaged_expands_independently(cx: &mut TestAppC
         });
     });
     let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
-    assert!(!entries.contains(&(GitSection::Staged, "a.txt".into())));
-    assert!(!entries.contains(&(GitSection::Unstaged, "a.txt".into())));
+    assert!(!entries.contains(&(ProjectDiffKind::Staged, "a.txt".into())));
+    assert!(!entries.contains(&(ProjectDiffKind::Unstaged, "a.txt".into())));
 
     cx.update(|_, cx| {
         panel.update(cx, |panel, cx| {
@@ -555,8 +571,8 @@ fn same_directory_in_staged_and_unstaged_expands_independently(cx: &mut TestAppC
         });
     });
     let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
-    assert!(!entries.contains(&(GitSection::Staged, "a.txt".into())));
-    assert!(entries.contains(&(GitSection::Unstaged, "a.txt".into())));
+    assert!(!entries.contains(&(ProjectDiffKind::Staged, "a.txt".into())));
+    assert!(entries.contains(&(ProjectDiffKind::Unstaged, "a.txt".into())));
 }
 
 #[gpui::test]
@@ -573,7 +589,7 @@ fn section_header_collapse_hides_entries_and_expand_restores(cx: &mut TestAppCon
 
     // 初始：未暂存组条目可见。
     let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
-    assert!(entries.contains(&(GitSection::Unstaged, "tracked.txt".into())));
+    assert!(entries.contains(&(ProjectDiffKind::Unstaged, "tracked.txt".into())));
 
     let header_index = cx.read_entity(&panel, |panel, _| {
         panel
@@ -585,7 +601,7 @@ fn section_header_collapse_hides_entries_and_expand_restores(cx: &mut TestAppCon
                 matches!(
                     row,
                     GitRow::Header {
-                        section: GitSection::Unstaged,
+                        section: ProjectDiffKind::Unstaged,
                         ..
                     }
                 )
@@ -608,7 +624,7 @@ fn section_header_collapse_hides_entries_and_expand_restores(cx: &mut TestAppCon
 
     click_disclosure(cx);
     let entries = cx.read_entity(&panel, |panel, _| section_entries(panel));
-    assert!(entries.contains(&(GitSection::Unstaged, "tracked.txt".into())));
+    assert!(entries.contains(&(ProjectDiffKind::Unstaged, "tracked.txt".into())));
 }
 
 #[gpui::test]
@@ -629,7 +645,7 @@ fn grouping_button_lists_relative_paths_by_role_and_keeps_section_state(cx: &mut
         cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
     cx.run_until_parked();
     panel.update(cx, |panel, cx| {
-        panel.toggle_group_collapsed(GitSection::Staged, None, cx)
+        panel.toggle_group_collapsed(ProjectDiffKind::Staged, None, cx)
     });
     let original = panel.read_with(cx, |panel, _| section_entries(panel));
     let toggle = |cx: &mut VisualTestContext| {
@@ -650,7 +666,11 @@ fn grouping_button_lists_relative_paths_by_role_and_keeps_section_state(cx: &mut
                 .read(cx),
             DiffGrouping::Role
         );
-        assert!(panel.collapsed_groups.contains(&(GitSection::Staged, None)));
+        assert!(
+            panel
+                .collapsed_groups
+                .contains(&(ProjectDiffKind::Staged, None))
+        );
         assert_eq!(
             section_entries(panel),
             [
@@ -661,7 +681,7 @@ fn grouping_button_lists_relative_paths_by_role_and_keeps_section_state(cx: &mut
                 "tracked.txt"
             ]
             .map(|name| (
-                GitSection::Unstaged,
+                ProjectDiffKind::Unstaged,
                 PathBuf::from(name)
                     .components()
                     .collect::<PathBuf>()

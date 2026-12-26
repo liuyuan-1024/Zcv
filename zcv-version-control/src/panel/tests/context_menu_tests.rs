@@ -6,7 +6,9 @@ use zcv_language::LanguageRegistry;
 use zcv_settings::{SettingsStore, UserSettings};
 
 use super::*;
-fn target(section: GitSection, status: FileStatus) -> MenuTarget {
+use crate::project_diff::classify::Role;
+
+fn target(section: ProjectDiffKind, status: FileStatus) -> MenuTarget {
     let path = AbsolutePathBuf::new(std::env::temp_dir().join("menu-test/file.txt")).unwrap();
     MenuTarget {
         workdir: path.parent().unwrap().to_path_buf(),
@@ -25,7 +27,7 @@ fn modified() -> FileStatus {
 }
 #[test]
 fn context_menu_file_open_is_first_and_diff_commands_are_absent() {
-    let target = target(GitSection::Unstaged, modified());
+    let target = target(ProjectDiffKind::Unstaged, modified());
     let entries = target.entries();
     assert_eq!(entries[0], ("打开文件", MenuCommand::OpenFile, false));
     assert!(
@@ -42,8 +44,8 @@ fn context_menu_file_open_is_first_and_diff_commands_are_absent() {
 }
 #[test]
 fn context_menu_staged_and_conflicted_files_do_not_offer_discard() {
-    for section in [GitSection::Staged, GitSection::Conflict] {
-        let status = if section == GitSection::Conflict {
+    for section in [ProjectDiffKind::Staged, ProjectDiffKind::Conflict] {
+        let status = if section == ProjectDiffKind::Conflict {
             FileStatus::Unmerged
         } else {
             modified()
@@ -57,7 +59,7 @@ fn context_menu_staged_and_conflicted_files_do_not_offer_discard() {
 }
 #[test]
 fn context_menu_new_file_discard_means_trash_and_deleted_file_discard_means_restore() {
-    let entries = target(GitSection::Unstaged, FileStatus::Untracked).entries();
+    let entries = target(ProjectDiffKind::Unstaged, FileStatus::Untracked).entries();
     assert!(
         entries
             .iter()
@@ -69,7 +71,7 @@ fn context_menu_new_file_discard_means_trash_and_deleted_file_discard_means_rest
             .any(|(_, command, _)| *command == MenuCommand::Discard)
     );
     let entries = target(
-        GitSection::Unstaged,
+        ProjectDiffKind::Unstaged,
         FileStatus::Tracked {
             index_status: StatusCode::Unmodified,
             worktree_status: StatusCode::Deleted,
@@ -85,7 +87,7 @@ fn context_menu_new_file_discard_means_trash_and_deleted_file_discard_means_rest
 }
 #[test]
 fn context_menu_directory_discard_filters_out_new_files() {
-    let mut target = target(GitSection::Unstaged, modified());
+    let mut target = target(ProjectDiffKind::Unstaged, modified());
     target.is_dir = true;
     target.files.push((
         AbsolutePathBuf::new(target.path.as_ref().unwrap().join("new.txt")).unwrap(),
@@ -110,7 +112,7 @@ fn context_menu_directory_discard_filters_out_new_files() {
 
 #[test]
 fn context_menu_role_group_uses_non_section_labels_without_path_actions() {
-    let mut unstaged = target(GitSection::Unstaged, modified());
+    let mut unstaged = target(ProjectDiffKind::Unstaged, modified());
     unstaged.path = None;
     unstaged.is_dir = true;
     unstaged.is_section = false;
@@ -122,7 +124,7 @@ fn context_menu_role_group_uses_non_section_labels_without_path_actions() {
         ]
     );
 
-    let mut staged = target(GitSection::Staged, modified());
+    let mut staged = target(ProjectDiffKind::Staged, modified());
     staged.path = None;
     staged.is_dir = true;
     staged.is_section = false;
@@ -131,7 +133,7 @@ fn context_menu_role_group_uses_non_section_labels_without_path_actions() {
         [("取消暂存", MenuCommand::Unstage, false)]
     );
 
-    let mut conflict = target(GitSection::Conflict, FileStatus::Unmerged);
+    let mut conflict = target(ProjectDiffKind::Conflict, FileStatus::Unmerged);
     conflict.path = None;
     conflict.is_dir = true;
     conflict.is_section = false;
@@ -202,7 +204,7 @@ fn context_menu_role_group_targets_and_stages_only_matching_role(cx: &mut TestAp
                 matches!(
                     row,
                     GitRow::Header {
-                        section: GitSection::Unstaged,
+                        section: ProjectDiffKind::Unstaged,
                         role: Some(Role::Source),
                         ..
                     }
@@ -257,7 +259,7 @@ fn context_menu_role_group_targets_and_stages_only_matching_role(cx: &mut TestAp
             .rows()
             .iter()
             .filter_map(|row| match row {
-                GitRow::Entry(entry) if entry.section == GitSection::Staged => {
+                GitRow::Entry(entry) if entry.section == ProjectDiffKind::Staged => {
                     Some(PathBuf::from(&entry.name))
                 }
                 _ => None,
@@ -280,14 +282,16 @@ fn context_menu_trash_new_file_rejects_stale_repo_without_blocking_prompt(cx: &m
     let path = AbsolutePathBuf::canonicalize(&file).unwrap();
     let target = MenuTarget {
         workdir: path.parent().unwrap().to_path_buf(),
-        section: GitSection::Unstaged,
+        section: ProjectDiffKind::Unstaged,
         path: Some(path.clone()),
         is_dir: false,
         is_section: false,
         files: vec![(path, FileStatus::Untracked)],
     };
-    cx.update(|_, cx| {
-        panel.update(cx, |panel, cx| panel.trash_new_files(target, cx));
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.run_context_command(target, MenuCommand::TrashNewFile, window, cx)
+        });
     });
     assert!(
         cx.pending_prompt().is_none(),
@@ -298,29 +302,17 @@ fn context_menu_trash_new_file_rejects_stale_repo_without_blocking_prompt(cx: &m
 }
 
 #[test]
-fn context_menu_path_actions_follow_project_tree_order() {
+fn context_menu_resolves_paths_relative_to_repository_only_for_entries() {
     for section in [
-        GitSection::Staged,
-        GitSection::Unstaged,
-        GitSection::Conflict,
+        ProjectDiffKind::Staged,
+        ProjectDiffKind::Unstaged,
+        ProjectDiffKind::Conflict,
     ] {
-        let target = target(section, modified());
-        let entries = target.entries();
-        let path_actions = entries
-            .iter()
-            .filter(|(_, command, _)| {
-                matches!(
-                    command,
-                    MenuCommand::CopyAbsolute
-                        | MenuCommand::CopyRelative
-                        | MenuCommand::RevealSystem
-                )
-            })
-            .map(|(label, _, _)| *label)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            path_actions,
-            ["复制绝对路径", "复制相对路径", "在系统文件管理器中打开"]
-        );
+        let mut target = target(section, modified());
+        let path = target.resolved_path().unwrap();
+        assert_eq!(path.absolute, target.workdir.join("file.txt"));
+        assert_eq!(path.relative.as_deref(), Some(Path::new("file.txt")));
+        target.path = None;
+        assert!(target.resolved_path().is_none());
     }
 }

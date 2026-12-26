@@ -1,63 +1,16 @@
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-    rc::Rc,
-};
+use std::{collections::HashSet, path::Path, rc::Rc};
 
 use zcv_git::{DiffStat, FileStatus};
 use zcv_path::{AbsolutePathBuf, RelativePathBuf, compare_tree_entries};
 use zcv_project::{AutoFoldDir, ProjectDiffKind, RepositorySnapshot, auto_fold_dirs};
 use zcv_ui::TreeRow;
 
-use crate::project_diff::{
-    self,
-    classify::{Role, role},
-};
+use crate::project_diff::classify::{Role, role};
 
-/// 按用户界面顺序持有三类 Git 变更数据，字段顺序就是展示顺序。
-///
-/// 使用显式字段而不是数组下标，避免存储顺序与界面顺序分离后发生分组错位。
-#[derive(Clone, Debug, Default)]
-pub(super) struct GitSections<T> {
-    pub(super) conflict: T,
-    pub(super) staged: T,
-    pub(super) unstaged: T,
-}
-
-impl<T> GitSections<T> {
-    pub(super) fn iter(&self) -> impl Iterator<Item = (GitSection, &T)> {
-        [
-            (GitSection::Conflict, &self.conflict),
-            (GitSection::Staged, &self.staged),
-            (GitSection::Unstaged, &self.unstaged),
-        ]
-        .into_iter()
-    }
-
-    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (GitSection, &mut T)> {
-        [
-            (GitSection::Conflict, &mut self.conflict),
-            (GitSection::Staged, &mut self.staged),
-            (GitSection::Unstaged, &mut self.unstaged),
-        ]
-        .into_iter()
-    }
-
-    pub(super) fn get_mut(&mut self, section: GitSection) -> &mut T {
-        match section {
-            GitSection::Conflict => &mut self.conflict,
-            GitSection::Staged => &mut self.staged,
-            GitSection::Unstaged => &mut self.unstaged,
-        }
-    }
-
-    pub(super) fn get(&self, section: GitSection) -> &T {
-        match section {
-            GitSection::Conflict => &self.conflict,
-            GitSection::Staged => &self.staged,
-            GitSection::Unstaged => &self.unstaged,
-        }
-    }
+pub(super) struct SectionTree {
+    kind: ProjectDiffKind,
+    roots: Vec<GitTreeNode>,
+    file_count: usize,
 }
 
 /// 按活动仓库构建分组变更树。
@@ -67,27 +20,31 @@ impl<T> GitSections<T> {
 pub(super) fn build_section_trees<'a>(
     active_workdir: Option<&Path>,
     repositories: impl Iterator<Item = (&'a Path, Option<&'a RepositorySnapshot>)>,
-) -> GitSections<Vec<GitTreeNode>> {
+) -> [SectionTree; 3] {
     let repositories: Vec<_> = repositories.collect();
-    let mut roots = GitSections::default();
-    let Some(workdir) = active_workdir else {
-        return roots;
-    };
-    let Some(snapshot) = repositories
+    let active = repositories
         .iter()
-        .find(|(path, _)| *path == workdir)
-        .and_then(|(_, snapshot)| *snapshot)
-    else {
-        return roots;
-    };
-    for (kind, section) in [
-        (ProjectDiffKind::Staged, GitSection::Staged),
-        (ProjectDiffKind::Unstaged, GitSection::Unstaged),
-        (ProjectDiffKind::Conflict, GitSection::Conflict),
-    ] {
-        for file in
-            zcv_project::diff_file_list(kind, Some(workdir), repositories.iter().copied()).files
-        {
+        .copied()
+        .find(|(path, _)| Some(*path) == active_workdir);
+
+    [
+        ProjectDiffKind::Conflict,
+        ProjectDiffKind::Staged,
+        ProjectDiffKind::Unstaged,
+    ]
+    .map(|kind| {
+        let Some((workdir, Some(snapshot))) = active else {
+            return SectionTree {
+                kind,
+                roots: Vec::new(),
+                file_count: 0,
+            };
+        };
+        let files =
+            zcv_project::diff_file_list(kind, Some(workdir), repositories.iter().copied()).files;
+        let file_count = files.len();
+        let mut roots = Vec::new();
+        for file in files {
             let relative = RelativePathBuf::from_path(
                 file.path
                     .strip_prefix(workdir)
@@ -100,25 +57,14 @@ pub(super) fn build_section_trees<'a>(
             } else {
                 entry.unstaged_diff_stat
             };
-            insert_entry(
-                roots.get_mut(section),
-                workdir,
-                &relative,
-                file.status,
-                stat,
-            );
+            insert_entry(&mut roots, workdir, &relative, file.status, stat);
         }
-    }
-    for (_, section_tree) in roots.iter_mut() {
-        for node in section_tree.iter_mut() {
-            finalize_node(node);
+        SectionTree {
+            kind,
+            roots,
+            file_count,
         }
-        // 顶层节点与子目录使用同一树形顺序。
-        section_tree.sort_by(|a, b| {
-            compare_tree_entries((a.path.as_path(), a.is_dir), (b.path.as_path(), b.is_dir))
-        });
-    }
-    roots
+    })
 }
 
 /// 把一条状态条目插入分组树，合成缺失的中间目录节点。
@@ -131,110 +77,60 @@ fn insert_entry(
     status: FileStatus,
     diff_stat: DiffStat,
 ) {
-    let absolute = AbsolutePathBuf::new(workdir.join(relative.as_path()))
-        .expect("Git 状态路径必须解析为绝对路径");
-    let key = relative.as_path();
     let mut current = nodes;
-    let mut components = key.components().peekable();
-    let mut prefix = PathBuf::new();
+    let mut components = relative.as_path().components().peekable();
+    let mut prefix = workdir.to_path_buf();
     while let Some(component) = components.next() {
-        let name = component.as_os_str().to_string_lossy().into_owned();
-        prefix.push(&name);
-        let is_last = components.peek().is_none();
-        let node_absolute = if is_last {
-            absolute.clone()
-        } else {
-            AbsolutePathBuf::new(workdir.join(&prefix)).expect("Git 目录路径必须解析为绝对路径")
+        prefix.push(component);
+        let is_dir = components.peek().is_some();
+        // 完整文件路径的排序不能决定校对等价的同级目录顺序，按节点自身的路径定位。
+        let index = match current.binary_search_by(|node| {
+            compare_tree_entries((node.path.as_path(), node.is_dir), (&prefix, is_dir))
+        }) {
+            Ok(index) => index,
+            Err(index) => {
+                current.insert(
+                    index,
+                    GitTreeNode {
+                        path: AbsolutePathBuf::new(prefix.clone())
+                            .expect("Git 状态路径必须为绝对路径"),
+                        name: component.as_os_str().to_string_lossy().into_owned(),
+                        is_dir,
+                        status,
+                        diff_stat: DiffStat::default(),
+                        children: Vec::new(),
+                    },
+                );
+                index
+            }
         };
-        if is_last {
-            // 叶子：同名节点已存在（路径冲突的理论分支）时更新状态，不覆盖目录结构。
-            match current.iter_mut().find(|node| node.name == name) {
-                Some(node) => {
-                    node.status = Some(status);
-                    node.diff_stat = diff_stat;
-                }
-                None => current.push(GitTreeNode {
-                    path: node_absolute,
-                    name,
-                    is_dir: false,
-                    status: Some(status),
-                    diff_stat,
-                    children: Vec::new(),
-                }),
-            }
-        } else {
-            // 先取下标再借用，避免 match 分支里对同一节点列表的连续可变借用。
-            if let Some(index) = current.iter().position(|node| node.name == name) {
-                current = &mut current[index].children;
-            } else {
-                current.push(GitTreeNode {
-                    path: node_absolute,
-                    name,
-                    is_dir: true,
-                    status: None,
-                    diff_stat: DiffStat::default(),
-                    children: Vec::new(),
-                });
-                current = &mut current.last_mut().expect("刚插入的目录节点").children;
-            }
+        let node = &mut current[index];
+        if status.priority() > node.status.priority() {
+            node.status = status;
         }
+        node.diff_stat.added += diff_stat.added;
+        node.diff_stat.deleted += diff_stat.deleted;
+        current = &mut node.children;
     }
-}
-
-/// 目录节点聚合子项状态（priority 最高）与 diff 统计（求和），并排序 children。
-///
-/// 排序规则：目录优先，再按名称自然排序。
-fn finalize_node(node: &mut GitTreeNode) {
-    if node.is_dir {
-        let mut status: Option<FileStatus> = None;
-        let mut diff_stat = DiffStat::default();
-        for child in &mut node.children {
-            finalize_node(child);
-            diff_stat.added += child.diff_stat.added;
-            diff_stat.deleted += child.diff_stat.deleted;
-            if let Some(child_status) = child.status {
-                status = Some(match status {
-                    Some(current) if current.priority() >= child_status.priority() => current,
-                    _ => child_status,
-                });
-            }
-        }
-        node.status = status;
-        node.diff_stat = diff_stat;
-    }
-    node.children.sort_by(|a, b| {
-        compare_tree_entries((a.path.as_path(), a.is_dir), (b.path.as_path(), b.is_dir))
-    });
-}
-
-fn count_files(nodes: &[GitTreeNode]) -> usize {
-    nodes
-        .iter()
-        .map(|node| {
-            if node.is_dir {
-                count_files(&node.children)
-            } else {
-                1
-            }
-        })
-        .sum()
 }
 
 /// 树 → 有序行列表：分组头前置，展开的空组显示一行提示，非空组按 DFS 先序展开；折叠的分区只留标题行。
 pub(super) fn flatten_rows(
-    trees: &GitSections<Vec<GitTreeNode>>,
-    expanded: &HashSet<(GitSection, AbsolutePathBuf)>,
-    collapsed: &HashSet<(GitSection, Option<Role>)>,
+    trees: &[SectionTree],
+    expanded: &HashSet<(ProjectDiffKind, AbsolutePathBuf)>,
+    collapsed: &HashSet<(ProjectDiffKind, Option<Role>)>,
     role_root: Option<&Path>,
 ) -> Vec<GitRow> {
     let mut rows = Vec::new();
-    for (section, tree) in trees.iter() {
+    for group in trees {
+        let section = group.kind;
+        let tree = &group.roots;
         let section_collapsed = collapsed.contains(&(section, None));
         rows.push(GitRow::Header {
             section,
             role: None,
             collapsed: section_collapsed,
-            file_count: count_files(tree),
+            file_count: group.file_count,
             paths: tree.iter().map(|node| node.path.clone()).collect(),
         });
         if !section_collapsed {
@@ -302,9 +198,9 @@ fn collect_role_files<'a>(
 fn flatten_nodes(
     rows: &mut Vec<GitRow>,
     nodes: &[GitTreeNode],
-    section: GitSection,
+    section: ProjectDiffKind,
     depth: usize,
-    expanded: &HashSet<(GitSection, AbsolutePathBuf)>,
+    expanded: &HashSet<(ProjectDiffKind, AbsolutePathBuf)>,
 ) {
     for node in nodes {
         // 变更树只包含有变更的路径，因此连续的单子目录可以在行模型中压成一行。
@@ -336,19 +232,19 @@ fn flatten_nodes(
 
 /// 收集所有分组树中的目录节点键（分组、绝对路径）。
 pub(super) fn collect_directory_keys(
-    trees: &GitSections<Vec<GitTreeNode>>,
-) -> HashSet<(GitSection, AbsolutePathBuf)> {
+    trees: &[SectionTree],
+) -> HashSet<(ProjectDiffKind, AbsolutePathBuf)> {
     let mut keys = HashSet::new();
-    for (section, tree) in trees.iter() {
-        collect_dirs(tree, section, &mut keys);
+    for group in trees {
+        collect_dirs(&group.roots, group.kind, &mut keys);
     }
     keys
 }
 
 fn collect_dirs(
     nodes: &[GitTreeNode],
-    section: GitSection,
-    keys: &mut HashSet<(GitSection, AbsolutePathBuf)>,
+    section: ProjectDiffKind,
+    keys: &mut HashSet<(ProjectDiffKind, AbsolutePathBuf)>,
 ) {
     for node in nodes {
         if node.is_dir {
@@ -358,49 +254,17 @@ fn collect_dirs(
     }
 }
 
-/// 变更分组。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum GitSection {
-    Staged,
-    Unstaged,
-    Conflict,
-}
-
-impl GitSection {
-    pub(super) fn label(self) -> &'static str {
-        project_diff::diff_title(self.into())
-    }
-
-    pub(super) fn empty_message(self) -> &'static str {
-        match self {
-            Self::Staged => "暂存区没有更改",
-            Self::Unstaged => "工作区没有更改",
-            Self::Conflict => "冲突区没有未解决的冲突",
-        }
-    }
-}
-
-impl From<GitSection> for ProjectDiffKind {
-    fn from(section: GitSection) -> Self {
-        match section {
-            GitSection::Staged => Self::Staged,
-            GitSection::Unstaged => Self::Unstaged,
-            GitSection::Conflict => Self::Conflict,
-        }
-    }
-}
-
 /// 统一行模型：分组头和空分组提示不可选择，只有条目行参与树交互。
 #[derive(Clone, Debug)]
 pub(super) enum GitRow {
     Header {
-        section: GitSection,
+        section: ProjectDiffKind,
         role: Option<Role>,
         file_count: usize,
         collapsed: bool,
         paths: Rc<[AbsolutePathBuf]>,
     },
-    Empty(GitSection),
+    Empty(ProjectDiffKind),
     Entry(GitTreeRow),
 }
 
@@ -408,7 +272,7 @@ pub(super) enum GitRow {
 #[derive(Clone, Debug)]
 pub(super) struct GitTreeRow {
     /// 所在分组（选中/展开键的一部分；(section, path) 在可见行内唯一）。
-    pub(super) section: GitSection,
+    pub(super) section: ProjectDiffKind,
     /// 绝对路径（打开回调用）。
     pub(super) path: AbsolutePathBuf,
     /// 目录模式显示节点名，角色模式显示仓库相对路径。
@@ -417,20 +281,20 @@ pub(super) struct GitTreeRow {
     pub(super) is_dir: bool,
     pub(super) expanded: bool,
     /// 文件 = 自身状态；目录 = 该分组子集内后代的聚合。
-    pub(super) status: Option<FileStatus>,
+    pub(super) status: FileStatus,
     /// 该分组视角的 diff 统计（目录行 = 子项求和）。
     pub(super) diff_stat: DiffStat,
 }
 
 /// 分组树的节点（含合成目录）。
 #[derive(Debug)]
-pub(super) struct GitTreeNode {
-    pub(super) path: AbsolutePathBuf,
-    pub(super) name: String,
-    pub(super) is_dir: bool,
-    pub(super) status: Option<FileStatus>,
-    pub(super) diff_stat: DiffStat,
-    pub(super) children: Vec<GitTreeNode>,
+struct GitTreeNode {
+    path: AbsolutePathBuf,
+    name: String,
+    is_dir: bool,
+    status: FileStatus,
+    diff_stat: DiffStat,
+    children: Vec<GitTreeNode>,
 }
 
 impl AutoFoldDir for GitTreeNode {
@@ -459,7 +323,7 @@ impl TreeRow for GitRow {
 }
 
 /// 行 → 选中/展开键（分组头和空分组提示为 None）。
-pub(super) fn row_entry_key(row: &GitRow) -> Option<(GitSection, AbsolutePathBuf)> {
+pub(super) fn row_entry_key(row: &GitRow) -> Option<(ProjectDiffKind, AbsolutePathBuf)> {
     match row {
         GitRow::Entry(entry) => Some((entry.section, entry.path.clone())),
         GitRow::Header { .. } | GitRow::Empty(_) => None,

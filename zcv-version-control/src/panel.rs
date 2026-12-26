@@ -18,32 +18,29 @@ mod tree;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     rc::Rc,
 };
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, ScrollStrategy, Subscription,
-    UniformListScrollHandle, Window, prelude::*,
+    App, Context, Entity, EventEmitter, FocusHandle, ScrollStrategy, Subscription, Window,
+    prelude::*,
 };
 use serde_json::{Value, json};
 use zcv_actions::{
-    Activate, Collapse, Commit, CopyPath, CopyRelativePath, DiscardChanges, Expand, InitRepository,
-    SelectNext, SelectPrev, ToggleStaged, Uncommit,
+    Activate, Collapse, Commit, Expand, InitRepository, SelectNext, SelectPrev, ToggleStaged,
+    Uncommit,
 };
 use zcv_editor::Editor;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{
     DiffGrouping, GitOperationKind, GitScanState, GitStoreEvent, Project, ProjectDiffKind,
 };
-use zcv_ui::{ContextMenuHost, PopoverLayer, Scrollbar, TreeState};
+use zcv_ui::{ContextMenuHost, PopoverLayer, TreeState, UniformListScroll};
 use zcv_workspace::{Panel, PanelEvent};
 
-#[cfg(test)]
-use self::tree::GitSections;
 use self::tree::{
-    GitRow, GitSection, GitTreeNode, build_section_trees, collect_directory_keys, flatten_rows,
-    row_entry_key,
+    GitRow, build_section_trees, collect_directory_keys, flatten_rows, row_entry_key,
 };
 use crate::{
     branch_picker::{BranchPicker, GitBranchAction},
@@ -82,12 +79,11 @@ pub struct VersionControlPanel {
     /// 变更树专属焦点，仅挂载在变更树容器上。
     changes_tree_focus: FocusHandle,
     project: Entity<Project>,
-    state: Rc<RefCell<TreeState<(GitSection, AbsolutePathBuf), GitRow>>>,
+    state: Rc<RefCell<TreeState<(ProjectDiffKind, AbsolutePathBuf), GitRow>>>,
     /// 上次重建时存在的目录键，用于区分新目录与已折叠目录。
-    directory_keys: HashSet<(GitSection, AbsolutePathBuf)>,
-    collapsed_groups: HashSet<(GitSection, Option<Role>)>,
-    scroll_handle: UniformListScrollHandle,
-    scrollbar: Scrollbar<UniformListScrollHandle>,
+    directory_keys: HashSet<(ProjectDiffKind, AbsolutePathBuf)>,
+    collapsed_groups: HashSet<(ProjectDiffKind, Option<Role>)>,
+    scroll: UniformListScroll,
     /// 每个仓库独立的提交信息编辑器；切换仓库保留草稿，仓库消失时释放。
     commit_states: HashMap<AbsolutePathBuf, CommitState>,
     commit_layout: Option<render::CommitLayout>,
@@ -104,6 +100,14 @@ struct CommitState {
 }
 
 impl EventEmitter<VersionControlEvent> for VersionControlPanel {}
+
+fn section_empty_message(kind: ProjectDiffKind) -> &'static str {
+    match kind {
+        ProjectDiffKind::Staged => "暂存区没有更改",
+        ProjectDiffKind::Unstaged => "工作区没有更改",
+        ProjectDiffKind::Conflict => "冲突区没有未解决的冲突",
+    }
+}
 
 impl VersionControlPanel {
     pub(crate) fn new(
@@ -200,7 +204,6 @@ impl VersionControlPanel {
             cx.notify();
         })
         .detach();
-        let scroll_handle = UniformListScrollHandle::default();
         let mut panel = Self {
             focus,
             changes_tree_focus: changes_tree_focus.clone(),
@@ -208,8 +211,7 @@ impl VersionControlPanel {
             state: Rc::new(RefCell::new(TreeState::new(row_entry_key))),
             directory_keys: HashSet::new(),
             collapsed_groups: HashSet::new(),
-            scroll_handle: scroll_handle.clone(),
-            scrollbar: Scrollbar::vertical(scroll_handle, cx.entity_id()),
+            scroll: UniformListScroll::new(cx.entity_id()),
             commit_states: HashMap::new(),
             commit_layout: None,
             repository_picker,
@@ -319,7 +321,7 @@ impl VersionControlPanel {
 
     fn toggle_group_collapsed(
         &mut self,
-        section: GitSection,
+        section: ProjectDiffKind,
         role: Option<Role>,
         cx: &mut Context<Self>,
     ) {
@@ -331,7 +333,12 @@ impl VersionControlPanel {
         cx.notify();
     }
 
-    fn toggle_group_all(&self, section: GitSection, role: Option<Role>, cx: &mut Context<Self>) {
+    fn toggle_group_all(
+        &self,
+        section: ProjectDiffKind,
+        role: Option<Role>,
+        cx: &mut Context<Self>,
+    ) {
         let paths = self.state.borrow().rows().iter().find_map(|row| match row {
             GitRow::Header {
                 section: s,
@@ -348,7 +355,7 @@ impl VersionControlPanel {
 
     fn toggle_paths(
         &self,
-        section: GitSection,
+        section: ProjectDiffKind,
         paths: Vec<AbsolutePathBuf>,
         cx: &mut Context<Self>,
     ) {
@@ -357,9 +364,9 @@ impl VersionControlPanel {
         }
         let store = self.project.read(cx).git_store();
         match section {
-            GitSection::Staged => store.update(cx, |store, cx| store.unstage_paths(paths, cx)),
-            GitSection::Unstaged => store.update(cx, |store, cx| store.stage_paths(paths, cx)),
-            GitSection::Conflict => {}
+            ProjectDiffKind::Staged => store.update(cx, |store, cx| store.unstage_paths(paths, cx)),
+            ProjectDiffKind::Unstaged => store.update(cx, |store, cx| store.stage_paths(paths, cx)),
+            ProjectDiffKind::Conflict => {}
         }
     }
 
@@ -380,7 +387,7 @@ impl VersionControlPanel {
             self.rebuild_rows(cx);
         } else {
             cx.emit(VersionControlEvent::OpenDiff(
-                ProjectDiffKind::from(entry.section),
+                entry.section,
                 entry.path.into_path_buf(),
                 focus_opened_item,
             ));
@@ -403,8 +410,7 @@ impl VersionControlPanel {
     /// 保持键盘选中项可见；行索引直接对应当前渲染列表。
     fn scroll_to_selection(&self) {
         if let Some(index) = self.state.borrow().selected_idx() {
-            self.scroll_handle
-                .scroll_to_item(index, ScrollStrategy::Center);
+            self.scroll.scroll_to_item(index, ScrollStrategy::Center);
         }
     }
 
@@ -458,7 +464,7 @@ impl VersionControlPanel {
     /// 完成后 GitStore 自动重扫，Statuses 事件驱动行模型重建。
     fn toggle_staged_for(
         &mut self,
-        section: GitSection,
+        section: ProjectDiffKind,
         path: &AbsolutePathBuf,
         cx: &mut Context<Self>,
     ) {

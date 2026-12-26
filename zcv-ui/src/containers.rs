@@ -18,7 +18,7 @@ pub use file_header::FileHeader;
 pub use input::{EditorFactory, ErasedEditor, ErasedEditorEvent};
 pub use list_item::ListItem;
 pub use replace_input::ReplaceInput;
-pub use scrollbar::{ScrollableHandle, Scrollbar, thumb_geometry};
+pub use scrollbar::{ScrollableHandle, Scrollbar, UniformListScroll, thumb_geometry};
 pub use search_input::{MatchOption, MatchOptions, SearchInput, search_box};
 pub use tab::Tab;
 pub use tab_bar::TabBar;

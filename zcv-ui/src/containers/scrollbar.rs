@@ -7,8 +7,8 @@ use gpui::{
     Along, AnyElement, App, Axis, Bounds, Corners, CursorStyle, DefiniteLength, DispatchPhase, Div,
     Element, ElementId, EntityId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     IntoElement, LayoutId, ListState, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Pixels, Point, ScrollEvent, ScrollHandle, Style, Styled, UniformListDecoration,
-    UniformListScrollHandle, Window, div, fill, point, px, relative, size,
+    Pixels, Point, ScrollEvent, ScrollHandle, ScrollStrategy, Style, Styled, UniformList,
+    UniformListDecoration, UniformListScrollHandle, Window, div, fill, point, px, relative, size,
 };
 use zcv_theme::{color, scale};
 
@@ -86,6 +86,36 @@ pub struct Scrollbar<T: ScrollableHandle> {
     axis: Axis,
     owner: EntityId,
     interaction: Rc<ScrollbarInteraction>,
+}
+
+/// 等高列表的滚动状态由 GPUI 持有，滚动条随视图复用。
+pub struct UniformListScroll(Scrollbar<UniformListScrollHandle>);
+
+impl UniformListScroll {
+    pub fn new(owner: EntityId) -> Self {
+        Self(Scrollbar::vertical(
+            UniformListScrollHandle::default(),
+            owner,
+        ))
+    }
+
+    pub fn bind(&self, list: UniformList) -> UniformList {
+        list.track_scroll(&self.0.handle)
+            .with_decoration(self.0.clone())
+    }
+
+    /// 横向滚动的外层视口需要将纵向滚动条固定在视口右侧。
+    pub fn bind_with_overlay(&self, list: UniformList) -> (UniformList, Div) {
+        (list.track_scroll(&self.0.handle), self.0.overlay())
+    }
+
+    pub fn scroll_to_item(&self, index: usize, strategy: ScrollStrategy) {
+        self.0.handle.scroll_to_item(index, strategy);
+    }
+
+    pub fn handle(&self) -> &UniformListScrollHandle {
+        &self.0.handle
+    }
 }
 
 impl<T: ScrollableHandle> Scrollbar<T> {

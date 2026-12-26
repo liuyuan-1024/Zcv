@@ -2,10 +2,10 @@ use std::time::Duration;
 
 use gpui::{Bounds, Pixels, Point, point};
 
-/// 拖拽选区自动滚动的统一节拍（≈60Hz）。
+/// 拖拽自动滚动的统一节拍（≈60Hz）。
 ///
 /// 自动滚动与输入事件频率解耦：拖动事件只更新意图，由持有者按此节拍调度。
-/// Editor 与 Terminal 的选择手势共用同一节拍与越界策略。
+/// Editor 与 Terminal 共用选区越界策略，项目树自行判断面板内的边缘区域。
 pub const AUTOSCROLL_INTERVAL: Duration = Duration::from_millis(16);
 
 /// 拖拽选区自动滚动的统一状态。

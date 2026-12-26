@@ -100,6 +100,18 @@ fn outline_symbol_text_and_row_follow_window_zoom(cx: &mut TestAppContext) {
     );
 }
 
+#[test]
+fn outline_empty_message_distinguishes_filter_loading_and_empty_states() {
+    assert_eq!(outline_empty_message(false, false, false), "没有打开的文件");
+    assert_eq!(outline_empty_message(true, true, false), "没有匹配的大纲项");
+    assert_eq!(outline_empty_message(true, true, true), "没有匹配的大纲项");
+    assert_eq!(outline_empty_message(true, false, true), "正在解析大纲…");
+    assert_eq!(
+        outline_empty_message(true, false, false),
+        "当前文件没有可用的大纲"
+    );
+}
+
 fn texts(rows: &[OutlineRow]) -> Vec<&str> {
     rows.iter()
         .filter_map(|row| match &row.kind {

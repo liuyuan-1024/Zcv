@@ -131,6 +131,7 @@ impl OutlinePanel {
     /// 订阅唤醒入口：面板可见且失效键变化时，启动一次防抖后台重算。
     fn invalidate_outline(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = self.active_editor.clone() else {
+            self.refresh_task = None;
             if !self.source_entries.is_empty() || self.outline_version.is_some() {
                 self.source_entries.clear();
                 self.outline_version = None;
@@ -159,6 +160,7 @@ impl OutlinePanel {
                 })
                 .ok();
         }));
+        cx.notify();
     }
 
     /// 安装后台重算结果；编辑器已切换或版本已过期时丢弃。
@@ -169,6 +171,7 @@ impl OutlinePanel {
         entries: Vec<OutlineEntry>,
         cx: &mut Context<Self>,
     ) {
+        self.refresh_task = None;
         let same_editor = self
             .active_editor
             .as_ref()
@@ -180,6 +183,7 @@ impl OutlinePanel {
                 .map(|editor| editor.read(cx).outline_version(cx))
                 != Some(version)
         {
+            cx.notify();
             return;
         }
         self.source_entries = entries.into_iter().map(Arc::new).collect();
@@ -319,11 +323,11 @@ impl Render for OutlinePanel {
         );
 
         let content = if rows_len == 0 {
-            let message = if self.active_editor.is_some() {
-                "当前文件没有可用的大纲"
-            } else {
-                "没有打开的文件"
-            };
+            let message = outline_empty_message(
+                self.active_editor.is_some(),
+                !self.source_entries.is_empty(),
+                self.refresh_task.is_some(),
+            );
             centered_empty_state(cx)
                 .flex_1()
                 .px(content_inset(window))
@@ -342,6 +346,22 @@ impl Render for OutlinePanel {
             .text_color(colors.text)
             .child(search)
             .child(content)
+    }
+}
+
+fn outline_empty_message(
+    has_editor: bool,
+    has_source_entries: bool,
+    refreshing: bool,
+) -> &'static str {
+    if !has_editor {
+        "没有打开的文件"
+    } else if has_source_entries {
+        "没有匹配的大纲项"
+    } else if refreshing {
+        "正在解析大纲…"
+    } else {
+        "当前文件没有可用的大纲"
     }
 }
 

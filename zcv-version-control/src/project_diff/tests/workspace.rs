@@ -5,8 +5,9 @@ use serde_json::json;
 
 use zcv_actions::DeployDocumentFind;
 use zcv_editor::DiffHunkDelegate;
+use zcv_find::FindToolbar;
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_workspace::{PaneToolbarItemLocation, PaneToolbarItemView, Panel, PanelEvent};
+use zcv_workspace::{PaneToolbarItemEvent, PaneToolbarItemView, Panel, PanelEvent};
 
 use super::{super::*, support::*};
 use crate::{VersionControlPanel, test_support::test_project};
@@ -25,7 +26,7 @@ fn assert_project_diff_find_seeds_query_from_editor_selection(
     let project = test_project(root, cx);
     let (host, cx) = cx.add_window_view(move |_, cx| DiffFindHost {
         view: cx.new(|cx| DiffView::new(kind, project, cx)),
-        controls: cx.new(ProjectDiffControls::new),
+        controls: cx.new(FindToolbar::<DiffView>::new),
     });
     let (view, controls) = host.read_with(cx, |host, _| (host.view.clone(), host.controls.clone()));
     let _directory = directory;
@@ -72,7 +73,7 @@ fn project_diff_controls_follow_active_item(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let empty_dir = tempfile::tempdir().expect("应创建临时项目目录");
     let empty_project = test_project(empty_dir.path().to_path_buf(), cx);
-    let controls = cx.new(ProjectDiffControls::new);
+    let controls = cx.new(FindToolbar::<DiffView>::new);
     let (empty_view, cx) =
         cx.add_window_view(move |_, cx| DiffView::new(ProjectDiffKind::Staged, empty_project, cx));
     cx.update(|window, cx| {
@@ -80,7 +81,6 @@ fn project_diff_controls_follow_active_item(cx: &mut TestAppContext) {
             controls.set_active_pane_item(Some(&empty_view as &dyn ItemHandle), window, cx)
         });
         assert_eq!(location, PaneToolbarItemLocation::Hidden);
-        assert!(controls.read(cx).binding.active_bar().is_none());
         let target = empty_view
             .read(cx)
             .as_searchable(&empty_view, cx)
@@ -97,7 +97,8 @@ fn project_diff_controls_follow_active_item(cx: &mut TestAppContext) {
     let (_dir, root) = repository_with_files(&[("a.rs", b"old\n")]);
     fs::write(root.join("a.rs"), "new\n").unwrap();
     run_in(&root, &["git", "add", "."]);
-    let project = test_project(root, cx);
+    let project = test_project(root.clone(), cx);
+    let store = project.read_with(cx, |project, _| project.git_store());
     let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Staged, project, cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -105,8 +106,27 @@ fn project_diff_controls_follow_active_item(cx: &mut TestAppContext) {
             controls.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
         });
         assert_eq!(location, PaneToolbarItemLocation::PrimaryRight);
-        assert!(controls.read(cx).binding.active_bar().is_some());
-
+    });
+    let last_location = Rc::new(Cell::new(None));
+    let observed = last_location.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&controls, move |_, event: &PaneToolbarItemEvent, _| {
+            let PaneToolbarItemEvent::ChangeLocation(location) = event;
+            observed.set(Some(*location));
+        })
+    });
+    for (command, expected) in [
+        ("reset", PaneToolbarItemLocation::Hidden),
+        ("add", PaneToolbarItemLocation::PrimaryRight),
+    ] {
+        run_in(&root, &["git", command, "--", "a.rs"]);
+        store.update(&mut *cx, |store, cx| {
+            store.refresh_statuses_for_paths(&[root.join(".git/index")], cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(last_location.take(), Some(expected));
+    }
+    cx.update(|window, cx| {
         let hidden = controls.update(cx, |controls, cx| {
             controls.set_active_pane_item(None, window, cx)
         });
@@ -177,7 +197,7 @@ fn notice_controls_keep_collection_find_session_and_focus(cx: &mut TestAppContex
     let project = test_project(root.clone(), cx);
     let (host, visual) = cx.add_window_view(move |_, cx| DiffFindHost {
         view: cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx)),
-        controls: cx.new(ProjectDiffControls::new),
+        controls: cx.new(FindToolbar::<DiffView>::new),
     });
     visual.run_until_parked();
     let (view, controls) =
@@ -196,9 +216,6 @@ fn notice_controls_keep_collection_find_session_and_focus(cx: &mut TestAppContex
     });
     visual.run_until_parked();
     visual.refresh().unwrap();
-    assert!(controls.read_with(visual, |controls, _| {
-        controls.binding.active_bar().is_some()
-    }));
     let tools = visual
         .debug_bounds("project-diff-file-tools")
         .expect("应显示集合工具栏");
@@ -264,9 +281,7 @@ fn notice_controls_keep_collection_find_session_and_focus(cx: &mut TestAppContex
     view.update(&mut *visual, |view, cx| view.move_to_path(path, cx));
     visual.run_until_parked();
     visual.refresh().unwrap();
-    assert!(controls.read_with(visual, |controls, _| {
-        controls.binding.active_bar().is_some()
-    }));
+    assert!(visual.debug_bounds("collection-find-region").is_some());
     let text_header = visual
         .debug_bounds("file-header")
         .expect("文本差异必须使用共享文件头");

@@ -6,13 +6,15 @@
 mod document_find;
 mod find_bar;
 mod find_bar_binding;
+mod find_toolbar;
 mod project_find;
 
 #[cfg(test)]
 mod tests;
 
 pub use find_bar::{FindBar, FindBarConfig, FindBarPresentation};
-pub use find_bar_binding::FindBarBinding;
+use find_bar_binding::FindBarBinding;
+pub use find_toolbar::{FindToolbar, FindToolbarHost};
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -22,7 +24,7 @@ use zcv_workspace::{Workspace, WorkspaceEvent};
 
 use document_find::DocumentFindButton;
 use project_find::{
-    ProjectFindButton, ProjectFindControls, ProjectFindSerializedItemProvider,
+    ProjectFindButton, ProjectFindSerializedItemProvider, ProjectFindView,
     deploy as deploy_project_find_view,
 };
 
@@ -63,7 +65,7 @@ pub fn install(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<
             let document_find_button = cx.new(|cx| DocumentFindButton::new(registry, cx));
             let document_find_row =
                 document_find_button.update(cx, |button, cx| button.find_row(cx));
-            let project_find_controls = cx.new(ProjectFindControls::new);
+            let project_find_controls = cx.new(FindToolbar::<ProjectFindView>::new);
             pane.update(cx, |pane, cx| {
                 pane.toolbar().update(cx, |pane_toolbar, cx| {
                     pane_toolbar.add_item(document_find_button.clone(), window, cx);

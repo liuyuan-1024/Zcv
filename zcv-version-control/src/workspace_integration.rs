@@ -4,6 +4,7 @@ use std::{path::Path, time::Duration};
 
 use gpui::{Context, Entity, Task, Window, prelude::*};
 use zcv_actions::{GitFetch, GitPull, GitPush, SelectGitBranch};
+use zcv_find::FindToolbar;
 use zcv_git::FileStatus;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{GitOperationKind, GitOperationOutcome, GitStoreEvent};
@@ -12,9 +13,9 @@ use zcv_workspace::{OpenOptions, Workspace};
 
 use crate::{
     branch_picker::GitBranchAction,
-    git_graph::{self, GitGraphFindControls},
+    git_graph::{self, GitGraphView},
     panel::{VersionControlEvent, VersionControlPanel},
-    project_diff::{self, ProjectDiffControls},
+    project_diff::{self, DiffView},
 };
 
 /// 安装完整的版本控制工作区能力；应用只决定面板的布局位置。
@@ -105,8 +106,8 @@ pub fn install(
     });
     workspace.on_pane_added(
         |pane, window, cx| {
-            let diff_controls = cx.new(ProjectDiffControls::new);
-            let graph_find_controls = cx.new(GitGraphFindControls::new);
+            let diff_controls = cx.new(FindToolbar::<DiffView>::new);
+            let graph_find_controls = cx.new(FindToolbar::<GitGraphView>::new);
             pane.update(cx, |pane, cx| {
                 pane.toolbar().update(cx, |pane_toolbar, cx| {
                     pane_toolbar.add_item(diff_controls, window, cx);

@@ -48,15 +48,17 @@ fn switching_search_sessions_unbinds_previous_and_preserves_queries(cx: &mut Tes
         let first_target = search_target(cx);
         let second_target = search_target(cx);
         let mut binding = FindBarBinding::default();
-        binding.set_active(
-            Some((first.clone(), Box::new(first_target.downgrade()))),
+        binding.bind(
+            first.clone(),
+            Box::new(first_target.downgrade()),
             window,
             cx,
         );
         assert_eq!(first_target.read(cx).last_query.as_deref(), Some("first"));
 
-        binding.set_active(
-            Some((second.clone(), Box::new(second_target.downgrade()))),
+        binding.bind(
+            second.clone(),
+            Box::new(second_target.downgrade()),
             window,
             cx,
         );
@@ -72,8 +74,9 @@ fn switching_search_sessions_unbinds_previous_and_preserves_queries(cx: &mut Tes
             "非活动会话不得继续搜索旧目标"
         );
 
-        binding.set_active(
-            Some((first.clone(), Box::new(first_target.downgrade()))),
+        binding.bind(
+            first.clone(),
+            Box::new(first_target.downgrade()),
             window,
             cx,
         );
@@ -84,7 +87,7 @@ fn switching_search_sessions_unbinds_previous_and_preserves_queries(cx: &mut Tes
         assert!(first.read(cx).options().case_sensitive);
         assert_eq!(second.read(cx).query_text(cx), "second");
         assert!(!second.read(cx).has_target());
-        binding.set_active(None, window, cx);
+        binding.clear(cx);
         assert!(!first.read(cx).has_target());
         assert_eq!(first.read(cx).query_text(cx), "inactive");
         Empty
@@ -99,7 +102,7 @@ fn rebinding_search_target_stops_previous_events_and_keeps_current_events(cx: &m
     let bar = cx.update(|cx| find_bar("needle", cx));
     let (host, visual) = cx.add_window_view(|window, cx| {
         let mut binding = FindBarBinding::default();
-        binding.set_active(Some((bar.clone(), Box::new(first.downgrade()))), window, cx);
+        binding.bind(bar.clone(), Box::new(first.downgrade()), window, cx);
         BindingHost { binding }
     });
     let notifications = Rc::new(Cell::new(0));
@@ -109,16 +112,10 @@ fn rebinding_search_target_stops_previous_events_and_keeps_current_events(cx: &m
     visual.run_until_parked();
 
     host.update_in(visual, |host, window, cx| {
-        host.binding.set_active(
-            Some((bar.clone(), Box::new(second.downgrade()))),
-            window,
-            cx,
-        );
-        host.binding.set_active(
-            Some((bar.clone(), Box::new(second.downgrade()))),
-            window,
-            cx,
-        );
+        host.binding
+            .bind(bar.clone(), Box::new(second.downgrade()), window, cx);
+        host.binding
+            .bind(bar.clone(), Box::new(second.downgrade()), window, cx);
     });
     visual.run_until_parked();
     notifications.set(0);
@@ -133,9 +130,7 @@ fn rebinding_search_target_stops_previous_events_and_keeps_current_events(cx: &m
     visual.run_until_parked();
     assert!(notifications.get() > 0, "重复绑定后仍应消费当前目标事件");
 
-    host.update_in(visual, |host, window, cx| {
-        host.binding.set_active(None, window, cx)
-    });
+    host.update(&mut *visual, |host, cx| host.binding.clear(cx));
     visual.run_until_parked();
     notifications.set(0);
     second.update(&mut *visual, |_, cx| {
@@ -153,11 +148,7 @@ fn search_binding_does_not_keep_target_alive(cx: &mut TestAppContext) {
     let bar = cx.update(|cx| find_bar("needle", cx));
     let (_, visual) = cx.add_window_view(|window, cx| {
         let mut binding = FindBarBinding::default();
-        binding.set_active(
-            Some((bar.clone(), Box::new(target.downgrade()))),
-            window,
-            cx,
-        );
+        binding.bind(bar.clone(), Box::new(target.downgrade()), window, cx);
         BindingHost { binding }
     });
     drop(target);

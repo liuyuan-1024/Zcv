@@ -20,7 +20,7 @@ use zcv_actions::{
 use zcv_git::GraphCommit;
 
 use crate::graph::{GraphLayoutState, GraphLine, GraphRowLayout};
-use zcv_find::{FindBar, FindBarBinding, FindBarConfig, FindBarPresentation};
+use zcv_find::{FindBar, FindBarConfig, FindBarPresentation, FindToolbarHost};
 use zcv_project::{GitStoreEvent, Project};
 use zcv_text::{SearchQuery, WordBoundaryPolicy};
 use zcv_theme::{
@@ -32,9 +32,8 @@ use zcv_ui::{
     MouseInteraction, Scrollbar, TextSize, TooltipSpec,
 };
 use zcv_workspace::{
-    Direction, Item, ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation,
-    PaneToolbarItemView, SearchEvent, SearchableItem, SearchableItemHandle, SerializedItemProvider,
-    SerializedPaneItem, Workspace, typography_for_window,
+    Direction, Item, ItemHandle, SearchEvent, SearchableItem, SearchableItemHandle,
+    SerializedItemProvider, SerializedPaneItem, Workspace, typography_for_window,
 };
 
 // ── 布局常量 ────────────────────────────────
@@ -128,56 +127,9 @@ pub(crate) struct GitGraphView {
     context_menu: ContextMenuHost,
 }
 
-/// Git 提交图的搜索工具栏。
-///
-/// 作为 Pane 工具项存在：活动 Item 是提交图视图时显示搜索栏，否则隐藏；
-/// 搜索目标是提交图视图自身（它实现 SearchableItem，命中计算保留在视图领域逻辑中）。
-pub(crate) struct GitGraphFindControls {
-    active_view: Option<Entity<GitGraphView>>,
-    binding: FindBarBinding,
-}
-
-impl GitGraphFindControls {
-    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
-        cx.on_release(|controls, cx| controls.binding.clear(cx))
-            .detach();
-        Self {
-            active_view: None,
-            binding: FindBarBinding::default(),
-        }
-    }
-}
-
-impl EventEmitter<PaneToolbarItemEvent> for GitGraphFindControls {}
-
-impl PaneToolbarItemView for GitGraphFindControls {
-    fn set_active_pane_item(
-        &mut self,
-        item: Option<&dyn ItemHandle>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> PaneToolbarItemLocation {
-        self.active_view = item.and_then(|item| item.act_as::<GitGraphView>(cx));
-        let active = self.active_view.as_ref().and_then(|view| {
-            let target = view.as_searchable(cx)?.downgrade();
-            Some((view.read(cx).find_bar.clone(), target))
-        });
-        self.binding.set_active(active, window, cx);
-        if self.binding.active_bar().is_none() {
-            return PaneToolbarItemLocation::Hidden;
-        }
-        PaneToolbarItemLocation::PrimaryLeft
-    }
-}
-
-impl Render for GitGraphFindControls {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(find_bar) = self.binding.active_bar().cloned() else {
-            return gpui::Empty.into_any_element();
-        };
-        find_bar
-            .update(cx, |bar, cx| bar.render(window, cx))
-            .into_any_element()
+impl FindToolbarHost for GitGraphView {
+    fn find_bar(&self) -> &Entity<FindBar> {
+        &self.find_bar
     }
 }
 

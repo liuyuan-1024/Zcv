@@ -20,7 +20,7 @@
 
 分支切换、创建、删除及远程操作均消费 GitStore 返回的结果。接入入口统一处理成功、取消、结果不确定和失败；远程操作失败提供重试。GitStore 的提交、文件操作与修订读取错误也由该入口转换为工作区提示。任务执行及仓库状态属于 GitStore，视图不复制任务状态。
 
-工作区持有面板请求和 Git 错误的订阅，工作区销毁后停止 UI 反馈；具体面板由 Dock 持有，`ProjectDiffControls` 与 `GitGraphFindControls` 注册到 Pane 持有的 `PaneToolbar`。差异与提交图的打开实现保留在各自模块内。
+工作区持有面板请求和 Git 错误的订阅，工作区销毁后停止 UI 反馈；具体面板由 Dock 持有，Pane 持有的 `PaneToolbar` 分别注册 `FindToolbar<DiffView>` 和 `FindToolbar<GitGraphView>`。提交图查找位于左侧。差异工具项观察活动视图，文件列表为空时隐藏并解绑，恢复后在右侧显示文件折叠和查找控件。差异与提交图的打开实现保留在各自模块内。
 
 ## 差异文档
 

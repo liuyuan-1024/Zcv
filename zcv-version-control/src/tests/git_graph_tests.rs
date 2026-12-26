@@ -1,6 +1,8 @@
 use std::{fs, path::PathBuf, process::Command};
 
 use zcv_actions::DeployDocumentFind;
+use zcv_find::FindToolbar;
+use zcv_workspace::{PaneToolbarItemLocation, PaneToolbarItemView};
 
 use super::*;
 use crate::test_support::{test_project, test_project_roots};
@@ -11,7 +13,7 @@ use zcv_settings::{SettingsStore, UserSettings};
 
 struct GitGraphFindHost {
     view: Entity<GitGraphView>,
-    controls: Entity<GitGraphFindControls>,
+    controls: Entity<FindToolbar<GitGraphView>>,
 }
 
 fn git_repo(subject: &str) -> (PathBuf, TempDir) {
@@ -86,13 +88,14 @@ fn git_graph_find_from_content_focuses_its_find_bar(cx: &mut TestAppContext) {
     let project = test_project(directory.path().to_path_buf(), cx);
     let (host, cx) = cx.add_window_view(move |_, cx| GitGraphFindHost {
         view: cx.new(|cx| GitGraphView::new(project, cx)),
-        controls: cx.new(GitGraphFindControls::new),
+        controls: cx.new(FindToolbar::<GitGraphView>::new),
     });
     let (view, controls) = host.read_with(cx, |host, _| (host.view.clone(), host.controls.clone()));
     cx.update(|window, cx| {
-        controls.update(cx, |controls, cx| {
+        let location = controls.update(cx, |controls, cx| {
             controls.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
         });
+        assert_eq!(location, PaneToolbarItemLocation::PrimaryLeft);
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);
     });
@@ -229,7 +232,7 @@ fn git_graph_view_and_find_bar_release_together(cx: &mut TestAppContext) {
 
     // 模拟工具项激活：搜索栏把视图登记为自搜索目标。
     let (_, visual) = cx.add_window_view(|window, cx| {
-        let controls = cx.new(GitGraphFindControls::new);
+        let controls = cx.new(FindToolbar::<GitGraphView>::new);
         controls.update(cx, |controls, cx| {
             controls.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx);
         });

@@ -20,7 +20,7 @@ use zcv_actions::{
     ExpandExcerptsUp, NextHunk, PrevHunk,
 };
 use zcv_editor::{Editor, EditorEvent, FileDisplay};
-use zcv_find::{FindBar, FindBarConfig, FindBarPresentation};
+use zcv_find::{FindBar, FindBarConfig, FindBarPresentation, FindToolbarHost};
 use zcv_git::{ConflictChoice, GitHunkOperation};
 use zcv_language::LanguageBuffer;
 use zcv_multi_buffer::{DiffHunkSource, ExcerptLocation, MultiBuffer, PathOrder, ResolvedDiffHunk};
@@ -32,14 +32,12 @@ use zcv_project::{
 use zcv_text::{Line, Snapshot};
 use zcv_theme::color;
 use zcv_workspace::{
-    DefaultPage, Item, ItemEvent, ItemHandle, SearchableItemHandle, SerializedItemProvider,
-    SerializedPaneItem, Workspace,
+    DefaultPage, Item, ItemEvent, ItemHandle, PaneToolbarItemLocation, SearchableItemHandle,
+    SerializedItemProvider, SerializedPaneItem, Workspace,
 };
 pub(crate) mod classify;
-mod controls;
 mod delegate;
 mod document;
-pub(crate) use controls::ProjectDiffControls;
 #[cfg(test)]
 use delegate::scope_expansion;
 use delegate::{EXPAND_STEP, ProjectDiffHunkDelegate};
@@ -92,7 +90,7 @@ fn deserialize_diff_kind(name: &str) -> Option<ProjectDiffKind> {
 }
 
 #[derive(Clone)]
-enum DiffViewEvent {
+pub(crate) enum DiffViewEvent {
     Editor(EditorEvent),
     RepositoryChanged,
     DocumentChanged,
@@ -105,7 +103,7 @@ struct PendingNavigation {
     repository: Option<PathBuf>,
 }
 
-struct DiffView {
+pub(crate) struct DiffView {
     kind: ProjectDiffKind,
     project: Entity<Project>,
     empty_focus: FocusHandle,
@@ -116,6 +114,29 @@ struct DiffView {
     /// 本差异视图的搜索会话：查询、匹配选项、可见性与替换开关由它唯一持有。
     find_bar: Entity<FindBar>,
     _subscriptions: Vec<Subscription>,
+}
+
+impl FindToolbarHost for DiffView {
+    const OBSERVE_CHANGES: bool = true;
+
+    fn find_location(&self) -> PaneToolbarItemLocation {
+        if self.document.file_list().files.is_empty() {
+            PaneToolbarItemLocation::Hidden
+        } else {
+            PaneToolbarItemLocation::PrimaryRight
+        }
+    }
+
+    fn find_bar(&self) -> &Entity<FindBar> {
+        &self.find_bar
+    }
+
+    fn leading_control(&self, cx: &App) -> Option<(&'static str, gpui::AnyElement)> {
+        Some((
+            "project-diff-file-tools",
+            zcv_editor::file_folding_button("project-diff-expansion", &self.editor, cx),
+        ))
+    }
 }
 
 impl DiffView {

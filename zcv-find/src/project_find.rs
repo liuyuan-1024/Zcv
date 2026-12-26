@@ -18,12 +18,11 @@ use zcv_text::SearchQuery;
 use zcv_theme::color;
 use zcv_ui::{Button, MatchOptions};
 use zcv_workspace::{
-    Direction, Item, ItemEvent, ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation,
-    PaneToolbarItemView, SearchEvent, SearchableItem, SearchableItemHandle, SerializedItemProvider,
-    SerializedPaneItem, StatusItemView, Workspace,
+    Direction, Item, ItemEvent, ItemHandle, SearchEvent, SearchableItem, SearchableItemHandle,
+    SerializedItemProvider, SerializedPaneItem, StatusItemView, Workspace,
 };
 
-use crate::{FindBar, FindBarBinding, FindBarConfig, FindBarPresentation};
+use crate::{FindBar, FindBarConfig, FindBarPresentation, FindToolbarHost};
 
 const PROJECT_FIND_SERIALIZED_KIND: &str = "project-find";
 
@@ -64,76 +63,16 @@ pub(crate) struct ProjectFindView {
     _subscriptions: Vec<Subscription>,
 }
 
-/// 项目内查找的工具栏视图。
-///
-/// 作为 Pane 工具项存在：活动 Item 是项目内查找视图时显示查找栏，否则隐藏；
-/// 搜索目标是项目内查找视图本身（它实现 SearchableItem，驱动项目级搜索）。
-pub(crate) struct ProjectFindControls {
-    active_view: Option<Entity<ProjectFindView>>,
-    binding: FindBarBinding,
-}
-
-impl ProjectFindControls {
-    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
-        cx.on_release(|controls, cx| controls.binding.clear(cx))
-            .detach();
-        Self {
-            active_view: None,
-            binding: FindBarBinding::default(),
-        }
+impl FindToolbarHost for ProjectFindView {
+    fn find_bar(&self) -> &Entity<FindBar> {
+        &self.find_bar
     }
-}
 
-impl EventEmitter<PaneToolbarItemEvent> for ProjectFindControls {}
-
-impl PaneToolbarItemView for ProjectFindControls {
-    fn set_active_pane_item(
-        &mut self,
-        item: Option<&dyn ItemHandle>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> PaneToolbarItemLocation {
-        self.active_view = item.and_then(|item| item.act_as::<ProjectFindView>(cx));
-        let active = self.active_view.as_ref().and_then(|view| {
-            let target = view.as_searchable(cx)?.downgrade();
-            Some((view.read(cx).find_bar.clone(), target))
-        });
-        self.binding.set_active(active, window, cx);
-        if self.binding.active_bar().is_none() {
-            return PaneToolbarItemLocation::Hidden;
-        }
-        PaneToolbarItemLocation::PrimaryLeft
-    }
-}
-
-impl Render for ProjectFindControls {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(view) = self.active_view.clone() else {
-            return gpui::Empty.into_any_element();
-        };
-        let Some(find_bar) = self.binding.active_bar().cloned() else {
-            return gpui::Empty.into_any_element();
-        };
-        let folding = zcv_editor::file_folding_button(
-            "project-find-expansion",
-            &view.read(cx).results_editor,
-            cx,
-        );
-        div()
-            .flex()
-            .items_center()
-            .w_full()
-            .min_w_0()
-            .gap(zcv_theme::scale::S6)
-            .child(folding)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .debug_selector(|| "collection-find-region".into())
-                    .child(find_bar.update(cx, |bar, cx| bar.render(window, cx))),
-            )
-            .into_any_element()
+    fn leading_control(&self, cx: &App) -> Option<(&'static str, gpui::AnyElement)> {
+        Some((
+            "project-find-file-tools",
+            zcv_editor::file_folding_button("project-find-expansion", &self.results_editor, cx),
+        ))
     }
 }
 

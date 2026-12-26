@@ -19,7 +19,7 @@
 | 差异视图 | 在差异视图中查找 |
 | 提交图 | 在提交图中查找 |
 
-`PaneToolbar` 是 Pane 顶部工具区容器，具体功能以工具项接入。`ProjectFindControls` 组合项目查找与结果折叠控件；差异与提交图的 `ProjectDiffControls`、`GitGraphFindControls` 由 `zcv-version-control` 持有。容器负责排列与显隐，功能控件负责目标绑定与操作呈现。
+`PaneToolbar` 持有 `FindToolbar<V>`。项目查找、差异视图与提交图实现 `FindToolbarHost`，提供会话、位置和可选前置控件。工具项通过 `Item::as_searchable` 解析目标，按需观察活动视图，切换时释放旧订阅。
 
 ## 所有权与生命周期
 

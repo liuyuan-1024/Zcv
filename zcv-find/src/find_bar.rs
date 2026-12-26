@@ -128,23 +128,22 @@ impl FindBar {
     /// 由宿主注入/更换搜索目标；订阅目标的搜索事件以刷新计数与高亮。
     ///
     /// 目标以弱句柄保存，不延长目标生命周期：自查找视图（项目内查找、提交图）本身就持有本查找栏，目标释放后升级失败，搜索/导航自然成为空操作。
-    pub fn set_target(
+    pub(crate) fn set_target(
         &mut self,
         target: Option<Box<dyn WeakSearchableItemHandle>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if target.is_none() {
+        let Some(target) = target else {
             self.clear_target(cx);
             return;
-        }
-        self.ensure_input_subscription(window, cx);
-        let item_changed = match (&self.target, &target) {
-            (Some(old), Some(new)) => old.id() != new.id(),
-            (None, None) => false,
-            _ => true,
         };
-        if !item_changed {
+        self.ensure_input_subscription(window, cx);
+        if self
+            .target
+            .as_ref()
+            .is_some_and(|old| old.id() == target.id())
+        {
             if self.show_replace && !self.supports_replace(cx) {
                 self.show_replace = false;
                 cx.notify();
@@ -152,7 +151,7 @@ impl FindBar {
             return;
         }
         self.target_subscription = None;
-        if let Some(item) = target.as_ref().and_then(|target| target.upgrade()) {
+        if let Some(item) = target.upgrade() {
             let weak = cx.weak_entity();
             self.target_subscription = Some(item.subscribe_to_search_events(
                 window,
@@ -164,7 +163,7 @@ impl FindBar {
                 }),
             ));
         }
-        self.target = target;
+        self.target = Some(target);
         if !self.supports_replace(cx) {
             self.show_replace = false;
         }
@@ -400,7 +399,7 @@ impl FindBar {
     }
 
     /// 渲染搜索控件；文件操作由宿主工具栏独立组合。
-    pub fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if !self.visible {
             return gpui::Empty.into_any_element();
         }

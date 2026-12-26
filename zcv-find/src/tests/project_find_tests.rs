@@ -10,10 +10,10 @@ use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{Buffer, BufferConfig, ByteOffset, TextRange};
-use zcv_workspace::{WindowZoom, WorkspaceStorage};
+use zcv_workspace::{PaneToolbarItemLocation, PaneToolbarItemView, WindowZoom, WorkspaceStorage};
 
 use super::*;
-use crate::tests::support::TestWatcher;
+use crate::{FindToolbar, tests::support::TestWatcher};
 
 fn test_workspace(root: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) -> Workspace {
     test_workspace_with_roots(vec![root], window, cx)
@@ -398,10 +398,12 @@ fn project_find_view_and_find_bar_release_together(cx: &mut TestAppContext) {
 
     // 模拟工具项激活：查找栏把视图登记为自搜索目标。
     let (_, visual) = cx.add_window_view(|window, cx| {
-        let controls = cx.new(ProjectFindControls::new);
-        controls.update(cx, |controls, cx| {
-            controls.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx);
+        let controls = cx.new(FindToolbar::<ProjectFindView>::new);
+        let location = controls.update(cx, |controls, cx| {
+            controls.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
         });
+        assert_eq!(location, PaneToolbarItemLocation::PrimaryLeft);
+        assert!(find_bar.read(cx).has_target());
         gpui::Empty
     });
     visual.run_until_parked();

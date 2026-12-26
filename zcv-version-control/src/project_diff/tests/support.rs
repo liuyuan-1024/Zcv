@@ -7,6 +7,7 @@ use std::{
 
 use gpui::Context;
 
+use zcv_find::FindToolbar;
 use zcv_multi_buffer::{DisplayHunk, MultiBuffer};
 
 use super::super::*;
@@ -45,7 +46,7 @@ pub(super) fn run_in(dir: &Path, args: &[&str]) {
 
 pub(super) struct DiffFindHost {
     pub(super) view: Entity<DiffView>,
-    pub(super) controls: Entity<ProjectDiffControls>,
+    pub(super) controls: Entity<FindToolbar<DiffView>>,
 }
 
 impl Render for DiffFindHost {

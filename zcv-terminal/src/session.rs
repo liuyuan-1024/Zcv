@@ -556,6 +556,7 @@ impl TerminalBuilder {
             process_info,
             background_executor,
             lifecycle: TerminalLifecycle::Running,
+            exit_status: None,
             cwd: self.cwd.clone(),
             font_size_override: None,
             mouse_gesture: None,
@@ -627,6 +628,7 @@ pub(crate) struct Terminal {
     process_info: Arc<PtyProcessInfo>,
     background_executor: BackgroundExecutor,
     lifecycle: TerminalLifecycle,
+    exit_status: Option<Option<i32>>,
     /// 当前工作目录（持久化恢复终端会话用）。
     pub(crate) cwd: Option<PathBuf>,
     /// 当前终端会话的临时字号覆盖；None 时跟随 SettingsStore。
@@ -822,12 +824,14 @@ impl Terminal {
                 InternalEvent::ChildExit(status) => {
                     self.process_info.mark_exited();
                     if self.lifecycle.mark_exited() {
+                        self.exit_status = Some(status.code());
                         cx.emit(Event::ProcessExited(status.code()));
                     }
                 }
                 InternalEvent::Exit => {
                     self.process_info.mark_exited();
                     if self.lifecycle.mark_exited() {
+                        self.exit_status = Some(None);
                         cx.emit(Event::ProcessExited(None));
                     }
                 }
@@ -918,7 +922,7 @@ impl Terminal {
         cx: &mut Context<Self>,
     ) -> bool {
         let point = geometry.point_for(event.position, &self.last_content);
-        if self.last_content.mode.intersects(Modes::MOUSE_MODE) {
+        if self.last_content.mode.intersects(Modes::MOUSE_MODE) && !event.modifiers.shift {
             if let Some(bytes) = mouse_button_report(
                 event.button,
                 &event.modifiers,
@@ -1083,12 +1087,30 @@ impl Terminal {
     }
 
     pub(crate) fn tab_title(&self) -> String {
+        if let Some(title) = self
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+        {
+            return title.to_owned();
+        }
         let directory_name = self
             .cwd
             .as_deref()
             .and_then(path_name)
             .unwrap_or_else(|| "终端".to_owned());
         format!("{directory_name} — {}", self.shell_name)
+    }
+
+    /// 进程是否已退出。
+    pub(crate) fn is_exited(&self) -> bool {
+        self.lifecycle == TerminalLifecycle::Exited
+    }
+
+    /// 进程退出状态；未退出时返回 `None`，已退出但无退出码时返回 `Some(None)`。
+    pub(crate) fn exit_status(&self) -> Option<Option<i32>> {
+        self.exit_status
     }
 
     /// 当前工作目录。

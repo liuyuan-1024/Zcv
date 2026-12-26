@@ -5,27 +5,31 @@ use std::ops::Range;
 use anyhow::Context as _;
 use gpui::{
     App, Bounds, Context, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
-    IntoElement, KeyContext, KeyDownEvent, Pixels, Render, ScrollEvent, SharedString, Subscription,
-    UTF16Selection, Window, div, prelude::*, px,
+    IntoElement, KeyContext, KeyDownEvent, Pixels, Point, Render, ScrollEvent, SharedString,
+    Subscription, UTF16Selection, Window, div, prelude::*, px,
 };
 
 use crate::{
-    Event, Modes, Terminal,
+    Event, Modes, Terminal, TerminalBuilder,
     element::TerminalElement,
     mappings::{keys, mouse},
     terminal_scrollbar::TerminalScrollHandle,
 };
 
 use zcv_actions::{
-    Clear, Copy, DecreaseFontSize, IncreaseFontSize, Interrupt, Paste, ResetFontSize,
+    Clear, CloseTab, Copy, DecreaseFontSize, IncreaseFontSize, Interrupt, Paste, ResetFontSize,
 };
 use zcv_theme::{color, scale};
-use zcv_ui::{Scrollbar, content_inset};
+use zcv_ui::{
+    Button, ButtonSize, ButtonStyle, ContextMenu, ContextMenuEntry, ContextMenuHost, Scrollbar,
+    Text, content_inset,
+};
 use zcv_workspace::{Item, ItemEvent};
 
 pub(crate) struct TerminalView {
     pub(crate) terminal: Entity<Terminal>,
     focus: FocusHandle,
+    context_menu: ContextMenuHost,
     /// 输入法合成中的 marked 文本。
     ime_marked_text: Option<String>,
     /// 光标格的像素 bounds（元素相对坐标），IME 候选窗定位用。
@@ -42,9 +46,11 @@ impl TerminalView {
     pub(crate) fn new(terminal: Entity<Terminal>, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         let scroll_handle = TerminalScrollHandle::new();
+        let context_menu = ContextMenuHost::new(focus.clone(), cx.entity_id());
         let mut view = TerminalView {
             terminal,
             focus,
+            context_menu,
             ime_marked_text: None,
             last_cursor_bounds: None,
             scrollbar: Scrollbar::vertical(scroll_handle.clone(), cx.entity_id()),
@@ -53,8 +59,6 @@ impl TerminalView {
             _subscriptions: Vec::new(),
         };
         view.subscribe_terminal_events(cx);
-        // 观察 Terminal 的 notify（滚动、选择、输入等触发），保证视图重绘。
-        cx.observe(&view.terminal, |_, _, cx| cx.notify()).detach();
         view
     }
 
@@ -89,6 +93,7 @@ impl TerminalView {
     }
 
     fn subscribe_terminal_events(&mut self, cx: &mut Context<Self>) {
+        self._subscriptions.clear();
         let subscription =
             cx.subscribe(&self.terminal, |_view, _, event: &Event, cx| match event {
                 // 标题变化时通知 Pane 刷新标签栏标题。
@@ -101,7 +106,94 @@ impl TerminalView {
                     cx.notify();
                 }
             });
+        // 观察 Terminal 的 notify（滚动、选择、输入等触发），保证视图重绘。
+        let observe = cx.observe(&self.terminal, |_, _, cx| cx.notify());
         self._subscriptions.push(subscription);
+        self._subscriptions.push(observe);
+    }
+
+    /// 按当前工作目录重新启动终端进程，替换内部实体并重建订阅。
+    pub(crate) fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cwd = self
+            .terminal
+            .read(cx)
+            .working_directory()
+            .map(std::path::Path::to_path_buf);
+        let prepared = match TerminalBuilder::new().set_cwd(cwd).build(cx) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                cx.emit(ItemEvent::Error(format!("重新启动终端失败：{error:#}")));
+                return;
+            }
+        };
+        let next_terminal = cx.new(|cx| prepared.activate(cx));
+        let _ = self.terminal.update(cx, |terminal, _| terminal.close());
+        self.terminal = next_terminal;
+        self.ime_marked_text = None;
+        self.subscribe_terminal_events(cx);
+        let focused = self.focus.is_focused(window);
+        self.terminal
+            .update(cx, |terminal, cx| terminal.focus_terminal(focused, cx));
+        cx.emit(ItemEvent::UpdateTab);
+        cx.notify();
+    }
+
+    pub(crate) fn open_context_menu(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (has_selection, exited) = {
+            let terminal = self.terminal.read(cx);
+            (
+                terminal.last_content().selection.is_some(),
+                terminal.is_exited(),
+            )
+        };
+        let focus = self.focus.clone();
+        let weak = cx.weak_entity();
+        let menu = ContextMenu::build(window, cx, move |menu, _, _| {
+            let entry =
+                |label: &'static str,
+                 disabled: bool,
+                 action: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+                    let view = weak.clone();
+                    ContextMenuEntry::new(label)
+                        .disabled(disabled)
+                        .handler(move |_, window, cx| {
+                            let _ = view.update(cx, |view, cx| action(view, window, cx));
+                        })
+                };
+            let mut menu = menu
+                .context(focus)
+                .entry(entry("复制", !has_selection, |v, w, cx| {
+                    v.handle_copy(&Copy, w, cx)
+                }))
+                .entry(entry("粘贴", exited, |v, w, cx| {
+                    v.handle_paste(&Paste, w, cx)
+                }))
+                .separator()
+                .entry(entry("清屏", exited, |v, w, cx| {
+                    v.handle_clear(&Clear, w, cx)
+                }))
+                .entry(entry("中断 (Ctrl+C)", exited, |v, w, cx| {
+                    v.handle_interrupt(&Interrupt, w, cx)
+                }));
+            if exited {
+                menu = menu
+                    .separator()
+                    .entry(entry("重新启动", false, Self::restart));
+            }
+            menu
+        });
+        self.context_menu.deploy_at_position(
+            menu,
+            position,
+            |view| &mut view.context_menu,
+            window,
+            cx,
+        );
     }
 
     fn set_focused(&mut self, focused: bool, _window: &mut Window, cx: &mut Context<Self>) {
@@ -140,6 +232,9 @@ impl TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.terminal.read(cx).is_exited() {
+            return;
+        }
         let mode = self.terminal.read(cx).last_content().mode;
         let option_as_meta = self.terminal.read(cx).settings(cx).option_as_meta;
         if let Some(input) = keys::to_esc_str(&event.keystroke, &mode, option_as_meta) {
@@ -313,6 +408,10 @@ impl EntityInputHandler for TerminalView {
     ) {
         // 输入法确认提交（含无合成时的普通字符输入）：清 marked 并写入终端。
         self.ime_marked_text = None;
+        if self.terminal.read(cx).is_exited() {
+            cx.notify();
+            return;
+        }
         self.terminal.update(cx, |terminal, cx| {
             terminal.write_input(text.as_bytes().to_vec(), cx)
         });
@@ -346,7 +445,7 @@ impl EntityInputHandler for TerminalView {
 
     fn character_index_for_point(
         &mut self,
-        _point: gpui::Point<Pixels>,
+        _point: Point<Pixels>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
@@ -418,15 +517,61 @@ impl Render for TerminalView {
             }
         }
 
+        let (exited, exit_status) = {
+            let terminal = self.terminal.read(cx);
+            (terminal.is_exited(), terminal.exit_status())
+        };
+        let exit_banner = exited.then(|| {
+            let colors = *color::current(cx);
+            let message = match exit_status.flatten() {
+                Some(code) => format!("进程已退出（退出码 {code}）"),
+                None => "进程已退出".to_owned(),
+            };
+            div()
+                .debug_selector(|| "terminal-exit-banner".into())
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(scale::S6)
+                .px(content_inset(window))
+                .py(scale::S4)
+                .border_t_1()
+                .border_color(colors.border)
+                .bg(colors.surface_background)
+                .child(Text::sm_muted(window, cx).child(message))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(scale::S4)
+                        .child(
+                            Button::text("terminal-restart", "重新启动")
+                                .size(ButtonSize::Compact)
+                                .style(ButtonStyle::Solid)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.restart(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::text("terminal-close-exited", "关闭")
+                                .size(ButtonSize::Compact)
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(CloseTab), cx);
+                                }),
+                        ),
+                )
+        });
+
         div()
             .track_focus(&self.focus)
             .key_context(self.dispatch_context(cx))
             .tab_index(0)
             .size_full()
             .overflow_hidden()
+            .flex()
+            .flex_col()
             .bg(color::current(cx).panel_background)
-            .px(content_inset(window))
-            .py(scale::S8)
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_action(cx.listener(Self::handle_copy))
             .on_action(cx.listener(Self::handle_paste))
@@ -436,7 +581,18 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::handle_decrease_font_size))
             .on_action(cx.listener(Self::handle_reset_font_size))
             .relative()
-            .child(TerminalElement::new(cx.entity()))
-            .child(self.scrollbar.overlay())
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .overflow_hidden()
+                    .px(content_inset(window))
+                    .py(scale::S8)
+                    .child(TerminalElement::new(cx.entity()))
+                    .child(self.scrollbar.overlay()),
+            )
+            .children(exit_banner)
+            .children(self.context_menu.render_right_click(window))
     }
 }

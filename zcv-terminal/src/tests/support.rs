@@ -51,6 +51,7 @@ pub(crate) fn display_only_terminal(
         process_info: Arc::new(PtyProcessInfo::new(pid_getter)),
         background_executor: cx.background_executor().clone(),
         lifecycle: TerminalLifecycle::Running,
+        exit_status: None,
         cwd: builder.cwd.clone(),
         font_size_override: None,
         mouse_gesture: None,

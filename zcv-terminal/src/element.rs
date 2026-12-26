@@ -256,7 +256,12 @@ impl TerminalElement {
                     view.terminal
                         .update(cx, |terminal, cx| terminal.mouse_down(event, geometry, cx))
                 });
-                if started {
+                if !started && event.button == gpui::MouseButton::Right {
+                    view_for_down.update(cx, |view, cx| {
+                        view.open_context_menu(event.position, window, cx);
+                    });
+                    window.prevent_default();
+                } else if started {
                     if let Some(hitbox) = state_for_down.borrow().hitbox {
                         window.capture_pointer(hitbox);
                     }

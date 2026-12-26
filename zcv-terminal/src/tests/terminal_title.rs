@@ -37,4 +37,13 @@ fn tab_title_tracks_current_directory_and_keeps_shell_name(cx: &mut TestAppConte
         changed_title,
         format!("{expected_directory} — {shell_suffix}")
     );
+
+    // 收到非空动态标题时优先展示动态标题。
+    terminal.update(cx, |terminal, _| {
+        terminal.title = Some("cargo test".to_owned());
+    });
+    assert_eq!(
+        cx.read_entity(&terminal, |terminal, _| terminal.tab_title()),
+        "cargo test"
+    );
 }

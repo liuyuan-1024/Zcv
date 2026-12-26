@@ -23,7 +23,7 @@ use zcv_multi_buffer::{
     ExcerptSnapshot, MultiBufferLineCursor, MultiBufferOffset, MultiBufferRange,
     MultiBufferSnapshot,
 };
-use zcv_text::{CoordinateError, Line, LogicalColumn};
+use zcv_text::{CoordinateError, Line, LogicalColumn, Position};
 
 async fn yield_now() {
     let mut yielded = false;
@@ -43,10 +43,11 @@ use super::{
     DisplayBias, WrapPoint, WrapRange, WrapRow,
     chunk::{Chunk, ChunkText, FoldChunks, HighlightStyles, StyledChunks},
     display_width::DisplayColumn,
+    edit::ProjectionEdit,
     error::DisplayMapResult,
     fold_map::{
-        ChunkRendererId, FoldOffset, FoldRowSegment, FoldRowSegmentKind, FoldRows, LogicalPoint,
-        LogicalRange, ProjectedLineIndex, ProjectedPoint, StreamProjectedKind,
+        ChunkRendererId, FoldOffset, FoldRowSegment, FoldRowSegmentKind, FoldRows,
+        ProjectedLineIndex, ProjectedPoint, StreamProjectedKind,
     },
     tab_map::{
         TabEdit, TabPoint, TabPointMapping, TabSnapshot, advance_display_column,
@@ -781,22 +782,20 @@ impl WrapSnapshot {
         range: MultiBufferRange,
     ) -> DisplayMapResult<Vec<WrapRange>> {
         let buffer = self.tab_snapshot.buffer_snapshot();
-        let logical = LogicalRange::new(
-            LogicalPoint::from(buffer.byte_to_position(range.start())?),
-            LogicalPoint::from(buffer.byte_to_position(range.end())?),
-        )?;
-        if logical.is_empty() {
+        let logical =
+            buffer.byte_to_position(range.start())?..buffer.byte_to_position(range.end())?;
+        if logical.start == logical.end {
             return Ok(Vec::new());
         }
         let fold = self.tab_snapshot.fold_snapshot();
         // 折叠内端点按 bias 投影：起点吸附折叠起点列，终点吸附折叠终点列；
         // 软换行边界上，范围起点归后段行首（Right），范围终点归前段行尾（Left）。
         let start = self.projected_point_to_range_point(
-            fold.logical_to_projected_point(logical.start(), DisplayBias::Left)?,
+            fold.logical_to_projected_point(logical.start, DisplayBias::Left)?,
             DisplayBias::Right,
         )?;
         let end = self.projected_point_to_range_point(
-            fold.logical_to_projected_point(logical.end(), DisplayBias::Right)?,
+            fold.logical_to_projected_point(logical.end, DisplayBias::Right)?,
             DisplayBias::Left,
         )?;
         if start.0 > end.0 || (start.0 == end.0 && start.1 > end.1) {
@@ -931,7 +930,7 @@ impl WrapSnapshot {
         let fold = self.tab_snapshot.fold_snapshot();
         // 隐藏点吸附折叠起点列（光标在折叠内的默认落点）。
         let point =
-            fold.logical_to_projected_point(LogicalPoint::new(line, column), DisplayBias::Left)?;
+            fold.logical_to_projected_point(Position::new(line, column), DisplayBias::Left)?;
         self.projected_point_to_wrap_point(point, bias)
     }
 
@@ -975,7 +974,7 @@ fn wrap_edits(
         let start = (old_before as isize + delta) as usize;
         let old_range = old_before..old_after;
         let new_range = start..start + new_len;
-        result.push(WrapEdit::new(old_range, new_range));
+        result.push(WrapEdit::from_indices(old_range, new_range));
         delta += *new_len as isize - (old_after - old_before) as isize;
     }
     result
@@ -1016,14 +1015,10 @@ fn tab_edit_rows(tab_edits: &[TabEdit]) -> Vec<(Range<usize>, Range<usize>)> {
 ///
 /// 无重排时列表为空，因此「空」精确表示显示行布局未变；
 /// 有重排时才记录旧/新区间，供 BlockMap 判断块位置是否需要重建。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct WrapEdit {
-    pub(super) old: Range<WrapRow>,
-    pub(super) new: Range<WrapRow>,
-}
+pub(super) type WrapEdit = ProjectionEdit<WrapRow>;
 
-impl WrapEdit {
-    pub(super) fn new(old: Range<usize>, new: Range<usize>) -> Self {
+impl ProjectionEdit<WrapRow> {
+    pub(super) fn from_indices(old: Range<usize>, new: Range<usize>) -> Self {
         Self {
             old: WrapRow::new(old.start)..WrapRow::new(old.end),
             new: WrapRow::new(new.start)..WrapRow::new(new.end),
@@ -1090,7 +1085,7 @@ impl WrapPatch {
                 new_position += unchanged;
                 push_wrap_edit(
                     &mut composed,
-                    WrapEdit::new(
+                    WrapEdit::from_indices(
                         old_position..old_position + edit.old_len(),
                         new_position..new_position + edit.new_len(),
                     ),
@@ -1111,7 +1106,7 @@ impl WrapPatch {
                 new_position += unchanged;
                 push_wrap_edit(
                     &mut composed,
-                    WrapEdit::new(
+                    WrapEdit::from_indices(
                         old_position..old_position + edit.old_len(),
                         new_position..new_position + edit.new_len(),
                     ),
@@ -1135,7 +1130,7 @@ impl WrapPatch {
                 let new_end = new_position + overlap_offset;
                 push_wrap_edit(
                     &mut composed,
-                    WrapEdit::new(old_position..old_end, new_position..new_end),
+                    WrapEdit::from_indices(old_position..old_end, new_position..new_end),
                 );
                 old_edit.old.start = WrapRow::new(old_end);
                 old_edit.new.start = WrapRow::new(old_edit.new.start.get() + overlap_offset);
@@ -1150,7 +1145,7 @@ impl WrapPatch {
                 let new_end = (new_position + overlap_offset).min(next_edit.new.end.get());
                 push_wrap_edit(
                     &mut composed,
-                    WrapEdit::new(old_position..old_end, new_position..new_end),
+                    WrapEdit::from_indices(old_position..old_end, new_position..new_end),
                 );
                 next_edit.old.start = WrapRow::new(next_edit.old.start.get() + overlap_offset);
                 next_edit.new.start = WrapRow::new(new_end);
@@ -1163,7 +1158,7 @@ impl WrapPatch {
                 let new_end = new_position + next_edit.new_len();
                 push_wrap_edit(
                     &mut composed,
-                    WrapEdit::new(old_position..old_end, new_position..new_end),
+                    WrapEdit::from_indices(old_position..old_end, new_position..new_end),
                 );
                 old_edit.old.start = WrapRow::new(old_end);
                 old_edit.new.start = next_edit.old.end;
@@ -1175,7 +1170,7 @@ impl WrapPatch {
                 let new_end = new_position + old_edit.new_len().min(next_edit.new_len());
                 push_wrap_edit(
                     &mut composed,
-                    WrapEdit::new(old_position..old_end, new_position..new_end),
+                    WrapEdit::from_indices(old_position..old_end, new_position..new_end),
                 );
                 next_edit.old.start = old_edit.new.end;
                 next_edit.new.start = WrapRow::new(new_end);
@@ -1387,7 +1382,7 @@ impl WrapMap {
                     .collect();
                 let edits = tab_edit_rows(&row_edits)
                     .into_iter()
-                    .map(|(old, new)| WrapEdit::new(old, new))
+                    .map(|(old, new)| WrapEdit::from_indices(old, new))
                     .collect::<Vec<_>>();
                 debug_assert!(
                     !edits.is_empty()
@@ -1586,7 +1581,7 @@ impl WrapMap {
             // 不应把它伪装成显示几何编辑并强制重建 diff 装饰。
             return Vec::new();
         }
-        vec![WrapEdit::new(0..old_rows, 0..new_rows)]
+        vec![WrapEdit::from_indices(0..old_rows, 0..new_rows)]
     }
 }
 

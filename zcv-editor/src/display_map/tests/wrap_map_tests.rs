@@ -337,7 +337,7 @@ fn async_rewrap_config_change_preserves_unconsumed_net_patch(cx: &mut TestAppCon
 }
 
 fn edit(old: Range<usize>, new: Range<usize>) -> WrapEdit {
-    WrapEdit::new(old, new)
+    WrapEdit::from_indices(old, new)
 }
 
 fn compose(old: Vec<WrapEdit>, next: Vec<WrapEdit>) -> Vec<WrapEdit> {

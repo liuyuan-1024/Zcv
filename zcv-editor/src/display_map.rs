@@ -1034,8 +1034,8 @@ impl<'a> DisplayPointConverter<'a> {
 
         let start_position = self.buffer.byte_to_position(range.start())?;
         let end_position = self.buffer.byte_to_position(range.end())?;
-        let start_fold = self.fold.map(start_position.into(), DisplayBias::Left)?;
-        let end_fold = self.fold.map(end_position.into(), DisplayBias::Right)?;
+        let start_fold = self.fold.map(start_position, DisplayBias::Left)?;
+        let end_fold = self.fold.map(end_position, DisplayBias::Right)?;
         let start_tab = self.tab.map(start_fold);
         let end_tab = self.tab.map(end_fold);
         let start_wrap = self.wrap.map(start_tab, DisplayBias::Right)?;

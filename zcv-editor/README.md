@@ -12,6 +12,8 @@
 
 ## 数据流与所有权
 
+逻辑坐标统一使用 `zcv_text::Position`。折叠、制表符和换行投影以 `ProjectionEdit<D>` 传递旧、新快照中的范围，坐标类型由各层指定。
+
 ```text
 zcv-language::LanguageBuffer（直接持有 zcv-text::Buffer）
         ↓

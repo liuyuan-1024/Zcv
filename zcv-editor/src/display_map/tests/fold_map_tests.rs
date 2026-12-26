@@ -505,7 +505,7 @@ fn folded_points_map_through_anchor_in_both_directions() {
     // anchor 行 "a" 内容 1 字符，占位符 1 字符。
     let left = snapshot
         .logical_to_projected_point(
-            LogicalPoint::new(Line::new(1), LogicalColumn::ZERO),
+            Position::new(Line::new(1), LogicalColumn::ZERO),
             DisplayBias::Left,
         )
         .unwrap();
@@ -515,7 +515,7 @@ fn folded_points_map_through_anchor_in_both_directions() {
     );
     let right = snapshot
         .logical_to_projected_point(
-            LogicalPoint::new(Line::new(1), LogicalColumn::ZERO),
+            Position::new(Line::new(1), LogicalColumn::ZERO),
             DisplayBias::Right,
         )
         .unwrap();

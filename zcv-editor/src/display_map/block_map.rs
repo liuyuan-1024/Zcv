@@ -500,7 +500,7 @@ fn compute_specs_in_range(
             .byte_to_position(excerpt.output_range().start())
             .expect("逻辑边界必须属于组合快照");
         let folded = fold_points
-            .map(position.into(), DisplayBias::Left)
+            .map(position, DisplayBias::Left)
             .expect("逻辑边界必须属于折叠快照");
         let row = wrap_points
             .map(tab_points.map(folded), DisplayBias::Right)
@@ -1083,12 +1083,12 @@ impl BlockSnapshot {
                 if let Some(old_file) = old {
                     let rows = file_block_patch(&self.wrap_snapshot, old_file);
                     let new_rows = map_patch_rows(rows.clone(), wrap_edits, false);
-                    edits.push(WrapEdit::new(rows, new_rows));
+                    edits.push(WrapEdit::from_indices(rows, new_rows));
                 }
                 if let Some(new_file) = new {
                     let rows = file_block_patch(&wrap_snapshot, new_file);
                     let old_rows = map_patch_rows(rows.clone(), wrap_edits, true);
-                    edits.push(WrapEdit::new(old_rows, rows));
+                    edits.push(WrapEdit::from_indices(old_rows, rows));
                 }
             }
         }
@@ -1121,12 +1121,12 @@ impl BlockSnapshot {
                 if let Some(old_block) = old {
                     let rows = custom_block_patch(&self.wrap_snapshot, old_block);
                     let new_rows = map_patch_rows(rows.clone(), wrap_edits, false);
-                    edits.push(WrapEdit::new(rows, new_rows));
+                    edits.push(WrapEdit::from_indices(rows, new_rows));
                 }
                 if let Some(new_block) = new {
                     let rows = custom_block_patch(&wrap_snapshot, new_block);
                     let old_rows = map_patch_rows(rows.clone(), wrap_edits, true);
-                    edits.push(WrapEdit::new(old_rows, rows));
+                    edits.push(WrapEdit::from_indices(old_rows, rows));
                 }
             }
         }
@@ -1138,7 +1138,7 @@ impl BlockSnapshot {
             || !wrap_edits.is_empty()
             || boundary_change.is_some();
         if let Some((old, new)) = boundary_change {
-            edits.push(WrapEdit::new(
+            edits.push(WrapEdit::from_indices(
                 with_following_boundary(&self.wrap_snapshot, old),
                 with_following_boundary(&wrap_snapshot, new),
             ));
@@ -1153,7 +1153,7 @@ impl BlockSnapshot {
                 {
                     let old = file_block_patch(&self.wrap_snapshot, file);
                     let new = file_block_patch(&wrap_snapshot, file);
-                    edits.push(WrapEdit::new(old, new));
+                    edits.push(WrapEdit::from_indices(old, new));
                 }
                 for block in self
                     .custom_blocks
@@ -1163,7 +1163,7 @@ impl BlockSnapshot {
                 {
                     let old = custom_block_patch(&self.wrap_snapshot, block);
                     let new = custom_block_patch(&wrap_snapshot, block);
-                    edits.push(WrapEdit::new(old, new));
+                    edits.push(WrapEdit::from_indices(old, new));
                 }
 
                 if let (Some(old), Some(new)) = (
@@ -1186,7 +1186,7 @@ impl BlockSnapshot {
                                 .buffer_range(excerpt.buffer_id())
                         }),
                 ) {
-                    edits.push(WrapEdit::new(
+                    edits.push(WrapEdit::from_indices(
                         with_following_boundary(&self.wrap_snapshot, old),
                         with_following_boundary(&wrap_snapshot, new),
                     ));

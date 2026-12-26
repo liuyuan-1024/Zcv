@@ -25,7 +25,7 @@ use sum_tree::{
 use zcv_multi_buffer::{
     MultiBufferAnchor, MultiBufferOffset, MultiBufferRange, MultiBufferSnapshot,
 };
-use zcv_text::{Affinity, CoordinateError, Line, LineRange, LogicalColumn, Position, TextSummary};
+use zcv_text::{Affinity, Line, LineRange, LogicalColumn, Position, TextSummary};
 
 use super::{
     DisplayBias,
@@ -799,10 +799,10 @@ impl FoldSnapshot {
     /// 逻辑点 → 投影点（列在合并行字符空间中）。
     pub(super) fn logical_to_projected_point(
         &self,
-        point: LogicalPoint,
+        point: Position,
         bias: DisplayBias,
     ) -> DisplayMapResult<ProjectedPoint> {
-        let input_offset = self.input.position_to_byte(point.into_position())?;
+        let input_offset = self.input.position_to_byte(point)?;
         if let Some((start, end, placeholder_chars)) = self.covering_fold(input_offset)
             && input_offset > start
             && input_offset < end
@@ -1071,7 +1071,7 @@ impl FoldPointCursor<'_> {
 
     pub(super) fn map(
         &mut self,
-        point: LogicalPoint,
+        point: Position,
         bias: DisplayBias,
     ) -> DisplayMapResult<ProjectedPoint> {
         let input_row = point.line.get();
@@ -1093,7 +1093,7 @@ impl FoldPointCursor<'_> {
         let output_start = self.cursor.start().1.0;
         Ok(ProjectedPoint::new(
             ProjectedLineIndex::new(output_start + input_row.saturating_sub(input_start)),
-            point.column(),
+            point.column,
         ))
     }
 }
@@ -2009,42 +2009,6 @@ impl TextLine {
     }
 }
 
-/// 逻辑文档内的 (line, column) 点。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub(super) struct LogicalPoint {
-    line: Line,
-    column: LogicalColumn,
-}
-
-impl LogicalPoint {
-    pub(super) const fn new(line: Line, column: LogicalColumn) -> Self {
-        Self { line, column }
-    }
-
-    pub(super) const fn column(self) -> LogicalColumn {
-        self.column
-    }
-
-    pub(super) fn into_position(self) -> Position {
-        Position::new(self.line, self.column)
-    }
-}
-
-impl From<Position> for LogicalPoint {
-    fn from(position: Position) -> Self {
-        Self {
-            line: position.line(),
-            column: position.column(),
-        }
-    }
-}
-
-impl From<LogicalPoint> for Position {
-    fn from(point: LogicalPoint) -> Self {
-        point.into_position()
-    }
-}
-
 /// 投影空间内的 (projected_line, column) 点。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) struct ProjectedPoint {
@@ -2093,48 +2057,6 @@ pub(crate) enum FoldRowSegmentKind {
         text: Arc<str>,
         renderer: ChunkRenderer,
     },
-}
-
-/// 逻辑文档内的有序点对范围。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct LogicalRange {
-    start: LogicalPoint,
-    end: LogicalPoint,
-}
-
-impl LogicalRange {
-    /// 要求 start <= end（按 line, column 字典序）。
-    pub(super) fn new(start: LogicalPoint, end: LogicalPoint) -> Result<Self, CoordinateError> {
-        if !is_ordered_logical(start, end) {
-            return Err(CoordinateError::InvalidLineRange {
-                start: start.line,
-                end: end.line,
-            });
-        }
-        Ok(Self { start, end })
-    }
-
-    pub(super) const fn start(self) -> LogicalPoint {
-        self.start
-    }
-
-    pub(super) const fn end(self) -> LogicalPoint {
-        self.end
-    }
-
-    pub(super) fn is_empty(self) -> bool {
-        self.start == self.end
-    }
-}
-
-fn is_ordered_logical(start: LogicalPoint, end: LogicalPoint) -> bool {
-    if start.line < end.line {
-        return true;
-    }
-    if start.line == end.line {
-        return start.column <= end.column;
-    }
-    false
 }
 
 #[cfg(test)]

@@ -31,7 +31,7 @@ Zcv 的纯文本内核：文本存储、坐标模型、事务变异、历史系�
 
 ## 文本存储与多维摘要
 
-`TextSummary` 是一段文本的多维长度摘要：字节、Unicode scalar、UTF-16 code unit、换行数、首行/末行字符数与最长行，语义对齐 `text::TextSummary` 的 `longest_row` 维度。
+`TextSummary` 是一段文本的多维长度摘要：字节、Unicode scalar、UTF-16 code unit、换行数、首行/末行字符数、末行 UTF-8 字节数与最长行，语义对齐 `text::TextSummary` 的 `longest_row` 维度。
 
 `TextSummary` 直接作为 `RopeStorage` 中 `SumTree<Chunk>` 的节点摘要，随文本编辑同树单遍维护，不再维护独立的 `LineIndex`。`Snapshot::text_summary_for_range` 按 byte range 在 `SumTree<Chunk>` 上 O(log n) 聚合区间摘要，只切分首尾局部 chunk，中间子树直接复用预聚合摘要。
 

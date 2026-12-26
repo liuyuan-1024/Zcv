@@ -21,6 +21,9 @@ fn buffer(text: &str) -> Buffer {
 fn scan_summary(text: &str) -> TextSummary {
     let mut summary = TextSummary {
         len: text.len(),
+        last_line_len: text
+            .rsplit_once('\n')
+            .map_or(text.len(), |(_, tail)| tail.len()),
         ..TextSummary::default()
     };
     for character in text.chars() {
@@ -99,6 +102,7 @@ fn text_summary_for_range_matches_zed_semantics() {
                 len_utf16: 2,
                 lines: 0,
                 first_line_chars: 2,
+                last_line_len: 2,
                 last_line_chars: 2,
                 longest_row: 0,
                 longest_row_chars: 2,
@@ -112,6 +116,7 @@ fn text_summary_for_range_matches_zed_semantics() {
                 len_utf16: 2,
                 lines: 1,
                 first_line_chars: 1,
+                last_line_len: 0,
                 last_line_chars: 0,
                 longest_row: 0,
                 longest_row_chars: 1,
@@ -125,6 +130,7 @@ fn text_summary_for_range_matches_zed_semantics() {
                 len_utf16: 11,
                 lines: 3,
                 first_line_chars: 1,
+                last_line_len: 0,
                 last_line_chars: 0,
                 longest_row: 2,
                 longest_row_chars: 4,
@@ -138,6 +144,7 @@ fn text_summary_for_range_matches_zed_semantics() {
                 len_utf16: 20,
                 lines: 4,
                 first_line_chars: 2,
+                last_line_len: 1,
                 last_line_chars: 1,
                 longest_row: 3,
                 longest_row_chars: 6,
@@ -151,6 +158,7 @@ fn text_summary_for_range_matches_zed_semantics() {
                 len_utf16: 22,
                 lines: 4,
                 first_line_chars: 2,
+                last_line_len: 3,
                 last_line_chars: 3,
                 longest_row: 3,
                 longest_row_chars: 6,
@@ -164,6 +172,7 @@ fn text_summary_for_range_matches_zed_semantics() {
                 len_utf16: 15,
                 lines: 2,
                 first_line_chars: 4,
+                last_line_len: 3,
                 last_line_chars: 3,
                 longest_row: 1,
                 longest_row_chars: 6,
@@ -397,5 +406,22 @@ impl Lcg {
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
         ((self.0 >> 33) as usize) % bound.max(1)
+    }
+}
+
+#[test]
+fn last_line_bytes_and_summary_associativity() {
+    assert_eq!(TextSummary::newline(), scan_summary("\n"));
+    for text in ["", "abc", "中🦀", "a\n中🦀", "中\n\nabc\n"] {
+        assert_summary_matches_scan(&buffer(text), text);
+        for i in char_boundaries(text) {
+            for j in char_boundaries(&text[i..]) {
+                let (a, rest) = text.split_at(i);
+                let (b, c) = rest.split_at(j);
+                let [a, b, c] = [a, b, c].map(TextSummary::from);
+                assert_eq!((a + b) + c, a + (b + c));
+                assert_eq!(a + (b + c), scan_summary(text));
+            }
+        }
     }
 }

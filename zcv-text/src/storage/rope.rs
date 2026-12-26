@@ -39,6 +39,8 @@ pub struct TextSummary {
     pub lines: usize,
     /// 第一行的 Unicode scalar 数。
     pub first_line_chars: usize,
+    /// 末行的 UTF-8 字节数，末尾为换行符时为 0。
+    pub last_line_len: usize,
     /// 最后一个换行符之后的 Unicode scalar 数；文本以换行结尾时为 0。
     pub last_line_chars: usize,
     /// 最长行的相对行号。
@@ -47,9 +49,9 @@ pub struct TextSummary {
     pub longest_row_chars: usize,
 }
 
-impl TextSummary {
+impl From<&str> for TextSummary {
     /// 测量一段 UTF-8 文本的多维摘要。
-    pub(crate) fn from_str(text: &str) -> Self {
+    fn from(text: &str) -> Self {
         let mut summary = Self {
             len: text.len(),
             ..Self::default()
@@ -59,8 +61,10 @@ impl TextSummary {
             summary.len_utf16 += character.len_utf16();
             if character == '\n' {
                 summary.lines += 1;
+                summary.last_line_len = 0;
                 summary.last_line_chars = 0;
             } else {
+                summary.last_line_len += character.len_utf8();
                 summary.last_line_chars += 1;
             }
             if summary.lines == 0 {
@@ -72,6 +76,23 @@ impl TextSummary {
             }
         }
         summary
+    }
+}
+
+impl TextSummary {
+    /// 单个 LF 的摘要。
+    pub const fn newline() -> Self {
+        Self {
+            len: 1,
+            chars: 1,
+            len_utf16: 1,
+            lines: 1,
+            first_line_chars: 0,
+            last_line_len: 0,
+            last_line_chars: 0,
+            longest_row: 0,
+            longest_row_chars: 0,
+        }
     }
 
     /// 把 `other` 并接到本摘要之后。
@@ -93,8 +114,10 @@ impl TextSummary {
             self.first_line_chars += other.first_line_chars;
         }
         if other.lines == 0 {
+            self.last_line_len += other.last_line_len;
             self.last_line_chars += other.last_line_chars;
         } else {
+            self.last_line_len = other.last_line_len;
             self.last_line_chars = other.last_line_chars;
         }
 
@@ -153,7 +176,7 @@ impl Chunk {
         Self {
             bytes,
             len: text.len() as u8,
-            summary: TextSummary::from_str(text),
+            summary: TextSummary::from(text),
         }
     }
 
@@ -520,12 +543,12 @@ impl RopeSnapshot {
         let first_start = cursor.start().0;
         let first_end = first_start + first_chunk.len();
         if end <= first_end {
-            return Ok(TextSummary::from_str(
+            return Ok(TextSummary::from(
                 &first_chunk.as_str()[start - first_start..end - first_start],
             ));
         }
 
-        let mut summary = TextSummary::from_str(&first_chunk.as_str()[start - first_start..]);
+        let mut summary = TextSummary::from(&first_chunk.as_str()[start - first_start..]);
         cursor.next();
         if cursor.start().0 < end {
             let middle = cursor.summary::<Bytes, TextSummary>(&Bytes(end), Bias::Left);
@@ -534,7 +557,7 @@ impl RopeSnapshot {
         if let Some(last_chunk) = cursor.item() {
             let last_start = cursor.start().0;
             if end > last_start {
-                summary += TextSummary::from_str(&last_chunk.as_str()[..end - last_start]);
+                summary += TextSummary::from(&last_chunk.as_str()[..end - last_start]);
             }
         }
         Ok(summary)

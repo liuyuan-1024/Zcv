@@ -363,11 +363,11 @@ impl ProjectDiffHunkDelegate {
                 .child(
                     action_button(
                         "restore-hunk",
-                        "重做",
+                        "还原",
                         if is_created_file {
-                            "新建文件不能重做单个变更块"
+                            "新建文件不支持还原单个变更块"
                         } else {
-                            "用暂存区内容重做此变更块"
+                            "放弃此变更块，恢复为暂存区内容"
                         },
                         GitHunkOperation::Restore,
                     )

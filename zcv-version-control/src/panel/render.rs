@@ -127,6 +127,7 @@ impl Render for VersionControlPanel {
                         &state.editor,
                         snapshot.last_commit_message.as_deref(),
                         store.has_staged_changes(workdir),
+                        state.pending_message.is_some(),
                         cx.weak_entity(),
                         window,
                         cx,
@@ -327,9 +328,9 @@ fn render_stats_row(
         },
     )
     .label(if grouped {
-        "变更树和审查流当前按核心源码 → 测试 → 配置与锁文件 → 文档分组，点击恢复目录顺序"
+        "按目录显示"
     } else {
-        "变更树和审查流当前按目录顺序，点击按核心源码 → 测试 → 配置与锁文件 → 文档分组"
+        "按类型分组（源码 / 测试 / 配置 / 文档）"
     })
     .on_click(move |_, _, cx| {
         grouping.update(cx, |mode, cx| {
@@ -694,6 +695,7 @@ fn render_commit_footer(
     editor: &Entity<Editor>,
     last_commit_message: Option<&str>,
     has_staged_changes: bool,
+    is_committing: bool,
     weak: WeakEntity<VersionControlPanel>,
     window: &Window,
     cx: &App,
@@ -701,6 +703,7 @@ fn render_commit_footer(
     let colors = color::current(cx);
     // is_some 提前提取：when 闭包是 'static，不能捕获 &str 借用。
     let has_last_commit = last_commit_message.is_some();
+    let has_message = !editor.read(cx).text(cx).trim().is_empty();
     // child 接受 'static 内容，&str 借用先转为 owned。
     let last_commit_text = last_commit_message.unwrap_or("暂无提交").to_string();
     let editor_focus = editor.read(cx).focus_handle();
@@ -711,10 +714,21 @@ fn render_commit_footer(
         .on_primary_press(move |_, window, cx| {
             window.focus(&editor_focus, cx);
         });
-    let button = commit_button()
-        .disabled(!has_staged_changes)
-        .label("提交当前暂存")
-        .shortcut(display_shortcut(&Commit, cx))
+    let (button_text, button_label, button_disabled, button_shortcut) = if is_committing {
+        ("提交中…", "正在提交…", true, None)
+    } else if !has_staged_changes && !has_message {
+        ("提交", "暂无暂存变更，且未填写提交信息", true, None)
+    } else if !has_staged_changes {
+        ("提交", "暂无暂存变更", true, None)
+    } else if !has_message {
+        ("提交", "未填写提交信息", true, None)
+    } else {
+        ("提交", "提交当前暂存", false, display_shortcut(&Commit, cx))
+    };
+    let button = commit_button(button_text)
+        .disabled(button_disabled)
+        .label(button_label)
+        .shortcut(button_shortcut)
         .on_click({
             let weak = weak.clone();
             move |_, window, cx| {
@@ -778,8 +792,8 @@ fn last_commit_bar(window: &Window, cx: &App) -> Div {
         .gap(scale::S6)
 }
 
-fn commit_button() -> Button {
-    Button::text("version-control-commit", "提交")
+fn commit_button(label: &'static str) -> Button {
+    Button::text("version-control-commit", label)
         .size(ButtonSize::Medium)
         .style(ButtonStyle::Solid)
 }
@@ -815,7 +829,7 @@ impl VersionControlPanel {
         let height = commit_section(
             div(),
             editor,
-            commit_button(),
+            commit_button("提交"),
             last_commit_bar(window, cx),
             window,
             cx,

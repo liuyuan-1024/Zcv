@@ -17,6 +17,7 @@ serde_json.workspace = true
 zcv-atomic-file.workspace = true
 zcv-actions.workspace = true
 zcv-fuzzy.workspace = true
+zcv-git.workspace = true
 gpui.workspace = true
 zcv-keymap.workspace = true
 zcv-multi-buffer.workspace = true

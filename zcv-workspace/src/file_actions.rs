@@ -112,6 +112,37 @@ pub fn shortcut_label_entry(
     }
 }
 
+const COPY_ABSOLUTE: &str = "复制绝对路径";
+const COPY_RELATIVE: &str = "复制相对路径";
+const REVEAL: &str = "在系统文件管理器中打开";
+
+fn path_group(
+    menu: ContextMenu,
+    absolute: ContextMenuEntry,
+    relative: ContextMenuEntry,
+    reveal: ContextMenuEntry,
+) -> ContextMenu {
+    menu.entry(absolute)
+        .entry(relative)
+        .separator()
+        .entry(reveal)
+}
+
+/// 选择集由焦点所在的面板解析，菜单与键盘走相同的 Action。
+pub fn append_selection_path_menu_entries(
+    menu: ContextMenu,
+    can_copy_relative: bool,
+    reveal: impl Action + Clone + 'static,
+    cx: &App,
+) -> ContextMenu {
+    path_group(
+        menu,
+        shortcut_menu_entry(COPY_ABSOLUTE, CopyPath, cx),
+        shortcut_menu_entry(COPY_RELATIVE, CopyRelativePath, cx).disabled(!can_copy_relative),
+        shortcut_menu_entry(REVEAL, reveal, cx),
+    )
+}
+
 /// 向右键菜单追加统一的路径操作分组：
 /// 复制绝对路径、复制相对路径、分隔线、在系统文件管理器中打开。
 pub fn append_path_menu_entries(
@@ -125,11 +156,11 @@ pub fn append_path_menu_entries(
     let relative_disabled = relative.is_none();
 
     let copy_absolute =
-        shortcut_label_entry("复制绝对路径", &CopyPath, cx).handler(move |_, _, cx| {
+        shortcut_label_entry(COPY_ABSOLUTE, &CopyPath, cx).handler(move |_, _, cx| {
             copy_path_to_clipboard(&absolute_for_copy, cx);
         });
 
-    let copy_relative = shortcut_label_entry("复制相对路径", &CopyRelativePath, cx)
+    let copy_relative = shortcut_label_entry(COPY_RELATIVE, &CopyRelativePath, cx)
         .disabled(relative_disabled)
         .handler(move |_, _, cx| {
             if let Some(relative) = relative.as_deref() {
@@ -137,7 +168,7 @@ pub fn append_path_menu_entries(
             }
         });
 
-    let reveal = ContextMenuEntry::new("在系统文件管理器中打开").handler(move |_, window, cx| {
+    let reveal = ContextMenuEntry::new(REVEAL).handler(move |_, window, cx| {
         if let Err(error) = reveal_existing_in_file_manager(&absolute_for_reveal, cx)
             && !Workspace::show_error_toast_in_window(
                 format!("在系统文件管理器中打开失败：{error:#}"),
@@ -149,8 +180,5 @@ pub fn append_path_menu_entries(
         }
     });
 
-    menu.entry(copy_absolute)
-        .entry(copy_relative)
-        .separator()
-        .entry(reveal)
+    path_group(menu, copy_absolute, copy_relative, reveal)
 }

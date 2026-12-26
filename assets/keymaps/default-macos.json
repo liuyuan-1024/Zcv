@@ -3,6 +3,8 @@
     "context": "menu",
     "bindings": {
       // 菜单面板键盘导航
+      "left": "menu::CloseSubmenu",
+      "right": "menu::OpenSubmenu",
       "up": "menu::SelectPrevious",
       "down": "menu::SelectNext",
       "home": "menu::SelectFirst",
@@ -41,10 +43,6 @@
 
       "cmd-z": "editor::Undo",
       "cmd-shift-z": "editor::Redo",
-
-      // Alt + 上下 = 移动整行
-      "alt-up": "editor::MoveLineUp",
-      "alt-down": "editor::MoveLineDown",
 
       // =========================
       // 导航
@@ -96,11 +94,7 @@
       "cmd-down": "editor::MoveToEnd",
 
       "cmd-shift-up": "editor::SelectToBeginning",
-      "cmd-shift-down": "editor::SelectToEnd",
-
-      // 结构化选择：选择更大的或更小的语法节点。
-      "alt-cmd-right": "editor::SelectLargerSyntaxNode",
-      "alt-cmd-left": "editor::SelectSmallerSyntaxNode"
+      "cmd-shift-down": "editor::SelectToEnd"
     }
   },
 
@@ -125,11 +119,11 @@
       "tab": "editor::Indent",
       "shift-tab": "editor::Outdent",
       "cmd-/": "editor::ToggleComments",
-      "cmd-alt-a": "editor::AddAnnotation",
-      "cmd-alt-m": "editor::ToggleAnnotationAtCursor",
-      "cmd-alt-shift-m": "editor::ToggleAllAnnotations",
-      "cmd-alt-j": "editor::NextAnnotation",
-      "cmd-alt-k": "editor::PrevAnnotation",
+
+      // 意图与标注
+      "cmd-shift-a": "editor::AddAnnotation",
+      "alt-shift-down": "editor::NextAnnotation",
+      "alt-shift-up": "editor::PrevAnnotation",
 
       // 打开摘录
       "alt-enter": "editor::OpenExcerpts"
@@ -188,10 +182,17 @@
   },
 
   {
-    // 提交信息编辑器是 auto_height：mode == full 分组的换行/缩进不适用，在此保留。
+    // 标注草稿与提交信息编辑器均为 auto_height：mode == full 分组的换行/缩进不适用，在此保留。
     "context": "AnnotationDraft > Editor",
     "bindings": {
       "enter": "editor::Newline"
+    }
+  },
+  {
+    "context": "AnnotationDraft",
+    "bindings": {
+      "cmd-enter": "editor::SubmitAnnotation",
+      "escape": "workspace::Cancel"
     }
   },
   {
@@ -242,13 +243,8 @@
   {
     "context": "DiffView",
     "bindings": {
-      "ctrl-alt-e": "diff_review::ExpandExcerpts",
-      "ctrl-alt-up": "diff_review::ExpandExcerptsUp",
-      "ctrl-alt-down": "diff_review::ExpandExcerptsDown",
-      "alt-]": "diff_review::NextHunk",
-      "f7": "diff_review::NextHunk",
-      "alt-[": "diff_review::PrevHunk",
-      "shift-f7": "diff_review::PrevHunk"
+      "alt-down": "diff_review::NextHunk",
+      "alt-up": "diff_review::PrevHunk"
     }
   },
 
@@ -309,22 +305,13 @@
       "cmd-w": "pane::CloseTab",
 
       // 当前文档查找
-      "cmd-f": "find::DeployDocumentFind",
-      "cmd-r": "find::DeployDocumentReplace"
+      "cmd-f": "find::DeployDocumentFind"
     }
   },
 
   {
     "context": "DocumentFindBar || ProjectFindBar || ProjectDiffFindBar || GitGraphFindBar",
     "bindings": {
-      // =========================
-      // 查找选项
-      // =========================
-
-      "cmd-alt-c": "find::ToggleCaseSensitive",
-      "cmd-alt-w": "find::ToggleWholeWord",
-      "cmd-alt-x": "find::ToggleRegex",
-
       // =========================
       // 查找 / 退出 / 焦点切换
       // =========================
@@ -339,7 +326,6 @@
       "shift-tab": "find::Backtab"
     }
   },
-
 
   {
     // 焦点在替换框：Enter 替换当前匹配，Cmd+Enter 替换全部。
@@ -406,7 +392,6 @@
       "cmd-o": "workspace::OpenLocalDirectory",
       "cmd-s": "workspace::Save",
       "cmd-p": "workspace::FocusQuickAccess",
-      "cmd-g": "workspace::FocusLineColumn",
 
       // =========================
       // 面板
@@ -425,14 +410,6 @@
         "dock::FocusOrHidePanel",
         {
           "panel": "version-control"
-        }
-      ],
-
-      // O = Outline
-      "cmd-shift-o": [
-        "dock::FocusOrHidePanel",
-        {
-          "panel": "outline"
         }
       ],
 

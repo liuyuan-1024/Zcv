@@ -32,19 +32,14 @@ fn bound(b: Entity<LanguageBuffer>, p: Entity<Project>, cx: &mut Context<Editor>
     e
 }
 const ADD: &str = if cfg!(target_os = "macos") {
-    "cmd-alt-a"
+    "cmd-shift-a"
 } else {
-    "ctrl-alt-a"
+    "ctrl-shift-a"
 };
 const SAVE: &str = if cfg!(target_os = "macos") {
     "cmd-enter"
 } else {
     "ctrl-enter"
-};
-const TOGGLE: &str = if cfg!(target_os = "macos") {
-    "cmd-alt-m"
-} else {
-    "ctrl-alt-m"
 };
 #[gpui::test]
 fn keyboard_draft_focus_and_shared_projection(cx: &mut TestAppContext) {
@@ -79,7 +74,7 @@ fn keyboard_draft_focus_and_shared_projection(cx: &mut TestAppContext) {
     let before = cx.read_entity(&editor, |e, cx| {
         (e.selections(cx), e.scroll_anchor(), e.text(cx))
     });
-    cx.simulate_keystrokes(TOGGLE);
+    cx.dispatch_action(zcv_actions::ToggleAnnotationAtCursor);
     cx.run_until_parked();
     cx.read_entity(&editor, |e, cx| {
         assert_eq!(e.display_snapshot(cx).line_count(), 3);
@@ -88,7 +83,7 @@ fn keyboard_draft_focus_and_shared_projection(cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         assert!(second.read(cx).display_snapshot(cx).line_count() > 3);
     });
-    cx.simulate_keystrokes(TOGGLE);
+    cx.dispatch_action(zcv_actions::ToggleAnnotationAtCursor);
     cx.run_until_parked();
     cx.read_entity(&editor, |e, cx| {
         assert!(e.display_snapshot(cx).line_count() > 3)

@@ -16,15 +16,14 @@ use gpui::{
 use zcv_actions::{
     AddAnnotation, Backspace, Copy, Cut, Delete, DeleteToBeginningOfLine, DeleteToEndOfLine,
     DeleteToNextWordEnd, DeleteToPreviousWordStart, DeployDocumentFind, DeployDocumentReplace,
-    Indent, MoveLineDown, MoveLineUp, Newline, OpenExcerpts, Outdent, Paste, Redo, SelectAll,
-    ToggleComments, Undo, UnfoldAll,
+    Indent, Newline, OpenExcerpts, Outdent, Paste, Redo, SelectAll, ToggleComments, Undo,
+    UnfoldAll,
 };
 #[cfg(test)]
 use zcv_actions::{
     MoveDown, MoveLeft, MovePageDown, MovePageUp, MoveRight, MoveToBeginning, MoveToEnd,
-    MoveToEndOfLine, MoveToNextWord, MoveToPreviousWord, MoveUp, SelectLargerSyntaxNode,
-    SelectPageDown, SelectPageUp, SelectRight, SelectSmallerSyntaxNode, SelectToBeginning,
-    SelectToEnd, SelectToNextWord,
+    MoveToEndOfLine, MoveToNextWord, MoveToPreviousWord, MoveUp, SelectPageDown, SelectPageUp,
+    SelectRight, SelectToBeginning, SelectToEnd, SelectToNextWord,
 };
 use zcv_language::{AutoClosePair, BracketPair, LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{
@@ -412,8 +411,6 @@ pub struct Editor {
     selection_history: SelectionHistory,
     /// 最近一段可合并编辑的边界状态；文本撤销事实仍只由 Buffer 历史持有。
     undo_grouping: Option<UndoGroupState>,
-    /// 结构化选择扩展链；普通选区变更或文本编辑后失效。
-    structured_selection_history: Vec<SelectionSet<MultiBufferAnchor>>,
     scroll_manager: ScrollManager,
     composition: Option<EditorComposition>,
     input_layout: Option<EditorInputLayout>,
@@ -1090,7 +1087,6 @@ impl Editor {
 
     /// 选区变更样板：结束组合会话、重锚定选区、请求自动滚动并清空 IME 布局缓存。
     pub(super) fn change_selections(&mut self, selections: SelectionSet, cx: &mut Context<Self>) {
-        self.structured_selection_history.clear();
         self.apply_selection_change(selections, cx);
     }
 
@@ -1144,7 +1140,7 @@ impl Editor {
     fn apply_selection_change(&mut self, selections: SelectionSet, cx: &mut Context<Self>) {
         self.pending_jsx_autoclose = None;
         self.composition = None;
-        self.set_selections_without_clearing_structured_history(selections, cx);
+        self.set_selections(selections, cx);
         self.request_autoscroll(cx);
         self.input_layout = None;
     }
@@ -1316,15 +1312,6 @@ impl Editor {
 
     /// 把 offset 版选区集合重锚定到当前显示快照版本。
     pub(crate) fn set_selections(&mut self, selections: SelectionSet, cx: &mut Context<Self>) {
-        self.structured_selection_history.clear();
-        self.set_selections_without_clearing_structured_history(selections, cx);
-    }
-
-    fn set_selections_without_clearing_structured_history(
-        &mut self,
-        selections: SelectionSet,
-        cx: &mut Context<Self>,
-    ) {
         // 任何普通选区替换都会终止 pending selection，避免旧鼠标锚点在之后复活。
         self.pending_selection = None;
         self.set_committed_selections(selections, cx);
@@ -1339,22 +1326,10 @@ impl Editor {
         self.selections_did_change(cx);
     }
 
-    /// 用已锚定的选区替换当前选择，并清空结构化选择链；结束鼠标手势。
+    /// 用已锚定的选区替换当前选择；结束鼠标手势。
     ///
     /// 供 undo/redo 等持有源锚点选区、又不能从偏移重新锚定的调用方使用。
     pub(super) fn replace_anchored_selections(
-        &mut self,
-        selections: SelectionSet<MultiBufferAnchor>,
-        cx: &mut Context<Self>,
-    ) {
-        self.structured_selection_history.clear();
-        self.restore_anchored_selections(selections, cx);
-    }
-
-    /// 用已锚定的选区替换当前选择但保留结构化选择链；结束鼠标手势。
-    ///
-    /// 只供结构化选择收缩恢复使用。
-    pub(super) fn restore_anchored_selections(
         &mut self,
         selections: SelectionSet<MultiBufferAnchor>,
         cx: &mut Context<Self>,
@@ -1364,7 +1339,7 @@ impl Editor {
         self.composition = None;
         self.pending_selection = None;
         self.selections = selections;
-        // undo/redo 与结构化收缩同样属于选择落地：按当前快照收敛自动闭合区域。
+        // undo/redo 同样属于选择落地：按当前快照收敛自动闭合区域。
         self.invalidate_autoclose_regions(cx);
         self.selections_did_change(cx);
         self.request_autoscroll(cx);
@@ -1528,7 +1503,6 @@ impl Editor {
             selections: initial_selections,
             selection_history: SelectionHistory::default(),
             undo_grouping: None,
-            structured_selection_history: Vec::new(),
             bracket_pair_cache: None,
             scroll_manager: ScrollManager::default(),
             file_diff_task: None,
@@ -1778,7 +1752,6 @@ impl Editor {
     }
 
     fn finish_edit(&mut self, cx: &mut Context<Self>) {
-        self.structured_selection_history.clear();
         self.pending_selection = None;
         self.request_autoscroll(cx);
         self.input_layout = None;

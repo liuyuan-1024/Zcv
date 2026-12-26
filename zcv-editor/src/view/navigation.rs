@@ -3,9 +3,9 @@
 use zcv_actions::{
     Cancel, MoveDown, MoveLeft, MovePageDown, MovePageUp, MoveRight, MoveToBeginning,
     MoveToBeginningOfLine, MoveToEnd, MoveToEndOfLine, MoveToNextWord, MoveToPreviousWord, MoveUp,
-    SelectAll, SelectDown, SelectLargerSyntaxNode, SelectLeft, SelectPageDown, SelectPageUp,
-    SelectRight, SelectSmallerSyntaxNode, SelectToBeginning, SelectToBeginningOfLine, SelectToEnd,
-    SelectToEndOfLine, SelectToNextWord, SelectToPreviousWord, SelectUp,
+    SelectAll, SelectDown, SelectLeft, SelectPageDown, SelectPageUp, SelectRight,
+    SelectToBeginning, SelectToBeginningOfLine, SelectToEnd, SelectToEndOfLine, SelectToNextWord,
+    SelectToPreviousWord, SelectUp,
 };
 use zcv_text::{MovementDirection, MovementUnit};
 
@@ -630,50 +630,6 @@ impl Editor {
             SelectionSet::new(vec![Selection::new(MultiBufferOffset::ZERO, end)]),
             cx,
         );
-    }
-
-    pub(crate) fn handle_select_larger_syntax_node(
-        &mut self,
-        _: &SelectLargerSyntaxNode,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let current = self.resolved_selections(cx);
-        let expanded = current
-            .as_slice()
-            .iter()
-            .map(|selection| {
-                let range = selection.start().get()..selection.end().get();
-                self.display_snapshot(cx)
-                    .ancestor_range(range)
-                    .map(|range| {
-                        Selection::new(
-                            MultiBufferOffset::new(range.start),
-                            MultiBufferOffset::new(range.end),
-                        )
-                    })
-                    .unwrap_or(*selection)
-            })
-            .collect();
-        let expanded = SelectionSet::new_with_primary(expanded, current.primary_index());
-        if expanded == current {
-            return;
-        }
-        self.structured_selection_history
-            .push(self.anchored_selections());
-        self.apply_selection_change(expanded, cx);
-    }
-
-    pub(crate) fn handle_select_smaller_syntax_node(
-        &mut self,
-        _: &SelectSmallerSyntaxNode,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(previous) = self.structured_selection_history.pop() else {
-            return;
-        };
-        self.restore_anchored_selections(previous, cx);
     }
 
     /// 按统一优先级收口当前活跃的浮层或内联交互态（右键菜单 → 标注拖拽 → 标注草稿）。

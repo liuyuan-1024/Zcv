@@ -7,10 +7,8 @@ use gpui::{
     AnyElement, App, Div, Empty, Entity, InteractiveElement, IntoElement, ParentElement, Pixels,
     Styled, WeakEntity, Window, div, px,
 };
-use zcv_actions::{ExpandExcerpts, ExpandExcerptsDown, ExpandExcerptsUp};
 use zcv_editor::{DiffHunkDelegate, Editor, EditorHunk, ExcerptGap, HunkControlTarget};
 use zcv_git::{ConflictChoice, GitHunkOperation};
-use zcv_keymap::display_shortcut;
 use zcv_multi_buffer::{DiffHunkSource, ExcerptSnapshot, MultiBufferSnapshot};
 use zcv_project::ProjectDiffKind;
 use zcv_theme::{color, scale, typography};
@@ -18,7 +16,7 @@ use zcv_ui::{Button, ButtonSize, ButtonStyle, Checkbox, Surface, SvgIcon};
 
 use super::DiffView;
 
-pub(super) const EXPAND_STEP: usize = 10;
+const EXPAND_STEP: usize = 10;
 
 pub(super) struct ProjectDiffHunkDelegate {
     pub(super) view: WeakEntity<DiffView>,
@@ -121,15 +119,7 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
         );
         let hint = format!("展开隐藏的 {n} 行");
         if compact {
-            let all = match display_shortcut(&ExpandExcerpts, cx) {
-                Some(key) => all
-                    .label(format!(
-                        "{hint}。快捷键会将光标所在片段上下各展开 {EXPAND_STEP} 行"
-                    ))
-                    .shortcut(Some(key)),
-                None => all.label(hint),
-            };
-            return Some(bar.child(all).into_any_element());
+            return Some(bar.child(all.label(hint)).into_any_element());
         }
         if gap.start > 0 {
             let down = gap.start..gap.start + EXPAND_STEP;
@@ -140,8 +130,7 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
                     format!("{EXPAND_STEP} 行"),
                     down,
                 )
-                .label(format!("向下展开 {EXPAND_STEP} 行"))
-                .shortcut(display_shortcut(&ExpandExcerptsDown, cx)),
+                .label(format!("向下展开 {EXPAND_STEP} 行")),
             );
         }
         if gap.end < gap.total {
@@ -153,8 +142,7 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
                     format!("{EXPAND_STEP} 行"),
                     up,
                 )
-                .label(format!("向上展开 {EXPAND_STEP} 行"))
-                .shortcut(display_shortcut(&ExpandExcerptsUp, cx)),
+                .label(format!("向上展开 {EXPAND_STEP} 行")),
             );
         }
         let (scope, found) = scope_expansion(snapshot, excerpt, gap);

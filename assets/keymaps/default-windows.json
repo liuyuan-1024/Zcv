@@ -28,12 +28,8 @@
       "delete": "editor::Delete",
 
       // 按单词删除
-      "alt-backspace": "editor::DeleteToPreviousWordStart",
-      "alt-delete": "editor::DeleteToNextWordEnd",
-
-      // 删除到当前行边界
-      "ctrl-backspace": "editor::DeleteToBeginningOfLine",
-      "ctrl-delete": "editor::DeleteToEndOfLine",
+      "ctrl-backspace": "editor::DeleteToPreviousWordStart",
+      "ctrl-delete": "editor::DeleteToNextWordEnd",
 
       // 剪贴板与历史
       "ctrl-a": "editor::SelectAll",
@@ -43,10 +39,6 @@
 
       "ctrl-z": "editor::Undo",
       "ctrl-shift-z": "editor::Redo",
-
-      // Alt + 上下 = 移动整行
-      "alt-up": "editor::MoveLineUp",
-      "alt-down": "editor::MoveLineDown",
 
       // =========================
       // 导航
@@ -65,21 +57,14 @@
       "shift-left": "editor::SelectLeft",
       "shift-right": "editor::SelectRight",
 
-      // 按词移动，Alt 表示更大的文本单位
-      "alt-left": "editor::MoveToPreviousWord",
-      "alt-right": "editor::MoveToNextWord",
+      // 按词移动（Windows 原生习惯）
+      "ctrl-left": "editor::MoveToPreviousWord",
+      "ctrl-right": "editor::MoveToNextWord",
 
-      "alt-shift-left": "editor::SelectToPreviousWord",
-      "alt-shift-right": "editor::SelectToNextWord",
+      "ctrl-shift-left": "editor::SelectToPreviousWord",
+      "ctrl-shift-right": "editor::SelectToNextWord",
 
       // 行边界
-      "ctrl-left": "editor::MoveToBeginningOfLine",
-      "ctrl-right": "editor::MoveToEndOfLine",
-
-      "ctrl-shift-left": "editor::SelectToBeginningOfLine",
-      "ctrl-shift-right": "editor::SelectToEndOfLine",
-
-      // 兼容带 Home / End 的键盘。
       "home": "editor::MoveToBeginningOfLine",
       "end": "editor::MoveToEndOfLine",
 
@@ -93,16 +78,12 @@
       "shift-pageup": "editor::SelectPageUp",
       "shift-pagedown": "editor::SelectPageDown",
 
-      // 文档边界，Ctrl + 纵向方向键 = 文档边界
-      "ctrl-up": "editor::MoveToBeginning",
-      "ctrl-down": "editor::MoveToEnd",
+      // 文档边界
+      "ctrl-home": "editor::MoveToBeginning",
+      "ctrl-end": "editor::MoveToEnd",
 
-      "ctrl-shift-up": "editor::SelectToBeginning",
-      "ctrl-shift-down": "editor::SelectToEnd",
-
-      // 结构化选择：选择更大的或更小的语法节点。
-      "alt-ctrl-right": "editor::SelectLargerSyntaxNode",
-      "alt-ctrl-left": "editor::SelectSmallerSyntaxNode"
+      "ctrl-shift-home": "editor::SelectToBeginning",
+      "ctrl-shift-end": "editor::SelectToEnd"
     }
   },
 
@@ -127,11 +108,11 @@
       "tab": "editor::Indent",
       "shift-tab": "editor::Outdent",
       "ctrl-/": "editor::ToggleComments",
-      "ctrl-alt-a": "editor::AddAnnotation",
-      "ctrl-alt-m": "editor::ToggleAnnotationAtCursor",
-      "ctrl-alt-shift-m": "editor::ToggleAllAnnotations",
-      "ctrl-alt-j": "editor::NextAnnotation",
-      "ctrl-alt-k": "editor::PrevAnnotation",
+
+      // 意图与标注
+      "ctrl-shift-a": "editor::AddAnnotation",
+      "alt-shift-down": "editor::NextAnnotation",
+      "alt-shift-up": "editor::PrevAnnotation",
 
       // 打开摘录
       "alt-enter": "editor::OpenExcerpts"
@@ -190,10 +171,17 @@
   },
 
   {
-    // 提交信息编辑器是 auto_height：mode == full 分组的换行/缩进不适用，在此保留。
+    // 标注草稿与提交信息编辑器均为 auto_height：mode == full 分组的换行/缩进不适用，在此保留。
     "context": "AnnotationDraft > Editor",
     "bindings": {
       "enter": "editor::Newline"
+    }
+  },
+  {
+    "context": "AnnotationDraft",
+    "bindings": {
+      "ctrl-enter": "editor::SubmitAnnotation",
+      "escape": "workspace::Cancel"
     }
   },
   {
@@ -236,20 +224,16 @@
       "enter": "version_control::Activate",
 
       // 高频 Stage / Unstage
-      "space": "version_control::ToggleStaged"
+      "space": "version_control::ToggleStaged",
+      "ctrl-backspace": "version_control::DiscardChanges"
     }
   },
 
   {
     "context": "DiffView",
     "bindings": {
-      "ctrl-alt-e": "diff_review::ExpandExcerpts",
-      "ctrl-alt-up": "diff_review::ExpandExcerptsUp",
-      "ctrl-alt-down": "diff_review::ExpandExcerptsDown",
-      "alt-]": "diff_review::NextHunk",
-      "f7": "diff_review::NextHunk",
-      "alt-[": "diff_review::PrevHunk",
-      "shift-f7": "diff_review::PrevHunk"
+      "alt-down": "diff_review::NextHunk",
+      "alt-up": "diff_review::PrevHunk"
     }
   },
 
@@ -310,22 +294,13 @@
       "ctrl-w": "pane::CloseTab",
 
       // 当前文档查找
-      "ctrl-f": "find::DeployDocumentFind",
-      "ctrl-r": "find::DeployDocumentReplace"
+      "ctrl-f": "find::DeployDocumentFind"
     }
   },
 
   {
     "context": "DocumentFindBar || ProjectFindBar || ProjectDiffFindBar || GitGraphFindBar",
     "bindings": {
-      // =========================
-      // 查找选项
-      // =========================
-
-      "alt-c": "find::ToggleCaseSensitive",
-      "alt-w": "find::ToggleWholeWord",
-      "alt-x": "find::ToggleRegex",
-
       // =========================
       // 查找 / 退出 / 焦点切换
       // =========================
@@ -340,7 +315,6 @@
       "shift-tab": "find::Backtab"
     }
   },
-
 
   {
     // 焦点在替换框：Enter 替换当前匹配，Ctrl+Enter 替换全部。
@@ -416,7 +390,6 @@
       "ctrl-o": "workspace::OpenLocalDirectory",
       "ctrl-s": "workspace::Save",
       "ctrl-p": "workspace::FocusQuickAccess",
-      "ctrl-g": "workspace::FocusLineColumn",
 
       // =========================
       // 面板
@@ -435,14 +408,6 @@
         "dock::FocusOrHidePanel",
         {
           "panel": "version-control"
-        }
-      ],
-
-      // O = Outline
-      "ctrl-shift-o": [
-        "dock::FocusOrHidePanel",
-        {
-          "panel": "outline"
         }
       ],
 
@@ -469,12 +434,10 @@
       "ctrl-,": "workspace::OpenSettings",
 
       // =========================
-      // 窗口
+      // 应用
       // =========================
 
       "alt-f4": "app::Quit",
-      "ctrl-m": "window_controls::MinimizeWindow",
-      "f11": "window_controls::ToggleMaximizeWindow",
 
       // =========================
       // 视图

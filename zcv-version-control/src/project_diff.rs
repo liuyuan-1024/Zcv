@@ -15,10 +15,7 @@ use gpui::{
     SharedString, Styled, Subscription, Task, Window, div, prelude::*,
 };
 use serde_json::{Value, json};
-use zcv_actions::{
-    DeployDocumentFind, DeployDocumentReplace, ExpandExcerpts, ExpandExcerptsDown,
-    ExpandExcerptsUp, NextHunk, PrevHunk,
-};
+use zcv_actions::{DeployDocumentFind, DeployDocumentReplace, NextHunk, PrevHunk};
 use zcv_editor::{Editor, EditorEvent, FileDisplay};
 use zcv_find::{FindBar, FindBarConfig, FindBarPresentation, FindToolbarHost};
 use zcv_git::{ConflictChoice, GitHunkOperation};
@@ -38,9 +35,9 @@ use zcv_workspace::{
 pub(crate) mod classify;
 mod delegate;
 mod document;
+use delegate::ProjectDiffHunkDelegate;
 #[cfg(test)]
 use delegate::scope_expansion;
-use delegate::{EXPAND_STEP, ProjectDiffHunkDelegate};
 use document::{DiffDocument, FileContent};
 
 const PROJECT_DIFF_SERIALIZED_KIND: &str = "project-diff";
@@ -140,40 +137,6 @@ impl FindToolbarHost for DiffView {
 }
 
 impl DiffView {
-    fn expand_current(&mut self, up: bool, down: bool, cx: &mut Context<Self>) {
-        let snapshot = self
-            .multi_buffer
-            .update(cx, |buffer, cx| buffer.snapshot(cx));
-        let editor = self.editor.read(cx);
-        let Ok(offset) = snapshot.anchor_offset(&editor.cursor_anchor()) else {
-            return;
-        };
-        let Some(excerpt) = snapshot
-            .logical_excerpt_at_output_offset(offset)
-            .or_else(|| snapshot.last_excerpt())
-        else {
-            return;
-        };
-        if editor.is_file_folded(excerpt.file_path(), cx) {
-            return;
-        }
-        let (lines, total) = snapshot.excerpt_lines(&excerpt);
-        let start = if up {
-            lines.start.saturating_sub(EXPAND_STEP)
-        } else {
-            lines.start
-        };
-        let end = if down {
-            (lines.end + EXPAND_STEP).min(total)
-        } else {
-            lines.end
-        };
-        if start < lines.start || end > lines.end {
-            self.document
-                .expand(&excerpt, start..end, start < lines.start, cx);
-        }
-    }
-
     fn resolve_conflict_for_path(
         &mut self,
         path: &Path,
@@ -613,17 +576,6 @@ impl Render for DiffView {
                     }
                 }
             })
-            .on_action(
-                cx.listener(|view, _: &ExpandExcerpts, _, cx| view.expand_current(true, true, cx)),
-            )
-            .on_action(
-                cx.listener(|view, _: &ExpandExcerptsUp, _, cx| {
-                    view.expand_current(true, false, cx)
-                }),
-            )
-            .on_action(cx.listener(|view, _: &ExpandExcerptsDown, _, cx| {
-                view.expand_current(false, true, cx)
-            }))
             .on_action(cx.listener(|view, _: &NextHunk, _, cx| {
                 view.navigate_hunk(true, cx);
             }))

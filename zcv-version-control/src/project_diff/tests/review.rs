@@ -155,7 +155,7 @@ fn scope_without_definition_expands_ten_lines(cx: &mut TestAppContext) {
             ),
             (53..63, false)
         );
-        view.expand_current(true, true, cx);
+        view.document.expand(&excerpt, 38..63, true, cx);
         let after = view
             .multi_buffer
             .update(cx, |buffer, cx| buffer.snapshot(cx));

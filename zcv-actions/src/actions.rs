@@ -77,8 +77,6 @@ described_actions!(
         SelectPageUp,
         SelectPageDown,
         SelectAll => ("全选", "选中当前文档的全部内容"),
-        SelectLargerSyntaxNode,
-        SelectSmallerSyntaxNode,
         Backspace,
         Delete,
         DeleteToPreviousWordStart,
@@ -86,8 +84,6 @@ described_actions!(
         DeleteToBeginningOfLine,
         DeleteToEndOfLine,
         Newline,
-        MoveLineUp,
-        MoveLineDown,
         Undo => ("撤销", "撤销最近一次编辑"),
         Redo => ("重做", "重新执行已撤销的编辑"),
         Cut => ("剪切", "剪切选中的内容"),
@@ -96,6 +92,7 @@ described_actions!(
         Indent => ("增加缩进", "增加选中行的缩进"),
         Outdent => ("减少缩进", "减少选中行的缩进"),
         AddAnnotation => ("添加标注", "标注选区或当前行"),
+        SubmitAnnotation,
         ToggleAnnotationAtCursor => ("切换当前行标注", "展开或收起光标所在行的标注"),
         ToggleAllAnnotations => ("切换全部标注", "展开或收起当前编辑器中的全部标注"),
         NextAnnotation => ("下一条标注", "跳转并展开下一条标注"),
@@ -137,13 +134,6 @@ described_actions!(
         Cancel,
         FocusLineColumn => ("跳转到行列", "跳转到当前文档的指定行和列"),
         FocusSymbols => ("跳转到符号", "搜索并跳转到当前文档的语法符号"),
-        ActivatePaneLeft => ("聚焦左侧分屏", "将焦点移动到左侧相邻的分屏"),
-        ActivatePaneRight => ("聚焦右侧分屏", "将焦点移动到右侧相邻的分屏"),
-        ActivatePaneUp => ("聚焦上方分屏", "将焦点移动到上方相邻的分屏"),
-        ActivatePaneDown => ("聚焦下方分屏", "将焦点移动到下方相邻的分屏"),
-        ActivateNextPane => ("聚焦下一个分屏", "按顺序切换到下一个分屏"),
-        ActivatePrevPane => ("聚焦上一个分屏", "按顺序切换到上一个分屏"),
-        ResetPaneSizes => ("重置分屏比例", "将所有分屏恢复为均等比例"),
         GitFetch => ("获取远程更新", "从远程仓库获取最新提交"),
         GitPull => ("拉取远程更新", "将远程更新合入当前分支"),
         GitPush => ("推送当前分支", "将本地提交推送到远程仓库"),
@@ -229,8 +219,6 @@ described_actions!(
         PrevTab => ("切换到上一个标签页", "激活左侧的标签页"),
         SplitRight => ("向右分屏", "在右侧分屏并打开当前标签页"),
         SplitDown => ("向下分屏", "在下方分屏并打开当前标签页"),
-        SplitLeft => ("向左分屏", "在左侧分屏并打开当前标签页"),
-        SplitUp => ("向上分屏", "在上方分屏并打开当前标签页"),
         TogglePreview => ("切换预览", "显示或隐藏当前文档的预览")
     ]
 );
@@ -338,9 +326,6 @@ described_actions!(
     diff_review,
     DIFF_REVIEW_COMMANDS,
     [
-        ExpandExcerpts => ("上下展开上下文", "向上和向下各展开 10 行"),
-        ExpandExcerptsUp => ("向上展开上下文", "向上展开 10 行"),
-        ExpandExcerptsDown => ("向下展开上下文", "向下展开 10 行"),
         NextHunk => ("下一个变更块", "跳转到当前差异视图中的下一个变更块"),
         PrevHunk => ("上一个变更块", "跳转到当前差异视图中的上一个变更块"),
     ]

@@ -21,11 +21,10 @@ use gpui::{
     WindowHandle, div, prelude::*,
 };
 use zcv_actions::{
-    ActivateNextPane, ActivatePaneDown, ActivatePaneLeft, ActivatePaneRight, ActivatePaneUp,
-    ActivatePrevPane, Cancel, CloseWindow, CopyPath, CopyRelativePath, DecreaseContentZoom,
-    DecreaseUiZoom, FocusOrHidePanel, IncreaseContentZoom, IncreaseUiZoom, MinimizeWindow,
-    ReopenClosedTab, ResetContentZoom, ResetPaneSizes, ResetUiZoom, SplitDown, SplitLeft,
-    SplitRight, SplitUp, ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow, TogglePreview,
+    Cancel, CloseWindow, CopyPath, CopyRelativePath, DecreaseContentZoom, DecreaseUiZoom,
+    FocusOrHidePanel, IncreaseContentZoom, IncreaseUiZoom, MinimizeWindow, ReopenClosedTab,
+    ResetContentZoom, ResetUiZoom, SplitDown, SplitRight, ToggleBottomDock, ToggleLeftDock,
+    ToggleMaximizeWindow, TogglePreview,
 };
 use zcv_project::{
     FileSaveConflictPolicy, FileWatcherError, FileWatcherOperation, Project, ProjectEvent,
@@ -439,35 +438,6 @@ impl Workspace {
         workspace.register_action(|workspace, _: &SplitDown, window, cx| {
             let pane = workspace.active_pane.clone();
             workspace.split_pane(pane, SplitDirection::Down, window, cx);
-        });
-        workspace.register_action(|workspace, _: &SplitLeft, window, cx| {
-            let pane = workspace.active_pane.clone();
-            workspace.split_pane(pane, SplitDirection::Left, window, cx);
-        });
-        workspace.register_action(|workspace, _: &SplitUp, window, cx| {
-            let pane = workspace.active_pane.clone();
-            workspace.split_pane(pane, SplitDirection::Up, window, cx);
-        });
-        workspace.register_action(|workspace, _: &ActivatePaneLeft, window, cx| {
-            workspace.activate_pane_in_direction(SplitDirection::Left, window, cx);
-        });
-        workspace.register_action(|workspace, _: &ActivatePaneRight, window, cx| {
-            workspace.activate_pane_in_direction(SplitDirection::Right, window, cx);
-        });
-        workspace.register_action(|workspace, _: &ActivatePaneUp, window, cx| {
-            workspace.activate_pane_in_direction(SplitDirection::Up, window, cx);
-        });
-        workspace.register_action(|workspace, _: &ActivatePaneDown, window, cx| {
-            workspace.activate_pane_in_direction(SplitDirection::Down, window, cx);
-        });
-        workspace.register_action(|workspace, _: &ActivateNextPane, window, cx| {
-            workspace.activate_next_pane(1, window, cx);
-        });
-        workspace.register_action(|workspace, _: &ActivatePrevPane, window, cx| {
-            workspace.activate_next_pane(-1, window, cx);
-        });
-        workspace.register_action(|workspace, _: &ResetPaneSizes, window, cx| {
-            workspace.reset_pane_sizes(window, cx);
         });
         assemble(&mut workspace, window, cx);
         workspace.restoration = Restoration::Running(

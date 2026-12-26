@@ -900,11 +900,6 @@ impl DisplaySnapshot {
         self.block_snapshot.sticky_buffer_header(top_row)
     }
 
-    /// 语法查询读取组合快照的选区扩张范围。
-    pub(super) fn ancestor_range(&self, range: Range<usize>) -> Option<Range<usize>> {
-        self.buffer_snapshot().expand_selection_range(range)
-    }
-
     /// 判断指定文档偏移在当前显示投影上是否为视觉分裂点（如软换行断点）。
     pub(super) fn is_visual_split_boundary(&self, offset: MultiBufferOffset) -> bool {
         if !self.is_wrapped() {

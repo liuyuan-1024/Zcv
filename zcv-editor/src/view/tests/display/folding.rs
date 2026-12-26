@@ -46,13 +46,21 @@ fn first_placeholder_renderer(
 #[gpui::test]
 fn clicking_deep_after_fold_preserves_the_visual_column(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let text = include_str!("../../../../../assets/keymaps/default-macos.json");
-    let raw_buffer = Buffer::from_text(text.to_owned(), BufferConfig::default())
-        .expect("keymap 测试 Buffer 应能创建");
+    let mut text = String::from(
+        "[\n  {\n    \"context\": \"menu\",\n    \"bindings\": {\n      \"up\": \"menu::SelectPrevious\",\n      \"down\": \"menu::SelectNext\",\n      \"enter\": \"menu::Confirm\",\n      \"escape\": \"menu::Cancel\"\n    }\n  },\n  {\n    \"context\": \"Editor\",\n    \"bindings\": {\n",
+    );
+    for i in 0..60 {
+        text.push_str(&format!("      \"key-{i}\": \"editor::Action{i}\",\n"));
+    }
+    text.push_str(
+        "      \"alt-cmd-right\": \"结构化选择：选择更大的或更小的语法节点\"\n    }\n  }\n]\n",
+    );
+    let raw_buffer =
+        Buffer::from_text(text.clone(), BufferConfig::default()).expect("测试 Buffer 应能创建");
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             raw_buffer,
-            Some(test_file(PathBuf::from("default-macos.json"))),
+            Some(test_file(PathBuf::from("fixture.json"))),
             test_registry(),
             cx,
         )

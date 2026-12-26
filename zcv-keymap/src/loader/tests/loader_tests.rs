@@ -185,11 +185,6 @@ fn init_registers_bindings_and_shortcut_queries(cx: &mut TestAppContext) {
             display_shortcut(&zcv_actions::Save, cx),
             Some("Ctrl+S".to_string())
         );
-        #[cfg(target_os = "windows")]
-        assert_eq!(
-            display_shortcut(&zcv_actions::MinimizeWindow, cx),
-            Some("Ctrl+M".to_string())
-        );
     });
 }
 
@@ -213,56 +208,106 @@ fn version_control_keymap_binds_commit_on_every_platform() {
     }
 }
 
-/// macOS 上会产生字符的 Alt 字母快捷键必须包含 Cmd，避免被输入法优先消费。
+/// 意图与标注及差异变更块导航在双平台上保持一致的方向键体系。
 #[test]
-fn macos_search_shortcuts_keep_cmd_with_alt_letters() {
-    let groups = parse_builtin_keymap("default-macos.json");
-    let search = groups
-        .iter()
-        .find(|group| {
-            group.context.as_deref()
-                == Some(
-                    "DocumentFindBar || ProjectFindBar || ProjectDiffFindBar || GitGraphFindBar",
-                )
-        })
-        .expect("macOS 搜索上下文应存在");
-
-    for (keys, action) in [
-        ("cmd-alt-c", "find::ToggleCaseSensitive"),
-        ("cmd-alt-w", "find::ToggleWholeWord"),
-        ("cmd-alt-x", "find::ToggleRegex"),
+fn review_and_annotation_shortcuts_are_aligned_across_platforms() {
+    for (source, add_keys) in [
+        ("default-macos.json", "cmd-shift-a"),
+        ("default-windows.json", "ctrl-shift-a"),
     ] {
-        assert_eq!(
-            search.bindings.get(keys).map(RawAction::name),
-            Some(action),
-            "macOS 的 {keys} 应保留 Cmd 以绕过输入法字符处理"
-        );
-    }
+        let groups = parse_builtin_keymap(source);
+        let full_editor = groups
+            .iter()
+            .find(|group| group.context.as_deref() == Some("Editor && mode == full"))
+            .unwrap_or_else(|| panic!("{source} 缺少完整编辑器上下文"));
 
-    for keys in ["alt-c", "alt-w", "alt-x"] {
-        assert!(
-            !search.bindings.contains_key(keys),
-            "macOS 不应继续注册会被输入法抢占的 {keys}"
+        assert_eq!(
+            full_editor.bindings.get(add_keys).map(RawAction::name),
+            Some("editor::AddAnnotation")
         );
+        assert_eq!(
+            full_editor
+                .bindings
+                .get("alt-shift-down")
+                .map(RawAction::name),
+            Some("editor::NextAnnotation")
+        );
+        assert_eq!(
+            full_editor
+                .bindings
+                .get("alt-shift-up")
+                .map(RawAction::name),
+            Some("editor::PrevAnnotation")
+        );
+
+        let diff_view = groups
+            .iter()
+            .find(|group| group.context.as_deref() == Some("DiffView"))
+            .unwrap_or_else(|| panic!("{source} 缺少 DiffView 上下文"));
+        assert_eq!(
+            diff_view.bindings.get("alt-down").map(RawAction::name),
+            Some("diff_review::NextHunk")
+        );
+        assert_eq!(
+            diff_view.bindings.get("alt-up").map(RawAction::name),
+            Some("diff_review::PrevHunk")
+        );
+        assert!(!diff_view.bindings.contains_key("f7"));
+        assert!(!diff_view.bindings.contains_key("shift-f7"));
     }
 }
 
+/// macOS 上不带 Cmd/Ctrl 的 Alt + 可打印字符会被输入法/字符输入消费，禁止出现在内置 keymap 中。
 #[test]
-fn macos_editor_keymap_binds_structured_selection_pair() {
+fn macos_keymap_forbids_bare_alt_printable_character_bindings() {
     let groups = parse_builtin_keymap("default-macos.json");
+    for group in &groups {
+        for keys in group.bindings.keys() {
+            for chord in keys.split_whitespace() {
+                let stroke = Keystroke::parse_with_os(chord, OperatingSystem::Mac)
+                    .unwrap_or_else(|error| panic!("键位 {keys:?} 解析失败：{error}"));
+                let is_single_printable = stroke.key.chars().count() == 1
+                    && stroke
+                        .key
+                        .chars()
+                        .next()
+                        .is_some_and(|ch| !ch.is_control() && !ch.is_whitespace());
+                assert!(
+                    !(stroke.modifiers.alt
+                        && !stroke.modifiers.platform
+                        && !stroke.modifiers.control
+                        && is_single_printable),
+                    "macOS keymap 禁止使用会被字符输入抢占的纯 Alt 可打印键位：{keys:?}（上下文：{:?}）",
+                    group.context
+                );
+            }
+        }
+    }
+}
+
+/// Windows 编辑器按词移动与删除遵循原生 Ctrl 习惯，行首尾使用 Home/End。
+#[test]
+fn windows_editor_keymap_uses_native_word_and_document_navigation() {
+    let groups = parse_builtin_keymap("default-windows.json");
     let editor = groups
         .iter()
         .find(|group| group.context.as_deref() == Some("Editor"))
-        .expect("macOS Editor 上下文应存在");
+        .expect("Windows Editor 上下文应存在");
 
-    assert_eq!(
-        editor.bindings.get("alt-cmd-right").map(RawAction::name),
-        Some("editor::SelectLargerSyntaxNode")
-    );
-    assert_eq!(
-        editor.bindings.get("alt-cmd-left").map(RawAction::name),
-        Some("editor::SelectSmallerSyntaxNode")
-    );
+    for (keys, action) in [
+        ("ctrl-left", "editor::MoveToPreviousWord"),
+        ("ctrl-right", "editor::MoveToNextWord"),
+        ("ctrl-backspace", "editor::DeleteToPreviousWordStart"),
+        ("ctrl-delete", "editor::DeleteToNextWordEnd"),
+        ("ctrl-home", "editor::MoveToBeginning"),
+        ("ctrl-end", "editor::MoveToEnd"),
+    ] {
+        assert_eq!(
+            editor.bindings.get(keys).map(RawAction::name),
+            Some(action),
+            "Windows 的 {keys} 应绑定 {action}"
+        );
+    }
 }
 
 /// 替换框的 Enter 语义由 in_replace 标签分组声明，不得缺失或退化。
@@ -524,22 +569,31 @@ fn macos_pane_keymap_binds_adjacent_tabs_to_cmd_brackets() {
 }
 
 #[test]
-fn macos_discard_changes_keymap_is_scoped_to_changes_tree() {
-    let groups = parse_builtin_keymap("default-macos.json");
-    let bindings = groups
-        .iter()
-        .filter(|group| {
-            group
-                .bindings
-                .get("cmd-backspace")
-                .is_some_and(|action| action.name() == "version_control::DiscardChanges")
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(bindings.len(), 1);
-    assert_eq!(
-        bindings[0].context.as_deref(),
-        Some("GitPanel > ChangesList")
-    );
+fn discard_changes_keymap_is_scoped_to_changes_tree_on_every_platform() {
+    for (source, keys) in [
+        ("default-macos.json", "cmd-backspace"),
+        ("default-windows.json", "ctrl-backspace"),
+    ] {
+        let groups = parse_builtin_keymap(source);
+        let bindings = groups
+            .iter()
+            .filter(|group| {
+                group
+                    .bindings
+                    .get(keys)
+                    .is_some_and(|action| action.name() == "version_control::DiscardChanges")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            bindings.len(),
+            1,
+            "{source} 应只在一个上下文绑定 DiscardChanges"
+        );
+        assert_eq!(
+            bindings[0].context.as_deref(),
+            Some("GitPanel > ChangesList")
+        );
+    }
 }
 
 #[test]

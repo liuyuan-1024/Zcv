@@ -105,7 +105,6 @@ impl Editor {
         extend: bool,
         cx: &mut Context<Self>,
     ) {
-        self.structured_selection_history.clear();
         self.drag_autoscroll.clear();
         self.drag_autoscroll_task = None;
         self.pending_drag_hit_test = None;

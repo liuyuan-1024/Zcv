@@ -137,7 +137,7 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
                 button(
                     "expand-down",
                     Some("icons/expand_down.svg"),
-                    format!("向下 {EXPAND_STEP} 行"),
+                    format!("{EXPAND_STEP} 行"),
                     down,
                 )
                 .label(format!("向下展开 {EXPAND_STEP} 行"))
@@ -150,7 +150,7 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
                 button(
                     "expand-up",
                     Some("icons/expand_up.svg"),
-                    format!("向上 {EXPAND_STEP} 行"),
+                    format!("{EXPAND_STEP} 行"),
                     up,
                 )
                 .label(format!("向上展开 {EXPAND_STEP} 行"))

@@ -32,7 +32,6 @@ use crate::{
     DefaultPage, ItemEvent, ItemHandle, PaneToolbar, ResolvedFilePath, SplitDirection, Workspace,
     append_path_menu_entries,
     layout_state::{SerializedPane, SerializedPaneItem},
-    shortcut_label_entry,
     workspace_state::saving::{SaveIntent, SaveOutcome, save_item},
 };
 
@@ -657,7 +656,9 @@ impl Pane {
                     });
                 }))
                 .separator()
-                .entry(shortcut_label_entry("关闭当前标签", &CloseTab, cx).handler(
+                .entry(ContextMenuEntry::action_handler(
+                    "关闭当前标签",
+                    CloseTab,
                     move |_, window, cx| {
                         let _ = close_weak.update(cx, |pane, cx| {
                             pane.request_close_tab(item_id, window, cx);
@@ -1109,10 +1110,9 @@ impl Render for Pane {
                         .debug_selector(move || format!("reopen-closed-tab-{pane_id}"))
                         .child(
                             Button::icon("reopen-closed-tab", "icons/history_rerun.svg")
-                                .label("重新打开已关闭的标签页")
-                                .shortcut(zcv_keymap::display_shortcut(&ReopenClosedTab, cx))
                                 .disabled(history.reopening.is_some() || history.entries.is_empty())
-                                .on_click(
+                                .on_action_click(
+                                    ReopenClosedTab,
                                     cx.listener(|_, _, _, cx| cx.emit(PaneEvent::ReopenClosedTab)),
                                 ),
                         )
@@ -1391,14 +1391,16 @@ fn is_preview_item(item: &dyn ItemHandle, cx: &App) -> bool {
 }
 
 /// 标签关闭按钮。
-fn close_button(pane_entity: &Entity<Pane>, item_id: EntityId, cx: &App) -> impl IntoElement {
+fn close_button(pane_entity: &Entity<Pane>, item_id: EntityId, _cx: &App) -> impl IntoElement {
     let entity = pane_entity.clone();
     Button::icon(("tab-close", item_id), "icons/close.svg")
         .label("关闭")
-        .shortcut(zcv_keymap::display_shortcut(&CloseTab, cx))
-        .on_click(move |_: &gpui::ClickEvent, window, cx: &mut App| {
-            entity.update(cx, |pane, cx| pane.request_close_tab(item_id, window, cx));
-        })
+        .on_action_click(
+            CloseTab,
+            move |_: &gpui::ClickEvent, window, cx: &mut App| {
+                entity.update(cx, |pane, cx| pane.request_close_tab(item_id, window, cx));
+            },
+        )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

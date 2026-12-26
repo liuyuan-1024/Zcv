@@ -17,10 +17,9 @@ use gpui::{
 };
 use zcv_actions::{DeleteRecentProject, ToggleRecentProjects};
 use zcv_fuzzy::Matcher;
-use zcv_keymap::display_shortcut;
 use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, active_check_icon};
 use zcv_project::{GitStoreEvent, Project, ProjectEvent};
-use zcv_ui::{Button, ListItem, PopoverLayer, Shortcut, SvgIcon, ToastKind};
+use zcv_ui::{Button, ListItem, PopoverLayer, SvgIcon, ToastKind};
 
 use crate::{
     ProjectOpener, Workspace,
@@ -282,8 +281,7 @@ impl PickerDelegate for RecentProjectsDelegate {
             item.end_slot(
                 Button::icon(("delete-project", index), "icons/trash.svg")
                     .label("移除")
-                    .shortcut(display_shortcut(&DeleteRecentProject, cx))
-                    .on_click(remove),
+                    .on_action_click(DeleteRecentProject, remove),
             )
         };
         item.into_any_element()
@@ -314,8 +312,8 @@ impl PickerDelegate for RecentProjectsDelegate {
                     .toggle_state(selected)
                     .start_slot(SvgIcon::new(spec.icon))
                     .child(spec.label)
-                    .when_some(action.footer_shortcut(cx), |item, text| {
-                        item.end_slot(Shortcut::new(text))
+                    .when_some(action.footer_shortcut(cx), |item, shortcut| {
+                        item.end_slot(shortcut)
                     }),
             )
             .into_any_element()
@@ -460,8 +458,10 @@ impl Render for RecentProjects {
         let button = Button::custom("recent-projects", button_content)
             .selected(self.popover.is_open())
             .label("最近项目")
-            .shortcut(display_shortcut(&ToggleRecentProjects, cx))
-            .on_click(cx.listener(|picker, _, window, cx| picker.toggle(window, cx)));
+            .on_action_click(
+                ToggleRecentProjects,
+                cx.listener(|picker, _, window, cx| picker.toggle(window, cx)),
+            );
 
         div()
             .flex()

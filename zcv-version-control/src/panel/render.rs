@@ -10,7 +10,6 @@ use zcv_actions::{Commit, ToggleStaged, Uncommit};
 use zcv_activity::ActivityPhase;
 use zcv_editor::Editor;
 use zcv_git::{DiffStat, FileStatus};
-use zcv_keymap::display_shortcut;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{DiffGrouping, GitOperationKind, GitScanState, RemoteOperationState};
 use zcv_theme::{color, radius, scale};
@@ -599,7 +598,7 @@ fn render_row(
                         )
                     })
                     .when_some(
-                        TooltipSpec::from_lines([&entry.name]).build(),
+                        TooltipSpec::from_lines([&entry.name]).build(cx),
                         |row, build| row.tooltip(build),
                     )
                     .into_any_element()
@@ -624,8 +623,7 @@ fn render_row(
                     } else {
                         "暂存"
                     })
-                    .shortcut(display_shortcut(&ToggleStaged, cx))
-                    .on_click({
+                    .on_action_click(ToggleStaged, {
                         let weak = render_context.weak.clone();
                         let path = path.clone();
                         move |_window, cx| {
@@ -714,22 +712,24 @@ fn render_commit_footer(
         .on_primary_press(move |_, window, cx| {
             window.focus(&editor_focus, cx);
         });
-    let (button_text, button_label, button_disabled, button_shortcut) = if is_committing {
-        ("提交中…", "正在提交…", true, None)
+    let (button_text, button_label, button_disabled) = if is_committing {
+        ("提交中…", "正在提交…", true)
     } else if !has_staged_changes && !has_message {
-        ("提交", "暂无暂存变更，且未填写提交信息", true, None)
+        ("提交", "暂无暂存变更，且未填写提交信息", true)
     } else if !has_staged_changes {
-        ("提交", "暂无暂存变更", true, None)
+        ("提交", "暂无暂存变更", true)
     } else if !has_message {
-        ("提交", "未填写提交信息", true, None)
+        ("提交", "未填写提交信息", true)
     } else {
-        ("提交", "提交当前暂存", false, display_shortcut(&Commit, cx))
+        ("提交", "提交当前暂存", false)
     };
     let button = commit_button(button_text)
         .disabled(button_disabled)
-        .label(button_label)
-        .shortcut(button_shortcut)
-        .on_click({
+        .label(button_label);
+    let button = if button_disabled {
+        button
+    } else {
+        button.on_action_click(Commit, {
             let weak = weak.clone();
             move |_, window, cx| {
                 if let Some(panel) = weak.upgrade() {
@@ -738,7 +738,8 @@ fn render_commit_footer(
                     });
                 }
             }
-        });
+        })
+    };
     let last_commit = last_commit_bar(window, cx)
         .child(
             Clickable::new("version-control-last-commit")

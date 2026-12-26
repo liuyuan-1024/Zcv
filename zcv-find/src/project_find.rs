@@ -584,12 +584,10 @@ impl StatusItemView for ProjectFindButton {
 }
 
 impl Render for ProjectFindButton {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let workspace = self.workspace.clone();
         Button::icon("project-find-button", "icons/magnifying_glass.svg")
-            .label("在项目中查找")
-            .shortcut(zcv_keymap::display_shortcut(&DeployProjectFind, cx))
-            .on_click(move |_, window, cx| {
+            .on_action_click(DeployProjectFind, move |_, window, cx| {
                 workspace
                     .update(cx, |workspace, cx| {
                         crate::deploy_project_find(workspace, window, cx);

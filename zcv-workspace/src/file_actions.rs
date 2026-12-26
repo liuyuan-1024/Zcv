@@ -85,33 +85,6 @@ pub fn reveal_existing_in_file_manager(path: &Path, cx: &App) -> Result<()> {
     open_in_file_manager(&target, cx)
 }
 
-/// 构造带快捷键尾注的 action 菜单项；action 无键位绑定时省略尾注。
-pub fn shortcut_menu_entry(
-    label: &str,
-    action: impl Action + Clone + 'static,
-    cx: &App,
-) -> ContextMenuEntry {
-    let shortcut = zcv_keymap::display_shortcut(&action, cx);
-    let entry = ContextMenuEntry::action(label, Box::new(action));
-    match shortcut {
-        Some(shortcut) => entry.end_slot_text(shortcut),
-        None => entry,
-    }
-}
-
-/// 构造带快捷键尾注但由自定义回调执行的菜单项；action 仅用于查询当前键位提示。
-pub fn shortcut_label_entry(
-    label: &str,
-    shortcut_action: &dyn Action,
-    cx: &App,
-) -> ContextMenuEntry {
-    let entry = ContextMenuEntry::new(label);
-    match zcv_keymap::display_shortcut(shortcut_action, cx) {
-        Some(shortcut) => entry.end_slot_text(shortcut),
-        None => entry,
-    }
-}
-
 const COPY_ABSOLUTE: &str = "复制绝对路径";
 const COPY_RELATIVE: &str = "复制相对路径";
 const REVEAL: &str = "在系统文件管理器中打开";
@@ -133,13 +106,13 @@ pub fn append_selection_path_menu_entries(
     menu: ContextMenu,
     can_copy_relative: bool,
     reveal: impl Action + Clone + 'static,
-    cx: &App,
+    _cx: &App,
 ) -> ContextMenu {
     path_group(
         menu,
-        shortcut_menu_entry(COPY_ABSOLUTE, CopyPath, cx),
-        shortcut_menu_entry(COPY_RELATIVE, CopyRelativePath, cx).disabled(!can_copy_relative),
-        shortcut_menu_entry(REVEAL, reveal, cx),
+        ContextMenuEntry::action(COPY_ABSOLUTE, CopyPath),
+        ContextMenuEntry::action(COPY_RELATIVE, CopyRelativePath).disabled(!can_copy_relative),
+        ContextMenuEntry::action(REVEAL, reveal),
     )
 }
 
@@ -148,7 +121,7 @@ pub fn append_selection_path_menu_entries(
 pub fn append_path_menu_entries(
     menu: ContextMenu,
     target: ResolvedFilePath,
-    cx: &App,
+    _cx: &App,
 ) -> ContextMenu {
     let absolute_for_copy = target.absolute.clone();
     let absolute_for_reveal = target.absolute;
@@ -156,17 +129,17 @@ pub fn append_path_menu_entries(
     let relative_disabled = relative.is_none();
 
     let copy_absolute =
-        shortcut_label_entry(COPY_ABSOLUTE, &CopyPath, cx).handler(move |_, _, cx| {
+        ContextMenuEntry::action_handler(COPY_ABSOLUTE, CopyPath, move |_, _, cx| {
             copy_path_to_clipboard(&absolute_for_copy, cx);
         });
 
-    let copy_relative = shortcut_label_entry(COPY_RELATIVE, &CopyRelativePath, cx)
-        .disabled(relative_disabled)
-        .handler(move |_, _, cx| {
+    let copy_relative =
+        ContextMenuEntry::action_handler(COPY_RELATIVE, CopyRelativePath, move |_, _, cx| {
             if let Some(relative) = relative.as_deref() {
                 copy_path_to_clipboard(relative, cx);
             }
-        });
+        })
+        .disabled(relative_disabled);
 
     let reveal = ContextMenuEntry::new(REVEAL).handler(move |_, window, cx| {
         if let Err(error) = reveal_existing_in_file_manager(&absolute_for_reveal, cx)

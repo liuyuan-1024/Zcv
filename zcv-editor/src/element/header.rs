@@ -8,7 +8,6 @@ use gpui::{
 };
 
 use zcv_actions::OpenExcerpts;
-use zcv_keymap::display_shortcut;
 use zcv_theme::{color, scale};
 use zcv_ui::{Button, ButtonStyle, Divider, FileHeader, MouseInteraction};
 
@@ -120,8 +119,9 @@ fn buffer_header_element(
         "打开文件",
     )
     .style(ButtonStyle::Solid)
-    .shortcut(display_shortcut(&OpenExcerpts, cx))
-    .on_click(move |_, _, cx| open_editor.update(cx, |_, cx| open(cx)));
+    .on_action_click(OpenExcerpts, move |_, _, cx| {
+        open_editor.update(cx, |_, cx| open(cx))
+    });
     let delegate = editor.read(cx).diff_hunk_delegate();
     let end_controls = delegate.as_ref().and_then(|delegate| {
         delegate.render_file_header_end_controls(

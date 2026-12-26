@@ -7,7 +7,7 @@ use zcv_git::FileStatus;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::ProjectDiffKind;
 use zcv_ui::{ContextMenu, ContextMenuEntry};
-use zcv_workspace::{ResolvedFilePath, append_path_menu_entries, shortcut_label_entry};
+use zcv_workspace::{ResolvedFilePath, append_path_menu_entries};
 
 use super::{GitRow, VersionControlEvent, VersionControlPanel};
 use crate::project_diff::classify::role;
@@ -258,22 +258,24 @@ impl VersionControlPanel {
                 }
                 let target = target.clone();
                 let weak = weak.clone();
+                let handler =
+                    move |_: Option<&gpui::FocusHandle>, window: &mut Window, cx: &mut App| {
+                        let weak = weak.clone();
+                        let target = target.clone();
+                        window.defer(cx, move |window, cx| {
+                            let _ = weak.update(cx, |panel, cx| {
+                                panel.run_context_command(target, command, window, cx)
+                            });
+                        });
+                    };
                 let entry = match command {
                     MenuCommand::Discard | MenuCommand::TrashNewFile => {
-                        shortcut_label_entry(label, &DiscardChanges, cx)
+                        ContextMenuEntry::action_handler(label, DiscardChanges, handler)
                     }
-                    _ => ContextMenuEntry::new(label),
+                    _ => ContextMenuEntry::new(label).handler(handler),
                 }
                 .disabled(disabled);
-                menu = menu.entry(entry.handler(move |_, window, cx| {
-                    let weak = weak.clone();
-                    let target = target.clone();
-                    window.defer(cx, move |window, cx| {
-                        let _ = weak.update(cx, |panel, cx| {
-                            panel.run_context_command(target, command, window, cx)
-                        });
-                    });
-                }));
+                menu = menu.entry(entry);
             }
             if let Some(path) = path {
                 if has_commands {

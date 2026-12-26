@@ -2,10 +2,10 @@
 //!
 //! 构建在 [`Clickable`] 交互底座之上：外层使用统一的紧凑正方形热区承载点击与悬停反馈，内层视觉方框保持 `window.rem_size()`，使视觉尺寸与图标体系一致而交互热区易于命中。
 
-use gpui::{App, ElementId, IntoElement, RenderOnce, Window, div, prelude::*};
+use gpui::{Action, App, ElementId, IntoElement, RenderOnce, Window, div, prelude::*};
 use zcv_theme::{color, radius};
 
-use crate::{Clickable, SvgIcon, TooltipSpec};
+use crate::{Clickable, SvgIcon};
 
 use super::clickable::keyboard_focus;
 
@@ -39,15 +39,21 @@ impl Checkbox {
         self
     }
 
-    /// 设置悬停提示文字。
+    /// 设置悬停提示文字（保留已绑定的快捷键动作）。
     pub fn tooltip(mut self, text: impl Into<String>) -> Self {
-        self.base = self.base.tooltip(TooltipSpec::from_lines([text]));
+        self.base = self.base.tooltip_lines([text]);
         self
     }
 
-    /// 设置调用方已解析的快捷键文本；`None` 表示该 action 无绑定。
-    pub fn shortcut(mut self, shortcut: Option<impl Into<String>>) -> Self {
-        self.base = self.base.shortcut(shortcut);
+    /// 绑定关联动作与单击回调；同时自动挂载默认标题与实时快捷键提示。
+    pub fn on_action_click(
+        mut self,
+        action: impl Action + 'static,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.base = self
+            .base
+            .on_action_click(action, move |_, window, cx| handler(window, cx));
         self
     }
 

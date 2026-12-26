@@ -165,21 +165,42 @@ impl TerminalView {
                             let _ = view.update(cx, |view, cx| action(view, window, cx));
                         })
                 };
+            fn action_entry<A: gpui::Action + 'static>(
+                weak: &gpui::WeakEntity<TerminalView>,
+                label: &'static str,
+                action: A,
+                disabled: bool,
+                handler: fn(&mut TerminalView, &mut Window, &mut Context<TerminalView>),
+            ) -> ContextMenuEntry {
+                let view = weak.clone();
+                ContextMenuEntry::action_handler(label, action, move |_, window, cx| {
+                    let _ = view.update(cx, |view, cx| handler(view, window, cx));
+                })
+                .disabled(disabled)
+            }
             let mut menu = menu
                 .context(focus)
-                .entry(entry("复制", !has_selection, |v, w, cx| {
-                    v.handle_copy(&Copy, w, cx)
-                }))
-                .entry(entry("粘贴", exited, |v, w, cx| {
+                .entry(action_entry(
+                    &weak,
+                    "复制",
+                    Copy,
+                    !has_selection,
+                    |v, w, cx| v.handle_copy(&Copy, w, cx),
+                ))
+                .entry(action_entry(&weak, "粘贴", Paste, exited, |v, w, cx| {
                     v.handle_paste(&Paste, w, cx)
                 }))
                 .separator()
-                .entry(entry("清屏", exited, |v, w, cx| {
+                .entry(action_entry(&weak, "清屏", Clear, exited, |v, w, cx| {
                     v.handle_clear(&Clear, w, cx)
                 }))
-                .entry(entry("中断 (Ctrl+C)", exited, |v, w, cx| {
-                    v.handle_interrupt(&Interrupt, w, cx)
-                }));
+                .entry(action_entry(
+                    &weak,
+                    "中断",
+                    Interrupt,
+                    exited,
+                    |v, w, cx| v.handle_interrupt(&Interrupt, w, cx),
+                ));
             if exited {
                 menu = menu
                     .separator()

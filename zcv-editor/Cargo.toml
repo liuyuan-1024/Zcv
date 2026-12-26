@@ -18,7 +18,6 @@ thiserror.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
 zcv-actions.workspace = true
-zcv-keymap.workspace = true
 zcv-text.workspace = true
 zcv-language.workspace = true
 zcv-buffer-diff.workspace = true
@@ -38,6 +37,7 @@ tempfile.workspace = true
 zcv-fs-watch.workspace = true
 zcv-git.workspace = true
 zcv-grammars = { workspace = true, features = ["all-grammars"] }
+zcv-keymap.workspace = true
 
 [lints]
 workspace = true

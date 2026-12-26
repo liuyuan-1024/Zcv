@@ -669,9 +669,7 @@ impl Render for UpdateButton {
                 "重启以更新",
             )
             .label(format!("Zcv {version} 已就绪"))
-            .on_click(|_, window, cx| {
-                window.dispatch_action(Box::new(RestartToUpdate), cx);
-            })
+            .on_action(RestartToUpdate)
             .into_any_element(),
             UpdateStatus::Disabled
             | UpdateStatus::Idle

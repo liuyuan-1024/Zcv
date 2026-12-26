@@ -28,6 +28,7 @@ use zcv_project::{
 };
 use zcv_text::{Line, Snapshot};
 use zcv_theme::color;
+use zcv_ui::{Bar, Button, ButtonSize};
 use zcv_workspace::{
     DefaultPage, Item, ItemEvent, ItemHandle, PaneToolbarItemLocation, SearchableItemHandle,
     SerializedItemProvider, SerializedPaneItem, Workspace,
@@ -129,10 +130,25 @@ impl FindToolbarHost for DiffView {
     }
 
     fn leading_control(&self, cx: &App) -> Option<(&'static str, gpui::AnyElement)> {
-        Some((
-            "project-diff-file-tools",
-            zcv_editor::file_folding_button("project-diff-expansion", &self.editor, cx),
-        ))
+        let folding = zcv_editor::file_folding_button("project-diff-expansion", &self.editor, cx);
+        if self.kind == ProjectDiffKind::Conflict {
+            return Some(("project-diff-file-tools", folding));
+        }
+        let controls = Bar::actions()
+            .flex_none()
+            .child(folding)
+            .child(
+                Button::icon("project-diff-prev-hunk", "icons/chevron_up.svg")
+                    .size(ButtonSize::Compact)
+                    .on_action_in(&self.empty_focus, PrevHunk),
+            )
+            .child(
+                Button::icon("project-diff-next-hunk", "icons/chevron_down.svg")
+                    .size(ButtonSize::Compact)
+                    .on_action_in(&self.empty_focus, NextHunk),
+            )
+            .into_any_element();
+        Some(("project-diff-file-tools", controls))
     }
 }
 

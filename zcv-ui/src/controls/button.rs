@@ -4,12 +4,12 @@
 //! 图标部分委托 `SvgIcon` 渲染。
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, ClickEvent, ElementId, IntoElement, Pixels, RenderOnce, Rgba,
-    Window, div, prelude::*,
+    AbsoluteLength, Action, AnyElement, App, ClickEvent, ElementId, FocusHandle, IntoElement,
+    Pixels, RenderOnce, Rgba, Window, div, prelude::*,
 };
 use zcv_theme::{color, scale, typography};
 
-use crate::{ButtonSize, ButtonStyle, Clickable, SvgIcon, TooltipSpec};
+use crate::{ButtonSize, ButtonStyle, Clickable, SvgIcon};
 
 use super::clickable::keyboard_focus;
 
@@ -107,15 +107,31 @@ impl Button {
         self
     }
 
-    /// 设置 tooltip 标签文字。
+    /// 设置 tooltip 标签文字（保留已绑定的快捷键动作）。
     pub fn label(mut self, label: impl Into<String>) -> Self {
-        self.base = self.base.tooltip(TooltipSpec::from_lines([label]));
+        self.base = self.base.tooltip_lines([label]);
         self
     }
 
-    /// 设置调用方已解析的快捷键文本；`None` 表示该 action 无绑定。
-    pub fn shortcut(mut self, shortcut: Option<impl Into<String>>) -> Self {
-        self.base = self.base.shortcut(shortcut);
+    /// 绑定关联动作并在点击时派发给当前焦点链；同时自动挂载默认标题与实时快捷键提示。
+    pub fn on_action(mut self, action: impl Action + 'static) -> Self {
+        self.base = self.base.on_action(action);
+        self
+    }
+
+    /// 绑定关联动作并在点击时精准派发给指定焦点目标（不改变当前焦点）；同时自动挂载默认标题与实时快捷键提示。
+    pub fn on_action_in(mut self, focus: &FocusHandle, action: impl Action + 'static) -> Self {
+        self.base = self.base.on_action_in(focus, action);
+        self
+    }
+
+    /// 绑定关联动作与自定义点击回调；同时自动挂载默认标题与实时快捷键提示。
+    pub fn on_action_click(
+        mut self,
+        action: impl Action + 'static,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.base = self.base.on_action_click(action, handler);
         self
     }
 

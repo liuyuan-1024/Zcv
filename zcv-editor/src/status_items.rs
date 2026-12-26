@@ -10,7 +10,6 @@ use gpui::{
     IntoElement, Render, SharedString, Subscription, WeakEntity, Window, div, prelude::*,
 };
 use zcv_actions::{FocusLineColumn, PickerConfirm, PickerSecondaryConfirm};
-use zcv_keymap::display_shortcut;
 use zcv_language::LanguageBuffer;
 use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, active_check_icon};
 use zcv_project::Project;
@@ -70,7 +69,7 @@ impl StatusItemView for CursorPosition {
 }
 
 impl Render for CursorPosition {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         // 无活动编辑器时隐藏（终端、空工作区等场景不显示空按钮）。
         if self.cursor_text.is_empty() {
             return Empty.into_any_element();
@@ -80,8 +79,7 @@ impl Render for CursorPosition {
         }
         Button::text("status-bar.cursor", self.cursor_text.clone())
             .label("跳转到行/列")
-            .shortcut(display_shortcut(&FocusLineColumn, cx))
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(FocusLineColumn), cx))
+            .on_action(FocusLineColumn)
             .into_any_element()
     }
 }
@@ -741,13 +739,13 @@ impl PickerDelegate for EncodingPickerDelegate {
                 "encoding-save",
                 "通过编码保存",
                 self.can_save(cx),
-                display_shortcut(&PickerConfirm, cx),
+                Shortcut::for_action(&PickerConfirm, cx),
             ),
             _ => (
                 "encoding-reopen",
                 "通过编码重新打开",
                 self.can_reopen(cx),
-                display_shortcut(&PickerSecondaryConfirm, cx),
+                Shortcut::for_action(&PickerSecondaryConfirm, cx),
             ),
         };
         div()
@@ -758,8 +756,8 @@ impl PickerDelegate for EncodingPickerDelegate {
                     .toggle_state(selected)
                     .disabled(!enabled)
                     .child(label)
-                    .when_some(shortcut, |item, text| {
-                        item.end_slot(Shortcut::new(text).disabled(!enabled))
+                    .when_some(shortcut, |item, shortcut| {
+                        item.end_slot(shortcut.disabled(!enabled))
                     }),
             )
             .into_any_element()

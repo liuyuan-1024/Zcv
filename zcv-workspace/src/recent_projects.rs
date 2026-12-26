@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{Action, App, Window};
 use zcv_actions::{AddDirectoryToProject, OpenLocalDirectory, OpenLocalFile};
-use zcv_keymap::display_shortcut;
+use zcv_ui::Shortcut;
 
 use crate::{ProjectOpener, Workspace};
 
@@ -64,27 +64,22 @@ impl LocalAction {
         }
     }
 
-    pub(crate) fn shortcut(self, cx: &App) -> Option<String> {
+    pub(crate) fn action(self) -> Box<dyn Action> {
         match self {
-            Self::OpenFile => display_shortcut(&OpenLocalFile, cx),
-            Self::OpenDirectory => display_shortcut(&OpenLocalDirectory, cx),
-            Self::AddDirectory => display_shortcut(&AddDirectoryToProject, cx),
+            Self::OpenFile => OpenLocalFile.boxed_clone(),
+            Self::OpenDirectory => OpenLocalDirectory.boxed_clone(),
+            Self::AddDirectory => AddDirectoryToProject.boxed_clone(),
         }
     }
 
-    pub(crate) fn footer_shortcut(self, cx: &App) -> Option<String> {
+    pub(crate) fn footer_shortcut(self, cx: &App) -> Option<Shortcut> {
         matches!(self, Self::OpenDirectory)
-            .then(|| self.shortcut(cx))
+            .then(|| Shortcut::for_action(self.action().as_ref(), cx))
             .flatten()
     }
 
     pub(crate) fn dispatch(self, window: &mut Window, cx: &mut App) {
-        let action: Box<dyn Action> = match self {
-            Self::OpenFile => OpenLocalFile.boxed_clone(),
-            Self::OpenDirectory => OpenLocalDirectory.boxed_clone(),
-            Self::AddDirectory => AddDirectoryToProject.boxed_clone(),
-        };
-        window.dispatch_action(action, cx);
+        window.dispatch_action(self.action(), cx);
     }
 }
 

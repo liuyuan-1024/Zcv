@@ -183,6 +183,16 @@ impl Clickable {
         self
     }
 
+    /// 更新悬停提示文本行，同时保留已绑定的快捷键动作。
+    pub(crate) fn tooltip_lines<I, S>(mut self, lines: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.tooltip = self.tooltip.with_lines(lines);
+        self
+    }
+
     pub(crate) fn style(mut self, style: ButtonStyle) -> Self {
         self.style = style;
         self
@@ -201,8 +211,40 @@ impl Clickable {
         self.disabled
     }
 
-    pub(crate) fn shortcut(mut self, shortcut: Option<impl Into<String>>) -> Self {
-        self.tooltip = self.tooltip.with_shortcut(shortcut);
+    /// 绑定关联动作并在点击时派发给当前焦点链；同时自动挂载默认标题与实时快捷键提示。
+    pub fn on_action(mut self, action: impl gpui::Action + 'static) -> Self {
+        let action: Rc<dyn gpui::Action> = Rc::new(action);
+        self.tooltip = self.tooltip.with_action(action.clone());
+        self.on_click = Some(Rc::new(move |_, window, cx| {
+            window.dispatch_action(action.boxed_clone(), cx);
+        }));
+        self
+    }
+
+    /// 绑定关联动作并在点击时精准派发给指定焦点目标（不改变当前焦点）；同时自动挂载默认标题与实时快捷键提示。
+    pub fn on_action_in(
+        mut self,
+        focus: &gpui::FocusHandle,
+        action: impl gpui::Action + 'static,
+    ) -> Self {
+        let action: Rc<dyn gpui::Action> = Rc::new(action);
+        let focus = focus.clone();
+        self.tooltip = self.tooltip.with_action(action.clone());
+        self.on_click = Some(Rc::new(move |_, window, cx| {
+            focus.dispatch_action(action.as_ref(), window, cx);
+        }));
+        self
+    }
+
+    /// 绑定关联动作与自定义点击回调；同时自动挂载默认标题与实时快捷键提示。
+    pub fn on_action_click(
+        mut self,
+        action: impl gpui::Action + 'static,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let action: Rc<dyn gpui::Action> = Rc::new(action);
+        self.tooltip = self.tooltip.with_action(action);
+        self.on_click = Some(Rc::new(handler));
         self
     }
 
@@ -272,7 +314,7 @@ impl Clickable {
         if let Some(cursor) = cursor_for_state(self.disabled, interactive) {
             element = element.cursor(cursor);
         }
-        if !self.disabled && self.hover_fill && (interactive || self.tooltip.has_content()) {
+        if !self.disabled && self.hover_fill && (interactive || self.tooltip.has_content(cx)) {
             let (hover, active) = interactive_backgrounds(self.style, colors);
             element = element.hover(move |style| style.bg(hover));
             if interactive {
@@ -297,7 +339,7 @@ impl Clickable {
                         }
                     });
         }
-        if let Some(build) = self.tooltip.build() {
+        if let Some(build) = self.tooltip.build(cx) {
             element = element.tooltip(build);
         }
 

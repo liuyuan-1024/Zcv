@@ -166,7 +166,8 @@ impl Editor {
                 .child(
                     Button::text("cancel-annotation", "取消")
                         .size(ButtonSize::Compact)
-                        .on_click(move |_, w, cx| {
+                        .label("取消")
+                        .on_action_click(zcv_actions::Cancel, move |_, w, cx| {
                             cancel.update(cx, |e, cx| e.finish_annotation(false, w, cx))
                         }),
                 )
@@ -174,33 +175,20 @@ impl Editor {
                     Button::text("submit-annotation", "提交")
                         .size(ButtonSize::Compact)
                         .style(ButtonStyle::Solid)
-                        .shortcut(Some(if cfg!(target_os = "macos") {
-                            "⌘↩"
-                        } else {
-                            "Ctrl+Enter"
-                        }))
-                        .on_click(move |_, w, cx| {
+                        .label("提交标注")
+                        .on_action_click(zcv_actions::SubmitAnnotation, move |_, w, cx| {
                             save.update(cx, |e, cx| e.finish_annotation(true, w, cx))
                         }),
                 );
-            let owner_action = editor.clone();
+            let owner_cancel = editor.clone();
             let card = shell
                 .debug_selector(|| "annotation-draft".into())
                 .key_context("AnnotationDraft")
                 .on_action(move |_: &zcv_actions::Cancel, window, cx| {
-                    owner_action.update(cx, |e, cx| e.finish_annotation(false, window, cx));
+                    owner_cancel.update(cx, |e, cx| e.finish_annotation(false, window, cx));
                 })
-                .capture_key_down(move |event, window, cx| {
-                    let key = &event.keystroke;
-                    if key.key == "escape"
-                        || (key.key == "enter" && (key.modifiers.platform || key.modifiers.control))
-                    {
-                        cx.stop_propagation();
-                        window.prevent_default();
-                        owner.update(cx, |e, cx| {
-                            e.finish_annotation(key.key == "enter", window, cx)
-                        });
-                    }
+                .on_action(move |_: &zcv_actions::SubmitAnnotation, window, cx| {
+                    owner.update(cx, |e, cx| e.finish_annotation(true, window, cx));
                 })
                 .child(header)
                 .child(input.clone())

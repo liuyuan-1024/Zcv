@@ -16,7 +16,6 @@ use zcv_actions::{
     ReplaceAll, ReplaceNext, SelectAll, Tab, ToggleCaseSensitive, ToggleRegex, ToggleWholeWord,
 };
 use zcv_editor::{Editor, EditorEvent};
-use zcv_keymap::display_shortcut;
 use zcv_language::LanguageRegistry;
 use zcv_text::SearchQuery;
 use zcv_theme::{color, scale};
@@ -462,7 +461,6 @@ impl FindBar {
             self.config.id_prefix,
             self.query_input.clone().into_any_element(),
         )
-        .shortcut_resolver(display_shortcut)
         .options(self.options)
         .on_toggle(on_toggle)
         .count(active_match_index, match_count)
@@ -476,9 +474,8 @@ impl FindBar {
                     "icons/replace.svg",
                 )
                 .label("替换")
-                .shortcut(display_shortcut(&DeployDocumentReplace, cx))
                 .selected(self.show_replace)
-                .on_click(on_toggle_replace),
+                .on_action_click(DeployDocumentReplace, on_toggle_replace),
             );
         }
         let row = div()
@@ -493,7 +490,6 @@ impl FindBar {
                 format!("{}-replace", self.config.id_prefix),
                 self.replace_input.clone().into_any_element(),
             )
-            .shortcut_resolver(display_shortcut)
             .on_replace(on_replace)
             .on_replace_all(on_replace_all)
             .into_any_element()

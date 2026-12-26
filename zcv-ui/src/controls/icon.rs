@@ -54,12 +54,6 @@ impl SvgIcon {
         self.tooltip = TooltipSpec::from_lines([label]);
         self
     }
-
-    /// 设置调用方已解析的快捷键文本；`None` 表示该 action 无绑定。
-    pub fn shortcut(mut self, shortcut: Option<impl Into<String>>) -> Self {
-        self.tooltip = self.tooltip.with_shortcut(shortcut);
-        self
-    }
 }
 
 impl RenderOnce for SvgIcon {
@@ -76,7 +70,7 @@ impl RenderOnce for SvgIcon {
         match self.id {
             Some(id) => {
                 let mut element = div().id(id).child(icon);
-                if let Some(build) = self.tooltip.build() {
+                if let Some(build) = self.tooltip.build(cx) {
                     element = element.tooltip(build);
                 }
                 element.into_any_element()

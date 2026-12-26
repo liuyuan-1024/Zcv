@@ -27,10 +27,8 @@ impl PreviewControls {
         }
     }
 
-    fn open_button(label: &'static str, cx: &App) -> Button {
-        Button::icon("toolbar-preview", "icons/eye.svg")
-            .label(label)
-            .shortcut(zcv_keymap::display_shortcut(&TogglePreview, cx))
+    fn open_button(label: &'static str) -> Button {
+        Button::icon("toolbar-preview", "icons/eye.svg").label(label)
     }
 
     fn action(&self, cx: &App) -> Option<(EntityId, PreviewAction)> {
@@ -90,10 +88,8 @@ impl Render for PreviewControls {
                 Button::icon("preview-toolbar-source", "icons/code.svg").label("源码"),
                 Some(preview),
             ),
-            PreviewAction::Tab { .. } => (Self::open_button("预览", cx), None),
-            PreviewAction::External { provider, .. } => {
-                (Self::open_button(provider.label(), cx), None)
-            }
+            PreviewAction::Tab { .. } => (Self::open_button("预览"), None),
+            PreviewAction::External { provider, .. } => (Self::open_button(provider.label()), None),
         };
         let sync_button = preview
             .filter(|preview| preview.supports_scroll_sync(cx))
@@ -124,7 +120,7 @@ impl Render for PreviewControls {
         let workspace = self.workspace.clone();
         Bar::actions()
             .debug_selector(|| "document-preview".into())
-            .child(button.on_click(move |_, window, cx| {
+            .child(button.on_action_click(TogglePreview, move |_, window, cx| {
                 let _ = workspace.update(cx, |workspace, cx| {
                     workspace.toggle_preview(item_id, window, cx)
                 });

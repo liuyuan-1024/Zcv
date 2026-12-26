@@ -141,7 +141,7 @@ fn confirm_dispatches_action_and_emits_dismiss(cx: &mut TestAppContext) {
     });
 
     let (menu, visual) = open_menu(cx, |menu, _, _| {
-        menu.entry(ContextMenuEntry::action("关于", Box::new(About)))
+        menu.entry(ContextMenuEntry::action("关于", About))
     });
 
     let dismissed = Rc::new(Cell::new(false));

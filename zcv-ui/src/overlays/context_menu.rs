@@ -117,6 +117,7 @@ impl From<ContextMenuSubmenu> for ContextMenuItem {
 pub struct ContextMenuEntry {
     label: SharedString,
     end_slot_text: Option<SharedString>,
+    shortcut_action: Option<Rc<dyn Action>>,
     checked: bool,
     disabled: bool,
     handler: EntryHandler,
@@ -128,22 +129,38 @@ impl ContextMenuEntry {
         Self {
             label: label.into(),
             end_slot_text: None,
+            shortcut_action: None,
             checked: false,
             disabled: false,
             handler: Rc::new(|_, _, _| {}),
         }
     }
 
-    /// 执行指定 action 的条目；确认时先归还焦点上下文再派发。
-    pub fn action(label: impl Into<SharedString>, action: Box<dyn Action>) -> Self {
-        Self::new(label).handler(
+    /// 执行指定 action 的条目；自动显示当前快捷键，确认时先归还焦点上下文再派发。
+    pub fn action(label: impl Into<SharedString>, action: impl Action + 'static) -> Self {
+        let action: Rc<dyn Action> = Rc::new(action);
+        let dispatch_action = action.clone();
+        let mut entry = Self::new(label).handler(
             move |context: Option<&FocusHandle>, window: &mut Window, cx: &mut App| {
                 if let Some(context) = context {
                     window.focus(context, cx);
                 }
-                window.dispatch_action(action.boxed_clone(), cx);
+                window.dispatch_action(dispatch_action.boxed_clone(), cx);
             },
-        )
+        );
+        entry.shortcut_action = Some(action);
+        entry
+    }
+
+    /// 绑定关联动作与自定义回调的条目；自动显示当前快捷键，点击时直接执行回调。
+    pub fn action_handler(
+        label: impl Into<SharedString>,
+        action: impl Action + 'static,
+        handler: impl Fn(Option<&FocusHandle>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let mut entry = Self::new(label).handler(handler);
+        entry.shortcut_action = Some(Rc::new(action));
+        entry
     }
 
     /// 勾选态：菜单含勾选项时统一预留勾选列。
@@ -646,10 +663,17 @@ impl ContextMenu {
         let ContextMenuEntry {
             label,
             end_slot_text,
+            shortcut_action,
             checked,
             disabled,
             ..
         } = entry;
+        let end_slot = end_slot_text.clone().or_else(|| {
+            shortcut_action
+                .as_deref()
+                .and_then(|action| zcv_keymap::display_shortcut(action, cx))
+                .map(SharedString::from)
+        });
 
         ListItem::new((prefix, ix))
             .rounded()
@@ -675,7 +699,7 @@ impl ContextMenu {
                     .text_ellipsis()
                     .child(label.clone()),
             )
-            .when_some(end_slot_text.clone(), |row, text| {
+            .when_some(end_slot, |row, text| {
                 row.end_slot(
                     Shortcut::new(text)
                         .disabled(*disabled)

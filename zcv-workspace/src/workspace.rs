@@ -44,7 +44,6 @@ pub use dock::{Dock, DockPosition};
 pub use file_actions::{
     ResolvedFilePath, append_path_menu_entries, append_selection_path_menu_entries,
     copy_path_to_clipboard, open_in_file_manager, reveal_existing_in_file_manager,
-    shortcut_label_entry, shortcut_menu_entry,
 };
 pub use git_status::git_status_color;
 pub use item::{BreadcrumbSymbol, Item, ItemEvent, ItemHandle};

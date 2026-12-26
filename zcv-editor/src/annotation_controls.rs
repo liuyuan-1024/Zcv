@@ -5,7 +5,6 @@ use gpui::{
     div, prelude::*,
 };
 use zcv_actions::{NextAnnotation, PrevAnnotation};
-use zcv_keymap::display_shortcut;
 use zcv_theme::{color, scale};
 use zcv_ui::{
     Button, ButtonSize, ButtonStyle, ContextMenu, ContextMenuEntry, ContextMenuHost, OverlayAnchor,
@@ -277,20 +276,24 @@ impl Render for AnnotationControls {
             .child(trigger)
             .children(self.menu.render_dropdown(window));
         let nav_button =
-            |id: &'static str, icon: &'static str, tooltip: &'static str, shortcut, forward| {
+            |id: &'static str, icon: &'static str, tooltip: &'static str, forward: bool| {
                 let nav_editor = editor.downgrade();
-                Button::icon(id, icon)
+                let button = Button::icon(id, icon)
                     .size(ButtonSize::Compact)
-                    .label(tooltip)
-                    .shortcut(shortcut)
-                    .on_click(move |_, window, cx| {
-                        if let Some(editor) = nav_editor.upgrade() {
-                            editor.update(cx, |editor, cx| {
-                                editor.navigate_annotation_in_scope(forward, scope, cx);
-                                window.focus(&editor.focus_handle(), cx);
-                            });
-                        }
-                    })
+                    .label(tooltip);
+                let on_click = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                    if let Some(editor) = nav_editor.upgrade() {
+                        editor.update(cx, |editor, cx| {
+                            editor.navigate_annotation_in_scope(forward, scope, cx);
+                            window.focus(&editor.focus_handle(), cx);
+                        });
+                    }
+                };
+                if forward {
+                    button.on_action_click(NextAnnotation, on_click)
+                } else {
+                    button.on_action_click(PrevAnnotation, on_click)
+                }
             };
         div()
             .debug_selector(|| "editor-annotation-controls".into())
@@ -303,14 +306,12 @@ impl Render for AnnotationControls {
                 "editor-prev-annotation",
                 "icons/chevron_up.svg",
                 prev_tooltip,
-                display_shortcut(&PrevAnnotation, cx),
                 false,
             ))
             .child(nav_button(
                 "editor-next-annotation",
                 "icons/chevron_down.svg",
                 next_tooltip,
-                display_shortcut(&NextAnnotation, cx),
                 true,
             ))
             .into_any_element()

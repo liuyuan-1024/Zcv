@@ -12,7 +12,6 @@ use gpui::{App, Context, DismissEvent, Entity, Render, Subscription, Window, div
 use zcv_actions::{DeleteGitBranch, SelectGitBranch};
 use zcv_fuzzy::Matcher;
 use zcv_git::Branch;
-use zcv_keymap::display_shortcut;
 use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, active_check_icon};
 use zcv_project::{GitStore, GitStoreEvent};
 use zcv_ui::{Button, ListItem, PopoverLayer, SvgIcon};
@@ -164,8 +163,7 @@ impl PickerDelegate for BranchPickerDelegate {
             row.end_slot(
                 Button::icon(("delete-branch", index), "icons/trash.svg")
                     .label("删除分支")
-                    .shortcut(display_shortcut(&DeleteGitBranch, cx))
-                    .on_click(move |_, window, cx| {
+                    .on_action_click(DeleteGitBranch, move |_, window, cx| {
                         on_delete(GitBranchAction::Delete(branch_name.clone()), window, cx);
                     }),
             )
@@ -282,10 +280,12 @@ impl Render for BranchPicker {
             display_name,
         )
         .label("分支")
-        .shortcut(display_shortcut(&SelectGitBranch, cx))
         .selected(self.popover.is_open())
         .wrap_text()
-        .on_click(cx.listener(|picker, _, window, cx| picker.toggle(window, cx)));
+        .on_action_click(
+            SelectGitBranch,
+            cx.listener(|picker, _, window, cx| picker.toggle(window, cx)),
+        );
 
         div()
             .flex()

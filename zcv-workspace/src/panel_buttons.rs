@@ -80,9 +80,8 @@ impl Render for PanelButtons {
                 Button::icon(ElementId::Name(icon_path.into()), icon_path)
                     .corner_radius(StatusBar::ITEM_RADIUS)
                     .label(label)
-                    .shortcut(zcv_keymap::display_shortcut(&shortcut_action, cx))
                     .selected(is_active)
-                    .on_click(on_click)
+                    .on_action_click(shortcut_action, on_click)
                     .into_any_element()
             })
             .collect();

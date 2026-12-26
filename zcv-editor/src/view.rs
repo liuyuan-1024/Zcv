@@ -41,10 +41,7 @@ use zcv_ui::{
     BlinkManager, ContextMenu, ContextMenuEntry, ContextMenuHost, DragAutoscroll, ScrollableHandle,
     Scrollbar,
 };
-use zcv_workspace::{
-    ResolvedFilePath, append_path_menu_entries, shortcut_label_entry, shortcut_menu_entry,
-    typography_for_window,
-};
+use zcv_workspace::{ResolvedFilePath, append_path_menu_entries, typography_for_window};
 
 use crate::scrollbar::{ScrollbarMarker, ScrollbarMarkerState};
 
@@ -1944,7 +1941,7 @@ impl Editor {
         let editor_focus = self.focus.clone();
         let weak = cx.weak_entity();
 
-        let menu = ContextMenu::build(window, cx, move |menu, _, cx| {
+        let menu = ContextMenu::build(window, cx, move |menu, _, _cx| {
             let cut_weak = weak.clone();
             let copy_weak = weak.clone();
             let paste_weak = weak.clone();
@@ -1956,57 +1953,50 @@ impl Editor {
 
             let mut menu = menu.context(editor_focus);
             if can_annotate {
-                menu = menu.entry(
-                    shortcut_label_entry(
-                        if has_selection {
-                            "添加标注"
-                        } else {
-                            "在此行添加标注"
-                        },
-                        &AddAnnotation,
-                        cx,
-                    )
-                    .handler(move |_, window, cx| {
+                menu = menu.entry(ContextMenuEntry::action_handler(
+                    if has_selection {
+                        "添加标注"
+                    } else {
+                        "在此行添加标注"
+                    },
+                    AddAnnotation,
+                    move |_, window, cx| {
                         if let Some(editor) = annotation_weak.upgrade() {
                             editor.update(cx, |e, cx| e.add_annotation(&AddAnnotation, window, cx));
                         }
-                    }),
-                );
+                    },
+                ));
             }
             let mut menu = menu
                 .entry(
-                    shortcut_label_entry("剪切", &Cut, cx)
-                        .disabled(!can_cut)
-                        .handler(move |_, window, cx| {
-                            let _ = cut_weak
-                                .update(cx, |editor, cx| editor.handle_cut(&Cut, window, cx));
-                        }),
+                    ContextMenuEntry::action_handler("剪切", Cut, move |_, window, cx| {
+                        let _ =
+                            cut_weak.update(cx, |editor, cx| editor.handle_cut(&Cut, window, cx));
+                    })
+                    .disabled(!can_cut),
                 )
                 .entry(
-                    shortcut_label_entry("复制", &Copy, cx)
-                        .disabled(!can_copy)
-                        .handler(move |_, window, cx| {
-                            let _ = copy_weak
-                                .update(cx, |editor, cx| editor.handle_copy(&Copy, window, cx));
-                        }),
+                    ContextMenuEntry::action_handler("复制", Copy, move |_, window, cx| {
+                        let _ = copy_weak
+                            .update(cx, |editor, cx| editor.handle_copy(&Copy, window, cx));
+                    })
+                    .disabled(!can_copy),
                 )
                 .entry(
-                    shortcut_label_entry("粘贴", &Paste, cx)
-                        .disabled(!can_paste)
-                        .handler(move |_, window, cx| {
-                            let _ = paste_weak
-                                .update(cx, |editor, cx| editor.handle_paste(&Paste, window, cx));
-                        }),
+                    ContextMenuEntry::action_handler("粘贴", Paste, move |_, window, cx| {
+                        let _ = paste_weak
+                            .update(cx, |editor, cx| editor.handle_paste(&Paste, window, cx));
+                    })
+                    .disabled(!can_paste),
                 )
                 .separator()
                 .entry(
-                    shortcut_label_entry("全选", &SelectAll, cx)
-                        .disabled(!can_select_all)
-                        .handler(move |_, window, cx| {
-                            let _ = select_all_weak.update(cx, |editor, cx| {
-                                editor.handle_select_all(&SelectAll, window, cx)
-                            });
-                        }),
+                    ContextMenuEntry::action_handler("全选", SelectAll, move |_, window, cx| {
+                        let _ = select_all_weak.update(cx, |editor, cx| {
+                            editor.handle_select_all(&SelectAll, window, cx)
+                        });
+                    })
+                    .disabled(!can_select_all),
                 );
 
             if is_full_mode {
@@ -2018,17 +2008,20 @@ impl Editor {
                 menu = menu
                     .separator()
                     .entry(
-                        shortcut_label_entry("切换行注释", &ToggleComments, cx)
-                            .disabled(read_only)
-                            .handler(move |_, window, cx| {
+                        ContextMenuEntry::action_handler(
+                            "切换行注释",
+                            ToggleComments,
+                            move |_, window, cx| {
                                 let _ = toggle_comments_weak.update(cx, |editor, cx| {
                                     editor.handle_toggle_comments(&ToggleComments, window, cx)
                                 });
-                            }),
+                            },
+                        )
+                        .disabled(read_only),
                     )
-                    .entry(shortcut_menu_entry("查找", DeployDocumentFind, cx))
+                    .entry(ContextMenuEntry::action("查找", DeployDocumentFind))
                     .entry(
-                        shortcut_menu_entry("替换", DeployDocumentReplace, cx).disabled(read_only),
+                        ContextMenuEntry::action("替换", DeployDocumentReplace).disabled(read_only),
                     )
                     .separator()
                     .entry(
@@ -2042,15 +2035,15 @@ impl Editor {
                                 }
                             }),
                     )
-                    .entry(
-                        shortcut_label_entry("展开全部折叠", &UnfoldAll, cx).handler(
-                            move |_, window, cx| {
-                                let _ = unfold_weak.update(cx, |editor, cx| {
-                                    editor.handle_unfold_all(&UnfoldAll, window, cx)
-                                });
-                            },
-                        ),
-                    );
+                    .entry(ContextMenuEntry::action_handler(
+                        "展开全部折叠",
+                        UnfoldAll,
+                        move |_, window, cx| {
+                            let _ = unfold_weak.update(cx, |editor, cx| {
+                                editor.handle_unfold_all(&UnfoldAll, window, cx)
+                            });
+                        },
+                    ));
             }
             menu
         });
@@ -2104,7 +2097,7 @@ impl Editor {
         let weak = cx.weak_entity();
         let menu = ContextMenu::build(window, cx, move |menu, _, cx| {
             let open_entry =
-                shortcut_label_entry("打开文件", &OpenExcerpts, cx).handler(move |_, _, cx| {
+                ContextMenuEntry::action_handler("打开文件", OpenExcerpts, move |_, _, cx| {
                     let _ = weak.update(cx, |_, cx| {
                         cx.emit(EditorEvent::OpenExcerptsRequested {
                             locations: vec![ExcerptLocation {

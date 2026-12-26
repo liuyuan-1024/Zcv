@@ -72,16 +72,12 @@ impl TerminalPanel {
         let focus = cx.focus_handle();
         pane.update(cx, |pane, _| {
             pane.use_panel_surface();
-            pane.set_tab_bar_trailing(|cx: &App| {
+            pane.set_tab_bar_trailing(|_cx: &App| {
                 div()
                     .debug_selector(|| "terminal-new".into())
                     .child(
                         Button::icon("terminal-new-terminal", "icons/plus.svg")
-                            .label("新建终端")
-                            .shortcut(zcv_keymap::display_shortcut(&NewTerminal, cx))
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(NewTerminal), cx);
-                            }),
+                            .on_action(NewTerminal),
                     )
                     .into_any_element()
             });

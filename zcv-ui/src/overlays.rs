@@ -21,4 +21,4 @@ pub(crate) use focus_trap::register_focus_stop;
 pub use overlay::{OverlayAnchor, OverlayPlacement, OverlaySide, overlay};
 pub use popover_host::{PopoverHost, PopoverLayer};
 pub use toast::{ToastAction, ToastId, ToastKind, ToastLayer};
-pub use tooltip::{ShortcutResolver, TooltipSpec};
+pub use tooltip::TooltipSpec;

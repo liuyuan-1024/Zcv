@@ -90,7 +90,7 @@ impl gpui::Render for TopBar {
             "top-bar",
             cluster(leading_slots(self)),
             self.quick_access.clone(),
-            cluster(trailing_slots(self.update_control.as_ref(), cx)),
+            cluster(trailing_slots(self.update_control.as_ref())),
             window,
             cx,
         )
@@ -114,7 +114,7 @@ fn leading_slots(top_bar: &TopBar) -> Vec<AnyElement> {
     out
 }
 
-fn trailing_slots(update_control: Option<&AnyView>, cx: &App) -> Vec<AnyElement> {
+fn trailing_slots(update_control: Option<&AnyView>) -> Vec<AnyElement> {
     let mut out = Vec::new();
     if let Some(update_control) = update_control {
         out.push(update_control.clone().into_any_element());
@@ -126,10 +126,7 @@ fn trailing_slots(update_control: Option<&AnyView>, cx: &App) -> Vec<AnyElement>
                 Button::icon("top-bar.settings", "icons/settings.svg")
                     .corner_radius(TitleBar::ITEM_RADIUS)
                     .label("设置")
-                    .shortcut(zcv_keymap::display_shortcut(&OpenSettings, cx))
-                    .on_click(move |_, window, cx| {
-                        window.dispatch_action(Box::new(OpenSettings), cx);
-                    }),
+                    .on_action(OpenSettings),
             )
             .into_any_element(),
     );

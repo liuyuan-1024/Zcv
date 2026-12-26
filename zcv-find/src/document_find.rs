@@ -8,7 +8,6 @@ use gpui::{
 };
 use zcv_actions::{ClearFind, DeployDocumentFind, DeployDocumentReplace};
 use zcv_editor::Editor;
-use zcv_keymap::display_shortcut;
 use zcv_language::LanguageRegistry;
 use zcv_ui::Button;
 use zcv_workspace::{
@@ -113,21 +112,22 @@ impl Render for DocumentFindButton {
             } else {
                 "在文档中查找"
             })
-            .selected(visible)
-            .on_click(move |_, window, cx| {
-                if let Some(bar) = weak.upgrade() {
-                    bar.update(cx, |bar, cx| bar.toggle_find(window, cx));
-                }
-            });
+            .selected(visible);
+        let on_toggle = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            if let Some(bar) = weak.upgrade() {
+                bar.update(cx, |bar, cx| bar.toggle_find(window, cx));
+            }
+        };
+        let find_toggle = if visible {
+            find_toggle.on_action_click(ClearFind, on_toggle)
+        } else {
+            find_toggle.on_action_click(DeployDocumentFind, on_toggle)
+        };
         div()
             .debug_selector(|| "toolbar-document-find".into())
             .on_action(cx.listener(Self::handle_deploy))
             .on_action(cx.listener(Self::handle_deploy_replace))
-            .child(if visible {
-                find_toggle.shortcut(display_shortcut(&ClearFind, cx))
-            } else {
-                find_toggle.shortcut(display_shortcut(&DeployDocumentFind, cx))
-            })
+            .child(find_toggle)
     }
 }
 

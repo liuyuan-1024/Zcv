@@ -7,14 +7,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    Action, AnyElement, App, Div, IntoElement, ParentElement, SharedString, Window, div, prelude::*,
+    AnyElement, App, Div, IntoElement, ParentElement, SharedString, Window, div, prelude::*,
 };
 use zcv_actions::{FindNext, FindPrevious, ToggleCaseSensitive, ToggleRegex, ToggleWholeWord};
 use zcv_theme::{color, scale};
 
 use crate::{
-    Button, ButtonSize, Divider, DividerTone, ShortcutResolver, Text, TextSize, TextTone,
-    TooltipSpec, content_inset,
+    Button, ButtonSize, Divider, DividerTone, Text, TextSize, TextTone, TooltipSpec, content_inset,
 };
 
 use super::input_shell::InputShell;
@@ -86,14 +85,6 @@ impl MatchOption {
         }
     }
 
-    fn shortcut(self) -> &'static dyn Action {
-        match self {
-            MatchOption::CaseSensitive => &ToggleCaseSensitive,
-            MatchOption::WholeWord => &ToggleWholeWord,
-            MatchOption::Regex => &ToggleRegex,
-        }
-    }
-
     fn active(self, options: MatchOptions) -> bool {
         match self {
             MatchOption::CaseSensitive => options.case_sensitive,
@@ -122,8 +113,6 @@ pub struct SearchInput {
     previous: Option<ActionHandler>,
     next: Option<ActionHandler>,
     external: Vec<AnyElement>,
-    /// 快捷键文本解析器；由装配层从 keymap 注入。
-    resolver: Option<ShortcutResolver>,
 }
 
 impl SearchInput {
@@ -139,14 +128,7 @@ impl SearchInput {
             previous: None,
             next: None,
             external: Vec::new(),
-            resolver: None,
         }
-    }
-
-    /// 注入快捷键文本解析器；不注入时按钮不显示快捷键提示。
-    pub fn shortcut_resolver(mut self, resolver: ShortcutResolver) -> Self {
-        self.resolver = Some(resolver);
-        self
     }
 
     /// 匹配选项的激活状态。
@@ -203,34 +185,40 @@ impl RenderOnce for SearchInput {
         for option in MatchOption::ALL {
             if let Some(toggle) = &self.toggle {
                 let handler = toggle.clone();
-                shell = shell.internal(
-                    Button::icon(option.id(prefix), option.icon())
-                        .size(ButtonSize::Inline)
-                        .corner_radius(InputShell::INNER_RADIUS)
-                        .label(option.label())
-                        .shortcut(
-                            self.resolver
-                                .and_then(|resolve| resolve(option.shortcut(), cx)),
-                        )
-                        .selected(option.active(self.options))
-                        .on_click(move |_, window, cx| handler(option, window, cx)),
-                );
+                let button = Button::icon(option.id(prefix), option.icon())
+                    .size(ButtonSize::Inline)
+                    .corner_radius(InputShell::INNER_RADIUS)
+                    .label(option.label())
+                    .selected(option.active(self.options));
+                let button = match option {
+                    MatchOption::CaseSensitive => button
+                        .on_action_click(ToggleCaseSensitive, move |_, window, cx| {
+                            handler(option, window, cx)
+                        }),
+                    MatchOption::WholeWord => button
+                        .on_action_click(ToggleWholeWord, move |_, window, cx| {
+                            handler(option, window, cx)
+                        }),
+                    MatchOption::Regex => button
+                        .on_action_click(ToggleRegex, move |_, window, cx| {
+                            handler(option, window, cx)
+                        }),
+                };
+                shell = shell.internal(button);
             }
         }
         if let Some(previous) = self.previous {
             shell = shell.external(
                 Button::icon(format!("{prefix}-previous"), "icons/chevron_left.svg")
                     .label("上一个匹配")
-                    .shortcut(self.resolver.and_then(|resolve| resolve(&FindPrevious, cx)))
-                    .on_click(move |_, window, cx| previous(window, cx)),
+                    .on_action_click(FindPrevious, move |_, window, cx| previous(window, cx)),
             );
         }
         if let Some(next) = self.next {
             shell = shell.external(
                 Button::icon(format!("{prefix}-next"), "icons/chevron_right.svg")
                     .label("下一个匹配")
-                    .shortcut(self.resolver.and_then(|resolve| resolve(&FindNext, cx)))
-                    .on_click(move |_, window, cx| next(window, cx)),
+                    .on_action_click(FindNext, move |_, window, cx| next(window, cx)),
             );
         }
         if let Some(error) = self.error {
@@ -244,7 +232,7 @@ impl RenderOnce for SearchInput {
                         .text_color(error_color)
                         .child("正则无效"),
                 );
-            if let Some(build) = tooltip.build() {
+            if let Some(build) = tooltip.build(cx) {
                 badge = badge.tooltip(build);
             }
             shell = shell.external(badge);

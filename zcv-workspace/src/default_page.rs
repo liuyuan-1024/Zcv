@@ -7,7 +7,6 @@ use gpui::{
     Stateful, Window, div, prelude::*,
 };
 use zcv_actions::{DeployProjectFind, FocusQuickAccess, OpenSettings};
-use zcv_keymap::display_shortcut;
 use zcv_theme::{color, scale, typography};
 use zcv_ui::{
     Button, ButtonSize, ButtonStyle, Divider, ListItem, MouseInteraction, Shortcut, SvgIcon, Text,
@@ -291,8 +290,8 @@ fn recent_project_row(
 fn local_action_row(action: LocalAction, cx: &App) -> impl IntoElement {
     let spec = action.spec();
     let id = spec.default_page_id;
-    let trailing = action.shortcut(cx).map(|shortcut| {
-        Shortcut::new(shortcut)
+    let trailing = Shortcut::for_action(action.action().as_ref(), cx).map(|shortcut| {
+        shortcut
             .debug_selector(format!("default-page-shortcut-{id}"))
             .into_any_element()
     });
@@ -314,8 +313,8 @@ fn action_row(
     action: impl Action + Clone + 'static,
     cx: &App,
 ) -> impl IntoElement {
-    let trailing = display_shortcut(&action, cx).map(|shortcut| {
-        Shortcut::new(shortcut)
+    let trailing = Shortcut::for_action(&action, cx).map(|shortcut| {
+        shortcut
             .debug_selector(format!("default-page-shortcut-{id}"))
             .into_any_element()
     });

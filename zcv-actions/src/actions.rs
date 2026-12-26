@@ -351,6 +351,14 @@ pub fn commands() -> impl Iterator<Item = &'static CommandMetadata> {
     .flatten()
 }
 
+/// 按 action 名称查找统一入口声明的用户可见标题。
+pub fn command_title(action: &dyn Action) -> Option<&'static str> {
+    let name = action.name();
+    commands()
+        .find(|meta| meta.action_name == name)
+        .map(|meta| meta.title)
+}
+
 #[cfg(test)]
 #[path = "tests/actions_tests.rs"]
 mod tests;

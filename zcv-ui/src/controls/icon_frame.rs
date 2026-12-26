@@ -52,7 +52,7 @@ impl RenderOnce for IconFrame {
         match self.id {
             Some(id) => {
                 let mut stateful = base.id(id);
-                if let Some(build) = self.tooltip.build() {
+                if let Some(build) = self.tooltip.build(cx) {
                     stateful = stateful.tooltip(build);
                 }
                 stateful.into_any_element()

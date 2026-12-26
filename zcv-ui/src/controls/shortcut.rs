@@ -1,9 +1,9 @@
 //! 快捷键文本展示原语。
 //!
 //! 统一菜单、列表项和 Tooltip 等位置的快捷键视觉样式；
-//! 组件只消费调用方已解析的快捷键文本，不依赖快捷键注册表。
+//! 业务层通过 [`Shortcut::for_action`] 按 Action 实时解析，不手拼快捷键文本。
 
-use gpui::{App, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px};
+use gpui::{Action, App, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px};
 use zcv_theme::{color, radius, scale, typography};
 
 use crate::TextTone;
@@ -17,12 +17,17 @@ pub struct Shortcut {
 }
 
 impl Shortcut {
-    pub fn new(text: impl Into<SharedString>) -> Self {
+    pub(crate) fn new(text: impl Into<SharedString>) -> Self {
         Self {
             text: text.into(),
             disabled: false,
             debug_selector: None,
         }
+    }
+
+    /// 按 action 从当前 keymap 解析快捷键键帽；无绑定时返回 `None`。
+    pub fn for_action(action: &dyn Action, cx: &App) -> Option<Self> {
+        zcv_keymap::display_shortcut(action, cx).map(Self::new)
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {

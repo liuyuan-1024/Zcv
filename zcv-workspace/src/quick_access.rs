@@ -764,10 +764,9 @@ impl PickerDelegate for QuickAccessDelegate {
                     .start_slot(SvgIcon::new("icons/chevron_right.svg"))
                     .child(content);
                 let action = (command.action)();
-                if let Some(shortcut) = zcv_keymap::display_shortcut(action.as_ref(), cx) {
+                if let Some(shortcut) = Shortcut::for_action(action.as_ref(), cx) {
                     item = item.end_slot(
-                        Shortcut::new(shortcut)
-                            .debug_selector(format!("quick-access-shortcut-{index}")),
+                        shortcut.debug_selector(format!("quick-access-shortcut-{index}")),
                     );
                 }
                 item
@@ -1244,7 +1243,7 @@ impl Render for QuickAccess {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = *color::current(cx);
         let is_open = self.host.is_open();
-        let shortcut = zcv_keymap::display_shortcut(&FocusQuickAccess, cx);
+        let shortcut = Shortcut::for_action(&FocusQuickAccess, cx);
         let mut trigger = Surface::inline(cx)
             .bg(colors.element_hover)
             .border_color(colors.border_variant)
@@ -1278,7 +1277,7 @@ impl Render for QuickAccess {
                     .child("快速访问"),
             );
         if let Some(shortcut) = shortcut {
-            trigger = trigger.child(Shortcut::new(shortcut));
+            trigger = trigger.child(shortcut);
         }
         let slot_bounds = self.slot_bounds.clone();
         let weak = cx.weak_entity();

@@ -41,9 +41,11 @@ impl Render for HarnessButton {
             .child(
                 Button::icon(ElementId::Name("harness".into()), "icons/zed_assistant.svg")
                     .label("Harness 模式")
-                    .shortcut(zcv_keymap::display_shortcut(&ToggleHarnessMode, cx))
                     .selected(self.harness_on)
-                    .on_click(cx.listener(|button, _, _window, cx| button.toggle(cx))),
+                    .on_action_click(
+                        ToggleHarnessMode,
+                        cx.listener(|button, _, _window, cx| button.toggle(cx)),
+                    ),
             )
             .into_any_element()
     }

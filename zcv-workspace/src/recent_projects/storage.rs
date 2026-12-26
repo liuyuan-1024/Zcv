@@ -75,7 +75,7 @@ fn read_recent_projects(path: &Path) -> anyhow::Result<Vec<ProjectEntry>> {
 fn write_recent_projects(path: &Path, projects: Vec<ProjectEntry>) -> anyhow::Result<()> {
     let content = serde_json::to_vec_pretty(&RecentProjectsFile { recent: projects })
         .context("序列化最近项目列表失败")?;
-    crate::persistence::atomic_write(path, &content)
+    zcv_atomic_file::atomic_write(path, &content, None)
 }
 
 /// 返回最近的仍有效工作区（至少一个根仍存在）。

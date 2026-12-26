@@ -160,7 +160,7 @@ pub(crate) fn load(path: &Path) -> Result<Option<WorkspaceLayout>> {
 
 pub(crate) fn save(path: &Path, layout: &WorkspaceLayout) -> Result<()> {
     let content = serde_json::to_vec_pretty(layout)?;
-    persistence::atomic_write(path, &content)
+    zcv_atomic_file::atomic_write(path, &content, None)
 }
 
 #[cfg(test)]

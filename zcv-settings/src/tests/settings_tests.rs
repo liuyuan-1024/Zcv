@@ -941,3 +941,26 @@ fn malformed_language_overrides_and_value_ranges_are_isolated(cx: &mut TestAppCo
     assert_eq!(settings.theme.resolve(false), "warm-dark");
     assert!(settings.terminal_shell.is_none());
 }
+
+#[cfg(unix)]
+#[test]
+fn settings_file_replacement_preserves_link_and_target_permissions() {
+    use crate::file::replace_user_settings_file;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("actual.json");
+    let link = dir.path().join("settings.json");
+    symlink(&target, &link).unwrap();
+    assert!(replace_user_settings_file(&link, "{}").is_err());
+    assert!(link.is_symlink());
+    fs::write(&target, "{}").unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+    replace_user_settings_file(&link, "{ }").unwrap();
+    assert!(link.is_symlink());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "{ }");
+    assert_eq!(
+        fs::metadata(target).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+}

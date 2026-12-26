@@ -14,7 +14,7 @@ zcv-activity.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
+zcv-atomic-file.workspace = true
 zcv-actions.workspace = true
 zcv-fuzzy.workspace = true
 gpui.workspace = true
@@ -30,6 +30,7 @@ zcv-theme.workspace = true
 zcv-ui.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 zcv-grammars.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 zcv-editor.workspace = true

@@ -40,10 +40,10 @@ pub(crate) fn read_user_settings_file_at(path: &Path) -> Result<String> {
 
 /// 在目标所在目录暂存并原子替换；已有符号链接继续指向原目标。
 pub(crate) fn replace_user_settings_file(path: &Path, content: &str) -> Result<()> {
-    let (target, permissions) = match fs::canonicalize(path) {
+    let (target, permissions) = match zcv_path::AbsolutePathBuf::canonicalize(path) {
         Ok(target) => {
             let permissions = fs::metadata(&target)?.permissions();
-            (target, Some(permissions))
+            (target.into_path_buf(), Some(permissions))
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             // 断开的符号链接也必须保留，不能被原子替换成普通文件。
@@ -59,28 +59,8 @@ pub(crate) fn replace_user_settings_file(path: &Path, content: &str) -> Result<(
             return Err(error).with_context(|| format!("无法解析设置文件 {}", path.display()));
         }
     };
-    let parent = target.parent().context("设置文件缺少父目录")?;
-    fs::create_dir_all(parent).with_context(|| format!("无法创建设置目录 {}", parent.display()))?;
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("无法在 {} 中暂存设置", parent.display()))?;
-    temporary
-        .write_all(content.as_bytes())
-        .context("无法写入临时设置文件")?;
-    if let Some(permissions) = permissions {
-        temporary
-            .as_file()
-            .set_permissions(permissions)
-            .context("无法保留设置文件权限")?;
-    }
-    temporary
-        .as_file()
-        .sync_all()
-        .context("无法同步临时设置文件")?;
-    temporary
-        .persist(&target)
-        .map_err(|error| error.error)
-        .with_context(|| format!("无法替换设置文件 {}", target.display()))?;
-    Ok(())
+    zcv_atomic_file::atomic_write(&target, content.as_bytes(), permissions)
+        .with_context(|| format!("无法替换设置文件 {}", target.display()))
 }
 
 pub(crate) fn ensure_settings_file(path: &Path, content: &str) -> Result<()> {

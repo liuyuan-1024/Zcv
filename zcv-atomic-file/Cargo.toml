@@ -1,0 +1,15 @@
+[package]
+name = "zcv-atomic-file"
+version.workspace = true
+edition.workspace = true
+description = "同目录暂存与原子文件替换"
+
+[lib]
+path = "src/atomic_file.rs"
+
+[dependencies]
+anyhow.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

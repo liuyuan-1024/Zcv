@@ -6,6 +6,8 @@
 
 ## 职责边界
 
+更新事务在本层序列化 JSON，通过仅依赖 `anyhow` 和 `tempfile` 的 `zcv-atomic-file` 提交。独立 helper 无需加载工作区或 UI。
+
 ```text
 GitHub Release
   latest.json + latest.json.sig + macOS / Windows 平台更新包

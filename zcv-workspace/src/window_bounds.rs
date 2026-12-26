@@ -182,7 +182,7 @@ fn save_to(
         file.projects
             .insert(persistence::workspace_identity(roots), stored);
     }
-    persistence::atomic_write(path, &serde_json::to_vec_pretty(&file)?)
+    zcv_atomic_file::atomic_write(path, &serde_json::to_vec_pretty(&file)?, None)
 }
 
 /// 读取窗口边界：工作区记录优先，其次全局默认。

@@ -1,14 +1,9 @@
-//! 工作区持久化边界：应用存储目录、项目身份哈希与原子写盘。
+//! 工作区持久化边界：应用存储目录与项目身份哈希。
 //!
-//! 布局状态与窗口边界共用同一套键控与提交机制，保证两个文件域中的项目身份一致。
+//! 布局状态与窗口边界共用同一套键控机制，保证两个文件域中的项目身份一致。
 
-use std::{
-    fs,
-    io::Write as _,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result};
 use gpui::{App, Global};
 use zcv_path::stable_identity;
 
@@ -48,23 +43,6 @@ pub(crate) fn workspace_identity(roots: &[PathBuf]) -> String {
         (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
     });
     format!("{hash:016x}")
-}
-
-/// 原子写盘：在目标目录通过 `tempfile::NamedTempFile` 写入并同步后覆盖提交，避免中断留下半截文件。
-/// 目录按需创建；不提前删除旧文件。
-pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
-    let parent = path.parent().context("持久化路径没有父目录")?;
-    fs::create_dir_all(parent)
-        .with_context(|| format!("无法创建持久化目录 {}", parent.display()))?;
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("无法在 {} 中创建临时文件", parent.display()))?;
-    temporary.write_all(content).context("无法写入临时文件")?;
-    temporary.as_file().sync_all().context("无法同步临时文件")?;
-    temporary
-        .persist(path)
-        .map_err(|error| error.error)
-        .with_context(|| format!("无法提交文件 {}", path.display()))?;
-    Ok(())
 }
 
 #[cfg(test)]

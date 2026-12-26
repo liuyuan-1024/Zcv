@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::{ErrorKind, Write},
+    io::ErrorKind,
     ops::Range,
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -215,11 +215,7 @@ impl Root {
                 annotations: self.items.iter().collect(),
             })?;
             bytes.push(b'\n');
-            fs::create_dir_all(&dir)?;
-            let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
-            tmp.write_all(&bytes)?;
-            tmp.as_file().sync_all()?;
-            tmp.persist(path).map_err(|e| e.error)?;
+            zcv_atomic_file::atomic_write(&path, &bytes, None)?;
             self.disk = Some(bytes);
         }
         Ok(())

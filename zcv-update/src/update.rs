@@ -7,7 +7,7 @@
 use std::{
     collections::BTreeMap,
     fs,
-    io::{self, Read as _, Write as _},
+    io::{self, Read as _},
     path::{Component, Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -339,18 +339,8 @@ pub struct UpdateResult {
 }
 
 pub fn atomic_write_json(path: &Path, value: &impl Serialize) -> Result<()> {
-    let parent = path.parent().context("JSON 路径没有父目录")?;
-    fs::create_dir_all(parent).with_context(|| format!("无法创建目录 {}", parent.display()))?;
     let content = serde_json::to_vec_pretty(value).context("无法序列化 JSON")?;
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("无法在 {} 中创建临时文件", parent.display()))?;
-    temporary.write_all(&content).context("无法写入临时文件")?;
-    temporary.as_file().sync_all().context("无法同步临时文件")?;
-    temporary
-        .persist(path)
-        .map_err(|error| error.error)
-        .with_context(|| format!("无法提交文件 {}", path.display()))?;
-    Ok(())
+    zcv_atomic_file::atomic_write(path, &content, None)
 }
 
 pub(crate) fn read_transaction(path: &Path) -> Result<UpdateTransaction> {

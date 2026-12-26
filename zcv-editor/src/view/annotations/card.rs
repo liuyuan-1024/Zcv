@@ -26,13 +26,26 @@ fn card_body(a: &Annotation, original: bool, window: &Window, cx: &App) -> gpui:
         .whitespace_normal()
         .child(Text::at(TextSize::Base, TextTone::Primary, base, cx).child(a.body.clone()));
     if original {
+        let colors = color::current(cx);
         body = body.child(
-            Text::sm_muted(window, cx).child(
-                a.anchor
-                    .quote
-                    .clone()
-                    .unwrap_or_else(|| "无原代码快照".into()),
-            ),
+            div()
+                .debug_selector(|| "annotation-original-quote".into())
+                .mt(scale::S4)
+                .pl(scale::S6)
+                .border_l_2()
+                .border_color(colors.status_warning)
+                .flex()
+                .flex_col()
+                .gap(scale::S2)
+                .child(Text::xs_muted(window, cx).child("原代码"))
+                .child(
+                    Text::sm_muted(window, cx).child(
+                        a.anchor
+                            .quote
+                            .clone()
+                            .unwrap_or_else(|| "无原代码快照".into()),
+                    ),
+                ),
         );
     }
     body
@@ -45,7 +58,7 @@ fn card_header_height(ui_line: Pixels, window: &Window, cx: &App) -> Pixels {
 
 fn annotation_title(a: &Annotation) -> String {
     let state = match (a.attachment, a.status) {
-        (Attachment::NeedsReview, _) => "待验收",
+        (Attachment::NeedsReview, _) => "代码已改 · 待验收",
         (_, AnnotationStatus::Pending) => "待处理",
         (_, AnnotationStatus::Note) => "备注",
         (_, AnnotationStatus::Resolved) => "已解决",
@@ -161,6 +174,11 @@ impl Editor {
                     Button::text("submit-annotation", "提交")
                         .size(ButtonSize::Compact)
                         .style(ButtonStyle::Solid)
+                        .shortcut(Some(if cfg!(target_os = "macos") {
+                            "⌘↩"
+                        } else {
+                            "Ctrl+Enter"
+                        }))
                         .on_click(move |_, w, cx| {
                             save.update(cx, |e, cx| e.finish_annotation(true, w, cx))
                         }),
@@ -219,19 +237,39 @@ impl Editor {
         }
         let mut actions = div().flex().flex_none().items_center().gap(scale::S2);
         if a.attachment == Attachment::NeedsReview {
-            menu_items.push((
-                if original {
-                    "隐藏原代码"
-                } else {
-                    "查看原代码"
-                },
-                Operation::Original,
-            ));
-            actions = actions.child(button(
-                "确认并解决",
-                "icons/check_double.svg",
-                Operation::Accept,
-            ));
+            let original_editor = editor.clone();
+            let original_key = key.clone();
+            actions = actions
+                .child(
+                    div()
+                        .debug_selector(|| "annotation-toggle-original".into())
+                        .child(
+                            Button::text(("annotation-original", index), "原代码")
+                                .style(ButtonStyle::Ghost)
+                                .size(ButtonSize::Compact)
+                                .selected(original)
+                                .label(if original {
+                                    "隐藏原代码"
+                                } else {
+                                    "对比原代码"
+                                })
+                                .on_click(move |_, w, cx| {
+                                    original_editor.update(cx, |e, cx| {
+                                        e.annotation_operation(
+                                            original_key.clone(),
+                                            Operation::Original,
+                                            w,
+                                            cx,
+                                        )
+                                    })
+                                }),
+                        ),
+                )
+                .child(button(
+                    "确认并解决",
+                    "icons/check_double.svg",
+                    Operation::Accept,
+                ));
         } else if a.status != AnnotationStatus::Resolved {
             actions = actions.child(button(
                 "标为已解决",

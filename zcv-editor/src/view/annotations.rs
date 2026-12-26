@@ -21,6 +21,7 @@ pub(super) struct AnnotationView {
     drag: Option<Line>,
     block_ids: HashSet<CustomBlockId>,
     draft_block_id: Option<CustomBlockId>,
+    selected_scope: Option<AnnotationNavigationScope>,
 }
 
 #[cfg(test)]
@@ -111,6 +112,31 @@ impl Mark {
     fn key(&self) -> (PathBuf, String) {
         (self.path.clone(), self.id.clone())
     }
+}
+
+fn active_mark_index(
+    marks: &[Mark],
+    head: MultiBufferOffset,
+    cursor_line: Option<Line>,
+) -> Option<usize> {
+    if let Some(index) = marks.iter().position(|m| m.range.start == head) {
+        return Some(index);
+    }
+    if let Some((index, _)) = marks
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.range.start <= head && head <= m.range.end)
+        .min_by_key(|(_, m)| m.range.end.get() - m.range.start.get())
+    {
+        return Some(index);
+    }
+    let line = cursor_line?;
+    marks
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.covers_line(line))
+        .min_by_key(|(_, m)| m.range.end.get() - m.range.start.get())
+        .map(|(index, _)| index)
 }
 
 // 选区的末端为开区间，结束于下一行行首时该行不属于标注。
@@ -253,12 +279,71 @@ impl Editor {
         summary
     }
 
+    /// 返回当前生效的标注筛选范围；显式选择的范围归零时自动回落。
+    pub(crate) fn annotation_navigation_scope(&self, cx: &App) -> AnnotationNavigationScope {
+        let summary = self.annotation_summary(cx);
+        self.annotations
+            .selected_scope
+            .filter(|scope| scope.count(summary) > 0)
+            .unwrap_or_else(|| AnnotationNavigationScope::for_summary(summary))
+    }
+
+    /// 设置当前编辑器的标注筛选范围（工具栏按钮与上下跳转快捷键共用）。
+    pub(crate) fn set_annotation_navigation_scope(
+        &mut self,
+        scope: Option<AnnotationNavigationScope>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.annotations.selected_scope != scope {
+            self.annotations.selected_scope = scope;
+            cx.notify();
+        }
+    }
+
+    fn scoped_marks_with_active(
+        &self,
+        scope: AnnotationNavigationScope,
+        cx: &App,
+    ) -> (Vec<Mark>, MultiBufferOffset, Option<usize>) {
+        let marks: Vec<Mark> = self
+            .annotation_marks(cx)
+            .into_iter()
+            .filter(|m| scope.matches(m))
+            .collect();
+        let head = self.resolved_selections(cx).primary().head();
+        let active = if marks.is_empty() {
+            None
+        } else {
+            let cursor_line = self.text_snapshot(cx).byte_to_line(head).ok();
+            active_mark_index(&marks, head, cursor_line)
+        };
+        (marks, head, active)
+    }
+
+    /// 返回当前光标在指定筛选范围内的标注位置（0-based 当前索引，范围总数）。
+    /// 光标未落在范围内任何标注上时，当前索引为 `None`。
+    pub(crate) fn annotation_position_in_scope(
+        &self,
+        scope: AnnotationNavigationScope,
+        cx: &App,
+    ) -> (Option<usize>, usize) {
+        let (marks, _, active) = self.scoped_marks_with_active(scope, cx);
+        (active, marks.len())
+    }
+
     pub(super) fn sync_annotations(&mut self, cx: &mut Context<Self>) {
         if !self.can_annotate() {
             return;
         }
         let s = self.text_snapshot(cx);
         let marks = self.annotation_marks(cx);
+        if self
+            .annotations
+            .selected_scope
+            .is_some_and(|scope| !marks.iter().any(|m| scope.matches(m)))
+        {
+            self.annotations.selected_scope = None;
+        }
         let mut blocks = Vec::new();
         let mut has_draft = false;
 
@@ -410,26 +495,28 @@ impl Editor {
         scope: AnnotationNavigationScope,
         cx: &mut Context<Self>,
     ) -> bool {
-        let head = self.resolved_selections(cx).primary().head();
-        let marks: Vec<Mark> = self
-            .annotation_marks(cx)
-            .into_iter()
-            .filter(|m| scope.matches(m))
-            .collect();
-        let target = if forward {
+        let (marks, head, active) = self.scoped_marks_with_active(scope, cx);
+        if marks.is_empty() {
+            return false;
+        }
+        let m = if let Some(index) = active {
+            let next_index = if forward {
+                (index + 1) % marks.len()
+            } else {
+                (index + marks.len() - 1) % marks.len()
+            };
+            &marks[next_index]
+        } else if forward {
             marks
                 .iter()
                 .find(|m| m.range.start > head)
-                .or(marks.first())
+                .unwrap_or(&marks[0])
         } else {
             marks
                 .iter()
                 .rev()
                 .find(|m| m.range.start < head)
-                .or(marks.last())
-        };
-        let Some(m) = target else {
-            return false;
+                .unwrap_or(&marks[marks.len() - 1])
         };
         if self.is_file_folded(&m.path, cx) {
             self.set_file_folded(&m.path, false, cx);
@@ -448,7 +535,8 @@ impl Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let _ = self.navigate_annotation_in_scope(true, AnnotationNavigationScope::All, cx);
+        let scope = self.annotation_navigation_scope(cx);
+        let _ = self.navigate_annotation_in_scope(true, scope, cx);
     }
 
     pub(crate) fn prev_annotation(
@@ -457,7 +545,8 @@ impl Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let _ = self.navigate_annotation_in_scope(false, AnnotationNavigationScope::All, cx);
+        let scope = self.annotation_navigation_scope(cx);
+        let _ = self.navigate_annotation_in_scope(false, scope, cx);
     }
 
     pub(crate) fn annotation_line_range(

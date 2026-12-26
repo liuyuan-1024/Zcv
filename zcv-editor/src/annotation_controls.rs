@@ -37,11 +37,21 @@ pub fn install_toolbar_items(
     );
 }
 
+fn scope_label(scope: AnnotationNavigationScope) -> &'static str {
+    match scope {
+        AnnotationNavigationScope::All => "全部",
+        AnnotationNavigationScope::Actionable => "未解决",
+        AnnotationNavigationScope::Pending => "待处理",
+        AnnotationNavigationScope::NeedsReview => "待验收",
+        AnnotationNavigationScope::Note => "备注",
+        AnnotationNavigationScope::Resolved => "已解决",
+    }
+}
+
 struct AnnotationControls {
     active_item: Option<Box<dyn ItemHandle>>,
     active_editor: Option<Entity<Editor>>,
     summary: AnnotationSummary,
-    selected_scope: Option<AnnotationNavigationScope>,
     menu: ContextMenuHost,
     _item_subscription: Option<Subscription>,
     _editor_subscription: Option<Subscription>,
@@ -53,7 +63,6 @@ impl AnnotationControls {
             active_item: None,
             active_editor: None,
             summary: AnnotationSummary::default(),
-            selected_scope: None,
             menu: ContextMenuHost::new(cx.focus_handle(), cx.entity_id()),
             _item_subscription: None,
             _editor_subscription: None,
@@ -68,10 +77,30 @@ impl AnnotationControls {
         }
     }
 
-    fn effective_scope(&self) -> AnnotationNavigationScope {
-        self.selected_scope
-            .filter(|scope| scope.count(self.summary) > 0)
-            .unwrap_or_else(|| AnnotationNavigationScope::for_summary(self.summary))
+    fn effective_scope(&self, cx: &App) -> AnnotationNavigationScope {
+        self.active_editor
+            .as_ref()
+            .map(|editor| editor.read(cx).annotation_navigation_scope(cx))
+            .unwrap_or(AnnotationNavigationScope::All)
+    }
+
+    #[cfg(test)]
+    fn progress_text(&self, cx: &App) -> Option<String> {
+        self.progress_text_for_scope(self.effective_scope(cx), cx)
+    }
+
+    fn progress_text_for_scope(
+        &self,
+        scope: AnnotationNavigationScope,
+        cx: &App,
+    ) -> Option<String> {
+        let editor = self.active_editor.as_ref()?;
+        let (current, total) = editor.read(cx).annotation_position_in_scope(scope, cx);
+        if total == 0 {
+            return None;
+        }
+        let current_display = current.map_or(0, |index| index + 1);
+        Some(format!("{} {current_display}/{total}", scope_label(scope)))
     }
 
     fn refresh_summary(&mut self, cx: &App) -> PaneToolbarItemLocation {
@@ -80,12 +109,6 @@ impl AnnotationControls {
             .as_ref()
             .map(|editor| editor.read(cx).annotation_summary(cx))
             .unwrap_or_default();
-        if self
-            .selected_scope
-            .is_some_and(|scope| scope.count(self.summary) == 0)
-        {
-            self.selected_scope = None;
-        }
         self.location()
     }
 
@@ -100,7 +123,6 @@ impl AnnotationControls {
             _ => true,
         };
         if editor_changed {
-            self.selected_scope = None;
             self._editor_subscription = next_editor.as_ref().map(|editor| {
                 cx.observe(editor, |this, _, cx| {
                     let location = this.refresh_summary(cx);
@@ -118,22 +140,24 @@ impl AnnotationControls {
             self.menu.dismiss(window, cx);
             return;
         }
+        let Some(editor) = self.active_editor.clone() else {
+            return;
+        };
         let summary = self.summary;
-        let current = self.effective_scope();
-        let weak = cx.weak_entity();
+        let current = self.effective_scope(cx);
         let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
             let options = [
-                (AnnotationNavigationScope::All, "全部"),
-                (AnnotationNavigationScope::Actionable, "未解决"),
-                (AnnotationNavigationScope::Pending, "待处理"),
-                (AnnotationNavigationScope::NeedsReview, "待验收"),
-                (AnnotationNavigationScope::Note, "备注"),
-                (AnnotationNavigationScope::Resolved, "已解决"),
+                AnnotationNavigationScope::All,
+                AnnotationNavigationScope::Actionable,
+                AnnotationNavigationScope::Pending,
+                AnnotationNavigationScope::NeedsReview,
+                AnnotationNavigationScope::Note,
+                AnnotationNavigationScope::Resolved,
             ];
-            for (scope, label) in options {
+            for scope in options {
+                let label = scope_label(scope);
                 let count = scope.count(summary);
                 let visible = match scope {
-                    AnnotationNavigationScope::All => count > 0,
                     AnnotationNavigationScope::Actionable => {
                         summary.pending > 0 && summary.needs_review > 0
                     }
@@ -142,15 +166,16 @@ impl AnnotationControls {
                 if !visible {
                     continue;
                 }
-                let weak = weak.clone();
+                let target_editor = editor.downgrade();
                 menu = menu.entry(
                     ContextMenuEntry::new(format!("{label} ({count})"))
                         .checked(scope == current)
                         .handler(move |_, _, cx| {
-                            let _ = weak.update(cx, |this, cx| {
-                                this.selected_scope = Some(scope);
-                                cx.notify();
-                            });
+                            if let Some(editor) = target_editor.upgrade() {
+                                editor.update(cx, |editor, cx| {
+                                    editor.set_annotation_navigation_scope(Some(scope), cx);
+                                });
+                            }
                         }),
                 );
             }
@@ -208,48 +233,34 @@ impl Render for AnnotationControls {
         if self.summary.total == 0 {
             return Empty.into_any_element();
         }
+        let scope = self.effective_scope(cx);
+        let Some(progress_text) = self.progress_text_for_scope(scope, cx) else {
+            return Empty.into_any_element();
+        };
         let colors = *color::current(cx);
-        let scope = self.effective_scope();
-        let (progress_text, text_color, prev_tooltip, next_tooltip) = match scope {
+        let (text_color, prev_tooltip, next_tooltip) = match scope {
             AnnotationNavigationScope::Actionable => (
-                format!(
-                    "待处理 {} · 待验收 {}",
-                    self.summary.pending, self.summary.needs_review
-                ),
                 colors.status_warning,
                 "上一条未解决标注",
                 "下一条未解决标注",
             ),
             AnnotationNavigationScope::NeedsReview => (
-                format!("待验收 {}", self.summary.needs_review),
                 colors.status_warning,
                 "上一条待验收标注",
                 "下一条待验收标注",
             ),
-            AnnotationNavigationScope::Pending => (
-                format!("待处理 {}", self.summary.pending),
-                colors.icon_accent,
-                "上一条待处理标注",
-                "下一条待处理标注",
-            ),
-            AnnotationNavigationScope::Note => (
-                format!("备注 {}", self.summary.note),
-                colors.status_info,
-                "上一条备注标注",
-                "下一条备注标注",
-            ),
+            AnnotationNavigationScope::Pending => {
+                (colors.icon_accent, "上一条待处理标注", "下一条待处理标注")
+            }
+            AnnotationNavigationScope::Note => {
+                (colors.status_info, "上一条备注标注", "下一条备注标注")
+            }
             AnnotationNavigationScope::Resolved => (
-                format!("已解决 {}", self.summary.resolved),
                 colors.status_success,
                 "上一条已解决标注",
                 "下一条已解决标注",
             ),
-            AnnotationNavigationScope::All => (
-                format!("全部 {}", self.summary.total),
-                colors.text_muted,
-                "上一条标注",
-                "下一条标注",
-            ),
+            AnnotationNavigationScope::All => (colors.text_muted, "上一条标注", "下一条标注"),
         };
         let trigger = Button::text("editor-annotation-scope", progress_text)
             .style(ButtonStyle::Ghost)
@@ -528,7 +539,7 @@ mod tests {
         visual.refresh().unwrap();
 
         // 默认范围跟随 Pending。
-        controls.read_with(visual, |controls, _| {
+        controls.read_with(visual, |controls, cx| {
             assert_eq!(
                 controls.summary,
                 AnnotationSummary {
@@ -540,7 +551,7 @@ mod tests {
                 }
             );
             assert_eq!(
-                controls.effective_scope(),
+                controls.effective_scope(cx),
                 AnnotationNavigationScope::Pending
             );
         });
@@ -560,8 +571,11 @@ mod tests {
         visual.simulate_mouse_move(note_item, None, Modifiers::default());
         visual.simulate_click(note_item, Modifiers::default());
         visual.run_until_parked();
-        controls.read_with(visual, |controls, _| {
-            assert_eq!(controls.effective_scope(), AnnotationNavigationScope::Note);
+        controls.read_with(visual, |controls, cx| {
+            assert_eq!(
+                controls.effective_scope(cx),
+                AnnotationNavigationScope::Note
+            );
         });
         editor.update(visual, |e, cx| {
             assert!(e.navigate_annotation_in_scope(true, AnnotationNavigationScope::Note, cx));
@@ -575,10 +589,9 @@ mod tests {
             p.delete_annotation(&path, &n1, cx);
         });
         visual.run_until_parked();
-        controls.read_with(visual, |controls, _| {
-            assert_eq!(controls.selected_scope, None);
+        controls.read_with(visual, |controls, cx| {
             assert_eq!(
-                controls.effective_scope(),
+                controls.effective_scope(cx),
                 AnnotationNavigationScope::Pending
             );
         });
@@ -599,9 +612,9 @@ mod tests {
         visual.simulate_mouse_move(resolved_item, None, Modifiers::default());
         visual.simulate_click(resolved_item, Modifiers::default());
         visual.run_until_parked();
-        controls.read_with(visual, |controls, _| {
+        controls.read_with(visual, |controls, cx| {
             assert_eq!(
-                controls.effective_scope(),
+                controls.effective_scope(cx),
                 AnnotationNavigationScope::Resolved
             );
         });
@@ -626,8 +639,8 @@ mod tests {
         visual.simulate_mouse_move(all_item, None, Modifiers::default());
         visual.simulate_click(all_item, Modifiers::default());
         visual.run_until_parked();
-        controls.read_with(visual, |controls, _| {
-            assert_eq!(controls.effective_scope(), AnnotationNavigationScope::All);
+        controls.read_with(visual, |controls, cx| {
+            assert_eq!(controls.effective_scope(cx), AnnotationNavigationScope::All);
         });
         editor.update(visual, |e, cx| {
             let mut visited = Vec::new();
@@ -645,9 +658,172 @@ mod tests {
             p.delete_annotation(&path, &r1, cx);
         });
         visual.run_until_parked();
-        controls.read_with(visual, |controls, _| {
+        controls.read_with(visual, |controls, cx| {
             assert_eq!(controls.location(), PaneToolbarItemLocation::Hidden);
-            assert_eq!(controls.effective_scope(), AnnotationNavigationScope::All);
+            assert_eq!(controls.effective_scope(cx), AnnotationNavigationScope::All);
+        });
+    }
+
+    #[gpui::test]
+    fn progress_text_tracks_navigation_cursor_and_scope(cx: &mut TestAppContext) {
+        use zcv_project::AnnotationStatus;
+        cx.set_global(SettingsStore::new(UserSettings::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let path = root.join("main.rs");
+        std::fs::write(&path, "zero\none\ntwo\nthree\nfour\nfive").unwrap();
+        let project = cx.new(|cx| {
+            Project::new_with_watcher(vec![root], Arc::new(TestWatcher), test_registry(), cx)
+                .unwrap()
+        });
+        let buffer = project.update(cx, |p, cx| p.open_buffer(&path, cx).unwrap());
+        let multi_buffer = cx.new(|cx| MultiBuffer::singleton(buffer.clone(), cx));
+        let editor = cx.new(|cx| {
+            let mut editor = Editor::for_multi_buffer(multi_buffer, cx);
+            editor.bind_annotations(project.clone(), cx);
+            editor
+        });
+        // 构造：
+        // - line 0 ("zero", 0..4): Pending
+        // - line 1 ("one", 5..8): NeedsReview（通过编辑触发）
+        // - line 2 ("two", 9..12): Pending
+        // - line 3 ("three", 13..18): Note
+        // - line 4 ("four", 19..23): 无标注
+        project.update(cx, |p, cx| {
+            p.create_annotation(
+                &path,
+                TextRange::new(ByteOffset::new(0), ByteOffset::new(4)).unwrap(),
+                "p1".into(),
+                cx,
+            )
+            .unwrap();
+            p.create_annotation(
+                &path,
+                TextRange::new(ByteOffset::new(5), ByteOffset::new(8)).unwrap(),
+                "nr1".into(),
+                cx,
+            )
+            .unwrap();
+            p.create_annotation(
+                &path,
+                TextRange::new(ByteOffset::new(9), ByteOffset::new(12)).unwrap(),
+                "p2".into(),
+                cx,
+            )
+            .unwrap();
+            let note = p
+                .create_annotation(
+                    &path,
+                    TextRange::new(ByteOffset::new(13), ByteOffset::new(18)).unwrap(),
+                    "n1".into(),
+                    cx,
+                )
+                .unwrap();
+            p.set_annotation_status(&path, &note, AnnotationStatus::Note, cx);
+        });
+        buffer.update(cx, |buffer, cx| {
+            buffer
+                .edit(
+                    [Edit::insert(ByteOffset::new(6), "x").unwrap()],
+                    TransactionMetadata::default(),
+                    cx,
+                )
+                .unwrap();
+        });
+        // 插入 1 字节后偏移：p1=0..4, nr1=5..9, p2=10..13, n1=14..19, 无标注行=20..24。
+        let (controls, visual) = cx.add_window_view(|_, cx| AnnotationControls::new(cx));
+        visual.update(|window, cx| {
+            controls.update(cx, |controls, cx| {
+                controls.set_active_pane_item(Some(&editor as &dyn ItemHandle), window, cx)
+            });
+        });
+        // 光标移到无标注行（"four"）。
+        editor.update(visual, |e, cx| e.select_byte_range(20..20, cx));
+        visual.run_until_parked();
+        controls.read_with(visual, |controls, cx| {
+            assert_eq!(
+                controls.effective_scope(cx),
+                AnnotationNavigationScope::Actionable
+            );
+            assert_eq!(controls.progress_text(cx).as_deref(), Some("未解决 0/3"));
+        });
+
+        // 连续下一条并回绕：1/3 -> 2/3 -> 3/3 -> 1/3。
+        let mut texts = Vec::new();
+        for _ in 0..4 {
+            editor.update(visual, |e, cx| {
+                assert!(e.navigate_annotation_in_scope(
+                    true,
+                    AnnotationNavigationScope::Actionable,
+                    cx
+                ));
+            });
+            visual.run_until_parked();
+            texts.push(controls.read_with(visual, |c, cx| c.progress_text(cx).unwrap()));
+        }
+        assert_eq!(
+            texts,
+            vec!["未解决 1/3", "未解决 2/3", "未解决 3/3", "未解决 1/3"]
+        );
+
+        // 上一条回绕到 3/3。
+        editor.update(visual, |e, cx| {
+            assert!(e.navigate_annotation_in_scope(
+                false,
+                AnnotationNavigationScope::Actionable,
+                cx
+            ));
+        });
+        visual.run_until_parked();
+        controls.read_with(visual, |controls, cx| {
+            assert_eq!(controls.progress_text(cx).as_deref(), Some("未解决 3/3"));
+        });
+
+        // 手动移动光标进出标注范围，进度文本实时跟随。
+        editor.update(visual, |e, cx| e.select_byte_range(6..6, cx));
+        visual.run_until_parked();
+        controls.read_with(visual, |controls, cx| {
+            assert_eq!(controls.progress_text(cx).as_deref(), Some("未解决 2/3"));
+        });
+        editor.update(visual, |e, cx| e.select_byte_range(20..20, cx));
+        visual.run_until_parked();
+        controls.read_with(visual, |controls, cx| {
+            assert_eq!(controls.progress_text(cx).as_deref(), Some("未解决 0/3"));
+        });
+
+        // 切换筛选范围：当前序号与总数按新范围实时重算。
+        editor.update(visual, |e, cx| {
+            e.select_byte_range(14..14, cx);
+            e.set_annotation_navigation_scope(Some(AnnotationNavigationScope::All), cx);
+        });
+        visual.run_until_parked();
+        controls.read_with(visual, |controls, cx| {
+            assert_eq!(controls.progress_text(cx).as_deref(), Some("全部 4/4"));
+        });
+
+        editor.update(visual, |e, cx| {
+            e.set_annotation_navigation_scope(Some(AnnotationNavigationScope::Note), cx);
+        });
+        visual.run_until_parked();
+        controls.read_with(visual, |controls, cx| {
+            assert_eq!(controls.progress_text(cx).as_deref(), Some("备注 1/1"));
+        });
+
+        editor.update(visual, |e, cx| {
+            e.set_annotation_navigation_scope(Some(AnnotationNavigationScope::NeedsReview), cx);
+        });
+        visual.run_until_parked();
+        controls.read_with(visual, |controls, cx| {
+            assert_eq!(controls.progress_text(cx).as_deref(), Some("待验收 0/1"));
+        });
+
+        editor.update(visual, |e, cx| {
+            e.set_annotation_navigation_scope(Some(AnnotationNavigationScope::Pending), cx);
+            e.select_byte_range(10..10, cx);
+        });
+        visual.run_until_parked();
+        controls.read_with(visual, |controls, cx| {
+            assert_eq!(controls.progress_text(cx).as_deref(), Some("待处理 2/2"));
         });
     }
 }

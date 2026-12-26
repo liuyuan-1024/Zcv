@@ -853,3 +853,223 @@ fn pending_annotations_expand_by_default_and_follow_status_changes(cx: &mut Test
         "切换回 Pending 后应跟随默认状态保持展开"
     );
 }
+
+#[gpui::test]
+fn navigation_steps_from_inside_or_indented_line_and_matches_nested_mark(cx: &mut TestAppContext) {
+    let (_dir, path, p, b) = setup(cx);
+    // "  first  \nsecond\nthird"
+    // - 外层标注: 0..22（覆盖全文）
+    // - 内层标注: 2..7（"first"，第 0 行有两格前导缩进）
+    // - 第三条标注: 10..16（"second"，第 1 行）
+    p.update(cx, |p, cx| {
+        p.create_annotation(
+            &path,
+            TextRange::new(ByteOffset::new(0), ByteOffset::new(22)).unwrap(),
+            "outer".into(),
+            cx,
+        )
+        .unwrap();
+        p.create_annotation(
+            &path,
+            TextRange::new(ByteOffset::new(2), ByteOffset::new(7)).unwrap(),
+            "inner".into(),
+            cx,
+        )
+        .unwrap();
+        p.create_annotation(
+            &path,
+            TextRange::new(ByteOffset::new(10), ByteOffset::new(16)).unwrap(),
+            "second".into(),
+            cx,
+        )
+        .unwrap();
+    });
+    let (editor, cx) = cx.add_window_view(move |_, cx| bound(b, p, cx));
+    focus_editor(&editor, cx);
+
+    // 跳转到内层起点 2 时，即使被外层包含，也应精确命中内层索引 1。
+    editor.update(cx, |e, cx| {
+        e.select_byte_range(2..2, cx);
+        assert_eq!(
+            e.annotation_position_in_scope(AnnotationNavigationScope::All, cx),
+            (Some(1), 3)
+        );
+        // 从内层按下一条直接跳到索引 2（"second" 起点 10）。
+        assert!(e.navigate_annotation_in_scope(true, AnnotationNavigationScope::All, cx));
+        assert_eq!(e.selections(cx).primary().head().get(), 10);
+        assert_eq!(
+            e.annotation_position_in_scope(AnnotationNavigationScope::All, cx),
+            (Some(2), 3)
+        );
+    });
+
+    // 光标位于第 1 行 "second" 中间（13）时，按上一条应直接回到索引 1（2），按下一条应回绕到索引 0（0）。
+    editor.update(cx, |e, cx| {
+        e.select_byte_range(13..13, cx);
+        assert_eq!(
+            e.annotation_position_in_scope(AnnotationNavigationScope::All, cx),
+            (Some(2), 3)
+        );
+        assert!(e.navigate_annotation_in_scope(false, AnnotationNavigationScope::All, cx));
+        assert_eq!(e.selections(cx).primary().head().get(), 2);
+
+        e.select_byte_range(13..13, cx);
+        assert!(e.navigate_annotation_in_scope(true, AnnotationNavigationScope::All, cx));
+        assert_eq!(e.selections(cx).primary().head().get(), 0);
+    });
+
+    // 光标位于第 0 行行首缩进（仅保留 inner 与 second 两条标注场景验证同行缩进覆盖）。
+    let (_dir2, path2, p2, b2) = setup(cx);
+    p2.update(cx, |p, cx| {
+        p.create_annotation(
+            &path2,
+            TextRange::new(ByteOffset::new(2), ByteOffset::new(7)).unwrap(),
+            "first".into(),
+            cx,
+        )
+        .unwrap();
+        p.create_annotation(
+            &path2,
+            TextRange::new(ByteOffset::new(10), ByteOffset::new(16)).unwrap(),
+            "second".into(),
+            cx,
+        )
+        .unwrap();
+    });
+    let editor2 = cx.new(|cx| bound(b2, p2, cx));
+    editor2.update(cx, |e, cx| {
+        e.select_byte_range(0..0, cx);
+        assert_eq!(
+            e.annotation_position_in_scope(AnnotationNavigationScope::All, cx),
+            (Some(0), 2)
+        );
+        assert!(e.navigate_annotation_in_scope(true, AnnotationNavigationScope::All, cx));
+        assert_eq!(e.selections(cx).primary().head().get(), 10);
+    });
+}
+
+#[gpui::test]
+fn needs_review_card_exposes_inline_original_code_toggle(cx: &mut TestAppContext) {
+    let (_dir, path, p, b) = setup(cx);
+    p.update(cx, |p, cx| {
+        p.create_annotation(
+            &path,
+            TextRange::new(ByteOffset::new(2), ByteOffset::new(7)).unwrap(),
+            "待核对改动".into(),
+            cx,
+        )
+        .unwrap();
+    });
+    let buffer = b.clone();
+    let (editor, cx) = cx.add_window_view(move |_, cx| bound(b, p, cx));
+    focus_editor(&editor, cx);
+    cx.run_until_parked();
+
+    // 修改标注覆盖范围内的源码，触发 Attachment::NeedsReview。
+    buffer.update(cx, |buffer, cx| {
+        buffer
+            .edit(
+                [zcv_text::Edit::insert(ByteOffset::new(3), "x").unwrap()],
+                TransactionMetadata::default(),
+                cx,
+            )
+            .unwrap();
+    });
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+
+    let toggle_bounds = cx
+        .debug_bounds("annotation-toggle-original")
+        .expect("待验收卡片顶栏应直接展示原代码切换按钮");
+    let initial_card = cx.debug_bounds("annotation-card").unwrap();
+    assert!(
+        cx.debug_bounds("annotation-original-quote").is_none(),
+        "初始状态下原代码快照应保持收起"
+    );
+
+    // 点击「原代码」按钮展开快照。
+    cx.simulate_mouse_move(toggle_bounds.center(), None, Modifiers::default());
+    cx.simulate_click(toggle_bounds.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    assert!(
+        cx.debug_bounds("annotation-original-quote").is_some(),
+        "点击原代码按钮后应展示原代码快照"
+    );
+    let expanded_card = cx.debug_bounds("annotation-card").unwrap();
+    assert!(expanded_card.size.height > initial_card.size.height);
+
+    // 再次点击收起原代码快照。
+    let toggle_bounds = cx.debug_bounds("annotation-toggle-original").unwrap();
+    cx.simulate_click(toggle_bounds.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+    assert!(
+        cx.debug_bounds("annotation-original-quote").is_none(),
+        "再次点击原代码按钮后应隐藏原代码快照"
+    );
+}
+
+#[gpui::test]
+fn next_and_prev_annotation_actions_follow_selected_scope(cx: &mut TestAppContext) {
+    use zcv_actions::{NextAnnotation, PrevAnnotation};
+    use zcv_project::AnnotationStatus;
+    let (_dir, path, p, b) = setup(cx);
+    // line 0 ("first", 2..7): Pending
+    // line 1 ("second", 10..16): Note
+    // line 2 ("third", 17..22): Resolved
+    p.update(cx, |p, cx| {
+        p.create_annotation(
+            &path,
+            TextRange::new(ByteOffset::new(2), ByteOffset::new(7)).unwrap(),
+            "pending".into(),
+            cx,
+        )
+        .unwrap();
+        let note = p
+            .create_annotation(
+                &path,
+                TextRange::new(ByteOffset::new(10), ByteOffset::new(16)).unwrap(),
+                "note".into(),
+                cx,
+            )
+            .unwrap();
+        let resolved = p
+            .create_annotation(
+                &path,
+                TextRange::new(ByteOffset::new(17), ByteOffset::new(22)).unwrap(),
+                "resolved".into(),
+                cx,
+            )
+            .unwrap();
+        p.set_annotation_status(&path, &note, AnnotationStatus::Note, cx);
+        p.set_annotation_status(&path, &resolved, AnnotationStatus::Resolved, cx);
+    });
+    let (editor, cx) = cx.add_window_view(move |_, cx| bound(b, p, cx));
+    focus_editor(&editor, cx);
+
+    // 切换为 Note 范围后，直接派发快捷键应只在 Note（10）间跳转。
+    editor.update(cx, |e, cx| {
+        e.set_annotation_navigation_scope(Some(AnnotationNavigationScope::Note), cx);
+    });
+    cx.dispatch_action(NextAnnotation);
+    cx.run_until_parked();
+    editor.read_with(cx, |e, cx| {
+        assert_eq!(e.selections(cx).primary().head().get(), 10);
+    });
+    cx.dispatch_action(PrevAnnotation);
+    cx.run_until_parked();
+    editor.read_with(cx, |e, cx| {
+        assert_eq!(e.selections(cx).primary().head().get(), 10);
+    });
+
+    // 切换为 Resolved 范围后，快捷键应跳到 17。
+    editor.update(cx, |e, cx| {
+        e.set_annotation_navigation_scope(Some(AnnotationNavigationScope::Resolved), cx);
+    });
+    cx.dispatch_action(NextAnnotation);
+    cx.run_until_parked();
+    editor.read_with(cx, |e, cx| {
+        assert_eq!(e.selections(cx).primary().head().get(), 17);
+    });
+}

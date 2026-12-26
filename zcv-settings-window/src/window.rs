@@ -419,42 +419,14 @@ impl SettingsWindow {
                         ui_size,
                         cx,
                     ),
-                    render_setting_row(
-                        "indent-guides",
-                        "缩进参考线",
-                        "显示编辑器中的缩进层级参考线。",
-                        render_switch(
-                            "indent-guides",
-                            "缩进参考线",
-                            indent_guides_enabled,
-                            |content, enabled| update_indent_guides(content, Some(enabled), None),
-                            cx,
-                        ),
-                        ui_size,
-                        cx,
-                    ),
-                    render_number_row(
-                        "indent-guide-width",
-                        "参考线宽度",
-                        "缩进参考线的宽度（1 到 10 px）。",
-                        NumberAdjustment {
-                            value: format!("{indent_guide_width} px"),
-                            input: indent_guide_width.to_string(),
-                            parse: Box::new(|text| parse_number(text, 1u32, 10)),
-                            adjust: Box::new(|value, direction| {
-                                value
-                                    .saturating_add_signed(i32::from(direction))
-                                    .clamp(1, 10)
-                            }),
-                            can_decrease: indent_guide_width > 1,
-                            can_increase: indent_guide_width < 10,
-                            write: |content, value| {
-                                update_indent_guides(content, None, Some(value))
-                            },
-                        },
-                        ui_size,
-                        cx,
-                    ),
+                ])
+                .chain(self.render_indent_guides_group(
+                    indent_guides_enabled,
+                    indent_guide_width,
+                    ui_size,
+                    cx,
+                ))
+                .chain([
                     render_setting_row(
                         "cursor-shape",
                         "光标形状",
@@ -547,7 +519,7 @@ impl SettingsWindow {
         };
 
         let override_note = Text::at(TextSize::Sm, TextTone::Muted, ui_size, cx).child(format!(
-            "settings.jsonc 已显式覆盖 {} 项；未覆盖的字段使用内置默认值。",
+            "已自定义 {} 项设置",
             explicit_override_count(&overrides)
         ));
 
@@ -629,6 +601,55 @@ impl SettingsWindow {
         rows
     }
 
+    fn render_indent_guides_group(
+        &self,
+        indent_guides_enabled: bool,
+        indent_guide_width: u32,
+        ui_size: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Vec<Div> {
+        let mut rows = vec![render_setting_row(
+            "indent-guides",
+            "缩进参考线",
+            "显示编辑器中的缩进层级参考线。",
+            render_switch(
+                "indent-guides",
+                "缩进参考线",
+                indent_guides_enabled,
+                |content, enabled| update_indent_guides(content, Some(enabled), None),
+                cx,
+            ),
+            ui_size,
+            cx,
+        )];
+        if indent_guides_enabled {
+            rows.push(render_dependent_row(
+                render_number_row(
+                    "indent-guide-width",
+                    "参考线宽度",
+                    "缩进参考线的宽度（1 到 10 px）。",
+                    NumberAdjustment {
+                        value: format!("{indent_guide_width} px"),
+                        input: indent_guide_width.to_string(),
+                        parse: Box::new(|text| parse_number(text, 1u32, 10)),
+                        adjust: Box::new(|value, direction| {
+                            value
+                                .saturating_add_signed(i32::from(direction))
+                                .clamp(1, 10)
+                        }),
+                        can_decrease: indent_guide_width > 1,
+                        can_increase: indent_guide_width < 10,
+                        write: |content, value| update_indent_guides(content, None, Some(value)),
+                    },
+                    ui_size,
+                    cx,
+                ),
+                cx,
+            ));
+        }
+        rows
+    }
+
     fn render_wrapping_group(
         &self,
         soft_wrap: SoftWrapMode,
@@ -638,11 +659,11 @@ impl SettingsWindow {
     ) -> Vec<Div> {
         let mut rows = vec![render_setting_row(
             "soft-wrap",
-            "软换行",
+            "自动换行",
             "选择长行的显示方式。",
             render_setting_dropdown(
                 "soft-wrap",
-                "软换行",
+                "自动换行",
                 soft_wrap,
                 [
                     (SoftWrapMode::None, "不换行"),

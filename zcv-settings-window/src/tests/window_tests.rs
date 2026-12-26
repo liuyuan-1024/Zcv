@@ -156,25 +156,32 @@ fn dependent_rows_follow_the_applied_setting_modes(cx: &mut gpui::TestAppContext
     let visual = open_settings_page(cx, 14.0, SettingsPage::Editor);
     let delay_row = "settings-row-autosave-delay";
     let line_width_row = "settings-row-preferred-line-length";
+    let indent_guide_width_row = "settings-row-indent-guide-width";
     assert!(visual.debug_bounds(delay_row).is_none());
     assert!(visual.debug_bounds(line_width_row).is_none());
+    assert!(visual.debug_bounds(indent_guide_width_row).is_some());
 
     visual.update(|_, cx| {
         cx.update_global::<SettingsStore, _>(|store, _| {
             store
                 .set_user_settings(
-                    r#"{"autosave":{"after_delay":{"milliseconds":1250}},"soft_wrap":"bounded","preferred_line_length":100}"#,
+                    r#"{"autosave":{"after_delay":{"milliseconds":1250}},"soft_wrap":"bounded","preferred_line_length":100,"indent_guides":{"enabled":true}}"#,
                 )
                 .expect("应接受有效的设置值");
         });
     });
     assert!(visual.debug_bounds(delay_row).is_some());
     assert!(visual.debug_bounds(line_width_row).is_some());
+    assert!(visual.debug_bounds(indent_guide_width_row).is_some());
     for (parent, child) in [
         ("settings-label-autosave", "settings-label-autosave-delay"),
         (
             "settings-label-soft-wrap",
             "settings-label-preferred-line-length",
+        ),
+        (
+            "settings-label-indent-guides",
+            "settings-label-indent-guide-width",
         ),
     ] {
         assert!(
@@ -187,13 +194,14 @@ fn dependent_rows_follow_the_applied_setting_modes(cx: &mut gpui::TestAppContext
         cx.update_global::<SettingsStore, _>(|store, _| {
             store
                 .set_user_settings(
-                    r#"{"autosave":"on_window_change","soft_wrap":"none","preferred_line_length":100}"#,
+                    r#"{"autosave":"on_window_change","soft_wrap":"none","preferred_line_length":100,"indent_guides":{"enabled":false}}"#,
                 )
                 .expect("应接受切换后的设置值");
         });
     });
     assert!(visual.debug_bounds(delay_row).is_none());
     assert!(visual.debug_bounds(line_width_row).is_none());
+    assert!(visual.debug_bounds(indent_guide_width_row).is_none());
     assert_eq!(
         visual.update(|_, cx| SettingsStore::get(cx).preferred_line_length),
         100

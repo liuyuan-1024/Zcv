@@ -924,7 +924,7 @@ impl Project {
         })
     }
 
-    /// 用指定编码重新读取磁盘文件并替换当前文档正文；仅允许干净的可写文件文档。
+    /// 用指定编码重新读取磁盘文件并替换当前文档正文；仅允许干净的已关联文件文档。
     pub fn reopen_buffer_with_encoding(
         &mut self,
         buffer: Entity<LanguageBuffer>,
@@ -937,9 +937,6 @@ impl Project {
             )));
         };
         let source = buffer.read(cx);
-        if source.is_read_only() {
-            return Task::ready(Err(anyhow::anyhow!("当前文档为只读状态，无法重新打开")));
-        }
         if source.is_dirty() {
             return Task::ready(Err(anyhow::anyhow!(
                 "当前文档存在未保存修改，请先保存或放弃修改后再按编码重新打开"

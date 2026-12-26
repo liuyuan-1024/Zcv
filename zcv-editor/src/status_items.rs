@@ -224,12 +224,26 @@ impl BufferSettings {
         cx.notify();
     }
 
+    fn can_reopen_buffer(&self, buffer: &Entity<LanguageBuffer>, cx: &App) -> bool {
+        self.project
+            .as_ref()
+            .and_then(WeakEntity::upgrade)
+            .is_some()
+            && buffer.read(cx).file_path().is_some()
+    }
+
+    fn encoding_buffer(&self, cx: &App) -> Option<Entity<LanguageBuffer>> {
+        let (buffer, editable) = self.active_buffer(cx)?;
+        ((editable && !buffer.read(cx).is_read_only()) || self.can_reopen_buffer(&buffer, cx))
+            .then_some(buffer)
+    }
+
     fn toggle_encoding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.encoding.as_ref().is_some_and(PickerPopover::is_open) {
             self.dismiss_encoding(window, cx);
             return;
         }
-        let Some(source) = self.editable_buffer(cx) else {
+        let Some(source) = self.encoding_buffer(cx) else {
             return;
         };
         let project = self.project.clone().or_else(|| {
@@ -301,12 +315,17 @@ impl Render for BufferSettings {
         let source = buffer.read(cx);
         let tab = source.snapshot().settings.tab;
         let disabled = !editable || source.is_read_only();
-        let indentation = format!("缩进:{}", tab.tab_size);
+        let encoding_disabled = disabled && !self.can_reopen_buffer(&buffer, cx);
+        let indentation = if tab.insert_spaces {
+            format!("空格: {}", tab.tab_size)
+        } else {
+            format!("Tab: {}", tab.tab_size)
+        };
         let encoding = source.encoding().label();
         let ending = source.line_ending().label();
         let encoding_button = Button::text("status-bar.encoding", encoding)
             .label("设置当前文档的编码")
-            .disabled(disabled)
+            .disabled(encoding_disabled)
             .keyboard_focusable()
             .on_click(cx.listener(|this, _, window, cx| this.toggle_encoding(window, cx)));
         let encoding_slot = if let Some(popover) = self.encoding.as_ref() {
@@ -576,7 +595,7 @@ impl EncodingPickerDelegate {
     }
 
     fn can_reopen(&self, cx: &App) -> bool {
-        self.can_save(cx)
+        self.selected_encoding().is_some()
             && self
                 .project
                 .as_ref()

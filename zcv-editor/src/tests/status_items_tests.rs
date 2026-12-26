@@ -279,6 +279,61 @@ fn read_only_source_cannot_deploy_status_settings_menu(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn read_only_file_buffer_allows_reopen_encoding_but_disables_save(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    cx.update(|cx| crate::init(cx, Arc::new(LanguageRegistry::new())));
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("readonly.txt");
+    std::fs::write(&path, "hello world").unwrap();
+    let project = cx.new(|cx| {
+        Project::new_with_watcher(
+            vec![root],
+            Arc::new(crate::test_support::TestWatcher),
+            crate::test_support::test_registry(),
+            cx,
+        )
+        .unwrap()
+    });
+    let mut config = zcv_text::BufferConfig::default();
+    config.large_file.large_file_threshold_bytes = 1;
+    config.large_file.auto_read_only_on_large_file = true;
+    let source = cx.new(|cx| {
+        LanguageBuffer::new(
+            zcv_text::Buffer::from_text("hello world".into(), config).unwrap(),
+            Some(zcv_language::FileHandle::new(
+                path,
+                zcv_language::FileDiskState::Historic,
+            )),
+            Arc::new(LanguageRegistry::new()),
+            cx,
+        )
+    });
+    let multi = cx.new(|cx| zcv_multi_buffer::MultiBuffer::singleton(source.clone(), cx));
+    let editor = cx.new(|cx| Editor::for_multi_buffer(multi, cx));
+    let settings = cx.new(|cx| BufferSettings::new(Some(project.downgrade()), cx));
+    settings.update(cx, |settings, cx| {
+        settings.set_active_pane_item(Some(&editor), cx)
+    });
+    let (_, visual) = cx.add_window_view(|_, _| SettingsTestHost {
+        editor,
+        settings: settings.clone(),
+    });
+    visual.update(|window, cx| {
+        let delegate = EncodingPickerDelegate::new(source, Some(project.downgrade()), cx);
+        assert!(!delegate.can_save(cx), "只读文件不得通过编码保存");
+        assert!(delegate.can_reopen(cx), "只读文件应允许按编码重新打开");
+        settings.update(cx, |settings, cx| {
+            settings.toggle_encoding(window, cx);
+            assert!(
+                settings.encoding.is_some(),
+                "只读文件关联磁盘文件时应允许打开编码选择器"
+            );
+        });
+    });
+}
+
+#[gpui::test]
 fn indentation_popover_supports_direct_input_validation_and_cancel(cx: &mut TestAppContext) {
     let (editor, settings, visual) = open_indentation_settings(cx);
     click_debug(visual, "stepper-value");

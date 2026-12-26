@@ -411,8 +411,7 @@ impl LanguageBuffer {
         cx: &mut Context<Self>,
     ) -> TextResult<()> {
         let before = self.buffer.version();
-        self.buffer.replace_text(text)?;
-        self.buffer.set_encoding(encoding)?;
+        self.buffer.replace_decoded_text(text, encoding)?;
         if self.buffer.version() != before {
             self.did_edit(cx);
         }

@@ -86,6 +86,13 @@ impl Buffer {
         Ok(())
     }
 
+    /// 用外部解码后的文本与编码替换正文（用于按编码重新打开、磁盘重载等只读也可执行的操作）。
+    pub fn replace_decoded_text(&mut self, text: String, encoding: TextEncoding) -> TextResult<()> {
+        self.replace_text(text)?;
+        self.encoding = encoding;
+        Ok(())
+    }
+
     pub fn is_read_only(&self) -> bool {
         self.read_only
     }

@@ -417,3 +417,41 @@ fn stepper_input_validates_integer_float_and_nonzero_ranges() {
         u64::MAX
     );
 }
+
+#[gpui::test]
+fn settings_scrollbar_hover_and_drag_leave_controls_clear(cx: &mut gpui::TestAppContext) {
+    use gpui::{MouseButton, point};
+
+    let visual = open_settings_page(cx, 24.0, SettingsPage::Editor);
+    let sidebar = visual.debug_bounds("settings-sidebar").unwrap();
+    let control = visual.debug_bounds("settings-control-soft-wrap").unwrap();
+    let (right, inset) =
+        visual.update(|window, _| (window.bounds().right(), content_inset(window)));
+    assert!(control.right() <= right - inset, "右侧控件应避开滑块命中区");
+
+    let thumb = point(right - inset / 2., sidebar.top() + px(12.));
+    visual.simulate_mouse_move(thumb, None, Modifiers::default());
+    visual.update(|window, cx| {
+        let hover = color::current(cx).scrollbar_thumb_hover_background.into();
+        let position = thumb.scale(window.scale_factor());
+        assert!(
+            window
+                .painted_quads()
+                .iter()
+                .any(|quad| quad.background == hover && quad.bounds.contains(&position)),
+            "滑块应显示悬停色"
+        );
+    });
+    let end = point(thumb.x, thumb.y + px(40.));
+    visual.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    let moved = visual.debug_bounds("settings-control-soft-wrap").unwrap();
+    assert!(moved.top() < control.top());
+    assert_eq!(visual.debug_bounds("settings-sidebar").unwrap(), sidebar);
+    visual.simulate_click(
+        point(moved.right() - px(2.), moved.center().y),
+        Modifiers::default(),
+    );
+    assert!(visual.debug_bounds("overlay-panel").is_some());
+}

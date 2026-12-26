@@ -21,8 +21,8 @@ use zcv_settings::{
 use zcv_theme::{color, fixed, scale, typography};
 use zcv_ui::{
     Button, ContextMenuEntry, Divider, DividerTone, DropdownMenu, ListItem, MouseInteraction,
-    PopoverLayer, Stepper, SvgIcon, Switch, Text, TextSize, TextTone, TitleBar, ToastKind,
-    ToastLayer, content_inset,
+    PopoverLayer, Scrollbar, Stepper, SvgIcon, Switch, Text, TextSize, TextTone, TitleBar,
+    ToastKind, ToastLayer, content_inset,
 };
 
 const DEFAULT_SIZE: Size<Pixels> = size(px(900.0), px(680.0));
@@ -70,6 +70,7 @@ impl SettingsPage {
 pub struct SettingsWindow {
     focus: FocusHandle,
     scroll_handle: ScrollHandle,
+    scrollbar: Scrollbar<ScrollHandle>,
     active_page: SettingsPage,
     toast_layer: Entity<ToastLayer>,
     title_bar: TitleBar,
@@ -104,9 +105,11 @@ impl SettingsWindow {
             window.set_rem_size(typography::current(cx).ui_size());
             cx.notify();
         });
+        let scroll_handle = ScrollHandle::new();
         Self {
             focus: cx.focus_handle(),
-            scroll_handle: ScrollHandle::new(),
+            scrollbar: Scrollbar::vertical(scroll_handle.clone(), cx.entity_id()),
+            scroll_handle,
             active_page: SettingsPage::Appearance,
             toast_layer: cx.new(|_| ToastLayer::default()),
             title_bar: TitleBar::default(),
@@ -171,7 +174,16 @@ impl SettingsWindow {
             .min_w_0()
             .min_h_0()
             .child(self.render_sidebar(window, cx))
-            .child(self.render_settings_page(window, cx))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(self.render_settings_page(window, cx))
+                    .child(self.scrollbar.overlay()),
+            )
     }
 
     fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -539,6 +551,7 @@ impl SettingsWindow {
             explicit_override_count(&overrides)
         ));
 
+        let inset = content_inset(window);
         let body = div()
             .id("settings-scroll")
             .flex_1()
@@ -546,7 +559,9 @@ impl SettingsWindow {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll_handle)
-            .p(content_inset(window))
+            .p(inset)
+            // 布局会对齐像素，向上取整以完整留出滑块命中区。
+            .pr(inset.ceil())
             .flex()
             .flex_col()
             .gap(scale::S16)

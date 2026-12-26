@@ -51,19 +51,32 @@ fn bind_source_text<T: 'static>(
 struct CursorPosition {
     cursor_text: String,
     can_navigate: bool,
+    workspace_focus: Option<FocusHandle>,
     _subscription: Option<Subscription>,
+}
+
+impl CursorPosition {
+    fn new(workspace_focus: FocusHandle) -> Self {
+        Self {
+            workspace_focus: Some(workspace_focus),
+            ..Self::default()
+        }
+    }
 }
 
 impl StatusItemView for CursorPosition {
     fn set_active_pane_item(&mut self, item: Option<&dyn ItemHandle>, cx: &mut Context<Self>) {
         let editor = active_source_editor(item, cx);
-        self.can_navigate =
-            editor.is_some() && item.is_some_and(|item| item.can_navigate_to_line_column(cx));
+        let item_handle = item.map(ItemHandle::boxed_clone);
 
-        self._subscription = bind_source_text(self, editor, cx, |this, editor, cx| {
+        self._subscription = bind_source_text(self, editor, cx, move |this, editor, cx| {
             this.cursor_text = editor
                 .map(|editor| editor.cursor_text(cx))
                 .unwrap_or_default();
+            this.can_navigate = editor.is_some()
+                && item_handle
+                    .as_deref()
+                    .is_some_and(|item| item.can_navigate_to_line_column(cx));
         });
     }
 }
@@ -74,13 +87,14 @@ impl Render for CursorPosition {
         if self.cursor_text.is_empty() {
             return Empty.into_any_element();
         }
-        if !self.can_navigate {
-            return div().child(self.cursor_text.clone()).into_any_element();
-        }
-        Button::text("status-bar.cursor", self.cursor_text.clone())
+        let button = Button::text("status-bar.cursor", self.cursor_text.clone())
             .label("跳转到行/列")
-            .on_action(FocusLineColumn)
-            .into_any_element()
+            .disabled(!self.can_navigate);
+        match &self.workspace_focus {
+            Some(focus) => button.on_action_in(focus, FocusLineColumn),
+            None => button.on_action(FocusLineColumn),
+        }
+        .into_any_element()
     }
 }
 
@@ -791,9 +805,10 @@ fn show_status_error(window: &mut Window, message: String, cx: &mut App) {
 /// 把编辑器状态项注册到工作区底栏右侧。
 pub fn install_status_items(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     let project = workspace.project().downgrade();
+    let workspace_focus = workspace.focus_handle().clone();
     let status_bar = workspace.status_bar().clone();
     status_bar.update(cx, |bar, cx| {
-        bar.add_right_item(cx.new(|_| CursorPosition::default()), cx);
+        bar.add_right_item(cx.new(|_| CursorPosition::new(workspace_focus)), cx);
         bar.add_right_item(cx.new(|cx| BufferSettings::new(Some(project), cx)), cx);
         bar.add_right_item(cx.new(|_| ActiveBufferLanguage::default()), cx);
     });

@@ -1275,7 +1275,7 @@ impl Render for QuickAccess {
                     .min_w_0()
                     .truncate()
                     .text_color(colors.text_placeholder)
-                    .child("搜索文件或命令"),
+                    .child("快速访问"),
             );
         if let Some(shortcut) = shortcut {
             trigger = trigger.child(Shortcut::new(shortcut));

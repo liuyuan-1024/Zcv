@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::{Empty, Render, Subscription, Window, div, prelude::*};
 use zcv_activity::{ActivityChanged, ActivityPhase, ActivitySource, BackgroundActivity};
 use zcv_theme::color;
-use zcv_ui::{Bar, Clickable, ProgressIndicator, ProgressMode, TooltipSpec};
+use zcv_ui::{Bar, Button, ButtonSize, Clickable, ProgressIndicator, ProgressMode, TooltipSpec};
 
 use crate::{ItemHandle, StatusItemView};
 
@@ -57,9 +57,6 @@ impl Render for ActivityIndicator {
             ..
         } = primary;
         lines.extend(detail.map(|detail| detail.to_string()));
-        if cancel.is_some() {
-            lines.push("右键取消".into());
-        }
 
         let mut message = label;
         if let Some(progress) = progress.and_then(|read| read()) {
@@ -80,7 +77,7 @@ impl Render for ActivityIndicator {
                     .child(format!("（另有 {remaining} 项）")),
             );
         }
-        let mut indicator = Clickable::new("activity-indicator")
+        let indicator = Clickable::new("activity-indicator")
             .flex_shrink()
             .tooltip(TooltipSpec::from_lines(lines))
             .child(
@@ -96,16 +93,21 @@ impl Render for ActivityIndicator {
                     ))
                     .child(content),
             );
-        if let Some(cancel) = cancel {
-            indicator = indicator.on_right_click(move |_, _, cx| cancel(cx));
-        }
+        let cancel_button = cancel.map(|cancel| {
+            Button::icon("activity-indicator-cancel", "icons/close.svg")
+                .size(ButtonSize::Compact)
+                .label("取消任务")
+                .on_click(move |_, _, cx| cancel(cx))
+        });
         div()
             .debug_selector(|| "workspace-background-task".into())
             .min_w_0()
             .max_w_full()
             .flex()
             .items_center()
+            .gap(Bar::ACTION_GAP)
             .child(indicator)
+            .children(cancel_button)
             .into_any_element()
     }
 }

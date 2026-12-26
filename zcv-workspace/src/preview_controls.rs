@@ -87,7 +87,7 @@ impl Render for PreviewControls {
         };
         let (button, preview) = match action {
             PreviewAction::Source(preview) => (
-                Button::icon("preview-toolbar-source", "icons/eye_off.svg").label("源码"),
+                Button::icon("preview-toolbar-source", "icons/code.svg").label("源码"),
                 Some(preview),
             ),
             PreviewAction::Tab { .. } => (Self::open_button("预览", cx), None),

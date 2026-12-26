@@ -72,7 +72,7 @@ fn view_entries() -> Vec<MenuEntrySpec> {
 
 fn goto_entries() -> Vec<MenuEntrySpec> {
     vec![
-        entry("快速打开…", FocusQuickAccess),
+        entry("快速访问…", FocusQuickAccess),
         entry("命令面板…", FocusCommands),
         entry("跳转到行列…", FocusLineColumn),
         MenuEntrySpec::Separator,
@@ -153,6 +153,7 @@ fn build_native_menus() -> Vec<Menu> {
         Menu::new("编辑").items(to_gpui_items(edit_entries())),
         Menu::new("视图").items(to_gpui_items(view_entries())),
         Menu::new("转到").items(to_gpui_items(goto_entries())),
+        // macOS 依赖 "Window" 名称自动维护程序坞与原生多窗口菜单项，勿改为中文。
         Menu::new("Window").items(to_gpui_items(window_entries())),
     ]
 }

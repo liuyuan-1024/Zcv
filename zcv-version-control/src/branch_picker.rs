@@ -70,23 +70,15 @@ impl BranchPickerDelegate {
     }
 
     fn do_filter(&mut self) {
-        if let Some(mut matcher) = Matcher::new(&self.query) {
-            let mut ranked: Vec<_> = self
-                .branches
-                .iter()
-                .enumerate()
-                .filter_map(|(index, branch)| {
-                    matcher.score(&branch.name).map(|score| (score, index))
-                })
-                .collect();
-            ranked.sort_unstable_by(|left, right| right.0.cmp(&left.0).then(left.1.cmp(&right.1)));
-            self.filtered = ranked.into_iter().map(|(_, index)| index).collect();
+        self.filtered = Matcher::rank_indices(&self.query, &self.branches, |matcher, branch| {
+            matcher.score(&branch.name)
+        });
+        if !self.query.trim().is_empty() {
             // 无匹配时选中“创建分支”行；有匹配时钳制到已有分支行。
             self.selected_index = self
                 .selected_index
                 .min(self.filtered.len().saturating_sub(1));
         } else {
-            self.filtered = (0..self.branches.len()).collect();
             self.selected_index = self.branches.iter().position(|b| b.is_head).unwrap_or(0);
         }
     }

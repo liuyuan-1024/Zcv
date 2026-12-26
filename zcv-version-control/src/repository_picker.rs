@@ -74,7 +74,9 @@ impl RepositoryPickerDelegate {
     }
 
     fn reload_filter(&mut self, query: &str) {
-        self.filtered = filtered_indices(&self.repositories, query);
+        self.filtered = Matcher::rank_indices(query, &self.repositories, |matcher, repository| {
+            matcher.score_fields(&repository.name, &repository.path)
+        });
         self.selected_index = self
             .active
             .as_ref()
@@ -91,27 +93,6 @@ impl RepositoryPickerDelegate {
             .get(self.selected_index)
             .map(|index| self.repositories[*index].workdir.clone())
     }
-}
-
-fn filtered_indices(repositories: &[RepositoryChoice], query: &str) -> Vec<usize> {
-    let Some(mut matcher) = Matcher::new(query) else {
-        return (0..repositories.len()).collect();
-    };
-    let mut scored: Vec<_> = repositories
-        .iter()
-        .enumerate()
-        .filter_map(|(index, repository)| {
-            matcher
-                .score_fields(&repository.name, &repository.path)
-                .map(|score| (index, score))
-        })
-        .collect();
-    scored.sort_by(|(left_index, left_score), (right_index, right_score)| {
-        right_score
-            .cmp(left_score)
-            .then_with(|| left_index.cmp(right_index))
-    });
-    scored.into_iter().map(|(index, _)| index).collect()
 }
 
 impl PickerDelegate for RepositoryPickerDelegate {

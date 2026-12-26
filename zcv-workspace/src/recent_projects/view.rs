@@ -161,22 +161,9 @@ impl RecentProjectsDelegate {
     }
 
     fn do_filter(&mut self) {
-        if let Some(mut matcher) = Matcher::new(&self.query) {
-            let mut ranked: Vec<_> = self
-                .projects
-                .iter()
-                .enumerate()
-                .filter_map(|(index, project)| {
-                    matcher
-                        .score_fields(&project.label(), &project.search_text())
-                        .map(|score| (score, index))
-                })
-                .collect();
-            ranked.sort_unstable_by(|left, right| right.0.cmp(&left.0).then(left.1.cmp(&right.1)));
-            self.filtered = ranked.into_iter().map(|(_, index)| index).collect();
-        } else {
-            self.filtered = (0..self.projects.len()).collect();
-        }
+        self.filtered = Matcher::rank_indices(&self.query, &self.projects, |matcher, project| {
+            matcher.score_fields(&project.label(), &project.search_text())
+        });
         self.selected_index = self
             .selected_index
             .min(self.filtered.len().saturating_sub(1));

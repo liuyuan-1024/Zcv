@@ -739,20 +739,11 @@ impl Workspace {
                     cx,
                 );
             }
+            PaneEvent::CloseUnsavedTab { item_id } => {
+                self.confirm_close_unsaved_tab(pane.clone(), *item_id, window, cx);
+            }
             PaneEvent::CloseSaveNeedsAttention { item_id } => {
-                let item_id = *item_id;
-                let pane = pane.downgrade();
-                self.show_toast(
-                    ToastKind::Warning,
-                    "自动保存未完成，已保留标签页。处理保存问题后可再次关闭，或直接放弃未保存编辑。",
-                    vec![ToastAction::new("放弃编辑并关闭", move |window, cx| {
-                        let _ = pane.update(cx, |pane, cx| {
-                            pane.discard_and_close_tab(item_id, window, cx);
-                        });
-                    })],
-                    Some(Duration::from_secs(10)),
-                    cx,
-                );
+                self.confirm_close_save_needs_attention(pane.clone(), *item_id, window, cx);
             }
             PaneEvent::AddItem { item_id } => {
                 self.observe_autosave_item(pane, *item_id, window, cx);

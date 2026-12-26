@@ -42,7 +42,7 @@ impl ProjectTreePanel {
     pub(super) fn display_rows(&self, cx: &App) -> Rc<[ProjectTreeRow]> {
         let snapshot = self.state.borrow().row_snapshot();
         let Some(EditState {
-            operation: EditOperation::Create { parent },
+            operation: EditOperation::Create { parent, is_dir },
             ..
         }) = &self.edit_state
         else {
@@ -63,7 +63,7 @@ impl ProjectTreePanel {
                 path: parent.clone(),
                 name: String::new(),
                 depth,
-                is_dir: self.entry_name_editor.read(cx).text(cx).ends_with('/'),
+                is_dir: *is_dir || self.entry_name_editor.read(cx).text(cx).ends_with('/'),
                 expanded: false,
                 is_new: true,
                 is_ignored: false,

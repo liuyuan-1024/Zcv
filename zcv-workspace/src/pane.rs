@@ -22,6 +22,7 @@ use gpui::{
 };
 use zcv_actions::{CloseTab, NextTab, PrevTab, ReopenClosedTab};
 use zcv_project::Project;
+use zcv_settings::{AutosaveSetting, SettingsStore};
 use zcv_theme::{FileIcons, color};
 use zcv_ui::{
     Button, ContextMenu, ContextMenuEntry, ContextMenuHost, MouseInteraction, SvgIcon, Tab, TabBar,
@@ -78,6 +79,10 @@ pub enum PaneEvent {
     },
     /// 关闭标签页时自动保存未完成，需提示用户保留或放弃编辑。
     CloseSaveNeedsAttention {
+        item_id: EntityId,
+    },
+    /// 自动保存关闭时尝试关闭未保存的标签页，需由宿主弹出保存/放弃/取消确认。
+    CloseUnsavedTab {
         item_id: EntityId,
     },
 }
@@ -723,6 +728,11 @@ impl Pane {
                     pane.index_for_item(item_id)?;
                     if pane.source_is_retained(item.as_ref(), cx) {
                         pane.finish_close_tab(item_id, window, cx);
+                        return None;
+                    }
+                    if item.is_dirty(cx) && SettingsStore::autosave(cx) == AutosaveSetting::Off {
+                        pane.activate_tab(item_id, window, cx);
+                        cx.emit(PaneEvent::CloseUnsavedTab { item_id });
                         return None;
                     }
                     Some(save_item(

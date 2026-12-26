@@ -793,25 +793,41 @@ impl gpui::Render for ProjectTreePanel {
             .and_then(|session| {
                 session
                     .current_conflict()
-                    .map(|(source, _)| (session, source))
+                    .map(|(source, dest)| (session, source, dest))
             })
-            .map(|(session, source)| {
+            .map(|(session, source, dest)| {
                 let name = source
                     .file_name()
                     .map(|name| name.to_string_lossy().to_string())
                     .unwrap_or_else(|| source.display().to_string());
+                let dest_label = self
+                    .project
+                    .read(cx)
+                    .project_relative_path(dest.as_path())
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| dest.display().to_string());
                 let index = session.decisions().len() + 1;
                 let weak = weak.clone();
-                ConfirmOverlay::new("tree-conflict", format!("目标已存在：{name}"))
-                    .detail(format!("第 {index}/{} 项", session.len()))
-                    .confirm_label("覆盖")
-                    .skip_label("跳过")
-                    .cancel_label("取消")
-                    .on_answer(Rc::new(move |answer, _window, cx| {
-                        if let Some(tree) = weak.upgrade() {
-                            tree.update(cx, |tree, cx| tree.resolve_conflict(answer, cx));
-                        }
-                    }))
+                let mut overlay =
+                    ConfirmOverlay::new("tree-conflict", format!("目标已存在：{name}"))
+                        .detail(format!(
+                            "目标：{dest_label}（第 {index}/{} 项）",
+                            session.len()
+                        ))
+                        .confirm_label("覆盖")
+                        .skip_label("跳过")
+                        .cancel_label("取消")
+                        .on_answer(Rc::new(move |answer, _window, cx| {
+                            if let Some(tree) = weak.upgrade() {
+                                tree.update(cx, |tree, cx| tree.resolve_conflict(answer, cx));
+                            }
+                        }));
+                if session.remaining() > 1 {
+                    overlay = overlay
+                        .confirm_all_label("全部覆盖")
+                        .skip_all_label("全部跳过");
+                }
+                overlay
             });
 
         div()
@@ -829,6 +845,7 @@ impl gpui::Render for ProjectTreePanel {
             .on_action(cx.listener(Self::handle_tree_activate))
             .on_action(cx.listener(Self::handle_tree_rename))
             .on_action(cx.listener(Self::handle_tree_new_entry))
+            .on_action(cx.listener(Self::handle_tree_new_folder))
             .on_action(cx.listener(Self::handle_tree_trash))
             .on_action(cx.listener(Self::handle_tree_remove_from_project))
             .on_action(cx.listener(Self::handle_tree_copy))

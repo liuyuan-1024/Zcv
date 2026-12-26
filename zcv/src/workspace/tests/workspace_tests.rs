@@ -1025,10 +1025,14 @@ fn closing_file_with_autosave_conflict_waits_for_discard(cx: &mut TestAppContext
         cx.set_reduce_motion(true);
         window.refresh();
     });
-    let discard = visual
-        .debug_bounds("toast-action-1-0")
-        .expect("应显示放弃编辑并关闭操作按钮（toast-1）");
-    visual.simulate_click(discard.center(), gpui::Modifiers::none());
+    assert!(
+        visual.debug_bounds("toast-action-1-0").is_none(),
+        "关闭自动保存冲突标签不应再叠加第二条 Toast"
+    );
+    let restore_and_close = visual
+        .debug_bounds("confirm-overlay-skip")
+        .expect("应显示单一确认浮层的「还原并关闭」按钮");
+    visual.simulate_click(restore_and_close.center(), gpui::Modifiers::none());
     visual.run_until_parked();
     assert!(visual.read_entity(&workspace, |workspace, cx| {
         workspace.active_pane().read(cx).is_empty()

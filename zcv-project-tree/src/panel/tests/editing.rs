@@ -635,7 +635,7 @@ fn new_entry_after_blank_click_creates_in_root(cx: &mut TestAppContext) {
             .expect("新建应进入编辑态")
             .operation
         {
-            EditOperation::Create { parent } => parent.clone(),
+            EditOperation::Create { parent, .. } => parent.clone(),
             other => panic!("应为新建编辑态，实际为 {other:?}"),
         };
         assert_eq!(parent, abs(root.clone()), "无选中时新建应回退项目根");

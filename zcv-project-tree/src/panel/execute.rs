@@ -309,7 +309,9 @@ impl ProjectTreePanel {
         };
         match answer {
             ConfirmAnswer::Confirm => session.record_decision(ConflictDecision::Overwrite),
+            ConfirmAnswer::ConfirmAll => session.record_remaining(ConflictDecision::Overwrite),
             ConfirmAnswer::Skip => session.record_decision(ConflictDecision::Skip),
+            ConfirmAnswer::SkipAll => session.record_remaining(ConflictDecision::Skip),
             ConfirmAnswer::Cancel => {
                 cx.notify();
                 return;

@@ -102,7 +102,8 @@ impl TerminalPanel {
             | PaneEvent::SplitRequested { .. }
             | PaneEvent::MoveItemToPane { .. }
             | PaneEvent::DropItemToSplit { .. }
-            | PaneEvent::CloseSaveNeedsAttention { .. } => {}
+            | PaneEvent::CloseSaveNeedsAttention { .. }
+            | PaneEvent::CloseUnsavedTab { .. } => {}
         });
         TerminalPanel {
             default_content_height: Box::new(default_content_height),

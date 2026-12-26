@@ -4,7 +4,7 @@ use std::{ops::Range, path::Path};
 
 use gpui::{Context, Window};
 
-use zcv_actions::{TreeCancelEdit, TreeConfirmEdit, TreeNewEntry, TreeRename};
+use zcv_actions::{TreeCancelEdit, TreeConfirmEdit, TreeNewEntry, TreeNewFolder, TreeRename};
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{new_entry_destination, rename_destination};
 
@@ -22,7 +22,7 @@ impl EditState {
             EditOperation::Rename { source, is_dir } => {
                 !row.is_new && row.path == *source && row.is_dir == *is_dir
             }
-            EditOperation::Create { parent } => row.is_new && row.path == *parent,
+            EditOperation::Create { parent, .. } => row.is_new && row.path == *parent,
         }
     }
 }
@@ -35,6 +35,7 @@ pub(super) enum EditOperation {
     },
     Create {
         parent: AbsolutePathBuf,
+        is_dir: bool,
     },
 }
 
@@ -84,10 +85,24 @@ impl ProjectTreePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.begin_create(window, cx);
+        self.begin_create(false, window, cx);
     }
 
-    pub(super) fn begin_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn handle_tree_new_folder(
+        &mut self,
+        _: &TreeNewFolder,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin_create(true, window, cx);
+    }
+
+    pub(super) fn begin_create(
+        &mut self,
+        is_dir: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.edit_state.is_some() {
             return;
         }
@@ -121,7 +136,13 @@ impl ProjectTreePanel {
         if needs_expand {
             self.state.borrow_mut().expand(parent.clone());
         }
-        self.begin_edit(EditOperation::Create { parent }, "", 0..0, window, cx);
+        self.begin_edit(
+            EditOperation::Create { parent, is_dir },
+            "",
+            0..0,
+            window,
+            cx,
+        );
         if needs_expand {
             // 展开父目录后重建行模型；完成时再次按显示行定位输入框。
             self.pending_reveal = Some(RevealTarget::NewEntry);
@@ -138,6 +159,12 @@ impl ProjectTreePanel {
         cx: &mut Context<Self>,
     ) {
         self.entry_name_editor.update(cx, |editor, cx| {
+            let placeholder = match &operation {
+                EditOperation::Rename { .. } => "",
+                EditOperation::Create { is_dir: true, .. } => "输入文件夹名…",
+                EditOperation::Create { is_dir: false, .. } => "输入文件名…",
+            };
+            editor.set_placeholder_text(placeholder, cx);
             editor.set_text(name, cx);
             editor.select_byte_range(selection, cx);
         });
@@ -196,8 +223,13 @@ impl ProjectTreePanel {
                     to: destination,
                 }]);
             }
-            EditOperation::Create { parent } => {
-                let new_entry = match new_entry_destination(&parent, &name) {
+            EditOperation::Create { parent, is_dir } => {
+                let effective_name = if is_dir && !name.trim().is_empty() && !name.ends_with('/') {
+                    format!("{name}/")
+                } else {
+                    name
+                };
+                let new_entry = match new_entry_destination(&parent, &effective_name) {
                     Ok(destination) => destination,
                     Err(error) => return self.set_edit_error(error, cx),
                 };

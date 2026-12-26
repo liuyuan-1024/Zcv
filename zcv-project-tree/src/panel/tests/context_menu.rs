@@ -165,10 +165,10 @@ fn context_menu_confirm_runs_action_on_panel(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     cx.dispatch_action(menu::SelectFirst);
-    for _ in 0..3 {
+    for _ in 0..4 {
         cx.dispatch_action(menu::SelectNext);
     }
-    assert_selected_menu_row(cx, "context-menu-item-4");
+    assert_selected_menu_row(cx, "context-menu-item-5");
     cx.dispatch_action(menu::Confirm);
     cx.run_until_parked();
 
@@ -204,11 +204,12 @@ fn context_menu_root_row_disables_entry_actions(cx: &mut TestAppContext) {
     cx.dispatch_action(menu::SelectFirst);
     assert_selected_menu_row(cx, "context-menu-item-0");
     for expected in [
-        "context-menu-item-7",
-        "context-menu-item-10",
-        "context-menu-item-12",
+        "context-menu-item-1",
+        "context-menu-item-8",
+        "context-menu-item-11",
         "context-menu-item-13",
-        "context-menu-item-17",
+        "context-menu-item-14",
+        "context-menu-item-18",
         "context-menu-item-0",
     ] {
         cx.dispatch_action(menu::SelectNext);
@@ -234,9 +235,9 @@ fn context_menu_entries_show_shortcuts(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
 
-    // 文件行第 2 项是重命名（绑定 enter）：尾注元素应渲染。
+    // 文件行第 3 项是重命名（0=新建文件, 1=新建文件夹, 2=分隔线, 3=重命名）：尾注元素应渲染。
     assert!(
-        cx.debug_bounds("context-menu-shortcut-2").is_some(),
+        cx.debug_bounds("context-menu-shortcut-3").is_some(),
         "有键位绑定的菜单项应显示快捷键尾注"
     );
 }
@@ -261,10 +262,10 @@ fn context_menu_copy_paths_to_system_clipboard(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     cx.dispatch_action(menu::SelectFirst);
-    for _ in 0..5 {
+    for _ in 0..6 {
         cx.dispatch_action(menu::SelectNext);
     }
-    assert_selected_menu_row(cx, "context-menu-item-8");
+    assert_selected_menu_row(cx, "context-menu-item-9");
     cx.dispatch_action(menu::Confirm);
     cx.run_until_parked();
     cx.update(|_, cx| {
@@ -283,10 +284,10 @@ fn context_menu_copy_paths_to_system_clipboard(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     cx.dispatch_action(menu::SelectFirst);
-    for _ in 0..4 {
+    for _ in 0..5 {
         cx.dispatch_action(menu::SelectNext);
     }
-    assert_selected_menu_row(cx, "context-menu-item-7");
+    assert_selected_menu_row(cx, "context-menu-item-8");
     cx.dispatch_action(menu::Confirm);
     cx.run_until_parked();
     cx.update(|_, cx| {
@@ -320,7 +321,8 @@ fn context_menu_root_row_copies_absolute_path(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.dispatch_action(menu::SelectFirst);
     cx.dispatch_action(menu::SelectNext);
-    assert_selected_menu_row(cx, "context-menu-item-7");
+    cx.dispatch_action(menu::SelectNext);
+    assert_selected_menu_row(cx, "context-menu-item-8");
     cx.dispatch_action(menu::Confirm);
     cx.run_until_parked();
     cx.update(|_, cx| {
@@ -439,11 +441,12 @@ fn multi_root_copy_relative_path_includes_disambiguated_root_labels(cx: &mut Tes
         Modifiers::default(),
     );
     cx.run_until_parked();
-    // 根行菜单：0=新建，1..=4(重命名/剪切/复制/粘贴禁用)，5=复制绝对路径，6=复制相对路径（多根启用）。
+    // 根行菜单：0=新建文件，1=新建文件夹，重命名/剪切/复制/粘贴禁用，8=复制绝对路径，9=复制相对路径（多根启用）。
     cx.dispatch_action(menu::SelectFirst);
     cx.dispatch_action(menu::SelectNext);
     cx.dispatch_action(menu::SelectNext);
-    assert_selected_menu_row(cx, "context-menu-item-8");
+    cx.dispatch_action(menu::SelectNext);
+    assert_selected_menu_row(cx, "context-menu-item-9");
     cx.dispatch_action(menu::Confirm);
     cx.run_until_parked();
     cx.update(|_, cx| {

@@ -1,13 +1,16 @@
 //! 保存操作与窗口自动保存交互；文件事实和落盘继续由 Project 持有。
 
-use gpui::{App, AsyncApp, Context, Entity, EntityId, Focusable as _, Task, WeakEntity, Window};
-use std::{collections::HashSet, mem, time::Duration};
+use gpui::{
+    App, AsyncApp, AsyncWindowContext, Context, Entity, EntityId, Focusable as _, Task, WeakEntity,
+    Window,
+};
+use std::{collections::HashSet, mem, path::PathBuf, time::Duration};
 use zcv_actions::Save;
 use zcv_project::{FileSaveConflictPolicy, Project, ProjectEvent};
 use zcv_settings::{AutosaveSetting, SettingsStore};
-use zcv_ui::{ToastAction, ToastKind};
+use zcv_ui::{ConfirmAnswer, ToastAction, ToastKind};
 
-use super::Workspace;
+use super::{ConfirmButtons, Workspace};
 use crate::{ItemHandle, Pane};
 
 /// 保存操作只描述意图，提示与关闭决策由调用方的生命周期拥有者负责。
@@ -234,17 +237,10 @@ impl Workspace {
             {
                 return true;
             }
-            let message = if conflicted_paths.len() == 1 {
-                format!(
-                    "文件已在磁盘上改动：{}。覆盖将保存编辑器内容；还原将放弃未保存编辑。",
-                    conflicted_paths[0].display()
-                )
-            } else {
-                format!(
-                    "有 {} 个文件已在磁盘上改动。覆盖将保存编辑器内容；还原将放弃这些文件的未保存编辑。",
-                    conflicted_paths.len()
-                )
-            };
+            let message = format_conflict_detail(
+                &conflicted_paths,
+                "覆盖将保存编辑器内容；还原将放弃未保存编辑。",
+            );
             let workspace = cx.entity().downgrade();
             let overwrite_item = item.boxed_clone();
             let overwrite = ToastAction::new("覆盖", move |window, cx| {
@@ -314,6 +310,231 @@ impl Workspace {
         self.report_file_task(task, "还原文件失败", cx);
     }
 
+    pub(super) fn confirm_close_unsaved_tab(
+        &mut self,
+        pane: Entity<Pane>,
+        item_id: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(item) = pane_item(&pane, item_id, cx) else {
+            return;
+        };
+        let label = item_display_name(item.as_ref(), cx);
+        let workspace = cx.weak_entity();
+        cx.spawn_in(window, async move |_, cx| {
+            let answer = workspace
+                .update_in(cx, |workspace, window, cx| {
+                    workspace.request_confirm(
+                        "存在未保存的修改",
+                        Some(format!("关闭前是否保存「{label}」？")),
+                        ConfirmButtons {
+                            confirm: "保存".into(),
+                            skip: Some("放弃编辑".into()),
+                            cancel: "取消".into(),
+                        },
+                        window,
+                        cx,
+                    )
+                })
+                .ok()?;
+            match answer.await.ok()? {
+                ConfirmAnswer::Skip => close_tab_in_pane(&pane, item_id, cx),
+                ConfirmAnswer::Confirm => {
+                    let _ = workspace.update_in(cx, |workspace, window, cx| {
+                        workspace.save_or_resolve_conflict_before_close(pane, item_id, window, cx);
+                    });
+                }
+                ConfirmAnswer::Cancel | ConfirmAnswer::ConfirmAll | ConfirmAnswer::SkipAll => {}
+            }
+            Some(())
+        })
+        .detach();
+    }
+
+    pub(super) fn confirm_close_save_needs_attention(
+        &mut self,
+        pane: Entity<Pane>,
+        item_id: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(item) = pane_item(&pane, item_id, cx) else {
+            return;
+        };
+        let conflicted = item.conflicted_file_paths(cx);
+        if !conflicted.is_empty() {
+            if let Some(id) = self.conflict_toasts.remove(&item_id) {
+                self.dismiss_toast(id, cx);
+            }
+            self.confirm_conflict_before_close(pane, item_id, conflicted, window, cx);
+            return;
+        }
+        let label = item_display_name(item.as_ref(), cx);
+        let workspace = cx.weak_entity();
+        cx.spawn_in(window, async move |_, cx| {
+            let answer = workspace
+                .update_in(cx, |workspace, window, cx| {
+                    workspace.request_confirm(
+                        "自动保存未完成",
+                        Some(format!(
+                            "「{label}」未完成自动保存，已保留标签页。可处理保存问题后重试，或放弃未保存编辑并关闭。"
+                        )),
+                        ConfirmButtons {
+                            confirm: "放弃编辑并关闭".into(),
+                            skip: None,
+                            cancel: "取消".into(),
+                        },
+                        window,
+                        cx,
+                    )
+                })
+                .ok()?;
+            if matches!(answer.await.ok()?, ConfirmAnswer::Confirm) {
+                close_tab_in_pane(&pane, item_id, cx);
+            }
+            Some(())
+        })
+        .detach();
+    }
+
+    fn save_or_resolve_conflict_before_close(
+        &mut self,
+        pane: Entity<Pane>,
+        item_id: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(item) = pane_item(&pane, item_id, cx) else {
+            return;
+        };
+        let conflicted = item.conflicted_file_paths(cx);
+        if !conflicted.is_empty() {
+            self.confirm_conflict_before_close(pane, item_id, conflicted, window, cx);
+            return;
+        }
+        let task = save_item(
+            item.as_ref(),
+            self.project.clone(),
+            SaveIntent::Manual(FileSaveConflictPolicy::Reject),
+            window,
+            cx,
+        );
+        let workspace = cx.weak_entity();
+        cx.spawn_in(window, async move |_, cx| match task.await {
+            Ok(SaveOutcome::Completed) => close_tab_in_pane(&pane, item_id, cx),
+            Ok(SaveOutcome::NeedsAttention) => {}
+            Err(error) => {
+                let _ = workspace.update_in(cx, |workspace, window, cx| {
+                    let conflicted = item.conflicted_file_paths(cx);
+                    if !conflicted.is_empty() {
+                        workspace
+                            .confirm_conflict_before_close(pane, item_id, conflicted, window, cx);
+                    } else {
+                        workspace.show_file_error_toast("保存文件失败", &error, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn confirm_conflict_before_close(
+        &mut self,
+        pane: Entity<Pane>,
+        item_id: EntityId,
+        conflicted_paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let detail = format_conflict_detail(
+            &conflicted_paths,
+            "覆盖将保存编辑器内容并关闭；还原将放弃未保存编辑并关闭。",
+        );
+        let workspace = cx.weak_entity();
+        cx.spawn_in(window, async move |_, cx| {
+            let answer = workspace
+                .update_in(cx, |workspace, window, cx| {
+                    workspace.request_confirm(
+                        "文件已被外部修改",
+                        Some(detail),
+                        ConfirmButtons {
+                            confirm: "覆盖并关闭".into(),
+                            skip: Some("还原并关闭".into()),
+                            cancel: "取消".into(),
+                        },
+                        window,
+                        cx,
+                    )
+                })
+                .ok()?;
+            let outcome = match answer.await.ok()? {
+                ConfirmAnswer::Confirm => {
+                    let task = workspace
+                        .update_in(cx, |workspace, window, cx| {
+                            let item = pane_item(&pane, item_id, cx)?;
+                            Some(save_item(
+                                item.as_ref(),
+                                workspace.project.clone(),
+                                SaveIntent::Manual(FileSaveConflictPolicy::Overwrite),
+                                window,
+                                cx,
+                            ))
+                        })
+                        .ok()
+                        .flatten()?;
+                    (
+                        task.await.map(|outcome| outcome == SaveOutcome::Completed),
+                        "覆盖保存失败",
+                    )
+                }
+                ConfirmAnswer::Skip => {
+                    let task = workspace
+                        .update_in(cx, |workspace, window, cx| {
+                            let item = pane_item(&pane, item_id, cx)?;
+                            Some(item.reload_conflicted_files(
+                                workspace.project.clone(),
+                                window,
+                                cx,
+                            ))
+                        })
+                        .ok()
+                        .flatten()?;
+                    (task.await.map(|()| true), "还原文件失败")
+                }
+                ConfirmAnswer::Cancel | ConfirmAnswer::ConfirmAll | ConfirmAnswer::SkipAll => {
+                    return Some(());
+                }
+            };
+            match outcome.0 {
+                Ok(true) => close_tab_in_pane(&pane, item_id, cx),
+                Ok(false) => {}
+                Err(error) => {
+                    let _ = workspace.update(cx, |workspace, cx| {
+                        workspace.show_file_error_toast(outcome.1, &error, cx);
+                    });
+                }
+            }
+            Some(())
+        })
+        .detach();
+    }
+
+    fn show_file_error_toast(
+        &mut self,
+        title: &str,
+        error: &anyhow::Error,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_toast(
+            ToastKind::Error,
+            format!("{title}：{error:#}"),
+            vec![],
+            Some(Duration::from_secs(5)),
+            cx,
+        );
+    }
+
     fn contains_item(&self, item_id: EntityId, cx: &App) -> bool {
         self.center
             .panes()
@@ -334,19 +555,45 @@ impl Workspace {
                     && let Some(this) = this.upgrade()
                 {
                     this.update(&mut cx, |workspace, cx| {
-                        workspace.show_toast(
-                            ToastKind::Error,
-                            format!("{title}：{error:#}"),
-                            vec![],
-                            Some(Duration::from_secs(5)),
-                            cx,
-                        );
+                        workspace.show_file_error_toast(title, &error, cx);
                     });
                 }
             }
         })
         .detach();
     }
+}
+
+fn pane_item(pane: &Entity<Pane>, item_id: EntityId, cx: &App) -> Option<Box<dyn ItemHandle>> {
+    pane.read(cx)
+        .tabs()
+        .find(|item| item.item_id() == item_id)
+        .map(ItemHandle::boxed_clone)
+}
+
+fn close_tab_in_pane(pane: &Entity<Pane>, item_id: EntityId, cx: &mut AsyncWindowContext) {
+    let _ = cx.update(|window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.discard_and_close_tab(item_id, window, cx);
+        });
+    });
+}
+
+pub(super) fn format_conflict_detail(paths: &[PathBuf], action_hint: &str) -> String {
+    if paths.len() == 1 {
+        format!("文件已在磁盘上改动：{}。{action_hint}", paths[0].display())
+    } else {
+        format!("有 {} 个文件已在磁盘上改动。{action_hint}", paths.len())
+    }
+}
+
+pub(super) fn item_display_name(item: &dyn ItemHandle, cx: &App) -> String {
+    item.item_path(cx)
+        .and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| item.tab_content_text(cx).to_string())
 }
 
 #[cfg(test)]

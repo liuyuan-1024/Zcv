@@ -320,6 +320,7 @@ actions!(
         TreeActivate,
         TreeRename,
         TreeNewEntry,
+        TreeNewFolder,
         TreeTrash,
         // 把根行对应的目录从项目移除（文件保留在磁盘上）。
         TreeRemoveFromProject,

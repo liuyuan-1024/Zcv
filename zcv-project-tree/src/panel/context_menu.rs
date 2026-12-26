@@ -4,8 +4,8 @@
 
 use gpui::{ClipboardEntry, Context, Entity, Pixels, Point, Window};
 use zcv_actions::{
-    TreeCollapse, TreeCopy, TreeCut, TreeExpand, TreeNewEntry, TreeOpenInFileManager, TreePaste,
-    TreeRemoveFromProject, TreeRename, TreeTrash,
+    TreeCollapse, TreeCopy, TreeCut, TreeExpand, TreeNewEntry, TreeNewFolder,
+    TreeOpenInFileManager, TreePaste, TreeRemoveFromProject, TreeRename, TreeTrash,
 };
 use zcv_path::AbsolutePathBuf;
 use zcv_ui::ContextMenu;
@@ -86,7 +86,8 @@ impl ProjectTreePanel {
         ContextMenu::build(window, cx, move |menu, _, cx| {
             let menu = menu
                 .context(focus)
-                .entry(shortcut_menu_entry("新建", TreeNewEntry, cx))
+                .entry(shortcut_menu_entry("新建文件", TreeNewEntry, cx))
+                .entry(shortcut_menu_entry("新建文件夹", TreeNewFolder, cx))
                 .separator()
                 .entry(shortcut_menu_entry("重命名", TreeRename, cx).disabled(is_root))
                 .entry(shortcut_menu_entry("剪切", TreeCut, cx).disabled(is_root))

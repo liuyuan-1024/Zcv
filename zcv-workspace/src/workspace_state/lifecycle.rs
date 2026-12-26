@@ -3,7 +3,10 @@
 use anyhow::Context as _;
 use zcv_ui::ConfirmAnswer;
 
-use super::*;
+use super::{
+    saving::{SaveIntent, SaveOutcome, format_conflict_detail, item_display_name, save_item},
+    *,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseIntent {
@@ -75,15 +78,15 @@ impl Workspace {
                     if dirty.is_empty() {
                         break;
                     }
+                    let summary = workspace.update(cx, |_, cx| {
+                        format_dirty_summary(&dirty, intent.description(), cx)
+                    })?;
                     let answer = workspace
                         .update_in(cx, |workspace, window, cx| {
                             window.activate_window();
                             workspace.request_confirm(
                                 "存在未保存的文件",
-                                Some(format!(
-                                    "{}前，请保存文件或明确放弃未保存编辑。",
-                                    intent.description()
-                                )),
+                                Some(summary),
                                 ConfirmButtons {
                                     confirm: "保存全部".into(),
                                     skip: Some("放弃编辑".into()),
@@ -95,22 +98,97 @@ impl Workspace {
                         })?
                         .await?;
                     match answer {
-                        ConfirmAnswer::Skip => break,
-                        ConfirmAnswer::Confirm => {
+                        ConfirmAnswer::Skip | ConfirmAnswer::SkipAll => break,
+                        ConfirmAnswer::Confirm | ConfirmAnswer::ConfirmAll => {
                             for item in dirty {
-                                let task = workspace.update_in(cx, |workspace, window, cx| {
-                                    if !item.is_dirty(cx) {
-                                        return Task::ready(Ok(saving::SaveOutcome::Completed));
+                                let save_result = workspace
+                                    .update_in(cx, |workspace, window, cx| {
+                                        if !item.is_dirty(cx) {
+                                            return Task::ready(Ok(SaveOutcome::Completed));
+                                        }
+                                        save_item(
+                                            item.as_ref(),
+                                            workspace.project.clone(),
+                                            SaveIntent::Manual(FileSaveConflictPolicy::Reject),
+                                            window,
+                                            cx,
+                                        )
+                                    })?
+                                    .await;
+                                if let Err(error) = save_result {
+                                    let conflicted = workspace.update(cx, |workspace, cx| {
+                                        let paths = item.conflicted_file_paths(cx);
+                                        if !paths.is_empty() {
+                                            for pane in workspace.center.panes() {
+                                                if pane
+                                                    .read(cx)
+                                                    .tabs()
+                                                    .any(|tab| tab.item_id() == item.item_id())
+                                                {
+                                                    return Some((pane, paths));
+                                                }
+                                            }
+                                        }
+                                        None
+                                    })?;
+                                    if let Some((pane, paths)) = conflicted {
+                                        let detail = format_conflict_detail(
+                                            &paths,
+                                            "覆盖将保存编辑器内容并继续；还原将放弃未保存编辑。",
+                                        );
+                                        let resolution = workspace
+                                            .update_in(cx, |workspace, window, cx| {
+                                                pane.update(cx, |pane, cx| {
+                                                    pane.activate_tab(item.item_id(), window, cx);
+                                                });
+                                                workspace.request_confirm(
+                                                    "文件已被外部修改",
+                                                    Some(detail),
+                                                    ConfirmButtons {
+                                                        confirm: "覆盖并继续".into(),
+                                                        skip: Some("还原磁盘版本".into()),
+                                                        cancel: "取消".into(),
+                                                    },
+                                                    window,
+                                                    cx,
+                                                )
+                                            })?
+                                            .await?;
+                                        match resolution {
+                                            ConfirmAnswer::Confirm | ConfirmAnswer::ConfirmAll => {
+                                                workspace
+                                                    .update_in(cx, |workspace, window, cx| {
+                                                        save_item(
+                                                            item.as_ref(),
+                                                            workspace.project.clone(),
+                                                            SaveIntent::Manual(
+                                                                FileSaveConflictPolicy::Overwrite,
+                                                            ),
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    })?
+                                                    .await
+                                                    .context("覆盖保存文件失败")?;
+                                            }
+                                            ConfirmAnswer::Skip | ConfirmAnswer::SkipAll => {
+                                                workspace
+                                                    .update_in(cx, |workspace, window, cx| {
+                                                        item.reload_conflicted_files(
+                                                            workspace.project.clone(),
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    })?
+                                                    .await
+                                                    .context("还原文件失败")?;
+                                            }
+                                            ConfirmAnswer::Cancel => return Ok(false),
+                                        }
+                                    } else {
+                                        return Err(error).context("保存文件失败");
                                     }
-                                    saving::save_item(
-                                        item.as_ref(),
-                                        workspace.project.clone(),
-                                        saving::SaveIntent::Manual(FileSaveConflictPolicy::Reject),
-                                        window,
-                                        cx,
-                                    )
-                                })?;
-                                task.await.context("保存文件失败")?;
+                                }
                             }
                         }
                         ConfirmAnswer::Cancel => return Ok(false),
@@ -204,6 +282,25 @@ impl Workspace {
         })
         .detach();
     }
+}
+
+fn format_dirty_summary(dirty: &[Box<dyn ItemHandle>], action: &str, cx: &App) -> String {
+    const MAX_LISTED: usize = 5;
+    let total = dirty.len();
+    let names = dirty
+        .iter()
+        .take(MAX_LISTED)
+        .map(|item| item_display_name(item.as_ref(), cx))
+        .collect::<Vec<_>>()
+        .join("、");
+    let suffix = if total > MAX_LISTED {
+        format!(" 等共 {total} 个文件")
+    } else {
+        String::new()
+    };
+    format!(
+        "以下 {total} 个文件存在未保存修改：{names}{suffix}。\n{action}前，请保存文件或明确放弃未保存编辑。"
+    )
 }
 
 #[cfg(test)]

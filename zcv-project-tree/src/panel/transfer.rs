@@ -197,6 +197,19 @@ impl ConflictSession {
         self.index += 1;
     }
 
+    /// 对所有尚未决策的冲突项批量应用同一决策。
+    pub(crate) fn record_remaining(&mut self, decision: ConflictDecision) {
+        while self.decisions.len() < self.items.len() {
+            self.decisions.push(decision);
+        }
+        self.index = self.items.len();
+    }
+
+    /// 尚未决策的冲突项数量。
+    pub(crate) fn remaining(&self) -> usize {
+        self.items.len().saturating_sub(self.decisions.len())
+    }
+
     /// 是否全部决策完成（会话可出队执行）。
     pub(crate) fn is_resolved(&self) -> bool {
         self.decisions.len() == self.items.len()

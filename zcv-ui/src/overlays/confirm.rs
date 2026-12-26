@@ -1,4 +1,4 @@
-//! `ConfirmOverlay` —— 确认浮层：半透明遮罩 + 居中卡片 + 三键选择（确认/跳过/取消）。
+//! `ConfirmOverlay` —— 确认浮层：半透明遮罩 + 居中卡片 + 多键选择（确认/全部确认/跳过/全部跳过/取消）。
 //!
 //! 数据型交互组件（回调直连，不走 action 分发）：宿主通过 `on_answer` 接收用户选择，键盘路径（如 escape 取消）由宿主的按键绑定承担，浮层自身不做焦点管理与键盘导航。
 
@@ -12,13 +12,17 @@ use zcv_theme::{color, scale};
 
 use crate::{Button, ButtonSize, ButtonStyle, FocusTrap, Surface, Text};
 
-/// 浮层三键选择的答案。
+/// 确认浮层按钮的答案。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfirmAnswer {
     /// 确认：执行当前项（如覆盖目标）。
     Confirm,
+    /// 全部确认：对所有剩余项执行确认。
+    ConfirmAll,
     /// 跳过：不执行当前项，继续下一项。
     Skip,
+    /// 全部跳过：对所有剩余项执行跳过。
+    SkipAll,
     /// 取消：整体中止，不执行任何剩余项。
     Cancel,
 }
@@ -27,6 +31,8 @@ type AnswerHandler = Rc<dyn Fn(ConfirmAnswer, &mut Window, &mut App)>;
 
 /// 卡片宽度上限：防止长确认文案把浮层拉得过宽，随 UI 字号等比缩放。
 const CARD_MAX_WIDTH: DefiniteLength = scale::structural(360.0);
+/// 含批量操作按钮（全部确认/全部跳过）时的卡片宽度上限。
+const BATCH_CARD_MAX_WIDTH: DefiniteLength = scale::structural(520.0);
 
 /// 确认浮层（Builder 模式）。
 ///
@@ -38,7 +44,9 @@ pub struct ConfirmOverlay {
     message: SharedString,
     detail: Option<SharedString>,
     confirm_label: SharedString,
+    confirm_all_label: Option<SharedString>,
     skip_label: Option<SharedString>,
+    skip_all_label: Option<SharedString>,
     cancel_label: SharedString,
     focus: Option<FocusHandle>,
     on_answer: AnswerHandler,
@@ -52,7 +60,9 @@ impl ConfirmOverlay {
             message: message.into(),
             detail: None,
             confirm_label: "确认".into(),
+            confirm_all_label: None,
             skip_label: Some("跳过".into()),
+            skip_all_label: None,
             cancel_label: "取消".into(),
             focus: None,
             // 默认空回调：未接线时点击静默，保证渲染与交互安全。
@@ -72,9 +82,21 @@ impl ConfirmOverlay {
         self
     }
 
+    /// 启用并设置「全部确认」按钮文案（如「全部覆盖」）。
+    pub fn confirm_all_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.confirm_all_label = Some(label.into());
+        self
+    }
+
     /// 设置跳过按钮文案。
     pub fn skip_label(mut self, label: impl Into<SharedString>) -> Self {
         self.skip_label = Some(label.into());
+        self
+    }
+
+    /// 启用并设置「全部跳过」按钮文案（如「全部跳过」）。
+    pub fn skip_all_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.skip_all_label = Some(label.into());
         self
     }
 
@@ -125,20 +147,36 @@ impl RenderOnce for ConfirmOverlay {
                 .on_click(move |_, window, cx| on_answer(answer, window, cx)),
             )
         };
+        let optional_button = |selector: &'static str,
+                               suffix: &'static str,
+                               label: Option<&SharedString>,
+                               answer: ConfirmAnswer| {
+            label.map(|label| action_button(selector, suffix, label, answer))
+        };
         let confirm = action_button(
             "confirm-overlay-confirm",
             "confirm",
             &self.confirm_label,
             ConfirmAnswer::Confirm,
         );
-        let skip = self.skip_label.as_ref().map(|skip_label| {
-            action_button(
-                "confirm-overlay-skip",
-                "skip",
-                skip_label,
-                ConfirmAnswer::Skip,
-            )
-        });
+        let confirm_all = optional_button(
+            "confirm-overlay-confirm-all",
+            "confirm-all",
+            self.confirm_all_label.as_ref(),
+            ConfirmAnswer::ConfirmAll,
+        );
+        let skip = optional_button(
+            "confirm-overlay-skip",
+            "skip",
+            self.skip_label.as_ref(),
+            ConfirmAnswer::Skip,
+        );
+        let skip_all = optional_button(
+            "confirm-overlay-skip-all",
+            "skip-all",
+            self.skip_all_label.as_ref(),
+            ConfirmAnswer::SkipAll,
+        );
         let cancel = action_button(
             "confirm-overlay-cancel",
             "cancel",
@@ -146,13 +184,18 @@ impl RenderOnce for ConfirmOverlay {
             ConfirmAnswer::Cancel,
         );
 
+        let has_batch_buttons = confirm_all.is_some() || skip_all.is_some();
         let card = Surface::modal(cx)
             .nested(ButtonSize::Loose.corner_radius(), scale::S10)
             .debug_selector(|| "confirm-overlay-card".into())
             .flex()
             .flex_col()
             .gap(scale::S8)
-            .max_w(CARD_MAX_WIDTH)
+            .max_w(if has_batch_buttons {
+                BATCH_CARD_MAX_WIDTH
+            } else {
+                CARD_MAX_WIDTH
+            })
             .child(
                 Text::lg(window, cx)
                     .font_weight(FontWeight::SEMIBOLD)
@@ -165,11 +208,14 @@ impl RenderOnce for ConfirmOverlay {
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .justify_end()
                     .gap(scale::S6)
                     .child(confirm)
+                    .when_some(confirm_all, |row, button| row.child(button))
                     .when_some(skip, |row, skip| row.child(skip))
+                    .when_some(skip_all, |row, button| row.child(button))
                     .child(cancel),
             );
 

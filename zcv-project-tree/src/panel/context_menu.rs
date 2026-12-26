@@ -4,8 +4,8 @@
 
 use gpui::{ClipboardEntry, Context, Entity, Pixels, Point, Window};
 use zcv_actions::{
-    CopyPath, CopyRelativePath, TreeCollapse, TreeCopy, TreeCut, TreeExpand, TreeNewEntry,
-    TreeOpenInFileManager, TreePaste, TreeRemoveFromProject, TreeRename, TreeTrash,
+    TreeCollapse, TreeCopy, TreeCut, TreeExpand, TreeNewEntry, TreeOpenInFileManager, TreePaste,
+    TreeRemoveFromProject, TreeRename, TreeTrash,
 };
 use zcv_path::AbsolutePathBuf;
 use zcv_ui::ContextMenu;
@@ -92,18 +92,13 @@ impl ProjectTreePanel {
                 .entry(shortcut_menu_entry("剪切", TreeCut, cx).disabled(is_root))
                 .entry(shortcut_menu_entry("复制", TreeCopy, cx).disabled(is_root))
                 .entry(shortcut_menu_entry("粘贴", TreePaste, cx).disabled(!can_paste))
-                .separator()
-                .entry(shortcut_menu_entry("复制绝对路径", CopyPath, cx))
-                .entry(
-                    shortcut_menu_entry("复制相对路径", CopyRelativePath, cx)
-                        .disabled(!can_copy_relative),
-                )
-                .separator()
-                .entry(shortcut_menu_entry(
-                    "在系统文件管理器中打开",
-                    TreeOpenInFileManager,
-                    cx,
-                ));
+                .separator();
+            let menu = zcv_workspace::append_selection_path_menu_entries(
+                menu,
+                can_copy_relative,
+                TreeOpenInFileManager,
+                cx,
+            );
             let menu = if is_dir {
                 menu.separator()
                     .entry(shortcut_menu_entry("展开", TreeExpand, cx))

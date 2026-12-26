@@ -16,7 +16,7 @@ use std::{
 use gpui::{
     App, Bounds, Context, DragMoveEvent, Entity, EventEmitter, ExternalPaths, FileDropEvent,
     FocusHandle, KeyContext, MouseButton, MouseExitEvent, Pixels, Point, ScrollStrategy, Task,
-    UniformListScrollHandle, WeakEntity, Window, div, point, prelude::*, px, relative,
+    WeakEntity, Window, div, point, prelude::*, px, relative,
 };
 use zcv_actions::TreeActivate;
 use zcv_editor::Editor;
@@ -27,7 +27,8 @@ use zcv_project::{
 };
 use zcv_theme::{color, fixed, scale};
 use zcv_ui::{
-    ConfirmOverlay, ContextMenuHost, Scrollbar, Text, ToastKind, TreeState, content_inset,
+    AUTOSCROLL_INTERVAL, ConfirmOverlay, ContextMenuHost, Text, ToastKind, TreeState,
+    UniformListScroll, content_inset,
 };
 use zcv_workspace::{DockPosition, OpenOptions, Panel, PanelEvent, Workspace};
 
@@ -49,8 +50,6 @@ use transfer::{ConflictSession, TreeClipboard};
 use undo::UndoManager;
 
 // ── Entity ──────────────────────────────────────────────────────────
-
-const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(16);
 
 /// 边缘滚动按面板高度的 15% / 5% 分区，避免窄边缘区在高面板上难以触发。
 fn drag_scroll_step(position: Point<Pixels>, bounds: Bounds<Pixels>) -> Pixels {
@@ -90,8 +89,7 @@ struct ProjectTreePanel {
     state: Rc<RefCell<TreeState<AbsolutePathBuf, ProjectTreeRow>>>,
     /// 当前活动文件（编辑器焦点所在文件），与选中行相互独立。
     active_path: Option<AbsolutePathBuf>,
-    scroll_handle: UniformListScrollHandle,
-    scrollbar: Scrollbar<UniformListScrollHandle>,
+    scroll: UniformListScroll,
     entry_name_editor: Entity<Editor>,
     name_edit_focus_subscription: Option<gpui::Subscription>,
     edit_state: Option<EditState>,
@@ -201,8 +199,6 @@ impl ProjectTreePanel {
             _ => {}
         })
         .detach();
-        let scroll_handle = UniformListScrollHandle::default();
-        let scrollbar = Scrollbar::vertical(scroll_handle.clone(), cx.entity_id());
         let undo_manager = UndoManager::new(cx.weak_entity(), project.downgrade(), cx);
         let mut this = Self {
             focus,
@@ -210,8 +206,7 @@ impl ProjectTreePanel {
             project,
             state: Rc::new(RefCell::new(state)),
             active_path: None,
-            scroll_handle,
-            scrollbar,
+            scroll: UniformListScroll::new(cx.entity_id()),
             entry_name_editor,
             name_edit_focus_subscription: None,
             edit_state: None,
@@ -351,8 +346,7 @@ impl ProjectTreePanel {
         });
         if let Some(index) = index {
             self.pending_reveal = None;
-            self.scroll_handle
-                .scroll_to_item(index, ScrollStrategy::Center);
+            self.scroll.scroll_to_item(index, ScrollStrategy::Center);
         }
     }
 
@@ -526,8 +520,7 @@ impl ProjectTreePanel {
                 .iter()
                 .position(|row| !row.is_new && row.path == path)
         }) {
-            self.scroll_handle
-                .scroll_to_item(index, ScrollStrategy::Center);
+            self.scroll.scroll_to_item(index, ScrollStrategy::Center);
         }
     }
 
@@ -651,7 +644,7 @@ impl ProjectTreePanel {
         if self.drag_scroll_task.is_some() || self.drag_scroll_step == Pixels::ZERO {
             return;
         }
-        let handle = self.scroll_handle.0.borrow().base_handle.clone();
+        let handle = self.scroll.handle().0.borrow().base_handle.clone();
         if !can_scroll(
             handle.offset().y,
             handle.max_offset().y,
@@ -679,7 +672,7 @@ impl ProjectTreePanel {
                 if !matches!(running, Ok(true)) {
                     break;
                 }
-                cx.background_executor().timer(DRAG_SCROLL_INTERVAL).await;
+                cx.background_executor().timer(AUTOSCROLL_INTERVAL).await;
             }
         }));
     }
@@ -731,8 +724,7 @@ impl gpui::Render for ProjectTreePanel {
                     .flex()
                     .flex_col()
                     .child(render_list(
-                        &self.scroll_handle,
-                        &self.scrollbar,
+                        &self.scroll,
                         len,
                         is_focused,
                         render_context,

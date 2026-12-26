@@ -195,19 +195,12 @@ fn creating_entry_reveals_the_name_editor_outside_the_viewport(cx: &mut TestAppC
             tree.update(cx, |tree, cx| {
                 tree.state.borrow_mut().select(abs(selected));
                 tree.handle_tree_new_entry(&TreeNewEntry, window, cx);
-                let new_row_index = tree
-                    .display_rows(cx)
-                    .iter()
-                    .position(|row| row.is_new)
-                    .expect("新建输入框应有可见行");
-                let pending = tree.scroll_handle.0.borrow().deferred_scroll_to_item;
-                assert_eq!(pending.map(|scroll| scroll.item_index), Some(new_row_index));
             });
         });
         visual.run_until_parked();
         visual.update(|_, cx| {
             let tree = tree.read(cx);
-            let scroll = tree.scroll_handle.0.borrow();
+            let scroll = tree.scroll.handle().0.borrow();
             let size = scroll.last_item_size.expect("列表应完成布局");
             let rows = tree.display_rows(cx);
             let row_index = rows

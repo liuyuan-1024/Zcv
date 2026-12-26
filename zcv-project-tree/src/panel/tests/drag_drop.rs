@@ -172,17 +172,17 @@ fn edge_scroll_sleeps_at_boundary_and_resumes_when_directory_expands(cx: &mut Te
         tree.rebuild_rows(cx);
     });
     cx.run_until_parked();
-    cx.executor().advance_clock(DRAG_SCROLL_INTERVAL);
+    cx.executor().advance_clock(AUTOSCROLL_INTERVAL);
     cx.run_until_parked();
     let handle = cx.read_entity(&tree, |tree, _| {
-        tree.scroll_handle.0.borrow().base_handle.clone()
+        tree.scroll.handle().0.borrow().base_handle.clone()
     });
     assert!(
         handle.offset().y < Pixels::ZERO,
         "指针不动时新增可滚动内容应恢复滚动"
     );
     handle.set_offset(point(px(0.), -handle.max_offset().y + px(2.)));
-    cx.executor().advance_clock(DRAG_SCROLL_INTERVAL);
+    cx.executor().advance_clock(AUTOSCROLL_INTERVAL);
     cx.run_until_parked();
     assert!((handle.offset().y + handle.max_offset().y).abs() < px(1.));
     cx.read_entity(&tree, |tree, _| assert!(tree.drag_scroll_task.is_none()));
@@ -195,7 +195,7 @@ fn edge_scroll_sleeps_at_boundary_and_resumes_when_directory_expands(cx: &mut Te
         "反向拖动应立即恢复滚动"
     );
     handle.set_offset(point(px(0.), px(-2.)));
-    cx.executor().advance_clock(DRAG_SCROLL_INTERVAL);
+    cx.executor().advance_clock(AUTOSCROLL_INTERVAL);
     cx.run_until_parked();
     assert_eq!(handle.offset().y, Pixels::ZERO);
     cx.read_entity(&tree, |tree, _| assert!(tree.drag_scroll_task.is_none()));
@@ -230,12 +230,12 @@ fn external_drag_keeps_scrolling_at_edge_and_stops_on_exit(cx: &mut TestAppConte
     cx.run_until_parked();
     let first_offset = cx.read_entity(&tree, |tree, _| {
         assert!(tree.drag_scroll_task.is_some(), "靠近底边应启动滚动任务");
-        tree.scroll_handle.0.borrow().base_handle.offset().y
+        tree.scroll.handle().0.borrow().base_handle.offset().y
     });
-    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.executor().advance_clock(AUTOSCROLL_INTERVAL);
     cx.run_until_parked();
     let next_offset = cx.read_entity(&tree, |tree, _| {
-        tree.scroll_handle.0.borrow().base_handle.offset().y
+        tree.scroll.handle().0.borrow().base_handle.offset().y
     });
     assert!(next_offset < first_offset, "指针不动时列表仍应继续向下滚动");
 
@@ -246,13 +246,13 @@ fn external_drag_keeps_scrolling_at_edge_and_stops_on_exit(cx: &mut TestAppConte
     cx.run_until_parked();
     let before_next_tick = cx.read_entity(&tree, |tree, _| {
         assert_eq!(tree.drag_scroll_step, px(-5.));
-        tree.scroll_handle.0.borrow().base_handle.offset().y
+        tree.scroll.handle().0.borrow().base_handle.offset().y
     });
     assert_eq!(before_next_tick, next_offset, "更新速度不应重启滚动任务");
-    cx.executor().advance_clock(DRAG_SCROLL_INTERVAL);
+    cx.executor().advance_clock(AUTOSCROLL_INTERVAL);
     cx.run_until_parked();
     let slowed_offset = cx.read_entity(&tree, |tree, _| {
-        tree.scroll_handle.0.borrow().base_handle.offset().y
+        tree.scroll.handle().0.borrow().base_handle.offset().y
     });
     assert_eq!(
         slowed_offset,
@@ -276,12 +276,12 @@ fn external_drag_keeps_scrolling_at_edge_and_stops_on_exit(cx: &mut TestAppConte
     cx.run_until_parked();
     let exit_offset = cx.read_entity(&tree, |tree, _| {
         assert!(tree.drag_scroll_task.is_none(), "外部拖拽离开后应停止滚动");
-        tree.scroll_handle.0.borrow().base_handle.offset().y
+        tree.scroll.handle().0.borrow().base_handle.offset().y
     });
-    cx.executor().advance_clock(Duration::from_millis(32));
+    cx.executor().advance_clock(AUTOSCROLL_INTERVAL * 2);
     cx.run_until_parked();
     let stopped_offset = cx.read_entity(&tree, |tree, _| {
-        tree.scroll_handle.0.borrow().base_handle.offset().y
+        tree.scroll.handle().0.borrow().base_handle.offset().y
     });
     assert_eq!(stopped_offset, exit_offset, "离开后滚动位置应保持不变");
 }
@@ -318,12 +318,12 @@ fn internal_drag_keeps_scrolling_at_edge(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let first_offset = cx.read_entity(&tree, |tree, _| {
         assert!(tree.drag_scroll_task.is_some(), "内部拖拽也应启动滚动任务");
-        tree.scroll_handle.0.borrow().base_handle.offset().y
+        tree.scroll.handle().0.borrow().base_handle.offset().y
     });
-    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.executor().advance_clock(AUTOSCROLL_INTERVAL);
     cx.run_until_parked();
     let next_offset = cx.read_entity(&tree, |tree, _| {
-        tree.scroll_handle.0.borrow().base_handle.offset().y
+        tree.scroll.handle().0.borrow().base_handle.offset().y
     });
     assert!(next_offset < first_offset, "内部拖拽停在边缘时应继续滚动");
 

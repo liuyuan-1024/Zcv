@@ -202,8 +202,7 @@ impl ProjectTreePanel {
             .collect::<Vec<_>>();
         if let Some((index, path)) = neighbor {
             self.state.borrow_mut().select(path);
-            self.scroll_handle
-                .scroll_to_item(index, ScrollStrategy::Nearest);
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
         } else if self.state.borrow().rows().is_empty() {
             self.state.borrow_mut().clear_selection();
         }

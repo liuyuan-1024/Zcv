@@ -4,14 +4,13 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     App, ClickEvent, Div, ElementId, Entity, ExternalPaths, Fill, FocusHandle, ListSizingBehavior,
-    StyleRefinement, UniformListScrollHandle, WeakEntity, Window, div, prelude::*, uniform_list,
+    StyleRefinement, WeakEntity, Window, div, prelude::*, uniform_list,
 };
 use zcv_editor::Editor;
-use zcv_git::{FileStatus, FileStatusTone};
 use zcv_path::AbsolutePathBuf;
 use zcv_theme::color;
 use zcv_ui::{
-    MouseInteraction, Scrollbar, TreeNodeRow, TreeState, selection_border, tree_row_label,
+    MouseInteraction, TreeNodeRow, TreeState, UniformListScroll, selection_border, tree_row_label,
     tree_vertical_inset,
 };
 use zcv_workspace::OpenOptions;
@@ -22,17 +21,6 @@ use super::{
     editing::{EditOperation, EditState},
     transfer::TransferOrigin,
 };
-
-fn git_status_color(status: FileStatus, cx: &App) -> Option<gpui::Rgba> {
-    let colors = color::current(cx);
-    status.display_tone().map(|tone| match tone {
-        FileStatusTone::Conflict => colors.status_conflict,
-        FileStatusTone::Deleted => colors.version_control_deleted,
-        FileStatusTone::Modified => colors.version_control_modified,
-        FileStatusTone::Added => colors.version_control_added,
-        FileStatusTone::Ignored => colors.text_placeholder,
-    })
-}
 
 impl ProjectTreePanel {
     pub(super) fn drag_marked_snapshot(&mut self) -> Rc<[AbsolutePathBuf]> {
@@ -90,49 +78,47 @@ pub(super) fn render_empty_state(cx: &App) -> Div {
     zcv_ui::centered_empty_state(cx).child("没有打开的项目")
 }
 pub(super) fn render_list(
-    scroll_handle: &UniformListScrollHandle,
-    scrollbar: &Scrollbar<UniformListScrollHandle>,
+    scroll: &UniformListScroll,
     len: usize,
     is_focused: bool,
     render_context: ProjectTreeRenderContext,
     window: &Window,
     cx: &App,
 ) -> gpui::UniformList {
-    let handle = scroll_handle.clone();
-
-    uniform_list("project-tree-list", len, move |range, window, cx| {
-        let render_context = render_context.clone();
-        let state = render_context.state.borrow();
-        let rows = &render_context.rows;
-        range
-            .filter_map(|i| rows.get(i))
-            .map(|row| {
-                let sel = row.is_new || state.selected() == Some(&row.path);
-                let marked = !row.is_new && render_context.active_path.as_ref() == Some(&row.path);
-                let in_set = !row.is_new && state.is_in_selection_set(&row.path);
-                render_row(
-                    row,
-                    RowVisualState {
-                        selected: sel,
-                        marked,
-                        in_set,
-                        focused: is_focused,
-                    },
-                    render_context.clone(),
-                    window,
-                    cx,
-                )
-                .into_any_element()
-            })
-            .collect()
-    })
-    // Infer：列表高度随内容自适应（不超过可用空间），行数不足时由空白区域占据剩余空间。
-    // py 设在 uniform_list 自身上：静止时首末行保持光学留白，滚动时内容直抵顶/底边线再平滑裁剪。
-    .w_full()
-    .py(tree_vertical_inset(window, cx))
-    .with_sizing_behavior(ListSizingBehavior::Infer)
-    .track_scroll(&handle)
-    .with_decoration(scrollbar.clone())
+    scroll.bind(
+        uniform_list("project-tree-list", len, move |range, window, cx| {
+            let render_context = render_context.clone();
+            let state = render_context.state.borrow();
+            let rows = &render_context.rows;
+            range
+                .filter_map(|i| rows.get(i))
+                .map(|row| {
+                    let sel = row.is_new || state.selected() == Some(&row.path);
+                    let marked =
+                        !row.is_new && render_context.active_path.as_ref() == Some(&row.path);
+                    let in_set = !row.is_new && state.is_in_selection_set(&row.path);
+                    render_row(
+                        row,
+                        RowVisualState {
+                            selected: sel,
+                            marked,
+                            in_set,
+                            focused: is_focused,
+                        },
+                        render_context.clone(),
+                        window,
+                        cx,
+                    )
+                    .into_any_element()
+                })
+                .collect()
+        })
+        // Infer：列表高度随内容自适应（不超过可用空间），行数不足时由空白区域占据剩余空间。
+        // py 设在 uniform_list 自身上：静止时首末行保持光学留白，滚动时内容直抵顶/底边线再平滑裁剪。
+        .w_full()
+        .py(tree_vertical_inset(window, cx))
+        .with_sizing_behavior(ListSizingBehavior::Infer),
+    )
 }
 
 /// 渲染列表下方的空白区域：交互语义统一为「视为主根（首个根）目录」。
@@ -296,7 +282,7 @@ pub(super) fn render_row(
             None
         } else {
             row.git_status
-                .and_then(|status| git_status_color(status, cx))
+                .and_then(|status| zcv_workspace::git_status_color(status, cx))
         };
         tree_row_label(name)
             .when(row.is_ignored, |element| {

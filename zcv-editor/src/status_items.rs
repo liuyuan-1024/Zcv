@@ -26,44 +26,46 @@ use zcv_workspace::{ItemHandle, StatusItemView, Workspace};
 
 use crate::Editor;
 
+fn active_source_editor(item: Option<&dyn ItemHandle>, cx: &App) -> Option<Entity<Editor>> {
+    item.filter(|item| item.as_preview_item(cx).is_none())
+        .and_then(|item| item.act_as::<Editor>(cx))
+}
+
+fn bind_source_text<T: 'static>(
+    view: &mut T,
+    editor: Option<Entity<Editor>>,
+    cx: &mut Context<T>,
+    sync: impl Fn(&mut T, Option<&Editor>, &App) + 'static,
+) -> Option<Subscription> {
+    sync(view, editor.as_ref().map(|editor| editor.read(cx)), cx);
+    cx.notify();
+    editor.map(|editor| {
+        cx.observe(&editor, move |view, editor, cx| {
+            sync(view, Some(editor.read(cx)), cx);
+            cx.notify();
+        })
+    })
+}
+
 /// 底栏光标位置显示。
+#[derive(Default)]
 struct CursorPosition {
     cursor_text: String,
     can_navigate: bool,
     _subscription: Option<Subscription>,
 }
 
-impl CursorPosition {
-    fn new() -> Self {
-        Self {
-            cursor_text: String::new(),
-            can_navigate: false,
-            _subscription: None,
-        }
-    }
-}
-
 impl StatusItemView for CursorPosition {
     fn set_active_pane_item(&mut self, item: Option<&dyn ItemHandle>, cx: &mut Context<Self>) {
-        self._subscription = None;
-
-        let editor = item
-            .filter(|item| item.as_preview_item(cx).is_none())
-            .and_then(|item| item.act_as::<Editor>(cx));
+        let editor = active_source_editor(item, cx);
         self.can_navigate =
             editor.is_some() && item.is_some_and(|item| item.can_navigate_to_line_column(cx));
 
-        if let Some(editor) = editor {
-            self._subscription = Some(cx.observe(&editor, |this, editor, cx| {
-                this.cursor_text = editor.read(cx).cursor_text(cx);
-                cx.notify();
-            }));
-            self.cursor_text = editor.read(cx).cursor_text(cx);
-        } else {
-            self.cursor_text = String::new();
-        }
-
-        cx.notify();
+        self._subscription = bind_source_text(self, editor, cx, |this, editor, cx| {
+            this.cursor_text = editor
+                .map(|editor| editor.cursor_text(cx))
+                .unwrap_or_default();
+        });
     }
 }
 
@@ -85,46 +87,21 @@ impl Render for CursorPosition {
 }
 
 /// 底栏当前语言显示。
+#[derive(Default)]
 struct ActiveBufferLanguage {
     language: String,
     _subscription: Option<Subscription>,
 }
 
-impl ActiveBufferLanguage {
-    fn new() -> Self {
-        Self {
-            language: String::new(),
-            _subscription: None,
-        }
-    }
-
-    fn sync_language(&mut self, editor: &Entity<Editor>, cx: &mut Context<Self>) {
-        self.language = editor
-            .read(cx)
-            .language_name(cx)
-            .map(|name| name.to_owned())
-            .unwrap_or_default();
-    }
-}
-
 impl StatusItemView for ActiveBufferLanguage {
     fn set_active_pane_item(&mut self, item: Option<&dyn ItemHandle>, cx: &mut Context<Self>) {
-        self._subscription = None;
-
-        let editor = item
-            .filter(|item| item.as_preview_item(cx).is_none())
-            .and_then(|item| item.act_as::<Editor>(cx));
-        if let Some(editor) = editor {
-            self._subscription = Some(cx.observe(&editor, |this, editor, cx| {
-                this.sync_language(&editor, cx);
-                cx.notify();
-            }));
-            self.sync_language(&editor, cx);
-        } else {
-            self.language = String::new();
-        }
-
-        cx.notify();
+        let editor = active_source_editor(item, cx);
+        self._subscription = bind_source_text(self, editor, cx, |this, editor, cx| {
+            this.language = editor
+                .and_then(|editor| editor.language_name(cx))
+                .map(str::to_owned)
+                .unwrap_or_default();
+        });
     }
 }
 
@@ -295,9 +272,7 @@ impl BufferSettings {
 
 impl StatusItemView for BufferSettings {
     fn set_active_pane_item(&mut self, item: Option<&dyn ItemHandle>, cx: &mut Context<Self>) {
-        let editor = item
-            .filter(|item| item.as_preview_item(cx).is_none())
-            .and_then(|item| item.act_as::<Editor>(cx));
+        let editor = active_source_editor(item, cx);
         if self.editor.as_ref().map(|editor| editor.entity_id())
             == editor.as_ref().map(Entity::entity_id)
         {
@@ -801,9 +776,9 @@ pub fn install_status_items(workspace: &mut Workspace, cx: &mut Context<Workspac
     let project = workspace.project().downgrade();
     let status_bar = workspace.status_bar().clone();
     status_bar.update(cx, |bar, cx| {
-        bar.add_right_item(cx.new(|_| CursorPosition::new()), cx);
+        bar.add_right_item(cx.new(|_| CursorPosition::default()), cx);
         bar.add_right_item(cx.new(|cx| BufferSettings::new(Some(project), cx)), cx);
-        bar.add_right_item(cx.new(|_| ActiveBufferLanguage::new()), cx);
+        bar.add_right_item(cx.new(|_| ActiveBufferLanguage::default()), cx);
     });
 }
 

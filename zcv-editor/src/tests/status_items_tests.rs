@@ -70,14 +70,14 @@ impl PreviewItem for SourcePreview {
 
 #[gpui::test]
 fn status_items_start_without_projection(cx: &mut TestAppContext) {
-    let cursor = cx.new(|_| CursorPosition::new());
-    let language = cx.new(|_| ActiveBufferLanguage::new());
+    let cursor = cx.new(|_| CursorPosition::default());
+    let language = cx.new(|_| ActiveBufferLanguage::default());
     cx.read_entity(&cursor, |item, _| assert!(item.cursor_text.is_empty()));
     cx.read_entity(&language, |item, _| assert!(item.language.is_empty()));
 }
 
 #[gpui::test]
-fn preview_hides_source_cursor_and_language(cx: &mut TestAppContext) {
+fn preview_clears_source_status_items(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     cx.update(|cx| crate::init(cx, Arc::new(LanguageRegistry::new())));
     let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
@@ -85,10 +85,19 @@ fn preview_hides_source_cursor_and_language(cx: &mut TestAppContext) {
         focus: cx.focus_handle(),
         source: editor.clone(),
     });
+    let settings = cx.new(|cx| BufferSettings::new(None, cx));
+    settings.update(cx, |settings, cx| {
+        settings.set_active_pane_item(Some(&editor), cx);
+        assert!(settings.active_buffer(cx).is_some());
+        settings.set_active_pane_item(Some(&preview), cx);
+        assert!(settings.active_buffer(cx).is_none());
+    });
     let preview: Box<dyn ItemHandle> = Box::new(preview);
-    let cursor = cx.new(|_| CursorPosition::new());
-    let language = cx.new(|_| ActiveBufferLanguage::new());
+    let cursor = cx.new(|_| CursorPosition::default());
+    let language = cx.new(|_| ActiveBufferLanguage::default());
     cursor.update(cx, |cursor, cx| {
+        cursor.set_active_pane_item(Some(&editor), cx);
+        assert!(!cursor.cursor_text.is_empty());
         cursor.set_active_pane_item(Some(preview.as_ref()), cx)
     });
     language.update(cx, |language, cx| {

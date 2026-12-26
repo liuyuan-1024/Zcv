@@ -250,6 +250,7 @@ impl Render for StepperInput {
                 .debug_selector(|| "stepper-value".into())
                 .child(
                     Button::text("value", self.display.to_string())
+                        .color(color::current(cx).text)
                         .label("输入数值")
                         .keyboard_focusable()
                         .on_click(cx.listener(|this, _, window, cx| this.begin(window, cx))),

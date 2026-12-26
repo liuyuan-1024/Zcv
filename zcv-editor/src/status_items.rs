@@ -520,7 +520,7 @@ impl Render for IndentationSettings {
                 .justify_between()
                 .gap(scale::S16)
                 .child(
-                    Text::styled(TextSize::Base, TextTone::Primary, window, cx)
+                    Text::styled(TextSize::Base, TextTone::Muted, window, cx)
                         .whitespace_nowrap()
                         .child(title),
                 )

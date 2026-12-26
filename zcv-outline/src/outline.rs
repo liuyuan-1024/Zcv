@@ -6,14 +6,15 @@
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use gpui::{
-    App, Context, Entity, FocusHandle, Render, Subscription, Task, UniformListScrollHandle, Window,
-    div, prelude::*, uniform_list,
+    App, Context, Entity, FocusHandle, Render, Subscription, Task, Window, div, prelude::*,
+    uniform_list,
 };
 use zcv_editor::{Editor, EditorEvent, OutlineEntry, OutlineVersion};
 use zcv_language::LanguageRegistry;
 use zcv_theme::color;
 use zcv_ui::{
-    Scrollbar, bar_height, centered_empty_state, content_inset, search_box, tree_vertical_inset,
+    UniformListScroll, bar_height, centered_empty_state, content_inset, search_box,
+    tree_vertical_inset,
 };
 use zcv_workspace::{Pane, Panel, PanelEvent, Workspace, WorkspaceEvent};
 
@@ -41,8 +42,7 @@ pub struct OutlinePanel {
     /// 面板是否可见且被 Dock 激活；不可见时不计算。
     active: bool,
     collapsed_rows: HashSet<OutlineRowKey>,
-    scroll_handle: UniformListScrollHandle,
-    scrollbar: Scrollbar<UniformListScrollHandle>,
+    scroll: UniformListScroll,
 }
 
 /// 组合文档持续变化时合并重算的防抖窗口。
@@ -84,7 +84,6 @@ impl OutlinePanel {
                 WorkspaceEvent::PaneAdded(_) | WorkspaceEvent::PaneRemoved(_) => {}
             },
         );
-        let scroll_handle = UniformListScrollHandle::default();
         let mut panel = Self {
             focus: cx.focus_handle(),
             active_editor: None,
@@ -99,8 +98,7 @@ impl OutlinePanel {
             refresh_task: None,
             active: false,
             collapsed_rows: HashSet::new(),
-            scrollbar: Scrollbar::vertical(scroll_handle.clone(), cx.entity_id()),
-            scroll_handle,
+            scroll: UniformListScroll::new(cx.entity_id()),
         };
         panel.refresh_active_editor(&initial_pane, cx);
         panel
@@ -246,77 +244,79 @@ impl Render for OutlinePanel {
         let search = search_box(self.search_input.clone().into_any_element(), window, cx)
             .h(bar_height(window, cx));
         let rows_len = self.visible_rows.len();
-        let list = uniform_list(
-            "outline-items",
-            rows_len,
-            cx.processor(|panel, range: std::ops::Range<usize>, window, cx| {
-                let weak_panel = cx.weak_entity();
-                range
-                    .map(|index| {
-                        let (row, has_children, collapsed) = panel.visible_rows[index].clone();
-                        let editor = panel.active_editor.clone();
-                        let source_editor_id = panel.active_editor.as_ref().map(Entity::entity_id);
-                        let pane = panel.active_pane.clone();
-                        let highlights = match &row.kind {
-                            OutlineRowKind::Symbol(entry) => {
-                                Editor::outline_item_highlights(&entry.item, cx)
-                            }
-                            OutlineRowKind::Directory { .. } | OutlineRowKind::File { .. } => {
-                                Vec::new()
-                            }
-                        };
-                        let weak_panel_for_toggle = weak_panel.clone();
-                        outline_item::render(
-                            row,
-                            outline_item::OutlineItemFold {
-                                has_children,
-                                collapsed,
-                            },
-                            highlights,
-                            window,
-                            cx,
-                            move |key, cx| {
-                                if let Some(panel) = weak_panel_for_toggle.upgrade() {
-                                    panel.update(cx, |panel, cx| panel.toggle_row(key, cx));
+        let list = self.scroll.bind(
+            uniform_list(
+                "outline-items",
+                rows_len,
+                cx.processor(|panel, range: std::ops::Range<usize>, window, cx| {
+                    let weak_panel = cx.weak_entity();
+                    range
+                        .map(|index| {
+                            let (row, has_children, collapsed) = panel.visible_rows[index].clone();
+                            let editor = panel.active_editor.clone();
+                            let source_editor_id =
+                                panel.active_editor.as_ref().map(Entity::entity_id);
+                            let pane = panel.active_pane.clone();
+                            let highlights = match &row.kind {
+                                OutlineRowKind::Symbol(entry) => {
+                                    Editor::outline_item_highlights(&entry.item, cx)
                                 }
-                            },
-                            move |entry, click_count, window, cx| {
-                                if let Some(editor) = editor.clone() {
-                                    editor.update(cx, |editor, cx| {
-                                        editor.navigate_to_outline_item(&entry.item, cx);
+                                OutlineRowKind::Directory { .. } | OutlineRowKind::File { .. } => {
+                                    Vec::new()
+                                }
+                            };
+                            let weak_panel_for_toggle = weak_panel.clone();
+                            outline_item::render(
+                                row,
+                                outline_item::OutlineItemFold {
+                                    has_children,
+                                    collapsed,
+                                },
+                                highlights,
+                                window,
+                                cx,
+                                move |key, cx| {
+                                    if let Some(panel) = weak_panel_for_toggle.upgrade() {
+                                        panel.update(cx, |panel, cx| panel.toggle_row(key, cx));
+                                    }
+                                },
+                                move |entry, click_count, window, cx| {
+                                    if let Some(editor) = editor.clone() {
+                                        editor.update(cx, |editor, cx| {
+                                            editor.navigate_to_outline_item(&entry.item, cx);
+                                        });
+                                    }
+                                    // 导航只更新源码选择；活动呈现者若为预览等非编辑器 Item，
+                                    // 再把同一源码锚点交给它揭示，避免只滚动隐藏的源码编辑器。
+                                    let anchor = entry.item.name_range.start;
+                                    let active = pane.read(cx).active_item().map(|item| {
+                                        (
+                                            item.item_id(),
+                                            item.boxed_clone(),
+                                            item.item_focus_handle(cx),
+                                        )
                                     });
-                                }
-                                // 导航只更新源码选择；活动呈现者若为预览等非编辑器 Item，
-                                // 再把同一源码锚点交给它揭示，避免只滚动隐藏的源码编辑器。
-                                let anchor = entry.item.name_range.start;
-                                let active = pane.read(cx).active_item().map(|item| {
-                                    (
-                                        item.item_id(),
-                                        item.boxed_clone(),
-                                        item.item_focus_handle(cx),
-                                    )
-                                });
-                                let Some((active_id, active_item, focus_handle)) = active else {
-                                    return;
-                                };
-                                let is_source_editor = source_editor_id == Some(active_id);
-                                if !is_source_editor {
-                                    active_item.reveal_source_anchor(anchor, cx);
-                                }
-                                // 单击保持焦点在大纲面板，双击才把焦点交给活动呈现者。
-                                if click_count >= 2 {
-                                    window.focus(&focus_handle, cx);
-                                }
-                            },
-                        )
-                    })
-                    .collect()
-            }),
-        )
-        .size_full()
-        .py(tree_vertical_inset(window, cx))
-        .track_scroll(&self.scroll_handle)
-        .with_decoration(self.scrollbar.clone());
+                                    let Some((active_id, active_item, focus_handle)) = active
+                                    else {
+                                        return;
+                                    };
+                                    let is_source_editor = source_editor_id == Some(active_id);
+                                    if !is_source_editor {
+                                        active_item.reveal_source_anchor(anchor, cx);
+                                    }
+                                    // 单击保持焦点在大纲面板，双击才把焦点交给活动呈现者。
+                                    if click_count >= 2 {
+                                        window.focus(&focus_handle, cx);
+                                    }
+                                },
+                            )
+                        })
+                        .collect()
+                }),
+            )
+            .size_full()
+            .py(tree_vertical_inset(window, cx)),
+        );
 
         let content = if rows_len == 0 {
             let message = if self.active_editor.is_some() {

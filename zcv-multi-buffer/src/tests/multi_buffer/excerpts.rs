@@ -758,3 +758,21 @@ fn trailing_excerpt_without_newline_maps_all_output_lines(cx: &mut TestAppContex
     assert_eq!(snapshot.display_source_line(Line::new(1)), Some(7));
     assert!(snapshot.excerpt_for_output_line(2).is_none());
 }
+
+#[gpui::test]
+fn rejected_last_excerpt_does_not_leave_a_separator(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let source = singleton("a.rs", "中", cx);
+    let combined = cx.new(MultiBuffer::empty);
+    combined.update(cx, |buffer, cx| {
+        let excerpt = |end| {
+            ExcerptRange::new(
+                source.clone(),
+                TextRange::new(ByteOffset::ZERO, ByteOffset::new(end)).unwrap(),
+                Vec::new(),
+            )
+        };
+        buffer.set_excerpts_for_path(vec![excerpt(3), excerpt(1)], cx);
+        assert_eq!(buffer.snapshot(cx).text_bytes(), "中".as_bytes());
+    });
+}

@@ -269,18 +269,18 @@ impl MultiBufferSnapshot {
     ///
     /// 全文范围直接取输出树摘要；其余范围沿映射游标逐段聚合，每段只测量与查询区间相交的部分。
     /// 行宽维度不做前缀相减，因此最长行、首行宽度与源范围摘要始终一致。
-    pub fn text_summary_for_range(&self, range: MultiBufferRange) -> TextResult<MBTextSummary> {
+    pub fn text_summary_for_range(&self, range: MultiBufferRange) -> TextResult<TextSummary> {
         let start = range.start().get();
         let end = range.end().get();
         self.ensure_output_boundary(range.start())?;
         self.ensure_output_boundary(range.end())?;
         if start >= end {
-            return Ok(MBTextSummary::default());
+            return Ok(TextSummary::default());
         }
         if start == 0 && end == self.len_bytes().get() {
             return Ok(self.diff_transforms.summary().output);
         }
-        let mut summary = MBTextSummary::default();
+        let mut summary = TextSummary::default();
         let mut cursor = MultiBufferCursor::new(
             &self.excerpts,
             &self.diff_transforms,
@@ -308,16 +308,13 @@ impl MultiBufferSnapshot {
                         .ok_or(CoordinateError::OutOfBounds(range.start().into()))?;
                     let byte_start = region.source_range.start().get() + from;
                     let byte_end = region.source_range.start().get() + content_to;
-                    summary += snapshot_range_summary(
-                        &source.text,
+                    summary += source.text.text_summary_for_range(
                         TextRange::new(ByteOffset::new(byte_start), ByteOffset::new(byte_end))
                             .expect("组合区间子范围必须正序"),
-                    )
-                    .ok_or(CoordinateError::OutOfBounds(range.start().into()))?
-                    .0;
+                    )?;
                 }
                 if to > content_len {
-                    summary += MBTextSummary::newline();
+                    summary += TextSummary::newline();
                 }
             }
             cursor.next();

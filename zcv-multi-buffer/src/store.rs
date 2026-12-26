@@ -18,7 +18,7 @@ mod snapshot_text;
 mod snapshot_topology;
 
 use coordinates::*;
-pub use coordinates::{MBTextSummary, MultiBufferOffset, MultiBufferRange};
+pub use coordinates::{MultiBufferOffset, MultiBufferRange};
 use cursor::*;
 pub use cursor::{MultiBufferCoordinateCursor, MultiBufferLineCursor};
 pub use diff_projection::{
@@ -51,8 +51,8 @@ use zcv_text::{
     Affinity, Anchor, Buffer, BufferConfig, BufferId, BufferVersion, ByteOffset, CharOffset,
     CoordinateError, Edit, Line, LineIndent, LogicalColumn, MovementDirection, MovementUnit,
     Position, PositionMap, Snapshot, Stickiness, StorageError, TextChangeBatch, TextError,
-    TextRange, TextRead, TextResult, TextSubscription, TransactionError, TransactionId,
-    TransactionMetadata, Utf16Offset, WordBoundaryPolicy,
+    TextRange, TextRead, TextResult, TextSubscription, TextSummary, TransactionError,
+    TransactionId, TransactionMetadata, Utf16Offset, WordBoundaryPolicy,
 };
 
 use crate::{PathKey, PathKeyIndex, PathOrder};
@@ -142,10 +142,6 @@ impl ExcerptRange {
             Some(path) => PathKey::for_project_path(path.clone(), order),
             None => path_key_for_source(self.source.read(cx), order),
         }
-    }
-
-    fn file_path(&self, cx: &App) -> PathBuf {
-        self.source.read(cx).file_path().unwrap_or_default()
     }
 
     pub fn with_display_path(mut self, path: impl Into<PathBuf>) -> Self {
@@ -416,7 +412,7 @@ struct Excerpt {
     source_range: ExcerptContext,
     source_start_line: usize,
     /// 片段真实内容的多维摘要（不含分隔用的合成换行）。
-    text_summary: MBTextSummary,
+    text_summary: TextSummary,
     /// 结构分隔换行，与源末尾是否已有换行无关；仅 excerpt 增删或重排时改变。
     adds_newline: bool,
     /// 该片段内真实内容匹配的源范围（搜索高亮用；diff 片段为空）。
@@ -444,7 +440,7 @@ struct OutputRegion {
     source_range: ExcerptContext,
     source_start_line: usize,
     /// 片段真实内容的多维摘要（不含分隔用的合成换行）。
-    text_summary: MBTextSummary,
+    text_summary: TextSummary,
     /// 片段末尾是否为分隔补出了一个合成换行；决定该 item 在组合文本中的输出长度。
     adds_newline: bool,
     /// 该片段内真实内容匹配的源范围（搜索高亮用；diff 片段为空）。
@@ -464,7 +460,7 @@ struct DeletedHunkRegion {
     source_id: EntityId,
     source_range: ExcerptContext,
     source_start_line: usize,
-    text_summary: MBTextSummary,
+    text_summary: TextSummary,
     adds_newline: bool,
 }
 
@@ -639,9 +635,9 @@ enum DiffTransform {
 }
 
 /// 源内容与结构分隔换行共同构成的输出摘要。
-fn text_with_separator(mut output_text: MBTextSummary, adds_newline: bool) -> MBTextSummary {
+fn text_with_separator(mut output_text: TextSummary, adds_newline: bool) -> TextSummary {
     if adds_newline {
-        output_text += MBTextSummary::newline();
+        output_text += TextSummary::newline();
     }
     output_text
 }
@@ -665,7 +661,7 @@ impl DiffTransform {
         let text = text_with_separator(region.text_summary, region.adds_newline);
         Self::DeletedHunk {
             summary: DiffTransformSummary {
-                input: MBTextSummary::default(),
+                input: TextSummary::default(),
                 output: text,
                 count: 1,
             },
@@ -687,7 +683,7 @@ impl DiffTransform {
         }
     }
 
-    fn content(text: MBTextSummary, hunks: Vec<DiffTransformHunkInfo>) -> Self {
+    fn content(text: TextSummary, hunks: Vec<DiffTransformHunkInfo>) -> Self {
         Self::BufferContent {
             summary: DiffTransformSummary {
                 input: text,
@@ -700,7 +696,7 @@ impl DiffTransform {
 }
 
 impl OutputRegion {
-    fn output_text_summary(&self) -> MBTextSummary {
+    fn output_text_summary(&self) -> TextSummary {
         text_with_separator(self.text_summary, self.adds_newline)
     }
 
@@ -743,7 +739,7 @@ impl OutputRegion {
 }
 
 impl Excerpt {
-    fn output_text_summary(&self) -> MBTextSummary {
+    fn output_text_summary(&self) -> TextSummary {
         text_with_separator(self.text_summary, self.adds_newline)
     }
 
@@ -1518,8 +1514,9 @@ impl From<Snapshot> for MultiBufferSnapshot {
         let capture_names = syntax.capture_names();
         let range =
             TextRange::new(ByteOffset::ZERO, text.len_bytes()).expect("纯文本快照范围必须有效");
-        let (text_summary, _) =
-            snapshot_range_summary(&text, range).expect("纯文本快照范围必须有效");
+        let text_summary = text
+            .text_summary_for_range(range)
+            .expect("纯文本快照范围必须有效");
         let path = PathKey::min();
         let excerpt = Excerpt {
             path: path.clone(),
@@ -1730,7 +1727,7 @@ fn mapping_at_cursor(
             .source_range
             .slice(TextRange::new(end, end).expect("源末端范围必须有效"));
         region.source_start_line += logical.text_summary.lines;
-        region.text_summary = MBTextSummary::default();
+        region.text_summary = TextSummary::default();
         region.adds_newline = false;
         return Some((region.to_mapping(at.clone()), at));
     }

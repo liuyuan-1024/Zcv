@@ -23,9 +23,9 @@ use sum_tree::{
     Bias as TreeBias, ContextLessSummary, Cursor, Dimension, Dimensions, Item, SumTree,
 };
 use zcv_multi_buffer::{
-    MBTextSummary, MultiBufferAnchor, MultiBufferOffset, MultiBufferRange, MultiBufferSnapshot,
+    MultiBufferAnchor, MultiBufferOffset, MultiBufferRange, MultiBufferSnapshot,
 };
-use zcv_text::{Affinity, CoordinateError, Line, LineRange, LogicalColumn, Position};
+use zcv_text::{Affinity, CoordinateError, Line, LineRange, LogicalColumn, Position, TextSummary};
 
 use super::{
     DisplayBias,
@@ -406,8 +406,8 @@ impl Transform {
 /// 变换的输入/输出文本多维摘要。
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct TransformSummary {
-    input: MBTextSummary,
-    output: MBTextSummary,
+    input: TextSummary,
+    output: TextSummary,
 }
 
 impl ContextLessSummary for TransformSummary {
@@ -603,7 +603,7 @@ impl FoldSnapshot {
     }
 
     /// 折叠输出文本的完整摘要；软换行层据此取得最长行维度，不逐行扫描。
-    pub(super) fn text_summary(&self) -> MBTextSummary {
+    pub(super) fn text_summary(&self) -> TextSummary {
         self.transforms.summary().output
     }
 
@@ -1340,7 +1340,7 @@ impl FoldMap {
                     let placeholder_text: Arc<str> = Arc::from(fold.fold.placeholder.text());
                     let input_summary =
                         text_summary_for_range(&input, fold_range.start(), merge_end);
-                    let output_summary = text_summary_of_str(&placeholder_text);
+                    let output_summary = TextSummary::from(placeholder_text.as_ref());
                     new_transforms.push(
                         Transform {
                             summary: TransformSummary {
@@ -1625,36 +1625,10 @@ fn text_summary_for_range(
     input: &MultiBufferSnapshot,
     start: MultiBufferOffset,
     end: MultiBufferOffset,
-) -> MBTextSummary {
+) -> TextSummary {
     input
         .text_summary_for_range(MultiBufferRange::new(start, end).expect("折叠变换区间必须有序"))
         .expect("折叠变换区间必须落在快照内")
-}
-
-/// 折叠占位符等脱离源快照的短文本摘要。
-///
-/// 逐行测量后按 MBTextSummary 的拼接语义累加，行宽维度与源快照摘要保持一致。
-fn text_summary_of_str(text: &str) -> MBTextSummary {
-    let mut summary = MBTextSummary::default();
-    for line in text.split_inclusive('\n') {
-        let (content, terminated) = match line.strip_suffix('\n') {
-            Some(content) => (content, true),
-            None => (line, false),
-        };
-        let line_chars = content.chars().count();
-        summary += MBTextSummary {
-            len: line.len(),
-            chars: line.chars().count(),
-            len_utf16: line.chars().map(char::len_utf16).sum(),
-            lines: usize::from(terminated),
-            first_line_chars: line_chars,
-            last_line_len: if terminated { 0 } else { content.len() },
-            last_line_chars: if terminated { 0 } else { line_chars },
-            longest_row: 0,
-            longest_row_chars: line_chars,
-        };
-    }
-    summary
 }
 
 /// 裁掉输出行最后一段的行终止符，使单行 shaping 输入不含终止符。
@@ -1694,7 +1668,7 @@ fn trim_last_terminator(segments: &mut Vec<FoldRowSegment>, input: &MultiBufferS
     segments[index].merged_range.end = segments[index].merged_range.end.saturating_sub(trimmed);
 }
 
-fn push_isomorphic(transforms: &mut SumTree<Transform>, summary: MBTextSummary) {
+fn push_isomorphic(transforms: &mut SumTree<Transform>, summary: TextSummary) {
     let mut did_merge = false;
     transforms.update_last(
         |last| {

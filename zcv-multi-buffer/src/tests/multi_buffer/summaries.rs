@@ -3,7 +3,9 @@ use std::path::Path;
 use gpui::{AppContext as _, TestAppContext};
 
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_text::{Buffer, BufferConfig, ByteOffset, Edit, TextRange, TransactionMetadata};
+use zcv_text::{
+    Buffer, BufferConfig, ByteOffset, Edit, TextRange, TextSummary, TransactionMetadata,
+};
 
 use super::{super::*, support::*};
 
@@ -45,29 +47,11 @@ fn assert_summary_matches_text(snapshot: &MultiBufferSnapshot, expected_text: &s
 }
 
 /// 参考摘要：由 zcv_text 快照的行宽索引聚合，供组合摘要对照。
-fn reference_summary(text: &zcv_text::Snapshot, start: usize, end: usize) -> MBTextSummary {
+fn reference_summary(text: &zcv_text::Snapshot, start: usize, end: usize) -> TextSummary {
     let range =
         TextRange::new(ByteOffset::new(start), ByteOffset::new(end)).expect("参考范围必须正序");
-    let summary = text
-        .text_summary_for_range(range)
-        .expect("参考范围必须属于快照");
-    MBTextSummary {
-        len: summary.len,
-        chars: summary.chars,
-        len_utf16: summary.len_utf16,
-        lines: summary.lines,
-        first_line_chars: summary.first_line_chars,
-        last_line_len: if summary.lines == 0 {
-            range.len()
-        } else {
-            text.byte_to_point(range.end())
-                .expect("参考范围终点必须有效")
-                .1
-        },
-        last_line_chars: summary.last_line_chars,
-        longest_row: summary.longest_row,
-        longest_row_chars: summary.longest_row_chars,
-    }
+    text.text_summary_for_range(range)
+        .expect("参考范围必须属于快照")
 }
 
 #[gpui::test]
@@ -265,7 +249,7 @@ fn text_summary_matches_concatenated_excerpts(cx: &mut TestAppContext) {
         second_expected
     );
     let mut combined_expected = first_expected;
-    combined_expected += MBTextSummary::newline();
+    combined_expected += TextSummary::newline();
     combined_expected += second_expected;
     assert_eq!(
         snapshot

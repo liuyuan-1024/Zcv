@@ -287,7 +287,7 @@ impl<'a> MultiBufferCursor<'a> {
     }
 
     /// 区域源范围的完整摘要；整片段直接取已存摘要，局部区间回到源快照。
-    pub(super) fn region_summary(&self, region: &OutputRegion) -> MBTextSummary {
+    pub(super) fn region_summary(&self, region: &OutputRegion) -> TextSummary {
         if let Some(logical) = self.excerpts.item()
             && region.source_range.start() == logical.source_range.start()
             && region.source_range.end() == logical.source_range.end()
@@ -298,9 +298,9 @@ impl<'a> MultiBufferCursor<'a> {
             .sources
             .source_text(region.source_index)
             .expect("区域必须引用当前源快照");
-        snapshot_range_summary(source, region.source_range.range())
+        source
+            .text_summary_for_range(region.source_range.range())
             .expect("区域源范围必须属于源快照")
-            .0
     }
 
     pub(super) fn start(&self) -> MappingPosition {
@@ -693,64 +693,12 @@ pub(super) fn mappings_in_output_range(
     mappings
 }
 
-/// 用 `entries` 替换输入 excerpts 树上 `path` 区间的全部 item；其余路径的子树原样保留。
-///
-/// item 不存储绝对输出坐标，因此 splice 不需要触碰下游 item。
-/// 读取一个源范围的长度和换行摘要，不构造组合字符串。
-pub(super) fn snapshot_range_is_valid(text: &Snapshot, range: TextRange) -> bool {
-    let len = text.len_bytes();
-    range.start() <= range.end()
-        && range.end() <= len
-        && (range.start() == len || text.chunk_at_byte(range.start()).is_ok())
-        && (range.end() == len || text.chunk_at_byte(range.end()).is_ok())
-}
-
-pub(super) fn snapshot_range_summary(
-    text: &Snapshot,
-    range: TextRange,
-) -> Option<(MBTextSummary, bool)> {
-    if !snapshot_range_is_valid(text, range) {
-        return None;
-    }
-    if range.start() == range.end() {
-        return Some((MBTextSummary::default(), false));
-    }
-    // 宽字段与计数字段统一由源快照的行宽摘要索引给出（O(log n)，只重测首尾不完整行）；
-    // 不再分别差分字符、UTF-16 与行数，保证同一范围只有一份语义来源。
-    let summary = text.text_summary_for_range(range).ok()?;
-    let ends_with_newline = text
-        .slice_byte_range(
-            ByteOffset::new(range.end().get().saturating_sub(1)),
-            range.end(),
-        )
-        .is_ok_and(|text| text.as_str() == "\n");
-    Some((
-        MBTextSummary {
-            len: summary.len,
-            chars: summary.chars,
-            len_utf16: summary.len_utf16,
-            lines: summary.lines,
-            first_line_chars: summary.first_line_chars,
-            // 字节列不在行宽摘要索引中；单行范围的长度就是最后一行的字节列。
-            last_line_len: if summary.lines == 0 {
-                range.len()
-            } else {
-                text.byte_to_point(range.end()).ok()?.1
-            },
-            last_line_chars: summary.last_line_chars,
-            longest_row: summary.longest_row,
-            longest_row_chars: summary.longest_row_chars,
-        },
-        ends_with_newline,
-    ))
-}
-
 /// 两个同坐标空间摘要前缀之间的可减计数。
 ///
 /// 只计算字节、Unicode scalar、UTF-16 与行相关维度；
 /// 最长行等 max 维度不可减，调用方必须从区域源范围摘要取得，因此这里不填充这些字段。
-pub(super) fn counts_between(start: MBTextSummary, end: MBTextSummary) -> MBTextSummary {
-    MBTextSummary {
+pub(super) fn counts_between(start: TextSummary, end: TextSummary) -> TextSummary {
+    TextSummary {
         len: end.len - start.len,
         chars: end.chars - start.chars,
         len_utf16: end.len_utf16 - start.len_utf16,
@@ -765,7 +713,7 @@ pub(super) fn counts_between(start: MBTextSummary, end: MBTextSummary) -> MBText
         } else {
             end.last_line_chars
         },
-        ..MBTextSummary::default()
+        ..TextSummary::default()
     }
 }
 
@@ -778,8 +726,8 @@ pub(super) fn input_range_summary<S: SourceTexts + ?Sized>(
     sources: &S,
     start: ExcerptOffset,
     end: ExcerptOffset,
-) -> MBTextSummary {
-    let mut summary = MBTextSummary::default();
+) -> TextSummary {
+    let mut summary = TextSummary::default();
     if start.get() >= end.get() {
         return summary;
     }
@@ -831,8 +779,8 @@ pub(super) fn partial_excerpt_summary<S: SourceTexts + ?Sized>(
     from: usize,
     to: usize,
     sources: &S,
-) -> MBTextSummary {
-    let mut summary = MBTextSummary::default();
+) -> TextSummary {
+    let mut summary = TextSummary::default();
     let content_end = excerpt_start + excerpt.text_summary.len;
     let content_to = to.min(content_end);
     if from < content_to {
@@ -841,16 +789,15 @@ pub(super) fn partial_excerpt_summary<S: SourceTexts + ?Sized>(
             .expect("输入范围必须属于源快照");
         let byte_start = excerpt.source_range.start().get() + (from - excerpt_start);
         let byte_end = excerpt.source_range.start().get() + (content_to - excerpt_start);
-        summary += snapshot_range_summary(
-            source,
-            TextRange::new(ByteOffset::new(byte_start), ByteOffset::new(byte_end))
-                .expect("输入子范围必须正序"),
-        )
-        .expect("输入子范围必须属于源快照")
-        .0;
+        summary += source
+            .text_summary_for_range(
+                TextRange::new(ByteOffset::new(byte_start), ByteOffset::new(byte_end))
+                    .expect("输入子范围必须正序"),
+            )
+            .expect("输入子范围必须属于源快照");
     }
     if to > content_end {
-        summary += MBTextSummary::newline();
+        summary += TextSummary::newline();
     }
     summary
 }

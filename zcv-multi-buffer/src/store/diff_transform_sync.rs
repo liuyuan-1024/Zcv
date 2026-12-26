@@ -277,7 +277,7 @@ impl MultiBuffer {
                 Some(DiffTransform::DeletedHunk { region, .. }) if region.adds_newline
             )
         {
-            next.push(DiffTransform::content(MBTextSummary::default(), Vec::new()));
+            next.push(DiffTransform::content(TextSummary::default(), Vec::new()));
         }
         let transforms = next.transforms;
         let old_excerpts = match change_kind {

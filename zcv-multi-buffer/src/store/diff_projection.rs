@@ -18,15 +18,15 @@ use std::{
 
 use gpui::{App, Context, Entity, EntityId, Subscription};
 use sum_tree::{Bias, ContextLessSummary, Dimension, Item, KeyedItem, SumTree};
-use zcv_text::{Anchor, BufferId, ByteOffset, Line, Snapshot, TextRange};
+use zcv_text::{Anchor, BufferId, ByteOffset, Line, Snapshot, TextRange, TextSummary};
 
 use super::{
     DeletedHunkRegion, DiffTransform, DiffTransformHunkInfo, DiffTransformHunkSide, Excerpt,
-    ExcerptContext, ExcerptDiffKind, ExcerptOffset, ExcerptRange, ExcerptSummary, MBTextSummary,
-    MappingPosition, MultiBuffer, MultiBufferCursor, MultiBufferEvent, MultiBufferSnapshot,
-    OutputRegion, SourceRegistration, Sources,
+    ExcerptContext, ExcerptDiffKind, ExcerptOffset, ExcerptRange, ExcerptSummary, MappingPosition,
+    MultiBuffer, MultiBufferCursor, MultiBufferEvent, MultiBufferSnapshot, OutputRegion,
+    SourceRegistration, Sources,
     diff_transform_sync::{DiffChangeKind, InputEdit, TransformBuilder},
-    path_key_for_source, snapshot_range_summary,
+    path_key_for_source,
 };
 use crate::{PathKey, PathKeyIndex, PathOrder};
 use zcv_buffer_diff::{
@@ -358,7 +358,7 @@ type DiffHunkKey = (EntityId, Option<Anchor>);
 
 /// 将组合输出中的半开文本范围换算为 hunk 所覆盖的行。
 /// 零长度变换仍以边界所在行参与可见查询，供删除 hunk 定位。
-fn hunk_region_rows(start: &MappingPosition, text: MBTextSummary) -> Range<usize> {
+fn hunk_region_rows(start: &MappingPosition, text: TextSummary) -> Range<usize> {
     let end_row = start.lines + text.lines;
     let end_column = if text.lines == 0 {
         start.column_chars + text.last_line_chars
@@ -1512,7 +1512,8 @@ impl MultiBuffer {
                     let bytes = working_byte_range_for_lines(base_text, hunk.base_lines.clone());
                     let base_range =
                         TextRange::new(bytes.start, bytes.end).expect("旧侧范围必须正序");
-                    let (summary, ends_newline) = snapshot_range_summary(base_text, base_range)
+                    let summary = base_text
+                        .text_summary_for_range(base_range)
                         .expect("旧侧范围必须属于基线快照");
                     let deleted = DeletedHunkRegion {
                         source_index: base_index,
@@ -1523,7 +1524,7 @@ impl MultiBuffer {
                             .expect("旧侧起点必须有效")
                             .get(),
                         text_summary: summary,
-                        adds_newline: !ends_newline,
+                        adds_newline: summary.lines == 0 || summary.last_line_len != 0,
                     };
                     next.push(DiffTransform::deleted_hunk(
                         deleted,
@@ -1537,7 +1538,7 @@ impl MultiBuffer {
                     ));
                 } else if hunk_start == hunk_end {
                     next.push(DiffTransform::content(
-                        MBTextSummary::default(),
+                        TextSummary::default(),
                         vec![hunk_info(
                             working_id,
                             DiffTransformHunkSide::BoundaryStart,

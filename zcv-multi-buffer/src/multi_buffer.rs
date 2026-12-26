@@ -12,9 +12,8 @@ pub(crate) use path_key::{PathKey, PathKeyIndex};
 pub use store::{
     AppendedExcerpts, DiffDisplaySnapshot, DiffExcerptRanges, DiffFile, DiffHunkSource,
     DiffRowStatus, DisplayHunk, ExcerptAnchor, ExcerptBoundary, ExcerptDiffKind, ExcerptLocation,
-    ExcerptRange, ExcerptSnapshot, IndentGuide, MBTextSummary, MultiBuffer, MultiBufferAnchor,
-    MultiBufferBytes, MultiBufferChunk, MultiBufferCoordinateCursor, MultiBufferEvent,
-    MultiBufferHistoryOutcome, MultiBufferLineCursor, MultiBufferOffset, MultiBufferRange,
-    MultiBufferSnapshot, MultiBufferSource, MultiBufferSubscription, OutlineEntry,
-    ResolvedDiffHunk, WordDiffs,
+    ExcerptRange, ExcerptSnapshot, IndentGuide, MultiBuffer, MultiBufferAnchor, MultiBufferBytes,
+    MultiBufferChunk, MultiBufferCoordinateCursor, MultiBufferEvent, MultiBufferHistoryOutcome,
+    MultiBufferLineCursor, MultiBufferOffset, MultiBufferRange, MultiBufferSnapshot,
+    MultiBufferSource, MultiBufferSubscription, OutlineEntry, ResolvedDiffHunk, WordDiffs,
 };

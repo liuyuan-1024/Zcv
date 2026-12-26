@@ -4,7 +4,7 @@ use gpui::{AppContext as _, Context, Entity, TestAppContext};
 
 use zcv_buffer_diff::{BufferDiff, BufferDiffInput, DiffOperations};
 use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
-use zcv_text::{Buffer, BufferConfig, ByteOffset, Line};
+use zcv_text::{Buffer, BufferConfig, ByteOffset, Line, TextSummary};
 
 use super::super::*;
 use crate::{DiffFile, DisplayHunk};
@@ -234,7 +234,7 @@ impl MultiBufferSnapshot {
                     previous_hunks = Some(hunks);
                 }
                 DiffTransform::DeletedHunk { summary, .. } => {
-                    assert_eq!(summary.input, MBTextSummary::default());
+                    assert_eq!(summary.input, TextSummary::default());
                     previous_hunks = None;
                 }
             }

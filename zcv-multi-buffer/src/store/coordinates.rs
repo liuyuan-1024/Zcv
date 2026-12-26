@@ -6,79 +6,6 @@ use sum_tree::{ContextLessSummary, Dimension, Item};
 
 use super::*;
 
-/// 组合文本的多维长度摘要，对应 MBTextSummary。
-///
-/// 字节、Unicode scalar、UTF-16 code unit 与逻辑行来自同一份文本；
-/// 组合文档据此在 O(log n) 内完成 seek 与坐标换算。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MBTextSummary {
-    /// UTF-8 字节数。
-    pub len: usize,
-    /// Unicode scalar 数。
-    pub chars: usize,
-    /// UTF-16 code unit 数。
-    pub len_utf16: usize,
-    /// 逻辑行数（换行符数）。
-    pub lines: usize,
-    /// 第一行的 Unicode scalar 数。
-    pub first_line_chars: usize,
-    /// 最后一行的字节列；摘要拼接时不与总长度混用。
-    pub last_line_len: usize,
-    /// 最后一行的 Unicode scalar 列。
-    pub last_line_chars: usize,
-    /// 最长行的相对行号；并列时取更早的行。
-    pub longest_row: usize,
-    /// 最长行的 Unicode scalar 数。
-    pub longest_row_chars: usize,
-}
-
-impl MBTextSummary {
-    pub(super) const fn newline() -> Self {
-        Self {
-            len: 1,
-            chars: 1,
-            len_utf16: 1,
-            lines: 1,
-            first_line_chars: 0,
-            last_line_len: 0,
-            last_line_chars: 0,
-            longest_row: 0,
-            longest_row_chars: 0,
-        }
-    }
-}
-
-impl AddAssign for MBTextSummary {
-    /// 并接两个摘要；语义与 zcv_text::TextSummary 的 join 完全一致。
-    ///
-    /// 拼接点两侧的行会合并成候选最长行；行宽维度不可通过减法得到，只能由两端摘要派生。
-    fn add_assign(&mut self, other: Self) {
-        let joined_chars = self.last_line_chars + other.first_line_chars;
-        if joined_chars > self.longest_row_chars {
-            self.longest_row = self.lines;
-            self.longest_row_chars = joined_chars;
-        }
-        if other.longest_row_chars > self.longest_row_chars {
-            self.longest_row = self.lines + other.longest_row;
-            self.longest_row_chars = other.longest_row_chars;
-        }
-        if self.lines == 0 {
-            self.first_line_chars += other.first_line_chars;
-        }
-        if other.lines == 0 {
-            self.last_line_len += other.last_line_len;
-            self.last_line_chars += other.last_line_chars;
-        } else {
-            self.last_line_len = other.last_line_len;
-            self.last_line_chars = other.last_line_chars;
-        }
-        self.len += other.len;
-        self.chars += other.chars;
-        self.len_utf16 += other.len_utf16;
-        self.lines += other.lines;
-    }
-}
-
 /// 输入（未删除拼接）坐标偏移，对应 `ExcerptOffset`。
 ///
 /// 它度量基础 excerpts 拼接文本中的位置，与输出 `MultiBufferOffset` 是不同坐标空间；
@@ -98,7 +25,7 @@ impl ExcerptOffset {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct ExcerptSummary {
-    pub(super) text: MBTextSummary,
+    pub(super) text: TextSummary,
     pub(super) count: usize,
     pub(super) path_key: PathKey,
     pub(super) max_anchor: Option<(Option<EntityId>, Anchor)>,
@@ -121,8 +48,8 @@ impl ContextLessSummary for ExcerptSummary {
 /// 删除变换的输入摘要为空，内容变换的输入、输出摘要相同。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct DiffTransformSummary {
-    pub(super) input: MBTextSummary,
-    pub(super) output: MBTextSummary,
+    pub(super) input: TextSummary,
+    pub(super) output: TextSummary,
     pub(super) count: usize,
 }
 
@@ -401,7 +328,7 @@ pub(super) struct MappingPosition {
     pub(super) input_item_index: usize,
     pub(super) input_offset: ExcerptOffset,
     pub(super) input_lines: usize,
-    pub(super) input_text: MBTextSummary,
+    pub(super) input_text: TextSummary,
 }
 
 impl Dimension<'_, DiffTransformSummary> for MappingPosition {

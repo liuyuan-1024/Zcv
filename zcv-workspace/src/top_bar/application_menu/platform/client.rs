@@ -6,10 +6,9 @@ use gpui::{
     Action, AnyElement, App, Context, Entity, Render, SharedString, Window, div, prelude::*,
 };
 use zcv_theme::color;
-use zcv_title_bar::TitleBar;
 use zcv_ui::{
     Button, ContextMenu, ContextMenuEntry, ContextMenuHost, ContextMenuSubmenu, OverlayAnchor,
-    PopoverLayer, SubmenuItem,
+    PopoverLayer, SubmenuItem, TitleBar,
 };
 
 use super::super::super::TopBar;

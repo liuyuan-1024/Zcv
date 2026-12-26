@@ -19,11 +19,10 @@ use zcv_settings::{
     update_user_settings,
 };
 use zcv_theme::{color, fixed, scale, typography};
-use zcv_title_bar::TitleBar;
 use zcv_ui::{
     Button, ContextMenuEntry, Divider, DividerTone, DropdownMenu, ListItem, MouseInteraction,
-    PopoverLayer, Stepper, SvgIcon, Switch, Text, TextSize, TextTone, ToastKind, ToastLayer,
-    content_inset,
+    PopoverLayer, Stepper, SvgIcon, Switch, Text, TextSize, TextTone, TitleBar, ToastKind,
+    ToastLayer, content_inset,
 };
 
 const DEFAULT_SIZE: Size<Pixels> = size(px(900.0), px(680.0));

@@ -2,12 +2,12 @@
 
 mod platform;
 
+use crate::{Divider, bar_height};
 use gpui::{
     AbsoluteLength, App, DefiniteLength, Div, ElementId, Pixels, Stateful, Window,
     WindowControlArea, div, prelude::*,
 };
 use zcv_theme::{color, radius, scale};
-use zcv_ui::{Divider, bar_height};
 
 use platform::WindowControls;
 
@@ -21,11 +21,6 @@ impl TitleBar {
     const PADDING: DefiniteLength = scale::S6;
     /// 顶栏贴边控件的同心圆角：`WINDOW_CORNER - PADDING`。
     pub const ITEM_RADIUS: AbsoluteLength = radius::inner(radius::WINDOW_CORNER, Self::PADDING);
-
-    /// 顶栏总高度（含底部分隔线），与 `TabBar` / `StatusBar` 共用全仓结构栏高度 `bar_height`。
-    pub fn height(window: &Window, cx: &App) -> Pixels {
-        bar_height(window, cx)
-    }
 
     fn frame(
         &mut self,
@@ -61,7 +56,7 @@ impl TitleBar {
         window: &Window,
         cx: &App,
     ) -> Stateful<Div> {
-        let height = Self::height(window, cx);
+        let height = bar_height(window, cx);
         let body = div()
             .child(
                 content
@@ -90,7 +85,7 @@ impl TitleBar {
         window: &Window,
         cx: &App,
     ) -> Stateful<Div> {
-        let height = Self::height(window, cx);
+        let height = bar_height(window, cx);
         let body = div()
             .gap(scale::S6)
             .child(
@@ -126,5 +121,5 @@ impl TitleBar {
 }
 
 #[cfg(test)]
-#[path = "tests/title_bar_tests.rs"]
+#[path = "title_bar/tests/title_bar_tests.rs"]
 mod tests;

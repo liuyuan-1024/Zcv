@@ -14,7 +14,7 @@ mod primitives;
 
 pub use containers::{
     EditorFactory, ErasedEditor, ErasedEditorEvent, FileHeader, ListItem, MatchOption,
-    MatchOptions, ReplaceInput, ScrollableHandle, Scrollbar, SearchInput, Tab, TabBar,
+    MatchOptions, ReplaceInput, ScrollableHandle, Scrollbar, SearchInput, Tab, TabBar, TitleBar,
     TreeDisclosure, TreeNodeRow, TreeRow, TreeRowFrame, TreeState, search_box, selection_border,
     thumb_geometry, tree_row_label,
 };

@@ -11,12 +11,12 @@ fn traffic_light_inset(bar_height: Pixels) -> Pixels {
 }
 
 #[derive(Default)]
-pub(crate) struct WindowControls {
+pub(in super::super) struct WindowControls {
     traffic_light_position: Option<Point<Pixels>>,
 }
 
 impl WindowControls {
-    pub(crate) fn align(&mut self, window: &Window, bar_height: Pixels) {
+    pub(in super::super) fn align(&mut self, window: &Window, bar_height: Pixels) {
         let inset = traffic_light_inset(bar_height);
         let position = point(inset, inset);
         if self.traffic_light_position != Some(position) {
@@ -26,7 +26,7 @@ impl WindowControls {
     }
 }
 
-pub(crate) fn leading_inset(window: &Window, bar_height: Pixels) -> Pixels {
+pub(in super::super) fn leading_inset(window: &Window, bar_height: Pixels) -> Pixels {
     if !window.is_fullscreen() && !window.is_simple_fullscreen() {
         // 红绿灯组左右两侧均使用等宽同心留白。
         traffic_light_inset(bar_height) * 2.0 + TRAFFIC_LIGHT_GROUP_WIDTH

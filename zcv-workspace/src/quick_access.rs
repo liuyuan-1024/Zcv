@@ -20,10 +20,9 @@ use zcv_picker::{PICKER_LIST_PADDING, Picker, PickerDelegate};
 use zcv_project::{Project, ProjectEvent, owning_workspace_root};
 use zcv_text::BufferVersion;
 use zcv_theme::{FileIcons, color, fixed, radius, scale, syntax, typography};
-use zcv_title_bar::TitleBar;
 use zcv_ui::{
     Divider, ListItem, MouseInteraction, OverlayAnchor, PopoverHost, PopoverLayer, Shortcut,
-    Surface, SvgIcon, Text, TextSize, TextTone, overlay,
+    Surface, SvgIcon, Text, TextSize, TextTone, bar_height, overlay,
 };
 
 use crate::{OpenOptions, Pane, Workspace};
@@ -1194,7 +1193,7 @@ impl QuickAccess {
             )
         });
         // 浮层顶边与触发条齐平，输入行高度按标题栏底线反推（扣除浮层顶边框与分隔线各 1px），保证任意 UI 字号下中间分隔线与标题栏底线严格重合。
-        let header_height = (TitleBar::height(window, cx) - slot.top() - fixed::HAIRLINE * 2.0)
+        let header_height = (bar_height(window, cx) - slot.top() - fixed::HAIRLINE * 2.0)
             .max(typography::ui_line_at(window.rem_size(), cx));
         let colors = *color::current(cx);
         let weak = cx.weak_entity();

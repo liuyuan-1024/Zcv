@@ -13,7 +13,6 @@ zcv-actions.workspace = true
 zcv-settings.workspace = true
 zcv-theme.workspace = true
 zcv-ui.workspace = true
-zcv-title-bar.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

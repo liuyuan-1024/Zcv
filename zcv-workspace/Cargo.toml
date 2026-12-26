@@ -27,7 +27,6 @@ zcv-language.workspace = true
 zcv-settings.workspace = true
 zcv-text.workspace = true
 zcv-theme.workspace = true
-zcv-title-bar.workspace = true
 zcv-ui.workspace = true
 
 [dev-dependencies]

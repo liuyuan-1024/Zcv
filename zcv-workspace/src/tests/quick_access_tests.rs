@@ -10,6 +10,7 @@ use gpui::{
 use zcv_language::LanguageRegistry;
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
+use zcv_ui::TitleBar;
 
 struct NavigableItem {
     focus: FocusHandle,

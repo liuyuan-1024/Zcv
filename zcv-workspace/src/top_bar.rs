@@ -4,8 +4,7 @@ use gpui::{AnyElement, AnyView, App, Context, Div, Entity, WeakEntity, Window, d
 use zcv_actions::OpenSettings;
 use zcv_project::Project;
 use zcv_theme::scale;
-use zcv_title_bar::TitleBar;
-use zcv_ui::{Button, PopoverLayer};
+use zcv_ui::{Button, PopoverLayer, TitleBar};
 
 use crate::{
     Pane, ProjectOpener, Workspace, quick_access::QuickAccess, recent_projects::RecentProjects,

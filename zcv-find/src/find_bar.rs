@@ -417,6 +417,9 @@ impl FindBar {
         let weak = cx.weak_entity();
         let supports_replace = self.supports_replace(cx);
         let (match_count, active_match_index) = self.search_count(cx);
+        let search_error = self
+            .search_target()
+            .and_then(|target| target.search_error(cx));
 
         let replace_toggle = weak.clone();
         let on_toggle_replace = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
@@ -463,6 +466,7 @@ impl FindBar {
         .options(self.options)
         .on_toggle(on_toggle)
         .count(active_match_index, match_count)
+        .error(search_error)
         .on_previous(on_previous)
         .on_next(on_next);
         if supports_replace {

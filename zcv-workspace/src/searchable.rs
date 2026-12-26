@@ -58,6 +58,11 @@ pub trait SearchableItem: Item + EventEmitter<SearchEvent> {
     /// 当前匹配总数与活动匹配序号（搜索条计数 "n/m" 用）。
     fn search_count(&self, cx: &App) -> (usize, Option<usize>);
 
+    /// 当前查询错误（如正则表达式语法错误）；无错误返回 `None`。
+    fn search_error(&self, _cx: &App) -> Option<String> {
+        None
+    }
+
     /// 按方向从当前光标位置查找 `count` 个匹配（循环），并激活目标匹配。
     /// 实现方先同步结果，再定位目标；已经选中的匹配不计入下一步。
     fn activate_match_in_direction(
@@ -109,6 +114,7 @@ pub trait SearchableItemHandle: ItemHandle {
     fn search(&self, query: &SearchQuery, window: &mut Window, cx: &mut App);
     fn clear_search(&self, window: &mut Window, cx: &mut App);
     fn search_count(&self, cx: &App) -> (usize, Option<usize>);
+    fn search_error(&self, cx: &App) -> Option<String>;
     fn supports_search(&self, cx: &App) -> bool;
     fn supports_replace(&self, cx: &App) -> bool;
     fn query_suggestion(&self, cx: &App) -> Option<String>;
@@ -153,6 +159,10 @@ impl<T: SearchableItem> SearchableItemHandle for Entity<T> {
 
     fn search_count(&self, cx: &App) -> (usize, Option<usize>) {
         self.read(cx).search_count(cx)
+    }
+
+    fn search_error(&self, cx: &App) -> Option<String> {
+        self.read(cx).search_error(cx)
     }
 
     fn supports_search(&self, cx: &App) -> bool {

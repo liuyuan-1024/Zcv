@@ -4,7 +4,7 @@ use gpui::{
     AbsoluteLength, AnyElement, App, DefiniteLength, IntoElement, ParentElement, Pixels,
     RenderOnce, Window, div, prelude::*,
 };
-use zcv_theme::{fixed, radius, scale, typography};
+use zcv_theme::{color, fixed, radius, scale, typography};
 
 use crate::Surface;
 
@@ -16,6 +16,7 @@ pub(crate) struct InputShell {
     input: AnyElement,
     internal: Vec<AnyElement>,
     external: Vec<AnyElement>,
+    error: bool,
 }
 
 impl InputShell {
@@ -39,7 +40,14 @@ impl InputShell {
             input: input.into(),
             internal: Vec::new(),
             external: Vec::new(),
+            error: false,
         }
+    }
+
+    /// 标记输入存在错误（如正则表达式无效），边框切换为错误色。
+    pub(crate) fn error(mut self, error: bool) -> Self {
+        self.error = error;
+        self
     }
 
     /// 内部插槽:控件渲染进输入框边框内、文本的右缘。
@@ -57,6 +65,10 @@ impl InputShell {
 
 impl RenderOnce for InputShell {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let mut surface = Surface::inline(cx).transparent_bg();
+        if self.error {
+            surface = surface.border_color(color::current(cx).status_error);
+        }
         div()
             .w_full()
             .flex()
@@ -65,8 +77,7 @@ impl RenderOnce for InputShell {
             .child(
                 // 单行输入位与 ButtonSize::Inline 按钮天然同高（ui_line），配合外壳 SLOT_INSET 留白，
                 // 使内部插槽按钮距上/下/右边框等距且与 R6 外圆角同心，总高约 26px，在 34px 地平线栏中保有充足呼吸。
-                Surface::inline(cx)
-                    .transparent_bg()
+                surface
                     .nested_xy(Self::INNER_RADIUS, scale::S6, Self::SLOT_INSET)
                     .flex_1()
                     .flex()

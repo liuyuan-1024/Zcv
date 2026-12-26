@@ -10,11 +10,11 @@ use gpui::{
     Action, AnyElement, App, Div, IntoElement, ParentElement, SharedString, Window, div, prelude::*,
 };
 use zcv_actions::{FindNext, FindPrevious, ToggleCaseSensitive, ToggleRegex, ToggleWholeWord};
-use zcv_theme::scale;
+use zcv_theme::{color, scale};
 
 use crate::{
     Button, ButtonSize, Divider, DividerTone, ShortcutResolver, Text, TextSize, TextTone,
-    content_inset,
+    TooltipSpec, content_inset,
 };
 
 use super::input_shell::InputShell;
@@ -117,6 +117,8 @@ pub struct SearchInput {
     toggle: Option<ToggleHandler>,
     /// (当前匹配的显示序号, 命中总数)。
     count: Option<(usize, usize)>,
+    /// 查询错误文本（如正则表达式语法错误）。
+    error: Option<String>,
     previous: Option<ActionHandler>,
     next: Option<ActionHandler>,
     external: Vec<AnyElement>,
@@ -133,6 +135,7 @@ impl SearchInput {
             options: MatchOptions::default(),
             toggle: None,
             count: None,
+            error: None,
             previous: None,
             next: None,
             external: Vec::new(),
@@ -168,6 +171,12 @@ impl SearchInput {
         self
     }
 
+    /// 传入查询错误信息；非空时将输入框边框标红并替代计数提示错误。
+    pub fn error(mut self, error: Option<String>) -> Self {
+        self.error = error;
+        self
+    }
+
     /// 跳到上一个匹配。
     pub fn on_previous(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.previous = Some(Rc::new(handler));
@@ -190,7 +199,7 @@ impl SearchInput {
 impl RenderOnce for SearchInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let prefix = self.id_prefix.as_ref();
-        let mut shell = InputShell::new(self.input);
+        let mut shell = InputShell::new(self.input).error(self.error.is_some());
         for option in MatchOption::ALL {
             if let Some(toggle) = &self.toggle {
                 let handler = toggle.clone();
@@ -224,7 +233,22 @@ impl RenderOnce for SearchInput {
                     .on_click(move |_, window, cx| next(window, cx)),
             );
         }
-        if let Some((current, total)) = self.count {
+        if let Some(error) = self.error {
+            let error_color = color::current(cx).status_error;
+            let tooltip = TooltipSpec::from_lines([format!("正则表达式无效：{error}")]);
+            let mut badge = div()
+                .id(format!("{prefix}-error"))
+                .debug_selector(|| "search-input-error".into())
+                .child(
+                    Text::styled(TextSize::Base, TextTone::Primary, window, cx)
+                        .text_color(error_color)
+                        .child("正则无效"),
+                );
+            if let Some(build) = tooltip.build() {
+                badge = badge.tooltip(build);
+            }
+            shell = shell.external(badge);
+        } else if let Some((current, total)) = self.count {
             let tone = if total > 0 {
                 TextTone::Muted
             } else {

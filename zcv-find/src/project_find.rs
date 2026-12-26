@@ -58,6 +58,7 @@ pub(crate) struct ProjectFindView {
     search_generation: u64,
     debounce_task: Option<Task<()>>,
     pending_search: Option<Task<()>>,
+    search_error: Option<String>,
     /// 本 Item 的查找会话：查询、匹配选项、可见性与按键接线由它唯一持有。
     find_bar: Entity<FindBar>,
     _subscriptions: Vec<Subscription>,
@@ -141,6 +142,7 @@ impl ProjectFindView {
             search_generation: 0,
             debounce_task: None,
             pending_search: None,
+            search_error: None,
             find_bar: cx.new(move |cx| {
                 FindBar::new(
                     FindBarConfig {
@@ -162,9 +164,14 @@ impl ProjectFindView {
         self.search_generation = self.search_generation.wrapping_add(1);
         let generation = self.search_generation;
         if query.query.is_empty() {
-            self.reset_results(window, cx);
+            self.reset_results(None, window, cx);
             return;
         }
+        if let Err(error) = query.prepare() {
+            self.reset_results(Some(error.to_string()), window, cx);
+            return;
+        }
+        self.search_error = None;
 
         let results = self
             .project
@@ -276,8 +283,15 @@ impl ProjectFindView {
         cx.notify();
     }
 
-    fn reset_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn reset_results(
+        &mut self,
+        error: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.debounce_task = None;
         self.pending_search = None;
+        self.search_error = error;
         self.excerpts.update(cx, |buffer, cx| buffer.clear(cx));
         self.results_editor.update(cx, |editor, cx| {
             SearchableItem::clear_search(editor, window, cx)
@@ -302,8 +316,17 @@ impl Render for ProjectFindView {
         let colors = color::current(cx);
         let (match_count, _) = SearchableItem::search_count(self, cx);
         let has_results = match_count > 0;
-        // 已有查询但无匹配时显示空态；尚未输入查询时保持空白。
-        let show_empty = match_count == 0 && !self.find_bar.read(cx).query_text(cx).is_empty();
+        let has_query = !self.find_bar.read(cx).query_text(cx).is_empty();
+        let is_searching = self.debounce_task.is_some() || self.pending_search.is_some();
+        let empty_message = if has_results || !has_query {
+            None
+        } else if let Some(error) = self.search_error.as_ref() {
+            Some(format!("正则表达式无效：{error}"))
+        } else if is_searching {
+            Some("正在搜索…".to_owned())
+        } else {
+            Some("没有查找结果".to_owned())
+        };
 
         div()
             .key_context("ProjectFindView")
@@ -326,8 +349,8 @@ impl Render for ProjectFindView {
                     .when(has_results, |element| {
                         element.child(self.results_editor.clone())
                     })
-                    .when(show_empty, |element| {
-                        element.child(zcv_ui::centered_empty_state(cx).child("没有查找结果"))
+                    .when_some(empty_message, |element, message| {
+                        element.child(zcv_ui::centered_empty_state(cx).child(message))
                     }),
             )
     }
@@ -453,20 +476,26 @@ impl SearchableItem for ProjectFindView {
             cx.background_executor().timer(SEARCH_DEBOUNCE).await;
             this.update_in(cx, |this, window, cx| {
                 if this.search_generation == generation {
+                    this.debounce_task = None;
                     this.run_search(query, window, cx);
                 }
             })
             .ok();
         }));
+        cx.notify();
     }
 
     fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_generation = self.search_generation.wrapping_add(1);
-        self.reset_results(window, cx);
+        self.reset_results(None, window, cx);
     }
 
     fn search_count(&self, cx: &App) -> (usize, Option<usize>) {
         SearchableItem::search_count(self.results_editor.read(cx), cx)
+    }
+
+    fn search_error(&self, _cx: &App) -> Option<String> {
+        self.search_error.clone()
     }
 
     fn activate_match_in_direction(
@@ -525,7 +554,7 @@ pub(crate) fn deploy(
         pane.update(cx, |pane, cx| pane.activate_tab(item_id, window, cx));
         // 查找栏以项目内查找视图为目标，deploy 会读取视图，不能在视图更新期间调用。
         let find_bar = existing.read(cx).find_bar.clone();
-        find_bar.update(cx, |bar, cx| bar.deploy(None, window, cx));
+        find_bar.update(cx, |bar, cx| bar.deploy(seed, window, cx));
         return;
     }
 

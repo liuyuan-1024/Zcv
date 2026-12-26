@@ -69,6 +69,7 @@ impl SearchMatchAnchor {
 pub(crate) struct EditorSearch {
     query: SearchQuery,
     result: Option<SearchResultKind>,
+    error: Option<String>,
     matches: Vec<SearchMatchAnchor>,
     /// `matches` 的字节范围派生缓存；未变化时复用同一 `Arc`，
     /// 让显示链按身份判断搜索装饰输入是否需要重建。
@@ -206,6 +207,10 @@ impl SearchableItem for Editor {
         self.search
             .as_ref()
             .map_or((0, None), |search| (search.len(), search.active_index))
+    }
+
+    fn search_error(&self, _cx: &App) -> Option<String> {
+        self.search.as_ref()?.error.clone()
     }
 
     fn activate_match_in_direction(
@@ -361,6 +366,7 @@ impl Editor {
         let mut search = EditorSearch {
             query,
             result: Some(SearchResultKind::External { version }),
+            error: None,
             matches: ranges
                 .into_iter()
                 .map(|range| SearchMatchAnchor::from_range(&snapshot, range))
@@ -442,7 +448,7 @@ impl Editor {
         cx.emit(SearchEvent::MatchesInvalidated);
     }
 
-    /// 执行搜索并返回新的搜索状态；`None` 表示无结果（query 为空或搜索报错）。
+    /// 执行搜索并返回新的搜索状态；`None` 表示查询为空。
     fn execute_search(&self, query: &SearchQuery, cx: &mut Context<Self>) -> Option<EditorSearch> {
         if query.query.is_empty() {
             return None;
@@ -450,13 +456,23 @@ impl Editor {
         let virtual_snapshot = self
             .multi_buffer
             .update(cx, |buffer, cx| buffer.snapshot(cx));
-        let result = query
-            .search_in(
-                &virtual_snapshot,
-                virtual_snapshot.version(),
-                virtual_snapshot.global_search_word_boundary(),
-            )
-            .ok()?;
+        let result = match query.search_in(
+            &virtual_snapshot,
+            virtual_snapshot.version(),
+            virtual_snapshot.global_search_word_boundary(),
+        ) {
+            Ok(result) => result,
+            Err(error) => {
+                return Some(EditorSearch {
+                    query: query.clone(),
+                    result: None,
+                    error: Some(error.to_string()),
+                    matches: Vec::new(),
+                    ranges: Arc::from([]),
+                    active_index: None,
+                });
+            }
+        };
         let matches = result
             .matches()
             .iter()
@@ -467,6 +483,7 @@ impl Editor {
         let mut search = EditorSearch {
             query: query.clone(),
             result: Some(SearchResultKind::Query(result)),
+            error: None,
             matches,
             ranges: Arc::from([]),
             active_index: None,

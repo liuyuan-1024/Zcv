@@ -2,3 +2,4 @@
 rd = "run -p Zcv --no-default-features"
 rr = "run --release -p Zcv"
 cp = "clippy"
+cpa = "clippy --workspace --all-targets"

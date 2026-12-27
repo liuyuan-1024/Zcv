@@ -283,7 +283,9 @@ fn read_only_file_buffer_allows_reopen_encoding_but_disables_save(cx: &mut TestA
     cx.set_global(SettingsStore::new(UserSettings::default()));
     cx.update(|cx| crate::init(cx, Arc::new(LanguageRegistry::new())));
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = zcv_path::AbsolutePathBuf::canonicalize(dir.path())
+        .unwrap()
+        .into_path_buf();
     let path = root.join("readonly.txt");
     std::fs::write(&path, "hello world").unwrap();
     let project = cx.new(|cx| {

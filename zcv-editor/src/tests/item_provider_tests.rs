@@ -218,7 +218,16 @@ async fn unsupported_file_follows_project_rename_without_item_path_writes(cx: &m
     let old = root.join("old.bin");
     let new = root.join("new.bin");
     fs::write(&old, [0, 0xff, 0]).unwrap();
-    let requested = fs::canonicalize(&old).unwrap();
+    let canonical = AbsolutePathBuf::canonicalize(&old).unwrap().into_path_buf();
+    let requested = if cfg!(windows) {
+        PathBuf::from(format!(r"\\?\{}", canonical.display()))
+    } else {
+        canonical
+            .parent()
+            .unwrap()
+            .join(".")
+            .join(canonical.file_name().unwrap())
+    };
     let task = cx.update(|cx| FileDisplayProvider.load(requested, project.clone(), cx));
     let file = task.await.unwrap();
     assert_eq!(file.path(), old);

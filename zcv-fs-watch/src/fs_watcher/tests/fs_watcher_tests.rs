@@ -331,7 +331,9 @@ fn overlapping_watchers_keep_parent_os_watch_until_last_child_closes() {
 #[ignore]
 fn child_watcher_receives_changes_after_parent_watcher_closes() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = AbsolutePathBuf::canonicalize(temp.path())
+        .unwrap()
+        .into_path_buf();
     let child = root.join("child");
     fs::create_dir(&child).unwrap();
     let parent_watcher = FsWatcher::new();
@@ -354,7 +356,9 @@ fn child_watcher_receives_changes_after_parent_watcher_closes() {
 #[ignore]
 fn real_file_change_reaches_registered_watcher() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = AbsolutePathBuf::canonicalize(temp.path())
+        .unwrap()
+        .into_path_buf();
     let nested = root.join("nested");
     fs::create_dir(&nested).unwrap();
     let watcher = FsWatcher::new();
@@ -374,7 +378,10 @@ fn real_file_change_reaches_registered_watcher() {
 #[ignore]
 fn pending_directory_receives_native_changes_after_creation() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap().join("pending");
+    let root = AbsolutePathBuf::canonicalize(temp.path())
+        .unwrap()
+        .into_path_buf()
+        .join("pending");
     let watcher = FsWatcher::new();
     let mut events = watcher.watch(Duration::ZERO);
     watcher.add(&root).unwrap();

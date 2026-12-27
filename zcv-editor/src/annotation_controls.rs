@@ -324,6 +324,7 @@ mod tests {
 
     use gpui::{FocusHandle, Focusable, Modifiers, SharedString, TestAppContext};
     use zcv_multi_buffer::MultiBuffer;
+    use zcv_path::AbsolutePathBuf;
     use zcv_project::Project;
     use zcv_settings::{SettingsStore, UserSettings};
     use zcv_text::{ByteOffset, Edit, TextRange, TransactionMetadata};
@@ -362,7 +363,9 @@ mod tests {
     fn annotation_controls_track_active_editor_and_non_editor_items(cx: &mut TestAppContext) {
         cx.set_global(SettingsStore::new(UserSettings::default()));
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = AbsolutePathBuf::canonicalize(dir.path())
+            .unwrap()
+            .into_path_buf();
         let path = root.join("main.rs");
         std::fs::write(&path, "first\nsecond\nthird").unwrap();
         let project = cx.new(|cx| {
@@ -479,7 +482,9 @@ mod tests {
         use zcv_project::AnnotationStatus;
         cx.set_global(SettingsStore::new(UserSettings::default()));
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = AbsolutePathBuf::canonicalize(dir.path())
+            .unwrap()
+            .into_path_buf();
         let path = root.join("main.rs");
         std::fs::write(&path, "zero\none\ntwo\nthree").unwrap();
         let project = cx.new(|cx| {
@@ -670,7 +675,9 @@ mod tests {
         use zcv_project::AnnotationStatus;
         cx.set_global(SettingsStore::new(UserSettings::default()));
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = AbsolutePathBuf::canonicalize(dir.path())
+            .unwrap()
+            .into_path_buf();
         let path = root.join("main.rs");
         std::fs::write(&path, "zero\none\ntwo\nthree\nfour\nfive").unwrap();
         let project = cx.new(|cx| {

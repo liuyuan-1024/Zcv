@@ -7,8 +7,8 @@ fn process_reader_reports_current_process_working_directory() {
         .read_cwd(std::process::id())
         .expect("当前进程应可查询工作目录");
     assert_eq!(
-        directory.canonicalize().unwrap(),
-        std::env::current_dir().unwrap().canonicalize().unwrap()
+        zcv_path::AbsolutePathBuf::canonicalize(&directory).unwrap(),
+        zcv_path::AbsolutePathBuf::canonicalize(&std::env::current_dir().unwrap()).unwrap()
     );
 }
 #[test]

@@ -14,7 +14,9 @@ fn setup(
 ) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = zcv_path::AbsolutePathBuf::canonicalize(dir.path())
+        .unwrap()
+        .into_path_buf();
     let path = root.join("a.rs");
     fs::write(&path, "first\nsecond\nthird").unwrap();
     let p = test_project(root, cx);
@@ -148,7 +150,9 @@ fn follow_review_accept_and_reopen(cx: &mut TestAppContext) {
 fn roots_are_independent_and_deletion_detaches(cx: &mut TestAppContext) {
     let (_dir, path, p, b) = setup(cx);
     let second = tempfile::tempdir().unwrap();
-    let root = second.path().canonicalize().unwrap();
+    let root = zcv_path::AbsolutePathBuf::canonicalize(second.path())
+        .unwrap()
+        .into_path_buf();
     let other = root.join("a.rs");
     fs::write(&other, "other").unwrap();
     let _other_buffer = p.update(cx, |p, cx| {

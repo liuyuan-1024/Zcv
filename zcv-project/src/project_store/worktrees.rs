@@ -13,7 +13,7 @@ use gpui::{AppContext as _, AsyncApp, Context, EntityId, Task, WeakEntity};
 use zcv_fs_watch::Watcher;
 use zcv_path::{
     AbsolutePathBuf, DisplayPath, ProjectPath, ProjectRootDisplay, ProjectRootId,
-    normalize_for_comparison,
+    normalize_for_comparison, simplify_native,
 };
 
 use crate::worktree::{
@@ -148,6 +148,7 @@ impl WorktreeSet {
     }
 
     pub(super) fn contains_root(&self, path: &Path) -> bool {
+        let path = simplify_native(path);
         self.entries
             .iter()
             .any(|worktree| worktree.root.as_path() == path)
@@ -155,8 +156,9 @@ impl WorktreeSet {
 
     /// 路径所属的 worktree 下标；嵌套根命中多个时取最长前缀（最内层根）。
     pub(super) fn index_for_path(&self, path: &Path) -> Option<usize> {
+        let path = simplify_native(path);
         let matched =
-            longest_matching_prefix(path, &self.entries, |worktree| worktree.root.as_path())?;
+            longest_matching_prefix(&path, &self.entries, |worktree| worktree.root.as_path())?;
         self.entries
             .iter()
             .position(|worktree| std::ptr::eq(worktree, matched))
@@ -175,11 +177,12 @@ impl WorktreeSet {
         &self,
         path: &Path,
     ) -> Option<(ProjectPath, DisplayPath)> {
-        let index = self.index_for_path(path)?;
+        let path = simplify_native(path);
+        let index = self.index_for_path(&path)?;
         let worktree = &self.entries[index];
         let relative = worktree
             .root
-            .relative_path(path)
+            .relative_path(&path)
             .expect("项目文件必须位于所属根下");
         Some((
             ProjectPath::new(worktree.id, relative.clone()),

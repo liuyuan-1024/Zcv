@@ -2,12 +2,17 @@
 fn platform_resources() {
     use std::{env, fs, path::PathBuf};
 
-    let icon = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../packaging/Zcv.ico");
+    let icon = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
+        .parent()
+        .expect("zcv crate 应位于工作区目录下")
+        .join("packaging/Zcv.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
 
-    let icon = icon
-        .canonicalize()
-        .expect("应用图标不存在，请先运行 scripts/generate-app-icons");
+    assert!(
+        icon.is_file(),
+        "应用图标不存在（{}），请先运行 scripts/generate-app-icons",
+        icon.display()
+    );
     let icon_path = icon.to_string_lossy().replace('\\', "\\\\");
     let rc = PathBuf::from(env::var("OUT_DIR").unwrap()).join("zcv-icon.rc");
     fs::write(

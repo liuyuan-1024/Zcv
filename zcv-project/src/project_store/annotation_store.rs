@@ -15,7 +15,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use zcv_language::LanguageBuffer;
-use zcv_path::RelativePathBuf;
+use zcv_path::{RelativePathBuf, simplify_native};
 use zcv_text::{Anchor, Line, Snapshot, TextRange, TextRead};
 
 const FILE: &str = ".zcv/annotations.json";
@@ -413,11 +413,12 @@ impl Project {
         &'a self,
         path: &'a Path,
     ) -> impl Iterator<Item = &'a Annotation> {
-        self.root_for_path(path)
+        let path = simplify_native(path);
+        self.root_for_path(&path)
             .into_iter()
             .filter_map(move |root| {
                 let r = self.annotations.roots.get(root)?;
-                let file = relative(root, path).ok()?;
+                let file = relative(root, &path).ok()?;
                 Some((r, file))
             })
             .flat_map(|(r, file)| {
@@ -613,8 +614,9 @@ impl Project {
         change: impl FnOnce(&mut Vec<Annotation>, String, Option<(EntityId, Snapshot)>) -> Result<()>,
     ) -> bool {
         let result = (|| {
+            let path = simplify_native(path);
             let root = self
-                .root_for_path(path)
+                .root_for_path(&path)
                 .context("文件不在项目中")?
                 .to_owned();
             let mut data = self
@@ -627,9 +629,9 @@ impl Project {
                 .buffer_store
                 .opened_file_buffers()
                 .into_iter()
-                .find(|(_, p)| p == path)
+                .find(|(_, p)| p == &path)
                 .map(|(b, _)| (b.entity_id(), b.read(cx).text_snapshot()));
-            change(&mut data.items, relative(&root, path)?, snapshot)?;
+            change(&mut data.items, relative(&root, &path)?, snapshot)?;
             data.save(&root)?;
             self.annotations.roots.insert(root, data);
             Ok(())

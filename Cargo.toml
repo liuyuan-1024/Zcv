@@ -43,13 +43,14 @@ members = [
 ]
 resolver = "3"
 [workspace.package]
-version = "0.13.52"
+version = "0.13.53"
 edition = "2024"
 
 [workspace.lints.rust]
 unreachable_pub = "warn"
 
 [workspace.lints.clippy]
+disallowed_methods = "deny"
 doc_lazy_continuation = "allow"
 
 [workspace.dependencies]

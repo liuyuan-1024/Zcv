@@ -138,7 +138,12 @@ impl ContextMenuEntry {
 
     /// 执行指定 action 的条目；自动显示当前快捷键，确认时先归还焦点上下文再派发。
     pub fn action(label: impl Into<SharedString>, action: impl Action + 'static) -> Self {
-        let action: Rc<dyn Action> = Rc::new(action);
+        Self::boxed_action(label, Box::new(action))
+    }
+
+    /// 执行已类型擦除的 action 条目；自动显示当前快捷键，确认时先归还焦点上下文再派发。
+    pub fn boxed_action(label: impl Into<SharedString>, action: Box<dyn Action>) -> Self {
+        let action: Rc<dyn Action> = Rc::from(action);
         let dispatch_action = action.clone();
         let mut entry = Self::new(label).handler(
             move |context: Option<&FocusHandle>, window: &mut Window, cx: &mut App| {

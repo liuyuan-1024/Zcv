@@ -624,3 +624,44 @@ fn scrolling_parent_menu_closes_submenu_when_anchor_leaves_viewport(cx: &mut Tes
         "锚点滚出可见区后子菜单应自动关闭"
     );
 }
+
+#[gpui::test]
+fn boxed_action_dispatches_action_and_renders_shortcut(cx: &mut TestAppContext) {
+    let invoked = Rc::new(Cell::new(false));
+    let invoked_by_action = invoked.clone();
+    cx.update(|cx| {
+        cx.bind_keys([gpui::KeyBinding::new("ctrl-alt-a", About, None)]);
+        cx.on_action(move |_: &About, _| invoked_by_action.set(true));
+    });
+
+    let (menu, visual) = open_menu(cx, |menu, _, _| {
+        menu.entry(ContextMenuEntry::boxed_action("关于", Box::new(About)))
+    });
+    visual.run_until_parked();
+
+    assert!(
+        visual.debug_bounds("context-menu-shortcut-0").is_some(),
+        "boxed_action 应从 keymap 自动解析并渲染快捷键"
+    );
+
+    let dismissed = Rc::new(Cell::new(false));
+    let dismissed_by_event = dismissed.clone();
+    visual.update(|_, cx| {
+        cx.subscribe(
+            &menu,
+            move |_: Entity<ContextMenu>, _: &DismissEvent, _: &mut App| {
+                dismissed_by_event.set(true);
+            },
+        )
+        .detach();
+    });
+
+    menu.update_in(visual, |menu, window, cx| {
+        menu.select_first(&menu::SelectFirst, window, cx);
+        menu.confirm(&menu::Confirm, window, cx);
+    });
+    cx.run_until_parked();
+
+    assert!(invoked.get(), "确认应派发 boxed_action 绑定的 action");
+    assert!(dismissed.get(), "确认后应发出 DismissEvent");
+}

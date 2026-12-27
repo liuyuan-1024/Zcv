@@ -17,7 +17,9 @@ fn setup(
     cx.set_global(SettingsStore::new(UserSettings::default()));
     cx.update(|cx| zcv_keymap::init(cx).unwrap());
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = zcv_path::AbsolutePathBuf::canonicalize(dir.path())
+        .unwrap()
+        .into_path_buf();
     let path = root.join("main.rs");
     std::fs::write(&path, "  first  \nsecond\nthird").unwrap();
     let project = cx.new(|cx| {

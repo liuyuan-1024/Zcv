@@ -1,0 +1,4 @@
+disallowed-methods = [
+    { path = "std::path::Path::canonicalize", reason = "Windows 会产生 \\\\?\\ 前缀，请改用 zcv_path::AbsolutePathBuf::canonicalize 或 zcv_path::normalize_for_comparison" },
+    { path = "std::fs::canonicalize", reason = "Windows 会产生 \\\\?\\ 前缀，请改用 zcv_path::AbsolutePathBuf::canonicalize 或 zcv_path::normalize_for_comparison" },
+]

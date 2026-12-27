@@ -2,9 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    Action, AnyElement, App, Context, Entity, Render, SharedString, Window, div, prelude::*,
-};
+use gpui::{Action, AnyElement, Context, Entity, Render, SharedString, Window, div, prelude::*};
 use zcv_theme::color;
 use zcv_ui::{
     Button, ContextMenu, ContextMenuEntry, ContextMenuHost, ContextMenuSubmenu, OverlayAnchor,
@@ -40,15 +38,10 @@ fn build_action_entry(
     action: &dyn Action,
     checked: bool,
     disabled: bool,
-    cx: &App,
 ) -> ContextMenuEntry {
-    let mut entry = ContextMenuEntry::action(label.clone(), action.boxed_clone())
+    ContextMenuEntry::boxed_action(label.clone(), action.boxed_clone())
         .checked(checked)
-        .disabled(disabled);
-    if let Some(shortcut) = zcv_keymap::display_shortcut(action, cx) {
-        entry = entry.end_slot_text(shortcut);
-    }
-    entry
+        .disabled(disabled)
 }
 
 impl ApplicationMenuView {
@@ -87,9 +80,8 @@ impl ApplicationMenuView {
                         checked,
                         disabled,
                     }) => {
-                        panel = panel.entry(build_action_entry(
-                            label, &**action, *checked, *disabled, cx,
-                        ))
+                        panel =
+                            panel.entry(build_action_entry(label, &**action, *checked, *disabled))
                     }
                     AppMenuItem::Submenu {
                         label,
@@ -111,7 +103,6 @@ impl ApplicationMenuView {
                                     &**action,
                                     *checked,
                                     *item_disabled || *disabled,
-                                    cx,
                                 )
                                 .into(),
                             })

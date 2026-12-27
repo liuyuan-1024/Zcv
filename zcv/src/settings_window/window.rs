@@ -529,6 +529,7 @@ impl SettingsWindow {
         let inset = content_inset(window, cx);
         let body = div()
             .id("settings-scroll")
+            .debug_selector(|| "settings-scroll".into())
             .flex_1()
             .min_w_0()
             .min_h_0()

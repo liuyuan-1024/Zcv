@@ -6,7 +6,7 @@ use zcv_language::{BracketPair, FileDiskState, FileHandle, LanguageBuffer, Langu
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferOffset};
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{Buffer, BufferConfig};
-use zcv_ui::{BOTTOM_RIGHT, CornerStyle, TOP_LEFT};
+use zcv_ui::selection::{BOTTOM_RIGHT, CornerStyle, TOP_LEFT};
 
 use super::{super::*, support::*};
 use crate::{

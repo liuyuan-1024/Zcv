@@ -9,9 +9,9 @@ use gpui::{
 
 use zcv_actions::OpenExcerpts;
 use zcv_theme::scale;
-use zcv_ui::{Button, ButtonSize, ButtonStyle, Divider, FileHeader, MouseInteraction};
+use zcv_ui::{Button, ButtonSize, ButtonStyle, Divider, MouseInteraction};
 
-use super::EditorLayout;
+use super::{EditorLayout, file_header::FileHeader};
 use crate::{
     custom_blocks::{BlockContext, CustomBlockId},
     display_map::{

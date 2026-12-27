@@ -176,9 +176,10 @@ mod tests;
 
 impl Panel for TerminalPanel {
     fn default_size(&self, window: &mut Window, cx: &mut App) -> Pixels {
-        // 底部 Dock 在终端卡片上方留有 OUTER_INSET 呼吸通道，加上该通道后卡片高度与左侧提交信息卡片完全齐平。
+        // 底部 Dock 在终端卡片上方留有 OUTER_INSET 呼吸通道，各自吸附到设备像素以避免分数缩放下 1px 偏移。
         let card_height = (self.default_content_height)(window, cx);
-        window.pixel_snap(card_height + scale::to_pixels(OUTER_INSET, window))
+        let gap = window.pixel_snap(scale::to_pixels(OUTER_INSET, window));
+        window.pixel_snap(card_height) + gap
     }
 
     fn pane(&self, _cx: &App) -> Option<Entity<Pane>> {

@@ -23,8 +23,11 @@ use zcv_multi_buffer::MultiBufferAnchor;
 use zcv_project::ImageDocument;
 use zcv_theme::{color, fixed, scale, syntax, typography};
 use zcv_ui::{
-    SelectionContourLine, Surface, Text, paint_selection_segment, selection_corner_radius,
-    selection_line_end_overshoot, selection_segment_shapes,
+    Surface, Text,
+    selection::{
+        SelectionContourLine, paint_selection_segment, selection_corner_radius,
+        selection_line_end_overshoot, selection_segment_shapes,
+    },
 };
 use zcv_workspace::OpenPathCallback;
 

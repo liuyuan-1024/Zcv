@@ -7,7 +7,7 @@ use gpui::{App, Bounds, PaintQuad, Pixels, Rgba, TextRun, Window, fill, point, p
 use zcv_language::BracketPair;
 use zcv_multi_buffer::{MultiBufferOffset, MultiBufferRange};
 use zcv_theme::color;
-use zcv_ui::{
+use zcv_ui::selection::{
     ALL_STRAIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, Corner, CornerStyle, SelectionContourLine,
     SelectionSegmentShape, TOP_LEFT, TOP_RIGHT, paint_selection_segment, selection_corner_radius,
     selection_line_end_overshoot, selection_segment_shapes,

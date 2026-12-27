@@ -3,6 +3,7 @@
 mod annotations;
 mod caret;
 mod diff;
+mod file_header;
 mod gutter;
 mod header;
 mod indent_guides;
@@ -30,7 +31,7 @@ use zcv_multi_buffer::DiffRowStatus;
 use zcv_settings::{CursorShape, IndentGuideSettings, SettingsStore};
 use zcv_text::Line;
 use zcv_theme::color;
-use zcv_ui::{Corner, paint_selection_segment, selection_corner_radius};
+use zcv_ui::selection::{Corner, paint_selection_segment, selection_corner_radius};
 
 use super::{
     display_map::{

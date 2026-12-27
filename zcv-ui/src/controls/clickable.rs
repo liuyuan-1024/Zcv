@@ -11,7 +11,7 @@ use gpui::{
 };
 use zcv_theme::{color, scale, typography};
 
-use crate::{INNER_RADIUS, MICRO_RADIUS, MouseInteraction, TooltipSpec};
+use crate::{INNER_RADIUS, MICRO_RADIUS, MouseInteraction, TooltipSpec, register_focus_stop};
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -373,7 +373,7 @@ pub(crate) fn attach_keyboard_focus(
     element: Stateful<Div>,
     ring: Rgba,
 ) -> Stateful<Div> {
-    crate::overlays::register_focus_stop(focus);
+    register_focus_stop(focus);
     element
         .track_focus(focus)
         .tab_index(0)

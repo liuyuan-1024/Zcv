@@ -2,9 +2,9 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{App, AppContext, Empty, Entity, TestAppContext};
 
+use crate::MatchOptions;
 use zcv_language::LanguageRegistry;
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_ui::MatchOptions;
 use zcv_workspace::SearchEvent;
 
 use super::support::*;

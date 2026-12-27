@@ -1,12 +1,8 @@
-//! 复合容器、输入框、列表、树与滚动条组件。
+//! L2 复合结构组件（依赖 `foundation` 与 `controls`，不依赖 `overlays`）。
 
-mod file_header;
-mod input;
-pub(crate) mod input_shell;
+mod canvas_viewport;
 mod list_item;
-mod replace_input;
 mod scrollbar;
-mod search_input;
 mod tab;
 mod tab_bar;
 mod title_bar;
@@ -14,12 +10,9 @@ mod tree;
 mod tree_disclosure;
 mod tree_state;
 
-pub use file_header::FileHeader;
-pub use input::{EditorFactory, ErasedEditor, ErasedEditorEvent};
+pub use canvas_viewport::{CanvasImageContent, CanvasViewport, CanvasViewportOptions};
 pub use list_item::ListItem;
-pub use replace_input::ReplaceInput;
 pub use scrollbar::{ScrollableHandle, Scrollbar, UniformListScroll, thumb_geometry};
-pub use search_input::{MatchOption, MatchOptions, SearchInput, search_box};
 pub use tab::Tab;
 pub use tab_bar::TabBar;
 pub use title_bar::TitleBar;

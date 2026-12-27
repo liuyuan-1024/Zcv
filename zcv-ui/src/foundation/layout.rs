@@ -10,9 +10,7 @@
 //! - 树与列表容器顶/底距面板边界 [`tree_vertical_inset`]（默认 `4px`），使首/末行图标边缘距顶/底与距左边界保持 1:1 光学等宽。
 
 use gpui::{AbsoluteLength, App, DefiniteLength, Div, Pixels, Window, div, prelude::*, px};
-use zcv_theme::{color, radius, scale, typography};
-
-use crate::{ButtonSize, containers::input_shell::InputShell};
+use zcv_theme::{color, fixed, radius, scale, typography};
 
 /// L0 外盒轨道间距：画布通道、顶底栏边距、侧边栏树行外盒内缩与外圈栏边距共用（默认 14px 字号下为 6px）。
 pub const OUTER_INSET: DefiniteLength = scale::S6;
@@ -32,12 +30,24 @@ pub(crate) const MICRO_INSET: DefiniteLength = scale::S2;
 /// L2 框内/行内嵌套微控件的统一圆角（输入框内开关、复选框、Tab 关闭钮）：由 [`INNER_RADIUS`] 减去 [`MICRO_INSET`] 派生（默认 4px）。
 pub(crate) const MICRO_RADIUS: AbsoluteLength = radius::inner(INNER_RADIUS, MICRO_INSET);
 
+/// 紧凑控件基准高度（`ui_line + MICRO_INSET * 2`，默认约 `22px`）：
+/// `ButtonSize::Compact` 与光学内缩计算共享此唯一数据源。
+pub(crate) fn compact_control_height(window: &Window, cx: &App) -> Pixels {
+    typography::ui_line_at(window.rem_size(), cx) + scale::to_pixels(MICRO_INSET, window) * 2.0
+}
+
+/// 单行输入框外壳总高度（`ui_line + MICRO_INSET * 2 + HAIRLINE * 2`，默认约 `26px`）：
+/// `InputShell` 与地平线主栏 [`bar_height`] 共享此唯一数据源。
+pub(crate) fn single_line_input_height(window: &Window, cx: &App) -> Pixels {
+    compact_control_height(window, cx) + fixed::HAIRLINE * 2.0
+}
+
 /// 需要跨区域地平线对齐的固定结构栏高度（`TabBar`、`Tab`、单行 `PaneToolbar` 主行、面板首行与底栏共用）。
 ///
 /// 在组合其他区域的高度前吸附到设备像素，避免分数缩放时相邻区域各自取整。
 pub fn bar_height(window: &Window, cx: &App) -> Pixels {
     window.pixel_snap(
-        InputShell::single_line_height(window, cx) + scale::to_pixels(INNER_INSET, window) * 2.0,
+        single_line_input_height(window, cx) + scale::to_pixels(INNER_INSET, window) * 2.0,
     )
 }
 
@@ -50,7 +60,7 @@ pub fn row_height(window: &Window, cx: &App) -> Pixels {
 }
 
 fn compact_optical_inset(window: &Window, cx: &App) -> Pixels {
-    (ButtonSize::Compact.square_size(window, cx) - window.rem_size()) / 2.0
+    (compact_control_height(window, cx) - window.rem_size()) / 2.0
 }
 
 /// 紧凑交互控件（按钮、复选框、折叠钮、`IconFrame`）外盒距容器边界的留白（同 [`OUTER_INSET`]）。

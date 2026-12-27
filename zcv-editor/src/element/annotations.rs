@@ -8,7 +8,7 @@ use gpui::{
 use zcv_multi_buffer::MultiBufferRange;
 use zcv_text::Line;
 use zcv_theme::color;
-use zcv_ui::SelectionSegmentShape;
+use zcv_ui::selection::SelectionSegmentShape;
 
 use super::{
     EditorLayout,

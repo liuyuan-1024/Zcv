@@ -1,4 +1,4 @@
-//! 替换输入框:通用输入框外壳 + 替换操作按钮的现成组合。
+//! 替换输入框：通用输入框外壳 + 替换操作按钮的组合。
 //!
 //! 外部插槽固定插入「替换当前匹配」与「替换全部匹配」两个按钮。
 
@@ -6,17 +6,14 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, SharedString, Window, prelude::*};
 use zcv_actions::{ReplaceAll, ReplaceNext};
-
-use crate::{Button, ButtonSize};
-
-use super::input_shell::InputShell;
+use zcv_ui::{Button, ButtonSize, InputShell};
 
 /// 替换动作回调。
 type ActionHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// 替换输入框。
 #[derive(IntoElement)]
-pub struct ReplaceInput {
+pub(crate) struct ReplaceInput {
     id_prefix: SharedString,
     input: AnyElement,
     replace: Option<ActionHandler>,
@@ -24,8 +21,8 @@ pub struct ReplaceInput {
 }
 
 impl ReplaceInput {
-    /// `id_prefix` 保证同屏多个替换输入框的元素 id 不冲突(如 `"buffer-replace"`)。
-    pub fn new(id_prefix: impl Into<SharedString>, input: impl Into<AnyElement>) -> Self {
+    /// `id_prefix` 保证同屏多个替换输入框的元素 id 不冲突（如 `"buffer-replace"`）。
+    pub(crate) fn new(id_prefix: impl Into<SharedString>, input: impl Into<AnyElement>) -> Self {
         Self {
             id_prefix: id_prefix.into(),
             input: input.into(),
@@ -34,14 +31,17 @@ impl ReplaceInput {
         }
     }
 
-    /// 替换当前匹配(并前进到下一个匹配)。
-    pub fn on_replace(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+    /// 替换当前匹配（并前进到下一个匹配）。
+    pub(crate) fn on_replace(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.replace = Some(Rc::new(handler));
         self
     }
 
     /// 替换全部匹配。
-    pub fn on_replace_all(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+    pub(crate) fn on_replace_all(
+        mut self,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
         self.replace_all = Some(Rc::new(handler));
         self
     }

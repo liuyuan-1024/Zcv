@@ -353,20 +353,23 @@ fn commit_section_reserves_editor_lines_and_footer_across_font_sizes(cx: &mut Te
     });
     cx.run_until_parked();
     for size in [14., 17.] {
-        let (line, inset, bar) = cx.update(|window, cx| {
+        let (line, top_pad, bar) = cx.update(|window, cx| {
             window.set_rem_size(gpui::px(size));
             window.draw(cx).clear(cx);
             (
                 zcv_workspace::typography_for_window(window, cx).ui_line(),
-                zcv_ui::content_inset(window, cx),
+                zcv_theme::scale::to_pixels(zcv_theme::scale::S8, window),
                 zcv_ui::bar_height(window, cx),
             )
         });
         let section = cx.debug_bounds("version-control-commit-section").unwrap();
         let footer = cx.debug_bounds("version-control-commit-footer").unwrap();
-        let editor = footer.top() - section.top() - zcv_theme::fixed::HAIRLINE - inset;
-        assert!((editor - line * 7).abs() < gpui::px(1.));
-        assert_eq!(section.bottom() - footer.bottom(), bar);
+        let editor = footer.top() - section.top() - zcv_theme::fixed::HAIRLINE - top_pad;
+        assert!((editor - line * COMMIT_LINES).abs() < gpui::px(1.));
+        assert_eq!(
+            section.bottom() - footer.bottom(),
+            bar + zcv_theme::fixed::HAIRLINE
+        );
     }
 }
 

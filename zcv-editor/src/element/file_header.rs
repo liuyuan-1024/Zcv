@@ -10,15 +10,12 @@ use zcv_theme::{
     color, scale,
     typography::{self, FILE_HEADER_LINES, Typography},
 };
-
-use crate::{
-    INNER_INSET, MICRO_INSET, MouseInteraction, Surface, SvgIcon, content_inset, control_inset,
-};
+use zcv_ui::{Bar, MouseInteraction, Surface, SvgIcon, content_inset, control_inset};
 
 type RightClickHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 /// 文本组合文档与非文本说明页共享同一个文件头，不依赖 Buffer 或 Editor。
-pub struct FileHeader {
+pub(super) struct FileHeader {
     id: ElementId,
     path: PathBuf,
     typography: Typography,
@@ -29,7 +26,11 @@ pub struct FileHeader {
 }
 
 impl FileHeader {
-    pub fn new(id: impl Into<ElementId>, path: impl Into<PathBuf>, typography: Typography) -> Self {
+    pub(super) fn new(
+        id: impl Into<ElementId>,
+        path: impl Into<PathBuf>,
+        typography: Typography,
+    ) -> Self {
         Self {
             id: id.into(),
             path: path.into(),
@@ -42,22 +43,22 @@ impl FileHeader {
     }
 
     /// 吸顶悬浮态：为文件头卡片叠加轻量阴影，使滚动内容可从四周留白自然流过。
-    pub fn elevated(mut self, elevated: bool) -> Self {
+    pub(super) fn elevated(mut self, elevated: bool) -> Self {
         self.elevated = elevated;
         self
     }
 
-    pub fn start_slot(mut self, slot: impl IntoElement) -> Self {
+    pub(super) fn start_slot(mut self, slot: impl IntoElement) -> Self {
         self.start_slots.push(slot.into_any_element());
         self
     }
 
-    pub fn end_slot(mut self, slot: impl IntoElement) -> Self {
+    pub(super) fn end_slot(mut self, slot: impl IntoElement) -> Self {
         self.end_slot = Some(slot.into_any_element());
         self
     }
 
-    pub fn on_right_click(
+    pub(super) fn on_right_click(
         mut self,
         handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
@@ -203,8 +204,8 @@ impl FileHeader {
             .w_full()
             .h(slot_height)
             .flex_shrink_0()
-            .px(INNER_INSET)
-            .py(MICRO_INSET)
+            .px(Bar::ACTION_GAP)
+            .py(scale::S2)
             .cursor_default()
             .font(typography::ui_font())
             .text_size(rem_size)

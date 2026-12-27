@@ -1,15 +1,15 @@
-use gpui::{Context, Render, TestAppContext, Window, div, prelude::*, px};
-use zcv_theme::typography::Typography;
+use gpui::{Context, IntoElement, Render, TestAppContext, Window, div, prelude::*, px};
+use zcv_theme::typography::{self, Typography};
+use zcv_ui::{Button, ButtonSize, ButtonStyle};
 
 use super::FileHeader;
-use crate::{Button, ButtonSize, ButtonStyle};
 
 struct FileHeaderHost {
     typography: Typography,
 }
 
 impl Render for FileHeaderHost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let header = FileHeader::new(
             "test-file-header",
             "zcv-workspace/src/view.rs",
@@ -33,7 +33,7 @@ impl Render for FileHeaderHost {
 
 #[gpui::test]
 fn file_header_controls_stay_inside_header_at_large_ui_sizes(cx: &mut TestAppContext) {
-    let typography = cx.update(|cx| zcv_theme::typography::current(cx));
+    let typography = cx.update(|cx| typography::current(cx));
     let (_, visual) = cx.add_window_view(|window, _| {
         window.set_rem_size(px(28.0));
         FileHeaderHost { typography }

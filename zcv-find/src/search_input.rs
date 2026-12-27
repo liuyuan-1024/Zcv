@@ -1,24 +1,17 @@
-//! 搜索输入框:通用输入框外壳 + 匹配选项、匹配导航按钮与命中计数的现成组合。
+//! 搜索输入框：通用输入框外壳 + 匹配选项、匹配导航按钮与命中计数的组合。
 //!
-//! 内部插槽固定插入 3 个匹配选项(区分大小写 / 整词匹配 / 正则表达式);
-//! 外部插槽固定插入「上一个匹配 / 下一个匹配」导航按钮与命中计数(计数在导航之后);
-//! 经 [`SearchInput::external`] 可在计数之后追加调用方自选的按钮(如「替换」开关,是否插入由调用方决定)。
+//! 内部插槽固定插入 3 个匹配选项（区分大小写 / 整词匹配 / 正则表达式）；
+//! 外部插槽固定插入「上一个匹配 / 下一个匹配」导航按钮与命中计数（计数在导航之后）；
+//! 经 [`SearchInput::external`] 可在计数之后追加调用方自选的按钮（如「替换」开关）。
 
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, Div, IntoElement, ParentElement, SharedString, Window, div, prelude::*,
-};
+use gpui::{AnyElement, App, IntoElement, SharedString, Window, div, prelude::*};
 use zcv_actions::{FindNext, FindPrevious};
-use zcv_theme::{color, scale};
+use zcv_theme::color;
+use zcv_ui::{Button, ButtonSize, InputShell, Text, TextSize, TextTone, TooltipSpec};
 
-use crate::{
-    Button, ButtonSize, Divider, DividerTone, Text, TextSize, TextTone, TooltipSpec, content_inset,
-};
-
-use super::input_shell::InputShell;
-
-/// 匹配选项的当前状态,决定选项按钮是否高亮;会话侧可直接以它为状态字段。
+/// 匹配选项的当前状态，决定选项按钮是否高亮；会话侧可直接以它为状态字段。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MatchOptions {
     pub case_sensitive: bool,
@@ -27,7 +20,7 @@ pub struct MatchOptions {
 }
 
 impl MatchOptions {
-    /// 翻转指定选项,返回新状态(不可变,便于与组件/回调组合)。
+    /// 翻转指定选项，返回新状态（不可变，便于与组件/回调组合）。
     pub fn toggled(self, option: MatchOption) -> Self {
         match option {
             MatchOption::CaseSensitive => Self {
@@ -46,7 +39,7 @@ impl MatchOptions {
     }
 }
 
-/// 匹配选项种类;切换回调据此区分被切换的选项。
+/// 匹配选项种类；切换回调据此区分被切换的选项。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MatchOption {
     CaseSensitive,
@@ -96,12 +89,12 @@ impl MatchOption {
 
 /// 匹配选项切换回调。
 type ToggleHandler = Rc<dyn Fn(MatchOption, &mut Window, &mut App)>;
-/// 一次动作回调(导航 / 计数等)。
+/// 一次动作回调（导航 / 计数等）。
 type ActionHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// 搜索输入框。
 #[derive(IntoElement)]
-pub struct SearchInput {
+pub(crate) struct SearchInput {
     id_prefix: SharedString,
     input: AnyElement,
     options: MatchOptions,
@@ -116,8 +109,8 @@ pub struct SearchInput {
 }
 
 impl SearchInput {
-    /// `id_prefix` 保证同屏多个搜索输入框的元素 id 不冲突(如 `"document-find"` / `"project-find"`)。
-    pub fn new(id_prefix: impl Into<SharedString>, input: impl Into<AnyElement>) -> Self {
+    /// `id_prefix` 保证同屏多个搜索输入框的元素 id 不冲突（如 `"document-find"` / `"project-find"`）。
+    pub(crate) fn new(id_prefix: impl Into<SharedString>, input: impl Into<AnyElement>) -> Self {
         Self {
             id_prefix: id_prefix.into(),
             input: input.into(),
@@ -132,13 +125,13 @@ impl SearchInput {
     }
 
     /// 匹配选项的激活状态。
-    pub fn options(mut self, options: MatchOptions) -> Self {
+    pub(crate) fn options(mut self, options: MatchOptions) -> Self {
         self.options = options;
         self
     }
 
-    /// 点击匹配选项时的回调;参数携带被点击的选项。
-    pub fn on_toggle(
+    /// 点击匹配选项时的回调；参数携带被点击的选项。
+    pub(crate) fn on_toggle(
         mut self,
         handler: impl Fn(MatchOption, &mut Window, &mut App) + 'static,
     ) -> Self {
@@ -146,33 +139,32 @@ impl SearchInput {
         self
     }
 
-    /// 命中计数:传入当前活动匹配(0-based,无活动匹配为 `None`)与命中总数,组件渲染 `"当前/总数"` 文案并自行决定颜色(无命中时为占位色);
-    /// 渲染在导航按钮之后。
-    pub fn count(mut self, active: Option<usize>, total: usize) -> Self {
+    /// 命中计数：传入当前活动匹配（0-based，无活动匹配为 `None`）与命中总数。
+    pub(crate) fn count(mut self, active: Option<usize>, total: usize) -> Self {
         self.count = Some((active.map_or(0, |index| index + 1), total));
         self
     }
 
     /// 传入查询错误信息；非空时将输入框边框标红并替代计数提示错误。
-    pub fn error(mut self, error: Option<String>) -> Self {
+    pub(crate) fn error(mut self, error: Option<String>) -> Self {
         self.error = error;
         self
     }
 
     /// 跳到上一个匹配。
-    pub fn on_previous(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+    pub(crate) fn on_previous(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.previous = Some(Rc::new(handler));
         self
     }
 
     /// 跳到下一个匹配。
-    pub fn on_next(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+    pub(crate) fn on_next(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.next = Some(Rc::new(handler));
         self
     }
 
-    /// 追加外部插槽:渲染在计数与导航按钮之后(调用方自选,如「替换」开关)。
-    pub fn external(mut self, element: impl IntoElement) -> Self {
+    /// 追加外部插槽：渲染在计数与导航按钮之后（如「替换」开关）。
+    pub(crate) fn external(mut self, element: impl IntoElement) -> Self {
         self.external.push(element.into_any_element());
         self
     }
@@ -244,22 +236,4 @@ impl RenderOnce for SearchInput {
         }
         shell
     }
-}
-
-/// 面板顶部搜索行：原始输入内容 + 底部分隔线，不套 [`InputShell`] 的输入框边框。
-///
-/// 选择器浮层与大纲面板用它保持轻量一致的搜索外观；
-/// 需要匹配选项、命中计数与导航按钮时使用 [`SearchInput`]。
-pub fn search_box(content: impl IntoElement, window: &Window, cx: &App) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .flex_none()
-        .items_center()
-        .overflow_hidden()
-        .px(content_inset(window, cx))
-        .py(scale::S6)
-        .border_b_1()
-        .border_color(Divider::color(DividerTone::Structural, cx))
-        .child(content)
 }

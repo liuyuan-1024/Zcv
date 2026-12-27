@@ -8,6 +8,8 @@ mod find_bar;
 mod find_bar_binding;
 mod find_toolbar;
 mod project_find;
+mod replace_input;
+mod search_input;
 
 #[cfg(test)]
 mod tests;
@@ -15,6 +17,7 @@ mod tests;
 pub use find_bar::{FindBar, FindBarConfig, FindBarPresentation};
 use find_bar_binding::FindBarBinding;
 pub use find_toolbar::{FindToolbar, FindToolbarHost};
+pub use search_input::{MatchOption, MatchOptions};
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 

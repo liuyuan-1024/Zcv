@@ -19,7 +19,12 @@ use zcv_editor::{Editor, EditorEvent};
 use zcv_language::LanguageRegistry;
 use zcv_text::SearchQuery;
 use zcv_theme::{color, scale};
-use zcv_ui::{Button, ButtonSize, MatchOption, MatchOptions, ReplaceInput, SearchInput};
+use zcv_ui::{Button, ButtonSize};
+
+use crate::{
+    replace_input::ReplaceInput,
+    search_input::{MatchOption, MatchOptions, SearchInput},
+};
 use zcv_workspace::{Direction, SearchableItemHandle, WeakSearchableItemHandle};
 
 /// 查找栏在宿主工具区中的呈现方式。

@@ -15,7 +15,9 @@ use zcv_editor::{Editor, EditorEvent};
 use zcv_multi_buffer::{ExcerptLocation, ExcerptRange, MultiBuffer};
 use zcv_project::{FileSaveConflictPolicy, Project};
 use zcv_text::SearchQuery;
-use zcv_ui::{Button, ButtonSize, MatchOptions};
+use zcv_ui::{Button, ButtonSize};
+
+use crate::MatchOptions;
 use zcv_workspace::{
     Direction, Item, ItemEvent, ItemHandle, SearchEvent, SearchableItem, SearchableItemHandle,
     SerializedItemProvider, SerializedPaneItem, StatusItemView, Workspace,

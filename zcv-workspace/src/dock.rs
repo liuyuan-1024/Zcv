@@ -357,7 +357,9 @@ impl Render for Dock {
             DockPosition::Bottom => frame
                 .h(size)
                 .w_full()
-                .when(is_open, |this| this.pt(OUTER_INSET))
+                .when(is_open, |this| {
+                    this.pt(window.pixel_snap(scale::to_pixels(OUTER_INSET, window)))
+                })
                 .child(Surface::canvas_secondary(cx).size_full().child(panel_view)),
         };
 

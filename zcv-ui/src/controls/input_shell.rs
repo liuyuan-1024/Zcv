@@ -1,18 +1,18 @@
 //! 通用输入框外壳。
 
 use gpui::{
-    AnyElement, App, DefiniteLength, IntoElement, ParentElement, Pixels, RenderOnce, Window, div,
+    AnyElement, App, DefiniteLength, Div, IntoElement, ParentElement, RenderOnce, Window, div,
     prelude::*,
 };
-use zcv_theme::{color, fixed, scale, typography};
+use zcv_theme::{color, scale};
 
-use crate::{Bar, MICRO_INSET, Surface};
+use crate::{Bar, Divider, DividerTone, MICRO_INSET, Surface, content_inset};
 
 /// 一行 = 一个带边框的输入容器 + 若干个外部插槽(输入容器右侧按钮区);
 /// 输入容器内提供文本输入位 + 若干个内部插槽(边框内右缘)。
 /// 组件本身不含搜索/替换语义:输入、内部插槽与外部插槽的内容全部由插入方给定。
 #[derive(IntoElement)]
-pub(crate) struct InputShell {
+pub struct InputShell {
     input: AnyElement,
     internal: Vec<AnyElement>,
     external: Vec<AnyElement>,
@@ -22,18 +22,9 @@ pub(crate) struct InputShell {
 impl InputShell {
     /// 外壳边框到内部插槽控件上、下、右三边的等距留白；
     /// 内部插槽使用 [`crate::ButtonSize::Inline`]（与单行输入同高 `ui_line`），使单行外壳紧凑保持约 26px。
-    const SLOT_INSET: DefiniteLength = MICRO_INSET;
+    pub(crate) const SLOT_INSET: DefiniteLength = MICRO_INSET;
 
-    /// 单行输入框外壳的总高度（`ui_line + SLOT_INSET * 2 + HAIRLINE * 2`，默认 14px 字号下约为 26px）。
-    ///
-    /// 作为地平线主栏高度 [`crate::bar_height`] 的单一高度数据源，避免栏高与输入框各自硬编码导致失配。
-    pub(crate) fn single_line_height(window: &Window, cx: &App) -> Pixels {
-        typography::ui_line_at(window.rem_size(), cx)
-            + scale::to_pixels(Self::SLOT_INSET, window) * 2.0
-            + fixed::HAIRLINE * 2.0
-    }
-
-    pub(crate) fn new(input: impl Into<AnyElement>) -> Self {
+    pub fn new(input: impl Into<AnyElement>) -> Self {
         Self {
             input: input.into(),
             internal: Vec::new(),
@@ -43,19 +34,19 @@ impl InputShell {
     }
 
     /// 标记输入存在错误（如正则表达式无效），边框切换为错误色。
-    pub(crate) fn error(mut self, error: bool) -> Self {
+    pub fn error(mut self, error: bool) -> Self {
         self.error = error;
         self
     }
 
     /// 内部插槽:控件渲染进输入框边框内、文本的右缘。
-    pub(crate) fn internal(mut self, element: impl IntoElement) -> Self {
+    pub fn internal(mut self, element: impl IntoElement) -> Self {
         self.internal.push(element.into_any_element());
         self
     }
 
     /// 外部插槽:控件渲染在输入框右侧`。
-    pub(crate) fn external(mut self, element: impl IntoElement) -> Self {
+    pub fn external(mut self, element: impl IntoElement) -> Self {
         self.external.push(element.into_any_element());
         self
     }
@@ -96,6 +87,24 @@ impl RenderOnce for InputShell {
             )
             .children(self.external)
     }
+}
+
+/// 面板顶部搜索行：原始输入内容 + 底部分隔线，不套 [`InputShell`] 的输入框边框。
+///
+/// 选择器浮层与大纲面板用它保持轻量一致的搜索外观；
+/// 需要匹配选项、命中计数与导航按钮时使用 [`InputShell`] 组合。
+pub fn search_box(content: impl IntoElement, window: &Window, cx: &App) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_none()
+        .items_center()
+        .overflow_hidden()
+        .px(content_inset(window, cx))
+        .py(scale::S6)
+        .border_b_1()
+        .border_color(Divider::color(DividerTone::Structural, cx))
+        .child(content)
 }
 
 #[cfg(test)]

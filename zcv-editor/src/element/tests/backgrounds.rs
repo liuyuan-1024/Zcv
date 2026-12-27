@@ -7,7 +7,7 @@ use zcv_multi_buffer::{MultiBuffer, MultiBufferOffset, MultiBufferRange, MultiBu
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{Buffer, BufferConfig};
 use zcv_theme::typography;
-use zcv_ui::{ALL_STRAIGHT, SelectionSegmentShape};
+use zcv_ui::selection::{ALL_STRAIGHT, SelectionSegmentShape};
 
 use super::{super::*, ligature_text_system, support::*};
 use crate::{

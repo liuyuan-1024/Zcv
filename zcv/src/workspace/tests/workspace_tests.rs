@@ -1041,7 +1041,7 @@ fn closing_file_with_autosave_conflict_waits_for_discard(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn terminal_tab_border_aligns_with_commit_section_across_ui_zoom(cx: &mut TestAppContext) {
+fn terminal_card_top_aligns_with_commit_section_across_ui_zoom(cx: &mut TestAppContext) {
     use gpui::{
         App, Context, EventEmitter, FocusHandle, IntoElement, Pixels, Render, Window, px, size,
     };
@@ -1127,18 +1127,25 @@ fn terminal_tab_border_aligns_with_commit_section_across_ui_zoom(cx: &mut TestAp
             });
             visual.run_until_parked();
             visual.update(|window, cx| window.draw(cx).clear(cx));
+            let dock = visual
+                .debug_bounds("workspace-dock-Bottom")
+                .expect("底部停靠区");
             let tabs = visual.debug_bounds("tab-bar-area").expect("终端标签栏");
             let section = visual
                 .debug_bounds("version-control-commit-section")
                 .expect("提交区");
-            let bottom = (f32::from(tabs.bottom()) * scale).round();
-            let top = (f32::from(section.top()) * scale).round();
-            let border = visual.update(|window, _| window.pixel_snap(zcv_theme::fixed::HAIRLINE));
-            let border = (f32::from(border) * scale).round();
+            let gap = visual.update(|window, _| {
+                window.pixel_snap(zcv_theme::scale::to_pixels(zcv_ui::OUTER_INSET, window))
+            });
+            let card_top = (f32::from(dock.top() + gap) * scale).round();
+            let section_top = (f32::from(section.top()) * scale).round();
             assert_eq!(
-                bottom - border,
-                top,
-                "显示缩放 {scale}，界面缩放 {zoom}% {tabs:?} {section:?}"
+                card_top, section_top,
+                "显示缩放 {scale}，界面缩放 {zoom}% dock={dock:?} tabs={tabs:?} section={section:?}"
+            );
+            assert!(
+                tabs.top() >= dock.top() + gap,
+                "终端标签栏应位于底部卡片内：{tabs:?} {dock:?}"
             );
         }
     }

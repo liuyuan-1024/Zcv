@@ -3,10 +3,7 @@
 //! 菜单确认经 `ContextMenu` 的焦点上下文回到面板后派发 Action，与键盘快捷键共用面板的既有处理器；关闭路径统一汇聚在部署状态清除。
 
 use gpui::{ClipboardEntry, Context, Entity, Pixels, Point, Window};
-use zcv_actions::{
-    TreeCollapse, TreeCopy, TreeCut, TreeExpand, TreeNewEntry, TreeNewFolder,
-    TreeOpenInFileManager, TreePaste, TreeRemoveFromProject, TreeRename, TreeTrash,
-};
+use zcv_actions::project_tree;
 use zcv_path::AbsolutePathBuf;
 use zcv_ui::{ContextMenu, ContextMenuEntry};
 
@@ -82,39 +79,57 @@ impl ProjectTreePanel {
                 .any(|path| project.project_relative_path(path.as_path()).is_some())
         };
         let focus = self.focus.clone();
+        let panel = cx.weak_entity();
         ContextMenu::build(window, cx, move |menu, _, cx| {
+            let panel_for_folder = panel.clone();
+            let panel_for_reveal = panel.clone();
+            let panel_for_remove = panel;
             let menu = menu
                 .context(focus)
-                .entry(ContextMenuEntry::action("新建文件", TreeNewEntry))
-                .entry(ContextMenuEntry::action("新建文件夹", TreeNewFolder))
+                .entry(ContextMenuEntry::action("新建文件", project_tree::NewEntry))
+                .entry(
+                    ContextMenuEntry::new("新建文件夹").handler(move |_, window, cx| {
+                        let _ = panel_for_folder.update(cx, |tree, cx| {
+                            tree.begin_create(true, window, cx);
+                        });
+                    }),
+                )
                 .separator()
-                .entry(ContextMenuEntry::action("重命名", TreeRename).disabled(is_root))
-                .entry(ContextMenuEntry::action("剪切", TreeCut).disabled(is_root))
-                .entry(ContextMenuEntry::action("复制", TreeCopy).disabled(is_root))
-                .entry(ContextMenuEntry::action("粘贴", TreePaste).disabled(!can_paste))
+                .entry(ContextMenuEntry::action("重命名", project_tree::Rename).disabled(is_root))
+                .entry(ContextMenuEntry::action("剪切", project_tree::Cut).disabled(is_root))
+                .entry(ContextMenuEntry::action("复制", project_tree::Copy).disabled(is_root))
+                .entry(ContextMenuEntry::action("粘贴", project_tree::Paste).disabled(!can_paste))
                 .separator();
             let menu = zcv_workspace::append_selection_path_menu_entries(
                 menu,
                 can_copy_relative,
-                TreeOpenInFileManager,
+                move |_, cx| {
+                    let _ = panel_for_reveal.update(cx, |tree, cx| {
+                        tree.open_selected_in_file_manager(cx);
+                    });
+                },
                 cx,
             );
             let menu = if is_dir {
                 menu.separator()
-                    .entry(ContextMenuEntry::action("展开", TreeExpand))
-                    .entry(ContextMenuEntry::action("折叠", TreeCollapse))
+                    .entry(ContextMenuEntry::action("展开", project_tree::Expand))
+                    .entry(ContextMenuEntry::action("折叠", project_tree::Collapse))
             } else {
                 menu
             };
             let menu = menu
                 .separator()
-                .entry(ContextMenuEntry::action("删除", TreeTrash).disabled(is_root));
+                .entry(ContextMenuEntry::action("删除", project_tree::Trash).disabled(is_root));
             // 移除只解除 worktree，文件保留在磁盘上；与删除（进回收站）语义不同，分隔呈现。
             if is_root {
-                menu.separator().entry(ContextMenuEntry::action(
-                    "从项目移除",
-                    TreeRemoveFromProject,
-                ))
+                menu.separator()
+                    .entry(
+                        ContextMenuEntry::new("从项目移除").handler(move |_, _, cx| {
+                            let _ = panel_for_remove.update(cx, |tree, cx| {
+                                tree.remove_selected_root_from_project(cx);
+                            });
+                        }),
+                    )
             } else {
                 menu
             }

@@ -10,10 +10,7 @@ use gpui::{
     ListOffset, ListSizingBehavior, ListState, Pixels, Render, Subscription, Window, div, list,
     prelude::*, px,
 };
-use zcv_actions::{
-    MoveDown, MoveUp, PickerCancel, PickerConfirm, PickerCycleSection, PickerSecondaryConfirm,
-    PickerSelectNext, PickerSelectPrev,
-};
+use zcv_actions::{MoveDown, MoveUp, picker};
 use zcv_theme::{color, scale};
 use zcv_ui::{
     Divider, EditorFactory, ErasedEditor, ErasedEditorEvent, MouseInteraction, Scrollbar,
@@ -295,20 +292,24 @@ impl<D: PickerDelegate> Picker<D> {
         div()
             .track_focus(&self.focus_handle)
             .key_context("Picker")
-            .on_action(cx.listener(|this, _: &PickerSelectNext, _, cx| this.step_selection(1, cx)))
-            .on_action(cx.listener(|this, _: &PickerSelectPrev, _, cx| this.step_selection(-1, cx)))
+            .on_action(
+                cx.listener(|this, _: &picker::SelectNext, _, cx| this.step_selection(1, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &picker::SelectPrev, _, cx| this.step_selection(-1, cx)),
+            )
             .on_action(cx.listener(|this, _: &MoveDown, _, cx| this.step_selection(1, cx)))
             .on_action(cx.listener(|this, _: &MoveUp, _, cx| this.step_selection(-1, cx)))
+            .on_action(cx.listener(|this, _: &picker::Confirm, window, cx| {
+                this.confirm_selection(window, cx)
+            }))
             .on_action(
-                cx.listener(|this, _: &PickerConfirm, window, cx| {
-                    this.confirm_selection(window, cx)
+                cx.listener(|this, _: &picker::SecondaryConfirm, window, cx| {
+                    this.confirm_secondary_selection(window, cx)
                 }),
             )
-            .on_action(cx.listener(|this, _: &PickerSecondaryConfirm, window, cx| {
-                this.confirm_secondary_selection(window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &PickerCycleSection, _, cx| this.cycle_section(cx)))
-            .on_action(cx.listener(|_, _: &PickerCancel, _, cx| cx.emit(DismissEvent)))
+            .on_action(cx.listener(|this, _: &picker::CycleSection, _, cx| this.cycle_section(cx)))
+            .on_action(cx.listener(|_, _: &picker::Cancel, _, cx| cx.emit(DismissEvent)))
     }
 
     /// 将唯一查询编辑器挂载到宿主输入区域；结果区域由 render_results 独立呈现。

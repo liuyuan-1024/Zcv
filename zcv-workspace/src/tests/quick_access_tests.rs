@@ -1,7 +1,7 @@
 use super::*;
 use crate::test_support::{QuietWatcher, empty_workspace, workspace_with_project};
 use std::{cell::Cell, fs, rc::Rc};
-use zcv_actions::{PickerCancel, PickerConfirm, PickerSelectNext};
+use zcv_actions::picker;
 
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Modifiers, SharedString,
@@ -135,12 +135,12 @@ fn escape_restores_the_focus_before_quick_access(cx: &mut TestAppContext) {
     cx.update(|window, _| assert!(input_focus.is_focused(window)));
 
     search.update_in(cx, |search, window, cx| search.focus(window, cx));
-    cx.dispatch_action(PickerCancel);
+    cx.dispatch_action(picker::Cancel);
     cx.update(|window, _| assert!(previous.is_focused(window)));
 
     search.update_in(cx, |search, window, cx| search.focus(window, cx));
     cx.update(|window, cx| window.focus(&other, cx));
-    cx.dispatch_action(PickerCancel);
+    cx.dispatch_action(picker::Cancel);
     cx.update(|window, _| assert!(other.is_focused(window)));
 }
 
@@ -182,7 +182,7 @@ fn clicking_quick_access_records_the_focus_before_the_input_takes_it(cx: &mut Te
         search.picker.read(cx).search_input().focus_handle(cx)
     });
     cx.update(|window, _| assert!(input_focus.is_focused(window)));
-    cx.dispatch_action(PickerCancel);
+    cx.dispatch_action(picker::Cancel);
     cx.update(|window, _| assert!(previous.is_focused(window)));
 }
 
@@ -341,7 +341,7 @@ fn command_confirmation_closes_picker_and_restores_focus_before_dispatch(cx: &mu
             .picker
             .update(cx, |picker, cx| picker.set_query("> workspace::Save", cx));
     });
-    visual.dispatch_action(PickerConfirm);
+    visual.dispatch_action(picker::Confirm);
     visual.run_until_parked();
     assert_eq!(
         observed.get(),
@@ -367,7 +367,7 @@ fn confirming_an_empty_query_keeps_quick_access_open(cx: &mut TestAppContext) {
         )
     });
     search.update_in(visual, |search, window, cx| search.focus(window, cx));
-    visual.dispatch_action(PickerConfirm);
+    visual.dispatch_action(picker::Confirm);
     visual.run_until_parked();
     visual.read_entity(&search, |search, cx| {
         assert!(search.host.is_open());
@@ -723,18 +723,22 @@ fn command_candidates_come_from_described_actions(cx: &mut TestAppContext) {
                     && command.title == "保存"
                     && command.description == "保存当前文档")
         );
-        assert!(search.commands.iter().any(|command| {
-            command.action_name == "workspace::FocusLineColumn" && command.title == "跳转到行列"
-        }));
-        assert!(search.commands.iter().any(|command| {
-            command.action_name == "workspace::FocusSymbols" && command.title == "跳转到符号"
-        }));
-        assert!(
-            !search
-                .commands
-                .iter()
-                .any(|command| command.action_name == "picker::PickerConfirm")
-        );
+        for excluded in [
+            "editor::Copy",
+            "editor::Undo",
+            "workspace::FocusLineColumn",
+            "app::Quit",
+            "dock::ToggleLeftDock",
+            "picker::Confirm",
+        ] {
+            assert!(
+                !search
+                    .commands
+                    .iter()
+                    .any(|command| command.action_name == excluded),
+                "命令面板不应包含低信噪比或内部动作：{excluded}"
+            );
+        }
     });
 }
 
@@ -813,7 +817,7 @@ fn palette_merges_input_and_results_centered_on_trigger(cx: &mut TestAppContext)
         assert!(search.host.is_open(), "移过候选项不应执行确认");
         assert_eq!(search.picker.read(cx).delegate().selected_index, 1);
     });
-    visual.dispatch_action(PickerSelectNext);
+    visual.dispatch_action(picker::SelectNext);
     visual.read_entity(&search, |search, cx| {
         assert_eq!(
             search.picker.read(cx).delegate().selected_index,
@@ -1119,23 +1123,6 @@ fn split_file_location_handles_line_column_and_preserves_non_location_colons() {
     assert_eq!(split_file_location("pane.rs:0"), ("pane.rs:0", None));
 }
 
-#[gpui::test]
-fn focus_symbols_command_has_no_default_shortcut(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let languages = Arc::new(LanguageRegistry::new());
-    cx.update(|cx| {
-        zcv_editor::init(cx, languages.clone());
-        zcv_keymap::init(cx).expect("内置快捷键应加载成功");
-    });
-    cx.read(|cx| {
-        assert_eq!(
-            zcv_keymap::display_shortcut(&zcv_actions::FocusSymbols, cx),
-            None,
-            "符号跳转仅作为命令暴露，不绑定默认快捷键"
-        );
-    });
-}
-
 struct RecordingFileItem {
     focus: FocusHandle,
     path: PathBuf,
@@ -1301,7 +1288,7 @@ fn file_with_line_column_opens_file_at_target_location(cx: &mut TestAppContext) 
         });
     });
     visual.run_until_parked();
-    visual.dispatch_action(PickerConfirm);
+    visual.dispatch_action(picker::Confirm);
     visual.run_until_parked();
 
     assert_eq!(
@@ -1413,7 +1400,7 @@ fn symbol_prefix_lists_filters_and_navigates_active_editor_symbols(cx: &mut Test
         symbol.entry.item.name_range.clone()
     });
 
-    visual.dispatch_action(PickerConfirm);
+    visual.dispatch_action(picker::Confirm);
     visual.run_until_parked();
 
     assert_eq!(

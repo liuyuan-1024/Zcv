@@ -271,9 +271,9 @@ fn uncommit_restores_previous_message_into_editor(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // 触发 uncommit（等价于"撤销"按钮的 handler 行为）。
-    cx.update(|window, cx| {
+    cx.update(|_, cx| {
         panel.update(cx, |panel, cx| {
-            panel.handle_uncommit(&Uncommit, window, cx);
+            panel.uncommit(cx);
         });
     });
     cx.run_until_parked(); // uncommit job 完成

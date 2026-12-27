@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Div, IntoElement, ParentElement, SharedString, Window, div, prelude::*,
 };
-use zcv_actions::{FindNext, FindPrevious, ToggleCaseSensitive, ToggleRegex, ToggleWholeWord};
+use zcv_actions::{FindNext, FindPrevious};
 use zcv_theme::{color, scale};
 
 use crate::{
@@ -189,21 +189,8 @@ impl RenderOnce for SearchInput {
                     .size(ButtonSize::Inline)
                     .corner_radius(InputShell::INNER_RADIUS)
                     .label(option.label())
-                    .selected(option.active(self.options));
-                let button = match option {
-                    MatchOption::CaseSensitive => button
-                        .on_action_click(ToggleCaseSensitive, move |_, window, cx| {
-                            handler(option, window, cx)
-                        }),
-                    MatchOption::WholeWord => button
-                        .on_action_click(ToggleWholeWord, move |_, window, cx| {
-                            handler(option, window, cx)
-                        }),
-                    MatchOption::Regex => button
-                        .on_action_click(ToggleRegex, move |_, window, cx| {
-                            handler(option, window, cx)
-                        }),
-                };
+                    .selected(option.active(self.options))
+                    .on_click(move |_, window, cx| handler(option, window, cx));
                 shell = shell.internal(button);
             }
         }

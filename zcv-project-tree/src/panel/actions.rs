@@ -3,20 +3,12 @@
 use gpui::{Context, ScrollStrategy, Task, Window};
 use std::collections::HashSet;
 
-use zcv_actions::{
-    Redo, TreeCollapse, TreeExpand, TreeOpenInFileManager, TreeRemoveFromProject, TreeSelectNext,
-    TreeSelectNextExtend, TreeSelectPrev, TreeSelectPrevExtend, TreeTrash, Undo,
-};
+use zcv_actions::{Redo, Undo, project_tree};
 
 use super::{ProjectTreePanel, undo::Change};
 
 impl ProjectTreePanel {
-    pub(super) fn handle_tree_open_in_file_manager(
-        &mut self,
-        _: &TreeOpenInFileManager,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn open_selected_in_file_manager(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.state.borrow().selected().cloned() else {
             return;
         };
@@ -27,7 +19,7 @@ impl ProjectTreePanel {
 
     pub(super) fn handle_tree_select_prev(
         &mut self,
-        _: &TreeSelectPrev,
+        _: &project_tree::SelectPrev,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -38,7 +30,7 @@ impl ProjectTreePanel {
 
     pub(super) fn handle_tree_select_next(
         &mut self,
-        _: &TreeSelectNext,
+        _: &project_tree::SelectNext,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -49,7 +41,7 @@ impl ProjectTreePanel {
 
     pub(super) fn handle_tree_select_prev_extend(
         &mut self,
-        _: &TreeSelectPrevExtend,
+        _: &project_tree::SelectPrevExtend,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -61,7 +53,7 @@ impl ProjectTreePanel {
 
     pub(super) fn handle_tree_select_next_extend(
         &mut self,
-        _: &TreeSelectNextExtend,
+        _: &project_tree::SelectNextExtend,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -73,7 +65,7 @@ impl ProjectTreePanel {
 
     pub(super) fn handle_tree_collapse(
         &mut self,
-        _: &TreeCollapse,
+        _: &project_tree::Collapse,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -87,7 +79,7 @@ impl ProjectTreePanel {
 
     pub(super) fn handle_tree_expand(
         &mut self,
-        _: &TreeExpand,
+        _: &project_tree::Expand,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -102,12 +94,7 @@ impl ProjectTreePanel {
     /// 把选中根行对应的目录从项目移除（文件保留在磁盘上）。
     ///
     /// 入口只在根行菜单开放；移除后由 Project 事件驱动面板同步根集合。
-    pub(super) fn handle_tree_remove_from_project(
-        &mut self,
-        _: &TreeRemoveFromProject,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn remove_selected_root_from_project(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.state.borrow().selected().cloned() else {
             return;
         };
@@ -142,7 +129,7 @@ impl ProjectTreePanel {
 
     pub(super) fn handle_tree_trash(
         &mut self,
-        _: &TreeTrash,
+        _: &project_tree::Trash,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {

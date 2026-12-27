@@ -12,10 +12,7 @@ use gpui::{
     ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, Subscription,
     Task, TextRun, WeakEntity, Window, canvas, div, point, prelude::*, px, uniform_list,
 };
-use zcv_actions::{
-    Backtab, DeployDocumentFind, FindNext, FindPrevious, Tab, ToggleCaseSensitive, ToggleRegex,
-    ToggleWholeWord,
-};
+use zcv_actions::{Backtab, DeployDocumentFind, FindNext, FindPrevious, Tab};
 use zcv_git::GraphCommit;
 
 use crate::graph::{GraphLayoutState, GraphLine, GraphRowLayout};
@@ -405,30 +402,6 @@ impl Render for GitGraphView {
                 move |_: &FindPrevious, window, cx| {
                     if let Some(bar) = bar.upgrade() {
                         bar.update(cx, |bar, cx| bar.find_previous(window, cx));
-                    }
-                }
-            })
-            .on_action({
-                let bar = self.find_bar.downgrade();
-                move |_: &ToggleCaseSensitive, window, cx| {
-                    if let Some(bar) = bar.upgrade() {
-                        bar.update(cx, |bar, cx| bar.toggle_case_sensitive(window, cx));
-                    }
-                }
-            })
-            .on_action({
-                let bar = self.find_bar.downgrade();
-                move |_: &ToggleWholeWord, window, cx| {
-                    if let Some(bar) = bar.upgrade() {
-                        bar.update(cx, |bar, cx| bar.toggle_whole_word(window, cx));
-                    }
-                }
-            })
-            .on_action({
-                let bar = self.find_bar.downgrade();
-                move |_: &ToggleRegex, window, cx| {
-                    if let Some(bar) = bar.upgrade() {
-                        bar.update(cx, |bar, cx| bar.toggle_regex(window, cx));
                     }
                 }
             })

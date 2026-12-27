@@ -253,7 +253,6 @@ impl Render for RepositoryPicker {
             .min_w_0()
             .max_w_full()
             .track_focus(&self.popover.focus_handle())
-            .key_context("GitRepositorySelector")
             .child(self.popover.render_anchored(button, window, cx))
             .into_any_element()
     }

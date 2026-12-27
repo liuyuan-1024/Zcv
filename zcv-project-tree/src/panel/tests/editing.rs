@@ -2,9 +2,7 @@ use std::fs;
 
 use gpui::{AppContext, KeyBinding, Modifiers, TestAppContext, point, px};
 
-use zcv_actions::{
-    TreeActivate, TreeCancelEdit, TreeConfirmEdit, TreeNewEntry, TreeRename, TreeTrash,
-};
+use zcv_actions::project_tree;
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_ui::row_height;
@@ -94,11 +92,11 @@ fn space_edits_the_name_instead_of_activating_the_row_while_renaming(cx: &mut Te
     cx.update(|window, cx| {
         tree.update(cx, |tree, cx| {
             tree.state.borrow_mut().select(abs(&file));
-            tree.handle_tree_rename(&TreeRename, window, cx);
+            tree.handle_tree_rename(&project_tree::Rename, window, cx);
         });
         cx.bind_keys([KeyBinding::new(
             "space",
-            TreeActivate,
+            project_tree::Activate,
             Some("ProjectTree && not_editing"),
         )]);
     });
@@ -130,10 +128,10 @@ fn rename_actions_edit_and_confirm_the_selected_row(cx: &mut TestAppContext) {
 
     cx.add_window_view(|window, cx| {
         tree.update(cx, |tree, cx| {
-            tree.handle_tree_rename(&TreeRename, window, cx);
+            tree.handle_tree_rename(&project_tree::Rename, window, cx);
             tree.entry_name_editor
                 .update(cx, |editor, cx| editor.set_text("new.txt", cx));
-            tree.handle_tree_confirm_edit(&TreeConfirmEdit, window, cx);
+            tree.handle_tree_confirm_edit(&project_tree::ConfirmEdit, window, cx);
         });
         TestView
     });
@@ -168,9 +166,9 @@ fn canceling_tree_edit_keeps_focus_that_already_moved_elsewhere(cx: &mut TestApp
 
     visual.update(|window, cx| {
         tree.update(cx, |tree, cx| {
-            tree.handle_tree_rename(&TreeRename, window, cx);
+            tree.handle_tree_rename(&project_tree::Rename, window, cx);
             window.focus(&external, cx);
-            tree.handle_tree_cancel_edit(&TreeCancelEdit, window, cx);
+            tree.handle_tree_cancel_edit(&project_tree::CancelEdit, window, cx);
         });
         assert!(external.is_focused(window));
     });
@@ -194,7 +192,7 @@ fn creating_entry_reveals_the_name_editor_outside_the_viewport(cx: &mut TestAppC
         visual.update(|window, cx| {
             tree.update(cx, |tree, cx| {
                 tree.state.borrow_mut().select(abs(selected));
-                tree.handle_tree_new_entry(&TreeNewEntry, window, cx);
+                tree.handle_tree_new_entry(&project_tree::NewEntry, window, cx);
             });
         });
         visual.run_until_parked();
@@ -218,7 +216,7 @@ fn creating_entry_reveals_the_name_editor_outside_the_viewport(cx: &mut TestAppC
         });
         visual.update(|window, cx| {
             tree.update(cx, |tree, cx| {
-                tree.handle_tree_cancel_edit(&TreeCancelEdit, window, cx);
+                tree.handle_tree_cancel_edit(&project_tree::CancelEdit, window, cx);
             });
         });
     }
@@ -239,7 +237,7 @@ fn one_create_action_infers_nested_files_and_directories_from_the_path(cx: &mut 
     cx.add_window_view(|window, cx| {
         tree.update(cx, |tree, cx| {
             tree.state.borrow_mut().ensure_selected();
-            tree.handle_tree_new_entry(&TreeNewEntry, window, cx);
+            tree.handle_tree_new_entry(&project_tree::NewEntry, window, cx);
             tree.entry_name_editor.update(cx, |editor, cx| {
                 editor.set_text("src/components/button.rs", cx)
             });
@@ -248,10 +246,10 @@ fn one_create_action_infers_nested_files_and_directories_from_the_path(cx: &mut 
                     .iter()
                     .any(|row| row.is_new && !row.is_dir)
             );
-            tree.handle_tree_confirm_edit(&TreeConfirmEdit, window, cx);
+            tree.handle_tree_confirm_edit(&project_tree::ConfirmEdit, window, cx);
 
             tree.state.borrow_mut().select(abs(root.clone()));
-            tree.handle_tree_new_entry(&TreeNewEntry, window, cx);
+            tree.handle_tree_new_entry(&project_tree::NewEntry, window, cx);
             tree.entry_name_editor
                 .update(cx, |editor, cx| editor.set_text("assets/icons/", cx));
             assert!(
@@ -259,7 +257,7 @@ fn one_create_action_infers_nested_files_and_directories_from_the_path(cx: &mut 
                     .iter()
                     .any(|row| row.is_new && row.is_dir)
             );
-            tree.handle_tree_confirm_edit(&TreeConfirmEdit, window, cx);
+            tree.handle_tree_confirm_edit(&project_tree::ConfirmEdit, window, cx);
         });
         TestView
     });
@@ -288,10 +286,10 @@ fn creating_file_leaves_focus_in_the_opened_editor(cx: &mut TestAppContext) {
         tree.update(cx, |tree, cx| {
             let root = tree.roots[0].clone();
             tree.state.borrow_mut().select(root);
-            tree.handle_tree_new_entry(&TreeNewEntry, window, cx);
+            tree.handle_tree_new_entry(&project_tree::NewEntry, window, cx);
             tree.entry_name_editor
                 .update(cx, |editor, cx| editor.set_text("new.txt", cx));
-            tree.handle_tree_confirm_edit(&TreeConfirmEdit, window, cx);
+            tree.handle_tree_confirm_edit(&project_tree::ConfirmEdit, window, cx);
         })
     });
     cx.run_until_parked();
@@ -348,7 +346,7 @@ fn trash_action_ignores_the_root_row(cx: &mut TestAppContext) {
 
     cx.add_window_view(|window, cx| {
         tree.update(cx, |tree, cx| {
-            tree.handle_tree_trash(&TreeTrash, window, cx);
+            tree.handle_tree_trash(&project_tree::Trash, window, cx);
         });
         TestView
     });
@@ -373,7 +371,7 @@ fn trash_action_selects_the_last_row_after_deleting_the_final_entry(cx: &mut Tes
 
     cx.add_window_view(|window, cx| {
         tree.update(cx, |tree, cx| {
-            tree.handle_tree_trash(&TreeTrash, window, cx);
+            tree.handle_tree_trash(&project_tree::Trash, window, cx);
         });
         TestView
     });
@@ -624,7 +622,7 @@ fn new_entry_after_blank_click_creates_in_root(cx: &mut TestAppContext) {
     // 新建条目：无选中时回退项目根。
     cx.update(|window, cx| {
         tree.update(cx, |tree, cx| {
-            tree.handle_tree_new_entry(&TreeNewEntry, window, cx)
+            tree.handle_tree_new_entry(&project_tree::NewEntry, window, cx)
         });
     });
     cx.run_until_parked();

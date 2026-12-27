@@ -1,7 +1,6 @@
 use std::{ops::Range, time::Duration};
 
-use gpui::{App, AppContext as _, Context, Task, Window};
-use zcv_actions::ToggleIndentGuides;
+use gpui::{App, AppContext as _, Context, Task};
 use zcv_multi_buffer::IndentGuide;
 use zcv_text::{Line, LineIndent};
 
@@ -117,24 +116,5 @@ impl Editor {
             })
             .map(|(index, _)| index)
             .collect()
-    }
-
-    pub(crate) fn toggle_indent_guides(
-        &mut self,
-        _: &ToggleIndentGuides,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let currently_enabled = self.show_indent_guides.unwrap_or_else(|| {
-            let snapshot = self.display_snapshot(cx);
-            !snapshot.buffer_snapshot().is_singleton()
-                || snapshot
-                    .buffer_snapshot()
-                    .language_settings()
-                    .indent_guides
-                    .enabled
-        });
-        self.show_indent_guides = Some(!currently_enabled);
-        cx.notify();
     }
 }

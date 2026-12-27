@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use gpui::{Context, TestAppContext, div};
+use gpui::TestAppContext;
 
 use super::*;
 
@@ -23,16 +23,7 @@ fn confirm_delegate(delegate: BranchPickerDelegate, cx: &mut TestAppContext) {
         cx.add_window_view(|window, cx| Picker::new(delegate, PICKER_WIDTH, window, cx));
     let input = visual.read_entity(&picker, |picker, _| picker.search_input().clone());
     visual.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
-    visual.dispatch_action(zcv_actions::PickerConfirm);
-}
-
-#[derive(Default)]
-struct TestView;
-
-impl Render for TestView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
+    visual.dispatch_action(zcv_actions::picker::Confirm);
 }
 
 /// 构造三分支的数据源，第 2 个是当前分支。
@@ -81,56 +72,6 @@ fn empty_query_selects_current_branch() {
     assert_eq!(delegate.selected_index, 1);
     assert_eq!(delegate.match_count(), 3);
     assert!(!delegate.create_row_visible());
-}
-
-#[gpui::test]
-fn delete_shortcut_reports_selected_branch_to_workspace(cx: &mut TestAppContext) {
-    let requested = Rc::new(Cell::new(None::<GitBranchAction>));
-    let on_select: OnBranchSelected = {
-        let requested = requested.clone();
-        Rc::new(move |action, _, _| requested.set(Some(action)))
-    };
-    let mut delegate = BranchPickerDelegate::new(
-        vec![
-            Branch {
-                name: "other".into(),
-                is_head: false,
-            },
-            Branch {
-                name: "current".into(),
-                is_head: true,
-            },
-        ],
-        on_select,
-    );
-    let window = cx.add_window(|_, _| TestView);
-
-    filter_query(&mut delegate, "current".into());
-    assert_eq!(delegate.filtered, vec![1]);
-    window
-        .update(cx, |_, window, cx| delegate.delete_selected(window, cx))
-        .expect("测试窗口应可更新");
-    assert!(matches!(
-        requested.take(),
-        Some(GitBranchAction::Delete(name)) if name == "current"
-    ));
-
-    filter_query(&mut delegate, String::new());
-    delegate.set_selected_index(0);
-    window
-        .update(cx, |_, window, cx| delegate.delete_selected(window, cx))
-        .expect("测试窗口应可更新");
-    assert!(matches!(
-        requested.take(),
-        Some(GitBranchAction::Delete(name)) if name == "other"
-    ));
-
-    filter_query(&mut delegate, "new-branch".into());
-    assert!(delegate.filtered.is_empty());
-    window
-        .update(cx, |_, window, cx| delegate.delete_selected(window, cx))
-        .expect("测试窗口应可更新");
-    assert!(requested.take().is_none(), "创建分支行不能触发删除");
 }
 
 #[test]

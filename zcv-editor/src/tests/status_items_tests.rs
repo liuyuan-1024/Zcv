@@ -597,7 +597,7 @@ fn encoding_picker_searches_and_supports_save_and_reopen_in_footer(cx: &mut Test
     });
     visual.update(|window, cx| assert!(editor.read(cx).focus_handle().is_focused(window)));
 
-    // 落盘后再次打开编码选择器，搜索 latin1 并用 Shift+Enter（PickerSecondaryConfirm）重新打开。
+    // 落盘后再次打开编码选择器，搜索 latin1 并用 Shift+Enter（picker::SecondaryConfirm）重新打开。
     project
         .update(visual, |project, cx| {
             project.save_file_buffers(
@@ -613,7 +613,7 @@ fn encoding_picker_searches_and_supports_save_and_reopen_in_footer(cx: &mut Test
     visual.run_until_parked();
     visual.simulate_input("latin1");
     visual.run_until_parked();
-    visual.dispatch_action(zcv_actions::PickerSecondaryConfirm);
+    visual.dispatch_action(zcv_actions::picker::SecondaryConfirm);
     visual.run_until_parked();
     assert!(settings.read_with(visual, |settings, _| settings.encoding.is_none()));
     source.read_with(visual, |source, _| {

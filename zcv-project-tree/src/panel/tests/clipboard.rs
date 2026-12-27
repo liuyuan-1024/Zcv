@@ -2,7 +2,7 @@ use std::{collections::HashSet, fs};
 
 use gpui::{AppContext, ClipboardEntry, ClipboardItem, ExternalPaths, KeyBinding, TestAppContext};
 
-use zcv_actions::{Cancel, TreeCancelConflict, TreeCopy, TreeCut, TreePaste};
+use zcv_actions::{Cancel, project_tree};
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_ui::ConfirmAnswer;
@@ -34,7 +34,7 @@ fn external_paste_conflict_uses_existing_confirmation(cx: &mut TestAppContext) {
     });
 
     tree.update_in(cx, |tree, window, cx| {
-        tree.handle_tree_paste(&TreePaste, window, cx);
+        tree.handle_tree_paste(&project_tree::Paste, window, cx);
     });
 
     cx.read_entity(&tree, |tree, _| {
@@ -76,7 +76,7 @@ fn copy_paste_duplicates_files_into_selected_directory(cx: &mut TestAppContext) 
     });
     cx.add_window_view(|window, cx| {
         tree.update(cx, |tree, cx| {
-            tree.handle_tree_copy(&TreeCopy, window, cx);
+            tree.handle_tree_copy(&project_tree::Copy, window, cx);
             let system_clipboard = cx
                 .read_from_clipboard()
                 .and_then(|item| item.text())
@@ -84,7 +84,7 @@ fn copy_paste_duplicates_files_into_selected_directory(cx: &mut TestAppContext) 
             assert!(system_clipboard.contains(&file_a.to_string_lossy().to_string()));
             assert!(system_clipboard.contains(&file_b.to_string_lossy().to_string()));
             tree.state.borrow_mut().select(abs(target.clone()));
-            tree.handle_tree_paste(&TreePaste, window, cx);
+            tree.handle_tree_paste(&project_tree::Paste, window, cx);
         });
         TestView
     });
@@ -177,7 +177,7 @@ fn paste_during_active_copy_is_ignored(cx: &mut TestAppContext) {
     });
     cx.add_window_view(|window, cx| {
         tree.update(cx, |tree, cx| {
-            tree.handle_tree_paste(&TreePaste, window, cx);
+            tree.handle_tree_paste(&project_tree::Paste, window, cx);
         });
         TestView
     });
@@ -196,7 +196,7 @@ fn paste_during_active_copy_is_ignored(cx: &mut TestAppContext) {
     tree.update(cx, |tree, _| tree.active_transfer = None);
     cx.add_window_view(|window, cx| {
         tree.update(cx, |tree, cx| {
-            tree.handle_tree_paste(&TreePaste, window, cx);
+            tree.handle_tree_paste(&project_tree::Paste, window, cx);
         });
         TestView
     });
@@ -221,9 +221,9 @@ fn copy_paste_recurses_into_directories_with_chinese_names(cx: &mut TestAppConte
     cx.add_window_view(|window, cx| {
         tree.update(cx, |tree, cx| {
             tree.state.borrow_mut().select(abs(source_dir.clone()));
-            tree.handle_tree_copy(&TreeCopy, window, cx);
+            tree.handle_tree_copy(&project_tree::Copy, window, cx);
             tree.state.borrow_mut().select(abs(target.clone()));
-            tree.handle_tree_paste(&TreePaste, window, cx);
+            tree.handle_tree_paste(&project_tree::Paste, window, cx);
         });
         TestView
     });
@@ -250,9 +250,9 @@ fn cut_paste_moves_file_and_degrades_clipboard(cx: &mut TestAppContext) {
     cx.add_window_view(|window, cx| {
         tree.update(cx, |tree, cx| {
             tree.state.borrow_mut().select(abs(file_a.clone()));
-            tree.handle_tree_cut(&TreeCut, window, cx);
+            tree.handle_tree_cut(&project_tree::Cut, window, cx);
             tree.state.borrow_mut().select(abs(target.clone()));
-            tree.handle_tree_paste(&TreePaste, window, cx);
+            tree.handle_tree_paste(&project_tree::Paste, window, cx);
         });
         TestView
     });
@@ -295,10 +295,10 @@ fn paste_into_file_row_targets_parent_directory(cx: &mut TestAppContext) {
     cx.add_window_view(|window, cx| {
         tree.update(cx, |tree, cx| {
             tree.state.borrow_mut().select(abs(source.clone()));
-            tree.handle_tree_copy(&TreeCopy, window, cx);
+            tree.handle_tree_copy(&project_tree::Copy, window, cx);
             // 选中文件行 a.txt：粘贴目标应取其父目录（根）。
             tree.state.borrow_mut().select(abs(anchor.clone()));
-            tree.handle_tree_paste(&TreePaste, window, cx);
+            tree.handle_tree_paste(&project_tree::Paste, window, cx);
         });
         TestView
     });
@@ -325,9 +325,9 @@ fn paste_conflict_confirm_overwrites_target_item_by_item(cx: &mut TestAppContext
             state.toggle_selection(&abs(file_a.clone()));
             state.toggle_selection(&abs(file_b.clone()));
             drop(state);
-            tree.handle_tree_copy(&TreeCopy, window, cx);
+            tree.handle_tree_copy(&project_tree::Copy, window, cx);
             tree.state.borrow_mut().select(abs(target.clone()));
-            tree.handle_tree_paste(&TreePaste, window, cx);
+            tree.handle_tree_paste(&project_tree::Paste, window, cx);
         });
         TestView
     });
@@ -389,9 +389,9 @@ fn conflict_session_defers_clean_items_until_resolved(cx: &mut TestAppContext) {
             state.toggle_selection(&abs(file_a.clone()));
             state.toggle_selection(&abs(file_b.clone()));
             drop(state);
-            tree.handle_tree_copy(&TreeCopy, window, cx);
+            tree.handle_tree_copy(&project_tree::Copy, window, cx);
             tree.state.borrow_mut().select(abs(target.clone()));
-            tree.handle_tree_paste(&TreePaste, window, cx);
+            tree.handle_tree_paste(&project_tree::Paste, window, cx);
         });
         TestView
     });
@@ -432,9 +432,9 @@ fn paste_conflict_skip_keeps_both_sides(cx: &mut TestAppContext) {
     cx.add_window_view(|window, cx| {
         tree.update(cx, |tree, cx| {
             tree.state.borrow_mut().select(abs(file_a.clone()));
-            tree.handle_tree_copy(&TreeCopy, window, cx);
+            tree.handle_tree_copy(&project_tree::Copy, window, cx);
             tree.state.borrow_mut().select(abs(target.clone()));
-            tree.handle_tree_paste(&TreePaste, window, cx);
+            tree.handle_tree_paste(&project_tree::Paste, window, cx);
         });
         TestView
     });
@@ -474,9 +474,9 @@ fn paste_conflict_cancel_changes_nothing(cx: &mut TestAppContext) {
             state.toggle_selection(&abs(file_a.clone()));
             state.toggle_selection(&abs(file_b.clone()));
             drop(state);
-            tree.handle_tree_copy(&TreeCopy, window, cx);
+            tree.handle_tree_copy(&project_tree::Copy, window, cx);
             tree.state.borrow_mut().select(abs(target.clone()));
-            tree.handle_tree_paste(&TreePaste, window, cx);
+            tree.handle_tree_paste(&project_tree::Paste, window, cx);
         });
         TestView
     });
@@ -509,7 +509,7 @@ fn paste_without_clipboard_is_noop(cx: &mut TestAppContext) {
     cx.add_window_view(|window, cx| {
         tree.update(cx, |tree, cx| {
             tree.state.borrow_mut().select(abs(target.clone()));
-            tree.handle_tree_paste(&TreePaste, window, cx);
+            tree.handle_tree_paste(&project_tree::Paste, window, cx);
         });
         TestView
     });
@@ -537,7 +537,7 @@ fn escape_keystroke_cancels_conflict_session(cx: &mut TestAppContext) {
     let (tree, cx) = cx.add_window_view(|_window, cx| {
         cx.bind_keys([KeyBinding::new(
             "escape",
-            TreeCancelConflict,
+            project_tree::CancelConflict,
             Some("ProjectTree && conflict"),
         )]);
         let tree = test_tree(project, cx);
@@ -549,9 +549,9 @@ fn escape_keystroke_cancels_conflict_session(cx: &mut TestAppContext) {
     // 行模型就绪后制造冲突会话。
     cx.update(|window, cx| {
         tree.update(cx, |tree, cx| {
-            tree.handle_tree_copy(&TreeCopy, window, cx);
+            tree.handle_tree_copy(&project_tree::Copy, window, cx);
             tree.state.borrow_mut().select(abs(target.clone()));
-            tree.handle_tree_paste(&TreePaste, window, cx);
+            tree.handle_tree_paste(&project_tree::Paste, window, cx);
         });
     });
     cx.run_until_parked();
@@ -585,7 +585,7 @@ fn cut_marks_clipboard_paths_for_dimming(cx: &mut TestAppContext) {
     });
     cx.add_window_view(|window, cx| {
         tree.update(cx, |tree, cx| {
-            tree.handle_tree_cut(&TreeCut, window, cx);
+            tree.handle_tree_cut(&project_tree::Cut, window, cx);
         });
         TestView
     });
@@ -607,7 +607,9 @@ fn cut_marks_clipboard_paths_for_dimming(cx: &mut TestAppContext) {
 
     // copy 则为 Copied（无淡显）。
     cx.add_window_view(|window, cx| {
-        tree.update(cx, |tree, cx| tree.handle_tree_copy(&TreeCopy, window, cx));
+        tree.update(cx, |tree, cx| {
+            tree.handle_tree_copy(&project_tree::Copy, window, cx)
+        });
         TestView
     });
     cx.read_entity(&tree, |tree, _| {
@@ -634,7 +636,9 @@ fn escape_clears_cut_clipboard_and_dimming(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     cx.update(|window, cx| {
-        tree.update(cx, |tree, cx| tree.handle_tree_cut(&TreeCut, window, cx));
+        tree.update(cx, |tree, cx| {
+            tree.handle_tree_cut(&project_tree::Cut, window, cx)
+        });
     });
     cx.read_entity(&tree, |tree, _| {
         assert!(matches!(tree.clipboard, Some(TreeClipboard::Cut(_))));
@@ -666,7 +670,9 @@ fn escape_clears_copied_clipboard(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     cx.update(|window, cx| {
-        tree.update(cx, |tree, cx| tree.handle_tree_copy(&TreeCopy, window, cx));
+        tree.update(cx, |tree, cx| {
+            tree.handle_tree_copy(&project_tree::Copy, window, cx)
+        });
     });
     cx.read_entity(&tree, |tree, _| {
         assert!(matches!(tree.clipboard, Some(TreeClipboard::Copied(_))));
@@ -723,7 +729,7 @@ fn escape_during_conflict_cancels_conflict_and_keeps_clipboard(cx: &mut TestAppC
             KeyBinding::new("escape", Cancel, Some("ProjectTree && not_editing")),
             KeyBinding::new(
                 "escape",
-                TreeCancelConflict,
+                project_tree::CancelConflict,
                 Some("ProjectTree && conflict"),
             ),
         ]);
@@ -736,9 +742,9 @@ fn escape_during_conflict_cancels_conflict_and_keeps_clipboard(cx: &mut TestAppC
     // 行模型就绪后制造冲突会话。
     cx.update(|window, cx| {
         tree.update(cx, |tree, cx| {
-            tree.handle_tree_copy(&TreeCopy, window, cx);
+            tree.handle_tree_copy(&project_tree::Copy, window, cx);
             tree.state.borrow_mut().select(abs(target.clone()));
-            tree.handle_tree_paste(&TreePaste, window, cx);
+            tree.handle_tree_paste(&project_tree::Paste, window, cx);
         });
     });
     cx.run_until_parked();

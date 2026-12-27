@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
-use gpui::{Action, App, ClipboardItem};
+use gpui::{App, ClipboardItem, Window};
 use zcv_actions::{CopyPath, CopyRelativePath};
 use zcv_project::Project;
 use zcv_ui::{ContextMenu, ContextMenuEntry};
@@ -101,18 +101,18 @@ fn path_group(
         .entry(reveal)
 }
 
-/// 选择集由焦点所在的面板解析，菜单与键盘走相同的 Action。
+/// 选择集由焦点所在的面板解析，路径复制走共享 Action，文件管理器打开直接回调。
 pub fn append_selection_path_menu_entries(
     menu: ContextMenu,
     can_copy_relative: bool,
-    reveal: impl Action + Clone + 'static,
+    on_reveal: impl Fn(&mut Window, &mut App) + 'static,
     _cx: &App,
 ) -> ContextMenu {
     path_group(
         menu,
         ContextMenuEntry::action(COPY_ABSOLUTE, CopyPath),
         ContextMenuEntry::action(COPY_RELATIVE, CopyRelativePath).disabled(!can_copy_relative),
-        ContextMenuEntry::action(REVEAL, reveal),
+        ContextMenuEntry::new(REVEAL).handler(move |_, window, cx| on_reveal(window, cx)),
     )
 }
 

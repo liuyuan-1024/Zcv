@@ -5,7 +5,7 @@ use gpui::{
     MouseDownEvent, MouseUpEvent, TestAppContext, point, px,
 };
 
-use zcv_actions::{TreePaste, TreeSelectNextExtend};
+use zcv_actions::project_tree;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
 use zcv_settings::{SettingsStore, UserSettings};
@@ -384,7 +384,7 @@ fn shift_down_keystroke_extends_selection_to_next_row(cx: &mut TestAppContext) {
         move |_, cx| {
             cx.bind_keys([KeyBinding::new(
                 "shift-down",
-                TreeSelectNextExtend,
+                project_tree::SelectNextExtend,
                 Some("ProjectTree && not_editing"),
             )]);
             let mut tree = test_tree(project, cx);
@@ -462,7 +462,7 @@ fn pasting_external_file_uses_selected_directory(cx: &mut TestAppContext) {
     });
 
     tree.update_in(cx, |tree, window, cx| {
-        tree.handle_tree_paste(&TreePaste, window, cx);
+        tree.handle_tree_paste(&project_tree::Paste, window, cx);
     });
     cx.run_until_parked();
 

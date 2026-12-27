@@ -4,7 +4,7 @@ use std::{ops::Range, path::Path};
 
 use gpui::{Context, Window};
 
-use zcv_actions::{TreeCancelEdit, TreeConfirmEdit, TreeNewEntry, TreeNewFolder, TreeRename};
+use zcv_actions::project_tree;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{new_entry_destination, rename_destination};
 
@@ -42,7 +42,7 @@ pub(super) enum EditOperation {
 impl ProjectTreePanel {
     pub(super) fn handle_tree_rename(
         &mut self,
-        _: &TreeRename,
+        _: &project_tree::Rename,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -81,20 +81,11 @@ impl ProjectTreePanel {
 
     pub(super) fn handle_tree_new_entry(
         &mut self,
-        _: &TreeNewEntry,
+        _: &project_tree::NewEntry,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.begin_create(false, window, cx);
-    }
-
-    pub(super) fn handle_tree_new_folder(
-        &mut self,
-        _: &TreeNewFolder,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.begin_create(true, window, cx);
     }
 
     pub(super) fn begin_create(
@@ -185,7 +176,7 @@ impl ProjectTreePanel {
 
     pub(super) fn handle_tree_confirm_edit(
         &mut self,
-        _: &TreeConfirmEdit,
+        _: &project_tree::ConfirmEdit,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -288,7 +279,7 @@ impl ProjectTreePanel {
 
     pub(super) fn handle_tree_cancel_edit(
         &mut self,
-        _: &TreeCancelEdit,
+        _: &project_tree::CancelEdit,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

@@ -1243,7 +1243,7 @@ fn confirming_a_file_result_opens_the_workspace_document(cx: &mut TestAppContext
         visual.debug_bounds("picker-match-0").is_some(),
         "真实文件扫描应产生候选项"
     );
-    visual.dispatch_action(zcv_actions::PickerConfirm);
+    visual.dispatch_action(zcv_actions::picker::Confirm);
     visual.run_until_parked();
     visual.read_entity(&workspace, |workspace, cx| {
         let pane = workspace.active_pane().read(cx);

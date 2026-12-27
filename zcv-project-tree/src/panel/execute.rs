@@ -4,9 +4,7 @@ use std::{collections::HashSet, path::Path};
 
 use gpui::{ClipboardEntry, ClipboardItem, Context, ExternalPaths, Window};
 
-use zcv_actions::{
-    Cancel, CopyPath, CopyRelativePath, TreeCancelConflict, TreeCopy, TreeCut, TreePaste,
-};
+use zcv_actions::{Cancel, CopyPath, CopyRelativePath, project_tree};
 use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
 use zcv_ui::ConfirmAnswer;
@@ -24,7 +22,7 @@ use super::{
 impl ProjectTreePanel {
     pub(super) fn handle_tree_copy(
         &mut self,
-        _: &TreeCopy,
+        _: &project_tree::Copy,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -81,7 +79,12 @@ impl ProjectTreePanel {
         cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
     }
 
-    pub(super) fn handle_tree_cut(&mut self, _: &TreeCut, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn handle_tree_cut(
+        &mut self,
+        _: &project_tree::Cut,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.set_clipboard(TreeClipboard::Cut, cx);
     }
 
@@ -137,7 +140,7 @@ impl ProjectTreePanel {
 
     pub(super) fn handle_tree_paste(
         &mut self,
-        _: &TreePaste,
+        _: &project_tree::Paste,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -286,7 +289,7 @@ impl ProjectTreePanel {
 
     pub(super) fn handle_tree_cancel_conflict(
         &mut self,
-        _: &TreeCancelConflict,
+        _: &project_tree::CancelConflict,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {

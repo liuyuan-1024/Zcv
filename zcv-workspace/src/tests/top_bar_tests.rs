@@ -133,6 +133,6 @@ fn quick_access_leaves_room_for_top_bar_buttons_at_large_ui_sizes(cx: &mut TestA
             visual.debug_bounds("overlay-panel").is_some(),
             "快速访问展开时仍应能点击项目选择器"
         );
-        visual.dispatch_action(zcv_actions::PickerCancel);
+        visual.dispatch_action(zcv_actions::picker::Cancel);
     }
 }

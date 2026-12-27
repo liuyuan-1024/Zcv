@@ -329,7 +329,6 @@ impl Render for ProjectFindView {
         };
 
         div()
-            .key_context("ProjectFindView")
             .on_action({
                 let find_bar = self.find_bar.downgrade();
                 move |_: &DeployDocumentFind, window, cx| {

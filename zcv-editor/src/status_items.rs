@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, App, Context, DismissEvent, Div, Empty, Entity, EventEmitter, FocusHandle,
     IntoElement, Render, SharedString, Subscription, WeakEntity, Window, div, prelude::*,
 };
-use zcv_actions::{FocusLineColumn, PickerConfirm, PickerSecondaryConfirm};
+use zcv_actions::{FocusLineColumn, picker};
 use zcv_language::LanguageBuffer;
 use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, active_check_icon};
 use zcv_project::Project;
@@ -559,7 +559,6 @@ impl Render for IndentationSettings {
                     .into_any_element(),
             ));
         div()
-            .key_context("IndentationSettings")
             .on_action(cx.listener(|_, _: &zcv_actions::Cancel, _, cx| cx.emit(DismissEvent)))
             .child(FocusTrap::new(
                 "indentation-settings-trap",
@@ -753,13 +752,13 @@ impl PickerDelegate for EncodingPickerDelegate {
                 "encoding-save",
                 "通过编码保存",
                 self.can_save(cx),
-                Shortcut::for_action(&PickerConfirm, cx),
+                Shortcut::for_action(&picker::Confirm, cx),
             ),
             _ => (
                 "encoding-reopen",
                 "通过编码重新打开",
                 self.can_reopen(cx),
-                Shortcut::for_action(&PickerSecondaryConfirm, cx),
+                Shortcut::for_action(&picker::SecondaryConfirm, cx),
             ),
         };
         div()

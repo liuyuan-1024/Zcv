@@ -137,39 +137,32 @@
       // 树导航
       // =========================
 
-      "up": "project_tree::TreeSelectPrev",
-      "down": "project_tree::TreeSelectNext",
+      "up": "project_tree::SelectPrev",
+      "down": "project_tree::SelectNext",
 
-      "shift-up": "project_tree::TreeSelectPrevExtend",
-      "shift-down": "project_tree::TreeSelectNextExtend",
+      "shift-up": "project_tree::SelectPrevExtend",
+      "shift-down": "project_tree::SelectNextExtend",
 
       // 左右表示树结构的收起 / 展开
-      "left": "project_tree::TreeCollapse",
-      "right": "project_tree::TreeExpand",
+      "left": "project_tree::Collapse",
+      "right": "project_tree::Expand",
 
       // =========================
       // 操作
       // =========================
 
       // 统一使用 Enter 打开/激活，F2 重命名
-      "enter": "project_tree::TreeActivate",
-      "f2": "project_tree::TreeRename",
-
-      // 新建条目
-      "cmd-n": "project_tree::TreeNewEntry",
+      "enter": "project_tree::Activate",
+      "f2": "project_tree::Rename",
 
       // 删除
-      "cmd-backspace": "project_tree::TreeTrash",
-      "cmd-delete": "project_tree::TreeTrash",
+      "cmd-backspace": "project_tree::Trash",
+      "cmd-delete": "project_tree::Trash",
 
       // 剪贴板
-      "cmd-c": "project_tree::TreeCopy",
-      "cmd-x": "project_tree::TreeCut",
-      "cmd-v": "project_tree::TreePaste",
-
-      // 撤销与重做
-      "cmd-z": "editor::Undo",
-      "cmd-shift-z": "editor::Redo"
+      "cmd-c": "project_tree::Copy",
+      "cmd-x": "project_tree::Cut",
+      "cmd-v": "project_tree::Paste"
     }
   },
 
@@ -177,7 +170,7 @@
     "context": "ProjectTree && conflict",
     "bindings": {
       // 取消冲突处理
-      "escape": "project_tree::TreeCancelConflict"
+      "escape": "project_tree::CancelConflict"
     }
   },
 
@@ -208,8 +201,8 @@
     "context": "ProjectTreeEdit > Editor",
     "bindings": {
       // 文件名编辑模式
-      "enter": "project_tree::TreeConfirmEdit",
-      "escape": "project_tree::TreeCancelEdit"
+      "enter": "project_tree::ConfirmEdit",
+      "escape": "project_tree::CancelEdit"
     }
   },
 
@@ -265,32 +258,24 @@
   },
 
   {
-    "context": "GitBranchSelector > Picker > Editor",
-    "bindings": {
-      "cmd-backspace": "branch_picker::DeleteGitBranch",
-      "cmd-delete": "branch_picker::DeleteGitBranch"
-    }
-  },
-
-  {
     "context": "Picker > Editor",
     "bindings": {
       // =========================
       // Picker 导航
       // =========================
 
-      "up": "picker::PickerSelectPrev",
-      "down": "picker::PickerSelectNext",
-      "tab": "picker::PickerCycleSection",
-      "shift-tab": "picker::PickerCycleSection",
+      "up": "picker::SelectPrev",
+      "down": "picker::SelectNext",
+      "tab": "picker::CycleSection",
+      "shift-tab": "picker::CycleSection",
 
       // =========================
       // 确认 / 取消
       // =========================
 
-      "enter": "picker::PickerConfirm",
-      "shift-enter": "picker::PickerSecondaryConfirm",
-      "escape": "picker::PickerCancel"
+      "enter": "picker::Confirm",
+      "shift-enter": "picker::SecondaryConfirm",
+      "escape": "picker::Cancel"
     }
   },
 

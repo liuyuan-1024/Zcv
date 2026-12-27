@@ -66,7 +66,6 @@ impl EditorElement {
             .on_action(cx.listener(Editor::next_annotation))
             .on_action(cx.listener(Editor::prev_annotation))
             .on_action(cx.listener(Editor::handle_toggle_comments))
-            .on_action(cx.listener(Editor::toggle_indent_guides))
             .on_action(cx.listener(Editor::handle_unfold_all))
             .on_action(cx.listener(Editor::handle_open_excerpts))
             .on_action(cx.listener(Editor::handle_cancel))

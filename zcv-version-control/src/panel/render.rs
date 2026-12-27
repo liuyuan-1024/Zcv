@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, App, AvailableSpace, Context, Div, ElementId, Entity, FocusHandle, Pixels, Render,
     SharedString, WeakEntity, Window, div, prelude::*, size, uniform_list,
 };
-use zcv_actions::{Commit, ToggleStaged, Uncommit};
+use zcv_actions::{Commit, ToggleStaged};
 use zcv_activity::ActivityPhase;
 use zcv_editor::Editor;
 use zcv_git::{DiffStat, FileStatus};
@@ -143,9 +143,7 @@ impl Render for VersionControlPanel {
             .size_full()
             .track_focus(&self.focus)
             .key_context("GitPanel")
-            .on_action(cx.listener(Self::handle_init_repository))
             .on_action(cx.listener(Self::handle_commit))
-            .on_action(cx.listener(Self::handle_uncommit))
             .child(body)
             .children(self.context_menu.render_right_click(window))
     }
@@ -772,10 +770,10 @@ fn render_commit_footer(
                             .label("撤销提交")
                             .on_click({
                                 let weak = weak.clone();
-                                move |_, window, cx| {
+                                move |_, _, cx| {
                                     if let Some(panel) = weak.upgrade() {
                                         panel.update(cx, |panel, cx| {
-                                            panel.handle_uncommit(&Uncommit, window, cx);
+                                            panel.uncommit(cx);
                                         });
                                     }
                                 }

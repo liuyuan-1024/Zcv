@@ -22,7 +22,7 @@ use gpui::{
     prelude::*,
 };
 use gpui_util::new_std_command;
-use zcv_actions::{CheckForUpdates, RestartToUpdate};
+use zcv_actions::CheckForUpdates;
 use zcv_settings::config_dir;
 use zcv_ui::{Button, ToastKind};
 use zcv_update::{
@@ -41,26 +41,25 @@ pub(crate) fn install_workspace(workspace: &mut Workspace) {
             .expect("自动更新管理器必须先于工作区初始化")
             .update(cx, |manager, cx| manager.request_check(workspace, cx));
     });
-    workspace.register_action(|_, _: &RestartToUpdate, _, cx| {
-        let prepare = Workspace::prepare_to_quit(cx);
-        cx.spawn(async move |_, cx| {
-            if !prepare.await {
-                return;
+}
+
+fn restart_to_update(cx: &mut App) {
+    let prepare = Workspace::prepare_to_quit(cx);
+    cx.spawn(async move |cx| {
+        if !prepare.await {
+            return;
+        }
+        cx.update(|cx| {
+            let result = UpdateManager::get(cx)
+                .context("自动更新管理器未初始化")
+                .and_then(|manager| manager.update(cx, |manager, _| manager.launch_helper()));
+            match result {
+                Ok(()) => cx.quit(),
+                Err(error) => crate::feedback::report_error(format!("无法开始更新：{error:#}"), cx),
             }
-            cx.update(|cx| {
-                let result = UpdateManager::get(cx)
-                    .context("自动更新管理器未初始化")
-                    .and_then(|manager| manager.update(cx, |manager, _| manager.launch_helper()));
-                match result {
-                    Ok(()) => cx.quit(),
-                    Err(error) => {
-                        crate::feedback::report_error(format!("无法开始更新：{error:#}"), cx)
-                    }
-                }
-            });
-        })
-        .detach();
-    });
+        });
+    })
+    .detach();
 }
 
 const MANIFEST_URL: &str =
@@ -669,7 +668,7 @@ impl Render for UpdateButton {
                 "重启以更新",
             )
             .label(format!("Zcv {version} 已就绪"))
-            .on_action(RestartToUpdate)
+            .on_click(|_, _, cx| restart_to_update(cx))
             .into_any_element(),
             UpdateStatus::Disabled
             | UpdateStatus::Idle

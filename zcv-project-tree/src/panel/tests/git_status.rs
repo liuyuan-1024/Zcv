@@ -2,7 +2,7 @@ use std::{fs, process::Command, rc::Rc, slice};
 
 use gpui::{AppContext, TestAppContext};
 
-use zcv_actions::TreeActivate;
+use zcv_actions::project_tree;
 use zcv_git::FileStatus;
 use zcv_project::GitStoreEvent;
 use zcv_settings::{SettingsStore, UserSettings};
@@ -227,7 +227,7 @@ fn activating_directory_fills_git_status_for_new_rows(cx: &mut TestAppContext) {
             tree.state.borrow_mut().select(abs(sub.clone()));
         });
         tree.update(cx, |tree, cx| {
-            tree.handle_tree_activate(&TreeActivate, window, cx);
+            tree.handle_tree_activate(&project_tree::Activate, window, cx);
         });
         TestView
     });

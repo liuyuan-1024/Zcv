@@ -27,10 +27,7 @@ use gpui::{
     prelude::*,
 };
 use serde_json::{Value, json};
-use zcv_actions::{
-    Activate, Collapse, Commit, Expand, InitRepository, SelectNext, SelectPrev, ToggleStaged,
-    Uncommit,
-};
+use zcv_actions::{Activate, Collapse, Commit, Expand, SelectNext, SelectPrev, ToggleStaged};
 use zcv_editor::Editor;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{
@@ -436,15 +433,6 @@ impl VersionControlPanel {
         self.activate_selected(true, cx);
     }
 
-    fn handle_init_repository(
-        &mut self,
-        _: &InitRepository,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.init_repository(cx);
-    }
-
     fn init_repository(&mut self, cx: &mut Context<Self>) {
         let project = self.project.read(cx);
         if project.roots().next().is_some() {
@@ -523,7 +511,7 @@ impl VersionControlPanel {
     }
 
     /// 撤销最近一次提交：成功后 Uncommitted 事件把消息填回对应仓库的编辑器。
-    fn handle_uncommit(&mut self, _: &Uncommit, _window: &mut Window, cx: &mut Context<Self>) {
+    fn uncommit(&mut self, cx: &mut Context<Self>) {
         if let Some(workdir) = self.active_workdir(cx) {
             let store = self.project.read(cx).git_store();
             store.update(cx, |store, cx| store.uncommit(workdir, cx));

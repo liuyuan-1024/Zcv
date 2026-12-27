@@ -13,7 +13,7 @@ use gpui::{
 use std::sync::Arc;
 use zcv_actions::{
     Backtab, ClearFind, DeployDocumentFind, DeployDocumentReplace, FindNext, FindPrevious,
-    ReplaceAll, ReplaceNext, SelectAll, Tab, ToggleCaseSensitive, ToggleRegex, ToggleWholeWord,
+    ReplaceAll, ReplaceNext, SelectAll, Tab,
 };
 use zcv_editor::{Editor, EditorEvent};
 use zcv_language::LanguageRegistry;
@@ -523,9 +523,6 @@ impl FindBar {
                 self.config.presentation == FindBarPresentation::OnDemand,
                 |this| this.on_action(cx.listener(Self::handle_clear_find)),
             )
-            .on_action(cx.listener(Self::handle_toggle_case_sensitive))
-            .on_action(cx.listener(Self::handle_toggle_whole_word))
-            .on_action(cx.listener(Self::handle_toggle_regex))
             .on_action(cx.listener(Self::handle_tab))
             .on_action(cx.listener(Self::handle_backtab))
             .child(row)
@@ -608,33 +605,6 @@ impl FindBar {
 
     fn handle_clear_find(&mut self, _: &ClearFind, window: &mut Window, cx: &mut Context<Self>) {
         self.clear(window, cx);
-    }
-
-    fn handle_toggle_case_sensitive(
-        &mut self,
-        _: &ToggleCaseSensitive,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_case_sensitive(window, cx);
-    }
-
-    fn handle_toggle_whole_word(
-        &mut self,
-        _: &ToggleWholeWord,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_whole_word(window, cx);
-    }
-
-    fn handle_toggle_regex(
-        &mut self,
-        _: &ToggleRegex,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_regex(window, cx);
     }
 
     fn handle_tab(&mut self, _: &Tab, window: &mut Window, cx: &mut Context<Self>) {

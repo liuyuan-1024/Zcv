@@ -9,7 +9,7 @@
 use std::rc::Rc;
 
 use gpui::{App, Context, DismissEvent, Entity, Render, Subscription, Window, div, prelude::*};
-use zcv_actions::{DeleteGitBranch, SelectGitBranch};
+use zcv_actions::SelectGitBranch;
 use zcv_fuzzy::Matcher;
 use zcv_git::Branch;
 use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, active_check_icon};
@@ -81,18 +81,6 @@ impl BranchPickerDelegate {
             self.selected_index = self.branches.iter().position(|b| b.is_head).unwrap_or(0);
         }
     }
-
-    fn delete_selected(&self, window: &mut Window, cx: &mut App) {
-        let Some(&branch_ix) = self.filtered.get(self.selected_index) else {
-            return;
-        };
-        let cb = self.on_select.clone();
-        cb(
-            GitBranchAction::Delete(self.branches[branch_ix].name.clone()),
-            window,
-            cx,
-        );
-    }
 }
 
 impl PickerDelegate for BranchPickerDelegate {
@@ -163,7 +151,7 @@ impl PickerDelegate for BranchPickerDelegate {
             row.end_slot(
                 Button::icon(("delete-branch", index), "icons/trash.svg")
                     .label("删除分支")
-                    .on_action_click(DeleteGitBranch, move |_, window, cx| {
+                    .on_click(move |_, window, cx| {
                         on_delete(GitBranchAction::Delete(branch_name.clone()), window, cx);
                     }),
             )
@@ -254,17 +242,6 @@ impl BranchPicker {
         }
         self.popover.toggle(window, cx);
     }
-
-    fn handle_delete_branch(
-        &mut self,
-        _: &DeleteGitBranch,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.popover.picker().update(cx, |picker, cx| {
-            picker.delegate().delete_selected(window, cx);
-        });
-    }
 }
 
 impl Render for BranchPicker {
@@ -293,9 +270,6 @@ impl Render for BranchPicker {
             .min_w_0()
             .max_w_full()
             .track_focus(&self.popover.focus_handle())
-            // 复合 context 让 Picker 分组的快捷键与 Editor 同深度竞争。
-            .key_context("GitBranchSelector")
-            .on_action(cx.listener(Self::handle_delete_branch))
             .child(self.popover.render_anchored(button, window, cx))
             .into_any_element()
     }

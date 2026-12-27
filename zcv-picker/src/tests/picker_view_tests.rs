@@ -287,9 +287,9 @@ fn mouse_and_keyboard_share_selection_while_search_editor_is_focused(cx: &mut Te
         move |window, cx| {
             cx.bind_keys([
                 KeyBinding::new("down", MoveDown, Some("Editor")),
-                KeyBinding::new("down", PickerSelectNext, Some("Picker")),
+                KeyBinding::new("down", picker::SelectNext, Some("Picker")),
                 KeyBinding::new("enter", Newline, Some("Editor")),
-                KeyBinding::new("enter", PickerConfirm, Some("Picker")),
+                KeyBinding::new("enter", picker::Confirm, Some("Picker")),
             ]);
             Picker::new(
                 ConfirmDelegate {
@@ -1225,16 +1225,16 @@ fn picker_tab_cycles_between_list_and_footer_and_supports_secondary_confirm(
     visual.run_until_parked();
 
     // 在列表区域向下移动选中第 1 项。
-    visual.dispatch_action(PickerSelectNext);
+    visual.dispatch_action(picker::SelectNext);
     assert_eq!(
         picker.read_with(visual, |picker, _| picker.delegate().selected_index()),
         1
     );
 
     // Tab 切到底栏，再向下移动到第 2 个底栏项，按 Enter 触发底栏确认而非列表确认。
-    visual.dispatch_action(PickerCycleSection);
-    visual.dispatch_action(PickerSelectNext);
-    visual.dispatch_action(PickerConfirm);
+    visual.dispatch_action(picker::CycleSection);
+    visual.dispatch_action(picker::SelectNext);
+    visual.dispatch_action(picker::Confirm);
     assert_eq!(footer_confirmed.get(), Some(1));
     assert_eq!(primary_confirmed.get(), None);
     assert_eq!(
@@ -1244,9 +1244,9 @@ fn picker_tab_cycles_between_list_and_footer_and_supports_secondary_confirm(
     );
 
     // Tab 切回列表，Shift+Enter 触发次确认，Enter 触发主确认。
-    visual.dispatch_action(PickerCycleSection);
-    visual.dispatch_action(PickerSecondaryConfirm);
+    visual.dispatch_action(picker::CycleSection);
+    visual.dispatch_action(picker::SecondaryConfirm);
     assert_eq!(secondary_confirmed.get(), Some(1));
-    visual.dispatch_action(PickerConfirm);
+    visual.dispatch_action(picker::Confirm);
     assert_eq!(primary_confirmed.get(), Some(1));
 }

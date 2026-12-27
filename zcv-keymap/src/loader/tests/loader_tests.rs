@@ -618,11 +618,11 @@ fn project_tree_and_open_directory_shortcuts_are_consistent_across_platforms() {
             .unwrap_or_else(|| panic!("{source} 缺少项目树绑定"));
         assert_eq!(
             tree.bindings.get("enter").map(RawAction::name),
-            Some("project_tree::TreeActivate")
+            Some("project_tree::Activate")
         );
         assert_eq!(
             tree.bindings.get("f2").map(RawAction::name),
-            Some("project_tree::TreeRename")
+            Some("project_tree::Rename")
         );
         assert!(!tree.bindings.contains_key("space"));
 
@@ -681,7 +681,7 @@ fn escape_bindings_layer_by_context_without_capturing_terminal(cx: &mut TestAppC
             );
             assert_eq!(
                 resolve(&["Workspace", "Picker", "Editor"]),
-                Some("picker::PickerCancel")
+                Some("picker::Cancel")
             );
             assert_eq!(
                 resolve(&["Workspace", "DocumentFindBar", "Editor"]),

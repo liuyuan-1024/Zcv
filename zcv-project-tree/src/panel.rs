@@ -18,7 +18,7 @@ use gpui::{
     FocusHandle, KeyContext, MouseButton, MouseExitEvent, Pixels, Point, ScrollStrategy, Task,
     WeakEntity, Window, div, point, prelude::*, px, relative,
 };
-use zcv_actions::TreeActivate;
+use zcv_actions::project_tree;
 use zcv_editor::Editor;
 use zcv_git::FileStatus;
 use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
@@ -586,7 +586,7 @@ impl ProjectTreePanel {
     /// 激活选中行（打开文件并聚焦编辑器）。键盘 enter 与鼠标双击走这里。
     fn handle_tree_activate(
         &mut self,
-        _: &TreeActivate,
+        _: &project_tree::Activate,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -845,13 +845,10 @@ impl gpui::Render for ProjectTreePanel {
             .on_action(cx.listener(Self::handle_tree_activate))
             .on_action(cx.listener(Self::handle_tree_rename))
             .on_action(cx.listener(Self::handle_tree_new_entry))
-            .on_action(cx.listener(Self::handle_tree_new_folder))
             .on_action(cx.listener(Self::handle_tree_trash))
-            .on_action(cx.listener(Self::handle_tree_remove_from_project))
             .on_action(cx.listener(Self::handle_tree_copy))
             .on_action(cx.listener(Self::handle_tree_copy_absolute_path))
             .on_action(cx.listener(Self::handle_tree_copy_relative_path))
-            .on_action(cx.listener(Self::handle_tree_open_in_file_manager))
             .on_action(cx.listener(Self::handle_tree_cut))
             .on_action(cx.listener(Self::handle_tree_paste))
             .on_action(cx.listener(Self::handle_cancel))

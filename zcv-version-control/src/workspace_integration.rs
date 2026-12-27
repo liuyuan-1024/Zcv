@@ -3,7 +3,7 @@
 use std::{path::Path, time::Duration};
 
 use gpui::{Context, Entity, Task, Window, prelude::*};
-use zcv_actions::{GitFetch, GitPull, GitPush, SelectGitBranch};
+use zcv_actions::SelectGitBranch;
 use zcv_find::FindToolbar;
 use zcv_git::FileStatus;
 use zcv_path::AbsolutePathBuf;
@@ -94,15 +94,6 @@ pub fn install(
     let branch_panel = panel.clone();
     workspace.register_action(move |_, _: &SelectGitBranch, window, cx| {
         branch_panel.update(cx, |panel, cx| panel.toggle_branch_picker(window, cx));
-    });
-    workspace.register_action(|workspace, _: &GitFetch, _, cx| {
-        run_git_operation(workspace, GitOperationKind::Fetch, cx)
-    });
-    workspace.register_action(|workspace, _: &GitPull, _, cx| {
-        run_git_operation(workspace, GitOperationKind::Pull, cx)
-    });
-    workspace.register_action(|workspace, _: &GitPush, _, cx| {
-        run_git_operation(workspace, GitOperationKind::Push, cx)
     });
     workspace.on_pane_added(
         |pane, window, cx| {

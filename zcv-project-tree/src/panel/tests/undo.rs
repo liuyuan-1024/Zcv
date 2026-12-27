@@ -1,9 +1,7 @@
 use std::fs;
 
 use gpui::TestAppContext;
-use zcv_actions::{
-    Redo, TreeConfirmEdit, TreeCopy, TreeCut, TreeNewEntry, TreePaste, TreeRename, TreeTrash, Undo,
-};
+use zcv_actions::{Redo, Undo, project_tree};
 use zcv_settings::{SettingsStore, UserSettings};
 
 use super::support::*;
@@ -19,11 +17,11 @@ fn undo_and_redo_rename_file(cx: &mut TestAppContext) {
 
     tree.update_in(cx, |tree, window, cx| {
         tree.state.borrow_mut().select(abs(file_a.clone()));
-        tree.handle_tree_rename(&TreeRename, window, cx);
+        tree.handle_tree_rename(&project_tree::Rename, window, cx);
         tree.entry_name_editor.update(cx, |editor, cx| {
             editor.set_text("renamed.txt", cx);
         });
-        tree.handle_tree_confirm_edit(&TreeConfirmEdit, window, cx);
+        tree.handle_tree_confirm_edit(&project_tree::ConfirmEdit, window, cx);
     });
     cx.run_until_parked();
     assert!(!file_a.exists());
@@ -55,9 +53,9 @@ fn undo_and_redo_move_across_directories(cx: &mut TestAppContext) {
 
     tree.update_in(cx, |tree, window, cx| {
         tree.state.borrow_mut().select(abs(file_a.clone()));
-        tree.handle_tree_cut(&TreeCut, window, cx);
+        tree.handle_tree_cut(&project_tree::Cut, window, cx);
         tree.state.borrow_mut().select(abs(target.clone()));
-        tree.handle_tree_paste(&TreePaste, window, cx);
+        tree.handle_tree_paste(&project_tree::Paste, window, cx);
     });
     cx.run_until_parked();
     assert!(!file_a.exists());
@@ -90,10 +88,10 @@ fn new_operation_truncates_redo_branch(cx: &mut TestAppContext) {
 
     tree.update_in(cx, |tree, window, cx| {
         tree.state.borrow_mut().select(abs(file_a.clone()));
-        tree.handle_tree_rename(&TreeRename, window, cx);
+        tree.handle_tree_rename(&project_tree::Rename, window, cx);
         tree.entry_name_editor
             .update(cx, |editor, cx| editor.set_text("old-branch.txt", cx));
-        tree.handle_tree_confirm_edit(&TreeConfirmEdit, window, cx);
+        tree.handle_tree_confirm_edit(&project_tree::ConfirmEdit, window, cx);
     });
     cx.run_until_parked();
 
@@ -105,10 +103,10 @@ fn new_operation_truncates_redo_branch(cx: &mut TestAppContext) {
 
     tree.update_in(cx, |tree, window, cx| {
         tree.state.borrow_mut().select(abs(file_a.clone()));
-        tree.handle_tree_rename(&TreeRename, window, cx);
+        tree.handle_tree_rename(&project_tree::Rename, window, cx);
         tree.entry_name_editor
             .update(cx, |editor, cx| editor.set_text("new-branch.txt", cx));
-        tree.handle_tree_confirm_edit(&TreeConfirmEdit, window, cx);
+        tree.handle_tree_confirm_edit(&project_tree::ConfirmEdit, window, cx);
     });
     cx.run_until_parked();
     assert!(branch_new.is_file());
@@ -135,19 +133,19 @@ fn failed_undo_is_discarded_so_earlier_history_remains_undoable(cx: &mut TestApp
     // 第 1 步：移动 a.txt -> target/a.txt。
     tree.update_in(cx, |tree, window, cx| {
         tree.state.borrow_mut().select(abs(file_a.clone()));
-        tree.handle_tree_cut(&TreeCut, window, cx);
+        tree.handle_tree_cut(&project_tree::Cut, window, cx);
         tree.state.borrow_mut().select(abs(target.clone()));
-        tree.handle_tree_paste(&TreePaste, window, cx);
+        tree.handle_tree_paste(&project_tree::Paste, window, cx);
     });
     cx.run_until_parked();
 
     // 第 2 步：重命名 b.txt -> b2.txt，随后外部删除 b2.txt 使第 2 步撤销必然失败。
     tree.update_in(cx, |tree, window, cx| {
         tree.state.borrow_mut().select(abs(file_b.clone()));
-        tree.handle_tree_rename(&TreeRename, window, cx);
+        tree.handle_tree_rename(&project_tree::Rename, window, cx);
         tree.entry_name_editor
             .update(cx, |editor, cx| editor.set_text("b2.txt", cx));
-        tree.handle_tree_confirm_edit(&TreeConfirmEdit, window, cx);
+        tree.handle_tree_confirm_edit(&project_tree::ConfirmEdit, window, cx);
     });
     cx.run_until_parked();
     fs::remove_file(&renamed_b).expect("应模拟外部删除重命名后的文件");
@@ -178,10 +176,10 @@ fn undo_ignored_while_editing_name(cx: &mut TestAppContext) {
 
     tree.update_in(cx, |tree, window, cx| {
         tree.state.borrow_mut().select(abs(file_a.clone()));
-        tree.handle_tree_rename(&TreeRename, window, cx);
+        tree.handle_tree_rename(&project_tree::Rename, window, cx);
         tree.entry_name_editor
             .update(cx, |editor, cx| editor.set_text("renamed.txt", cx));
-        tree.handle_tree_confirm_edit(&TreeConfirmEdit, window, cx);
+        tree.handle_tree_confirm_edit(&project_tree::ConfirmEdit, window, cx);
     });
     cx.run_until_parked();
     assert!(renamed.is_file());
@@ -189,7 +187,7 @@ fn undo_ignored_while_editing_name(cx: &mut TestAppContext) {
     // 再次进入编辑态，此时面板级 Undo 必须被忽略。
     tree.update_in(cx, |tree, window, cx| {
         tree.state.borrow_mut().select(abs(renamed.clone()));
-        tree.handle_tree_rename(&TreeRename, window, cx);
+        tree.handle_tree_rename(&project_tree::Rename, window, cx);
         tree.handle_undo(&Undo, window, cx);
     });
     cx.run_until_parked();
@@ -211,10 +209,10 @@ fn undo_and_redo_trash_create_and_copy_via_system_trash(cx: &mut TestAppContext)
     // 1. 多级新建：撤销时删文件并清理空祖先目录，重做时恢复目录与文件。
     tree.update_in(cx, |tree, window, cx| {
         tree.state.borrow_mut().select(abs(root.clone()));
-        tree.handle_tree_new_entry(&TreeNewEntry, window, cx);
+        tree.handle_tree_new_entry(&project_tree::NewEntry, window, cx);
         tree.entry_name_editor
             .update(cx, |editor, cx| editor.set_text("nested/dir/new.txt", cx));
-        tree.handle_tree_confirm_edit(&TreeConfirmEdit, window, cx);
+        tree.handle_tree_confirm_edit(&project_tree::ConfirmEdit, window, cx);
     });
     cx.run_until_parked();
     assert!(created.is_file());
@@ -238,9 +236,9 @@ fn undo_and_redo_trash_create_and_copy_via_system_trash(cx: &mut TestAppContext)
     // 2. 复制粘贴：撤销时移走副本，重做时恢复副本。
     tree.update_in(cx, |tree, window, cx| {
         tree.state.borrow_mut().select(abs(file_a.clone()));
-        tree.handle_tree_copy(&TreeCopy, window, cx);
+        tree.handle_tree_copy(&project_tree::Copy, window, cx);
         tree.state.borrow_mut().select(abs(target.clone()));
-        tree.handle_tree_paste(&TreePaste, window, cx);
+        tree.handle_tree_paste(&project_tree::Paste, window, cx);
     });
     cx.run_until_parked();
     assert!(copied.is_file());
@@ -261,7 +259,7 @@ fn undo_and_redo_trash_create_and_copy_via_system_trash(cx: &mut TestAppContext)
     // 3. 删除：撤销时从回收站恢复原文件与内容，重做时再次移入回收站。
     tree.update_in(cx, |tree, window, cx| {
         tree.state.borrow_mut().select(abs(file_a.clone()));
-        tree.handle_tree_trash(&TreeTrash, window, cx);
+        tree.handle_tree_trash(&project_tree::Trash, window, cx);
     });
     cx.run_until_parked();
     assert!(!file_a.exists());

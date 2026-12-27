@@ -3,12 +3,12 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::TestAppContext;
-use zcv_settings_window::SettingsWindow;
 use zcv_workspace::WindowZoom;
 
 use super::*;
 use crate::{
     app_menus,
+    settings_window::SettingsWindow,
     test_support::{init_test_settings, quiet_watcher_factory},
     workspace::{build_workspace, canonical_project_root},
 };

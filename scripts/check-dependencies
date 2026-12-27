@@ -165,7 +165,7 @@ def check_dependency_graph(target: str) -> tuple[list[str], str]:
     pkgs = {pkg["id"]: pkg for pkg in meta["packages"]}
     ws_ids = set(meta["workspace_members"])
     nodes = {node["id"]: node for node in meta["resolve"]["nodes"]}
-    zcv_id = next(pid for pid in ws_ids if pkgs[pid]["name"] == "Zcv")
+    zcv_id = next(pid for pid in ws_ids if pkgs[pid]["name"] == "zcv")
 
     def collect(include_build: bool) -> set[str]:
         seen: set[str] = set()

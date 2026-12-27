@@ -67,12 +67,12 @@ Windows 版启动时自动把当前 Zcv.exe 注册为本地文件的候选打开
 cargo rd
 ```
 
-等价于 `cargo run -p Zcv`。Cargo 默认使用 dev 配置，无需 `--debug` 参数；项目已为开发构建配置部分优化。
+等价于 `cargo run -p zcv`。Cargo 默认使用 dev 配置，无需 `--debug` 参数；项目已为开发构建配置部分优化。
 
 如果 Windows 上的检出目录带有低完整性标签，仓库内构建的 `Zcv.exe` 会继承该标签，启动后可能无法写入 MiKTeX 等外部工具的用户数据。在普通 PowerShell 中进入项目根目录，把本次构建产物放到仓库外的本地应用数据目录：
 
 ```powershell
-cargo run -p Zcv --target-dir "$env:LOCALAPPDATA\zcv-target"
+cargo run -p zcv --target-dir "$env:LOCALAPPDATA\zcv-target"
 ```
 
 启动发布构建（release 配置）：
@@ -81,7 +81,7 @@ cargo run -p Zcv --target-dir "$env:LOCALAPPDATA\zcv-target"
 cargo rr
 ```
 
-等价于 `cargo run --release -p Zcv`。
+等价于 `cargo run --release -p zcv`。
 
 ## 架构入口
 
@@ -128,7 +128,7 @@ Buffer → LanguageBuffer → MultiBuffer → DisplayMap → Editor → EditorEl
 检查应用编译：
 
 ```bash
-cargo check -p Zcv
+cargo check -p zcv
 ```
 
 根据改动选择受影响的 crate 与相关测试过滤条件。例如，验证搜索栏的替换导航：

@@ -12,9 +12,11 @@ use gpui::{App, Context, DismissEvent, Entity, Render, Subscription, Window, div
 use zcv_actions::SelectGitBranch;
 use zcv_fuzzy::Matcher;
 use zcv_git::Branch;
-use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, active_check_icon};
 use zcv_project::{GitStore, GitStoreEvent};
-use zcv_ui::{Button, ListItem, PopoverLayer, SvgIcon};
+use zcv_ui::{
+    Button, ListItem, PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, PopoverLayer, SvgIcon,
+    active_check_icon,
+};
 
 // ═══ 回调 ════════════════════════════════════════════════════════
 

@@ -12,12 +12,12 @@ use gpui::{
 };
 use zcv_actions::{MoveDown, MoveUp, picker};
 use zcv_theme::{color, scale};
-use zcv_ui::{
+
+use super::{PICKER_LIST_PADDING, PICKER_MAX_HEIGHT};
+use crate::{
     Divider, EditorFactory, ErasedEditor, ErasedEditorEvent, MouseInteraction, Scrollbar,
     search_box,
 };
-
-use super::{PICKER_LIST_PADDING, PICKER_MAX_HEIGHT};
 
 /// 键盘导航当前所在的区域：候选列表或固定底栏。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

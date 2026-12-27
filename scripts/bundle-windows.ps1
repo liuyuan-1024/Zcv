@@ -50,8 +50,8 @@ if (-not $env:ZCV_BUILD_ID) {
     if ($LASTEXITCODE -ne 0) { throw "无法取得构建提交" }
     $env:ZCV_BUILD_ID = "$commit-$target-$([Guid]::NewGuid().ToString('N'))"
 }
-Write-Host "==> cargo build --release -p Zcv --target $target"
-Invoke-Cargo -Arguments @("build", "--release", "-p", "Zcv", "--target", $target)
+Write-Host "==> cargo build --release -p zcv --target $target"
+Invoke-Cargo -Arguments @("build", "--release", "-p", "zcv", "--target", $target)
 Write-Host "==> cargo build --release -p zcv-update --bin zcv-update-helper --target $target"
 Invoke-Cargo -Arguments @(
     "build", "--release", "-p", "zcv-update", "--bin", "zcv-update-helper", "--target", $target

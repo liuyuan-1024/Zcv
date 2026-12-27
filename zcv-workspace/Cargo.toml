@@ -21,7 +21,6 @@ zcv-git.workspace = true
 gpui.workspace = true
 zcv-keymap.workspace = true
 zcv-multi-buffer.workspace = true
-zcv-picker.workspace = true
 zcv-path.workspace = true
 zcv-project.workspace = true
 zcv-language.workspace = true

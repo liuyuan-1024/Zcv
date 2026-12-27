@@ -565,5 +565,5 @@ impl PreviewItem for MarkdownPreviewView {
 }
 
 #[cfg(test)]
-#[path = "tests/view_tests.rs"]
+#[path = "view/tests/view_tests.rs"]
 mod tests;

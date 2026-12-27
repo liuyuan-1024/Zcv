@@ -57,7 +57,7 @@ jobs:
         run: |
           if ! xcrun metal -v >/dev/null 2>&1; then xcodebuild -downloadComponent MetalToolchain; fi
       - name: 检查原生后端可编译
-        run: cargo check -p zcv-fs-watch -p zcv-git -p zcv-terminal -p zcv-update -p Zcv --all-targets
+        run: cargo check -p zcv-fs-watch -p zcv-git -p zcv-terminal -p zcv-update -p zcv --all-targets
       - name: 运行文件监听与更新后端测试
         run: |
           cargo test -p zcv-fs-watch --all-targets

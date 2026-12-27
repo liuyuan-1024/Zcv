@@ -1,7 +1,6 @@
-//! 通用搜索选择器。
-//! 此文件是 `zcv-picker` crate 的公共入口。
+//! 通用搜索选择器与浮层会话。
 //!
-//! 消费 `zcv-editor` 作为搜索输入框，供项目选择、最近项目、分支与编码切换等宿主场景复用。
+//! 通过 `EditorFactory` 消费单行输入框，供项目选择、最近项目、分支与编码切换等宿主场景复用。
 
 mod picker_view;
 
@@ -11,7 +10,8 @@ use gpui::{
 };
 pub use picker_view::{Picker, PickerDelegate};
 use zcv_theme::{color, radius, scale};
-use zcv_ui::{
+
+use crate::{
     IconFrame, ListItem, OverlayAnchor, PopoverHost, PopoverLayer, Surface, SvgIcon, overlay,
 };
 

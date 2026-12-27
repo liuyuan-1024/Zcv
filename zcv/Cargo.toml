@@ -1,8 +1,12 @@
 [package]
-name = "Zcv"
+name = "zcv"
 version.workspace = true
 edition.workspace = true
-description = "Zcv —— 新一代 GPUI 桌面编辑器（Zed的忠实粉丝）"
+description = "Zcv —— 面向 AI 时代的高速本地代码阅读、审查与编辑工作台"
+
+[[bin]]
+name = "Zcv"
+path = "src/main.rs"
 
 [features]
 default = ["all-grammars"]
@@ -38,7 +42,6 @@ zcv-path.workspace = true
 zcv-project-tree.workspace = true
 zcv-find.workspace = true
 zcv-settings.workspace = true
-zcv-settings-window.workspace = true
 zcv-terminal.workspace = true
 zcv-theme.workspace = true
 zcv-ui.workspace = true

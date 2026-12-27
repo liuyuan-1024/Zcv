@@ -15,6 +15,6 @@
 ## 验证
 
 ```bash
-cargo check -p Zcv --tests
-cargo test -p Zcv --lib
+cargo check -p zcv --tests
+cargo test -p zcv --bin Zcv
 ```

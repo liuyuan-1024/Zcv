@@ -11,15 +11,15 @@ use gpui::{
 };
 use zcv_actions::{FocusLineColumn, picker};
 use zcv_language::LanguageBuffer;
-use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, active_check_icon};
 use zcv_project::Project;
 use zcv_settings::TabConfig;
 use zcv_text::{LineEnding, TextEncoding};
 use zcv_theme::{radius, scale};
 use zcv_ui::{
     Button, ButtonSize, ButtonStyle, Checkbox, ContextMenu, ContextMenuEntry, ContextMenuHost,
-    Divider, FocusTrap, ListItem, OverlayAnchor, PopoverHost, PopoverLayer, Shortcut, Stepper,
-    Surface, Text, TextSize, TextTone, overlay,
+    Divider, FocusTrap, ListItem, OverlayAnchor, PICKER_WIDTH, Picker, PickerDelegate,
+    PickerPopover, PopoverHost, PopoverLayer, Shortcut, Stepper, Surface, Text, TextSize, TextTone,
+    active_check_icon, overlay,
 };
 use zcv_workspace::{ItemHandle, StatusItemView, Workspace};
 

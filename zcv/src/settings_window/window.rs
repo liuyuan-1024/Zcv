@@ -67,7 +67,7 @@ impl SettingsPage {
 }
 
 /// 独立设置窗口；设置值由 `SettingsStore` 持有，窗口只负责呈现与提交修改。
-pub struct SettingsWindow {
+pub(crate) struct SettingsWindow {
     focus: FocusHandle,
     scroll_handle: ScrollHandle,
     scrollbar: Scrollbar<ScrollHandle>,
@@ -81,7 +81,7 @@ pub struct SettingsWindow {
 }
 
 impl SettingsWindow {
-    pub fn options(display_id: Option<DisplayId>, cx: &App) -> WindowOptions {
+    pub(crate) fn options(display_id: Option<DisplayId>, cx: &App) -> WindowOptions {
         let bounds = Bounds::centered(display_id, DEFAULT_SIZE, cx);
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -98,7 +98,7 @@ impl SettingsWindow {
         }
     }
 
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         window.set_rem_size(typography::current(cx).ui_size());
         let settings_subscription = cx.observe_global::<SettingsStore>(|_, cx| cx.notify());
         let typography_subscription = typography::observe_in(window, cx, |_, window, cx| {
@@ -135,7 +135,7 @@ impl SettingsWindow {
         }
     }
 
-    pub fn show_error(&self, message: String, cx: &mut Context<Self>) {
+    pub(crate) fn show_error(&self, message: String, cx: &mut Context<Self>) {
         self.show_message(ToastKind::Error, message, cx);
     }
 

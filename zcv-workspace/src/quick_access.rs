@@ -16,13 +16,13 @@ use zcv_actions::{CommandMetadata, FocusQuickAccess, commands};
 use zcv_fuzzy::{MatchScore, Matcher};
 use zcv_multi_buffer::{MultiBufferSnapshot, OutlineEntry};
 use zcv_path::RelativePathBuf;
-use zcv_picker::{PICKER_LIST_PADDING, Picker, PickerDelegate};
 use zcv_project::{Project, ProjectEvent, owning_workspace_root};
 use zcv_text::BufferVersion;
 use zcv_theme::{FileIcons, color, fixed, radius, scale, syntax, typography};
 use zcv_ui::{
-    Divider, ListItem, MouseInteraction, OverlayAnchor, PopoverHost, PopoverLayer, Shortcut,
-    Surface, SvgIcon, Text, TextSize, TextTone, bar_height, overlay,
+    Divider, ListItem, MouseInteraction, OverlayAnchor, PICKER_LIST_PADDING, Picker,
+    PickerDelegate, PopoverHost, PopoverLayer, Shortcut, Surface, SvgIcon, Text, TextSize,
+    TextTone, bar_height, overlay,
 };
 
 use crate::{OpenOptions, Pane, Workspace};

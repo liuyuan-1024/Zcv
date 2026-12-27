@@ -20,7 +20,6 @@ zcv-git.workspace = true
 zcv-buffer-diff.workspace = true
 zcv-multi-buffer.workspace = true
 zcv-path.workspace = true
-zcv-picker.workspace = true
 zcv-project.workspace = true
 zcv-fuzzy.workspace = true
 zcv-find.workspace = true

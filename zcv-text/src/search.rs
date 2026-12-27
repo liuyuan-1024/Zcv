@@ -985,5 +985,5 @@ fn matches_case_insensitive_str(
 }
 
 #[cfg(test)]
-#[path = "tests/search_tests.rs"]
+#[path = "search/tests/search_tests.rs"]
 mod tests;

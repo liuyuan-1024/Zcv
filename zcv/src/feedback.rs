@@ -1,10 +1,9 @@
 //! 应用级窗口反馈：选择已有提示宿主，无窗口时使用启动错误呈现。
 
-use crate::{reliability, workspace};
+use crate::{reliability, settings_window::SettingsWindow, workspace};
 use futures::channel::oneshot;
 use gpui::{App, PromptLevel};
 use std::time::Duration;
-use zcv_settings_window::SettingsWindow;
 use zcv_ui::ToastKind;
 
 pub(crate) fn report_error(message: String, cx: &mut App) {

@@ -1,41 +1,87 @@
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
-use crate::{PICKER_WIDTH, PickerPopover};
 use gpui::{
-    AppContext, Entity, FocusHandle, KeyBinding, ScrollDelta, ScrollEvent, TestAppContext, actions,
-    anchored, deferred, point, px, size,
+    AppContext, Entity, EventEmitter, FocusHandle, KeyBinding, ScrollDelta, ScrollEvent,
+    TestAppContext, actions, anchored, deferred, point, px, size,
 };
+use zcv_actions::Newline;
 
 use super::*;
-use zcv_actions::Newline;
-use zcv_language::LanguageRegistry;
-use zcv_settings::{SettingsStore, UserSettings};
-use zcv_ui::{Button, ListItem, PopoverHost, PopoverLayer};
+use crate::{
+    Button, EditorFactory, ErasedEditor, ErasedEditorEvent, ListItem, PICKER_WIDTH, PickerPopover,
+    PopoverHost, PopoverLayer,
+};
 
-fn init(cx: &mut TestAppContext) {
-    let languages = Arc::new(LanguageRegistry::new());
-    cx.update(move |cx| zcv_editor::init(cx, languages));
+struct StubEditor {
+    text: String,
+    focus_handle: FocusHandle,
 }
 
-#[gpui::test]
-fn input_factory_is_scoped_to_each_app(cx: &mut TestAppContext) {
-    let mut other = cx.new_app();
-    let register = |app: &mut TestAppContext| {
-        let languages = Arc::new(LanguageRegistry::new());
-        let registry = Arc::downgrade(&languages);
-        app.update(move |cx| zcv_editor::init(cx, languages));
-        registry
-    };
-    let first = register(cx);
-    let second = register(&mut other);
-    assert!(first.upgrade().is_some() && second.upgrade().is_some());
-    other.quit();
-    drop(other);
-    assert!(
-        second.upgrade().is_none(),
-        "应用销毁后应释放自己的语言注册表"
-    );
-    assert!(first.upgrade().is_some(), "另一个应用仍能创建输入框");
+impl EventEmitter<ErasedEditorEvent> for StubEditor {}
+
+impl Render for StubEditor {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .key_context("Editor")
+            .track_focus(&self.focus_handle)
+            .h(px(20.0))
+            .child(self.text.clone())
+    }
+}
+
+#[derive(Clone)]
+struct StubEditorHandle(Entity<StubEditor>);
+
+impl ErasedEditor for StubEditorHandle {
+    fn text(&self, cx: &App) -> String {
+        self.0.read(cx).text.clone()
+    }
+
+    fn set_text(&self, text: &str, cx: &mut App) {
+        self.0.update(cx, |editor, cx| {
+            editor.text = text.to_string();
+            cx.emit(ErasedEditorEvent::Edited);
+            cx.notify();
+        });
+    }
+
+    fn set_placeholder_text(&self, _: &str, _: &mut App) {}
+
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.0.read(cx).focus_handle.clone()
+    }
+
+    fn select_all(&self, _: &mut Window, _: &mut App) {}
+
+    fn subscribe(
+        &self,
+        mut callback: Box<dyn FnMut(ErasedEditorEvent, &mut Window, &mut App) + 'static>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Subscription {
+        window.subscribe(
+            &self.0,
+            cx,
+            move |_, event: &ErasedEditorEvent, window, cx| {
+                callback(*event, window, cx);
+            },
+        )
+    }
+
+    fn render(&self) -> AnyElement {
+        self.0.clone().into_any_element()
+    }
+}
+
+fn init(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        EditorFactory::register(cx, |cx| {
+            Arc::new(StubEditorHandle(cx.new(|cx| StubEditor {
+                text: String::new(),
+                focus_handle: cx.focus_handle(),
+            })))
+        });
+    });
 }
 
 /// 行内含超长文本（换行后行高很大），用于验证列表高度受容器约束。
@@ -103,7 +149,6 @@ impl Render for PopoverWrapper {
 /// 换行后列表内容高于容器时，列表必须收缩在可用空间内滚动，不超出浮层高度。
 #[gpui::test]
 fn tall_rows_stay_within_picker_bounds(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let (_, cx) = cx.add_window_view(|window, cx| {
         let picker = cx.new(|cx| {
@@ -216,7 +261,6 @@ impl PickerDelegate for TestDelegate {
 
 #[gpui::test]
 fn search_input_drives_picker_query(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let (picker, cx) = cx.add_window_view(|window, cx| {
         Picker::new(
@@ -277,7 +321,6 @@ impl PickerDelegate for ConfirmDelegate {
 
 #[gpui::test]
 fn mouse_and_keyboard_share_selection_while_search_editor_is_focused(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let confirmed = Rc::new(Cell::new(false));
     let selected_index = Rc::new(Cell::new(0));
@@ -325,7 +368,6 @@ fn mouse_and_keyboard_share_selection_while_search_editor_is_focused(cx: &mut Te
 /// 虚拟化列表必须获得确定高度，行才能被渲染出来。
 #[gpui::test]
 fn picker_list_has_visible_height(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let (_view, cx) = cx.add_window_view(|window, cx| {
         Picker::new(
@@ -390,7 +432,6 @@ impl PickerDelegate for ScrollDelegate {
 
 #[gpui::test]
 fn picker_remeasures_rows_at_the_same_scroll_anchor_after_window_zoom(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let (picker, visual) = cx.add_window_view(|window, cx| {
         Picker::new(
@@ -430,7 +471,6 @@ fn picker_remeasures_rows_at_the_same_scroll_anchor_after_window_zoom(cx: &mut T
 
 #[gpui::test]
 fn picker_list_scrolls_with_mouse_wheel(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let (picker, cx) = cx.add_window_view(|window, cx| {
         Picker::new(
@@ -536,7 +576,6 @@ impl Render for ScrollbarPickerWrapper {
 }
 
 fn assert_picker_scrollbar_drags(cx: &mut TestAppContext, results_only: bool) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let (view, cx) = cx.add_window_view(|window, cx| ScrollbarPickerWrapper {
         picker: cx.new(|cx| {
@@ -592,7 +631,6 @@ fn results_only_scrollbar_drags_results(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn picker_scrollbar_does_not_intercept_short_results(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let confirmed = Rc::new(Cell::new(false));
     let (picker, cx) = cx.add_window_view(|window, cx| {
@@ -657,7 +695,6 @@ impl Render for FocusPopoverHost {
 
 #[gpui::test]
 fn picker_restores_the_original_focus_without_overwriting_a_new_target(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
         let layer = PopoverLayer::default();
@@ -708,7 +745,6 @@ fn picker_restores_the_original_focus_without_overwriting_a_new_target(cx: &mut 
 
 #[gpui::test]
 fn persistent_input_and_picker_share_the_original_focus(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
         let layer = PopoverLayer::default();
@@ -756,7 +792,6 @@ fn persistent_input_and_picker_share_the_original_focus(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn picker_list_scrolls_inside_host_overlay(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let (wrapper, cx) = cx.add_window_view(|window, cx| {
         let picker = cx.new(|cx| {
@@ -806,7 +841,6 @@ fn picker_list_scrolls_inside_host_overlay(cx: &mut TestAppContext) {
 /// 窗口不够宽时选择器浮层收缩到窗口内：固定宽内容由面板外观裁剪，不溢出窗口。
 #[gpui::test]
 fn picker_overlay_shrinks_in_narrow_window(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let (_wrapper, cx) = cx.add_window_view(|window, cx| {
         let picker = cx.new(|cx| {
@@ -837,7 +871,6 @@ fn picker_overlay_shrinks_in_narrow_window(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn selected_item_beyond_first_viewport_is_visible_on_open_and_query_reset(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let (picker, cx) = cx.add_window_view(|window, cx| {
         Picker::new(
@@ -919,7 +952,6 @@ impl PickerDelegate for LargeDelegate {
 
 #[gpui::test]
 fn match_reset_only_renders_visible_rows(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let rendered = Rc::new(Cell::new(0));
     let (picker, cx) = cx.add_window_view({
@@ -944,7 +976,6 @@ fn match_reset_only_renders_visible_rows(cx: &mut TestAppContext) {
 #[gpui::test]
 #[ignore]
 fn picker_match_reset_cost(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     use std::time::Instant;
 
     init(cx);
@@ -980,7 +1011,6 @@ fn picker_match_reset_cost(cx: &mut TestAppContext) {
 /// 被 DeleteToBeginningOfLine 抢占的原因。
 #[gpui::test]
 fn editor_binding_wins_over_plain_picker_context(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let editor_fired = Rc::new(Cell::new(false));
     let picker_fired = Rc::new(Cell::new(false));
@@ -1013,7 +1043,6 @@ fn editor_binding_wins_over_plain_picker_context(cx: &mut TestAppContext) {
 /// 后注册优先 —— 最近项目打开时删除快捷键覆盖 Editor 的 cmd-backspace。
 #[gpui::test]
 fn composite_context_binding_wins_over_editor(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let editor_fired = Rc::new(Cell::new(false));
     let picker_fired = Rc::new(Cell::new(false));
@@ -1100,7 +1129,6 @@ impl PickerDelegate for FooterScrollDelegate {
 
 #[gpui::test]
 fn picker_footer_stays_pinned_while_list_scrolls(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let (picker, cx) = cx.add_window_view(|window, cx| {
         Picker::new(
@@ -1200,7 +1228,6 @@ impl PickerDelegate for InteractiveFooterDelegate {
 fn picker_tab_cycles_between_list_and_footer_and_supports_secondary_confirm(
     cx: &mut TestAppContext,
 ) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     init(cx);
     let primary_confirmed = Rc::new(Cell::new(None));
     let secondary_confirmed = Rc::new(Cell::new(None));

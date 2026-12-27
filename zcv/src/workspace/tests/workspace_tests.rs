@@ -25,8 +25,8 @@ fn prompt_remains_answerable_until_dismissed(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn open_settings_centers_on_active_display_and_reuses_window(cx: &mut TestAppContext) {
+    use crate::settings_window::SettingsWindow;
     use gpui::{Bounds, WindowBounds, WindowOptions, point, px, size};
-    use zcv_settings_window::SettingsWindow;
 
     cx.update(|cx| {
         init_test_settings(cx);
@@ -118,7 +118,7 @@ fn opening_files_from_settings_window_uses_the_workspaces_pane(cx: &mut TestAppC
             cx,
         )
     });
-    let (_, settings_visual) = cx.add_window_view(zcv_settings_window::SettingsWindow::new);
+    let (_, settings_visual) = cx.add_window_view(crate::settings_window::SettingsWindow::new);
     settings_visual.update(|window, cx| {
         window.activate_window();
         cx.defer({
@@ -334,7 +334,7 @@ fn settings_window_tracks_application_typography(cx: &mut TestAppContext) {
     cx.update(|cx| {
         init_test_settings(cx);
     });
-    let (_, visual) = cx.add_window_view(zcv_settings_window::SettingsWindow::new);
+    let (_, visual) = cx.add_window_view(crate::settings_window::SettingsWindow::new);
     visual.update(|_, cx| {
         cx.update_global::<SettingsStore, _>(|store, _| {
             store.set_user_settings(r#"{"ui_font_size": 19}"#).unwrap();
@@ -1367,7 +1367,7 @@ fn local_file_action_from_settings_window_routes_to_workspace(cx: &mut TestAppCo
             cx,
         )
     });
-    let (_, settings_visual) = cx.add_window_view(zcv_settings_window::SettingsWindow::new);
+    let (_, settings_visual) = cx.add_window_view(crate::settings_window::SettingsWindow::new);
     settings_visual.update(|window, _| window.activate_window());
     settings_visual.dispatch_action(OpenLocalFile);
     settings_visual.simulate_path_prompt_response(|_| Some(vec![path.clone()]));

@@ -134,5 +134,5 @@ fn trailing_slots(update_control: Option<&AnyView>) -> Vec<AnyElement> {
 }
 
 #[cfg(test)]
-#[path = "tests/top_bar_tests.rs"]
+#[path = "top_bar/tests/top_bar_tests.rs"]
 mod tests;

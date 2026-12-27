@@ -1,11 +1,14 @@
 //! 应用级设置命令与独立窗口装配。
 
+mod window;
+
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Focusable as _};
 use zcv_actions::{OpenSettings, OpenSettingsFile};
 use zcv_language::LanguageRegistry;
-use zcv_settings_window::SettingsWindow;
+
+pub(crate) use window::SettingsWindow;
 
 use crate::{
     feedback::report_error,

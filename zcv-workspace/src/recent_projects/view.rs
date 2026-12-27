@@ -17,9 +17,11 @@ use gpui::{
 };
 use zcv_actions::{DeleteRecentProject, ToggleRecentProjects};
 use zcv_fuzzy::Matcher;
-use zcv_picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, active_check_icon};
 use zcv_project::{GitStoreEvent, Project, ProjectEvent};
-use zcv_ui::{Button, ListItem, PopoverLayer, SvgIcon, ToastKind};
+use zcv_ui::{
+    Button, ListItem, PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, PopoverLayer, SvgIcon,
+    ToastKind, active_check_icon,
+};
 
 use crate::{
     ProjectOpener, Workspace,

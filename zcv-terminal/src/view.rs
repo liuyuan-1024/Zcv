@@ -555,11 +555,11 @@ impl Render for TerminalView {
                 .items_center()
                 .justify_between()
                 .gap(scale::S6)
-                .px(content_inset(window))
+                .px(content_inset(window, cx))
                 .py(scale::S4)
                 .border_t_1()
                 .border_color(colors.border)
-                .bg(colors.surface_background)
+                .bg(colors.canvas_secondary)
                 .child(Text::sm_muted(window, cx).child(message))
                 .child(
                     div()
@@ -567,16 +567,14 @@ impl Render for TerminalView {
                         .items_center()
                         .gap(scale::S4)
                         .child(
-                            Button::text("terminal-restart", "重新启动")
-                                .size(ButtonSize::Compact)
+                            Button::text("terminal-restart", "重新启动", ButtonSize::Compact)
                                 .style(ButtonStyle::Solid)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.restart(window, cx);
                                 })),
                         )
                         .child(
-                            Button::text("terminal-close-exited", "关闭")
-                                .size(ButtonSize::Compact)
+                            Button::text("terminal-close-exited", "关闭", ButtonSize::Compact)
                                 .on_click(|_, window, cx| {
                                     window.dispatch_action(Box::new(CloseTab), cx);
                                 }),
@@ -592,7 +590,6 @@ impl Render for TerminalView {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .bg(color::current(cx).panel_background)
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_action(cx.listener(Self::handle_copy))
             .on_action(cx.listener(Self::handle_paste))
@@ -608,7 +605,7 @@ impl Render for TerminalView {
                     .min_h_0()
                     .relative()
                     .overflow_hidden()
-                    .px(content_inset(window))
+                    .px(content_inset(window, cx))
                     .py(scale::S8)
                     .child(TerminalElement::new(cx.entity()))
                     .child(self.scrollbar.overlay()),

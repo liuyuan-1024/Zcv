@@ -135,14 +135,16 @@ impl RenderOnce for ConfirmOverlay {
         let action_button = |selector: &'static str,
                              suffix: &'static str,
                              label: &SharedString,
+                             style: ButtonStyle,
                              answer: ConfirmAnswer| {
             let on_answer = Rc::clone(&on_answer);
             div().debug_selector(move || selector.into()).child(
                 Button::text(
                     ElementId::from((self.id.clone(), suffix)),
                     label.to_string(),
+                    ButtonSize::Medium,
                 )
-                .style(ButtonStyle::Solid)
+                .style(style)
                 .keyboard_focusable()
                 .on_click(move |_, window, cx| on_answer(answer, window, cx)),
             )
@@ -151,12 +153,13 @@ impl RenderOnce for ConfirmOverlay {
                                suffix: &'static str,
                                label: Option<&SharedString>,
                                answer: ConfirmAnswer| {
-            label.map(|label| action_button(selector, suffix, label, answer))
+            label.map(|label| action_button(selector, suffix, label, ButtonStyle::Solid, answer))
         };
         let confirm = action_button(
             "confirm-overlay-confirm",
             "confirm",
             &self.confirm_label,
+            ButtonStyle::Accent,
             ConfirmAnswer::Confirm,
         );
         let confirm_all = optional_button(
@@ -181,12 +184,14 @@ impl RenderOnce for ConfirmOverlay {
             "confirm-overlay-cancel",
             "cancel",
             &self.cancel_label,
+            ButtonStyle::Solid,
             ConfirmAnswer::Cancel,
         );
 
         let has_batch_buttons = confirm_all.is_some() || skip_all.is_some();
         let card = Surface::modal(cx)
-            .nested(ButtonSize::Loose.corner_radius(), scale::S10)
+            .panel_shell()
+            .p(scale::S10)
             .debug_selector(|| "confirm-overlay-card".into())
             .flex()
             .flex_col()

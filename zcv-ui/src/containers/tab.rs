@@ -4,12 +4,14 @@
 //! 通过 builder 设置图标、关闭按钮、选中状态，调用方通过 [`InteractiveElement`] 方法挂载事件（点击、拖拽等）。
 
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    Rgba, Stateful, StatefulInteractiveElement, Window, div, prelude::*,
+    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, Stateful, StatefulInteractiveElement, Window, div, prelude::*, rgba,
 };
-use zcv_theme::{color, scale};
+use zcv_theme::{color, fixed, scale};
 
-use crate::{bar_height, content_inset, control_inset};
+use crate::{
+    Button, ButtonSize, INNER_INSET, INNER_RADIUS, MICRO_INSET, bar_height, content_inset,
+};
 
 /// 标签页组件。
 #[derive(IntoElement)]
@@ -17,7 +19,6 @@ pub struct Tab {
     div: Stateful<Div>,
     selected: bool,
     italic: bool,
-    active_background: Option<Rgba>,
     start_slot: Option<AnyElement>,
     end_slot: Option<AnyElement>,
     children: Vec<AnyElement>,
@@ -29,7 +30,6 @@ impl Tab {
             div: div().id(id),
             selected: false,
             italic: false,
-            active_background: None,
             start_slot: None,
             end_slot: None,
             children: Vec::new(),
@@ -39,12 +39,6 @@ impl Tab {
     /// 设置选中状态。
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
-        self
-    }
-
-    /// 覆盖选中态背景色，使活动标签与所属容器表面（如停靠面板）无缝衔接。
-    pub fn active_background(mut self, background: Rgba) -> Self {
-        self.active_background = Some(background);
         self
     }
 
@@ -64,6 +58,21 @@ impl Tab {
     pub fn end_slot(mut self, element: impl IntoElement) -> Self {
         self.end_slot = Some(element.into_any_element());
         self
+    }
+
+    /// 标签右侧内嵌动作按钮（如关闭按钮）：与 `Stepper`、`InputShell` 一致，上/下/右三边相对内边框保持 `MICRO_INSET`（`2px`）清晰留白，圆角为 `MICRO_RADIUS`（`4px`）。
+    pub fn action_button(
+        id: impl Into<ElementId>,
+        icon: &'static str,
+        window: &Window,
+        cx: &App,
+    ) -> Button {
+        let button_size = (bar_height(window, cx)
+            - scale::to_pixels(INNER_INSET, window) * 2.0
+            - fixed::HAIRLINE * 2.0
+            - scale::to_pixels(MICRO_INSET, window) * 2.0)
+            .max(Pixels::ZERO);
+        Button::icon(id, icon, ButtonSize::Inline).inline_height(button_size)
     }
 }
 
@@ -90,18 +99,21 @@ impl RenderOnce for Tab {
             colors.text_muted
         };
         let bg = if self.selected {
-            self.active_background
-                .unwrap_or(colors.tab_active_background)
+            colors.element_hover
         } else {
-            gpui::rgba(0)
+            rgba(0)
         };
         let hover_bg = colors.element_hover;
 
-        let left_inset = content_inset(window);
-        let right_inset = if self.end_slot.is_some() {
-            control_inset(window, cx)
+        let tab_height = bar_height(window, cx) - scale::to_pixels(INNER_INSET, window) * 2.0;
+        // TabBar 外侧已有 INNER_INSET 水平留白且 Tab 带 1px 描边，扣除后首个 Tab 图标与下方内容严格落在 content_inset 光学基准线上。
+        let left_padding =
+            (content_inset(window, cx) - scale::to_pixels(INNER_INSET, window) - fixed::HAIRLINE)
+                .max(Pixels::ZERO);
+        let right_padding = if self.end_slot.is_some() {
+            scale::to_pixels(MICRO_INSET, window)
         } else {
-            left_inset
+            scale::to_pixels(scale::S8, window)
         };
         let tab = self
             .div
@@ -109,17 +121,22 @@ impl RenderOnce for Tab {
             .flex_row()
             .items_center()
             .gap(scale::S6)
-            .pl(left_inset)
-            .pr(right_inset)
-            .h(bar_height(window, cx))
+            .pl(left_padding)
+            .pr(right_padding)
+            .h(tab_height)
+            .rounded(INNER_RADIUS)
+            .border_1()
+            .border_color(if self.selected {
+                colors.border
+            } else {
+                rgba(0)
+            })
             .cursor_pointer()
             .text_color(text_color)
             .bg(bg)
             .when(!self.selected, |tab| {
                 tab.hover(move |style| style.bg(hover_bg))
             })
-            .border_color(colors.border)
-            .border_r_1()
             .children(self.start_slot);
         let tab = if self.italic {
             tab.child(

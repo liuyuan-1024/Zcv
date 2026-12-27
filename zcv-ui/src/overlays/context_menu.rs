@@ -17,8 +17,8 @@ use zcv_actions::menu::{
 use zcv_theme::{color, scale};
 
 use crate::{
-    Divider, ListItem, MouseInteraction, OverlayAnchor, OverlayPlacement, OverlaySide, Scrollbar,
-    Shortcut, Surface, SvgIcon, overlay, row_height,
+    Divider, ListItem, MICRO_INSET, MouseInteraction, OverlayAnchor, OverlayPlacement, OverlaySide,
+    Scrollbar, Shortcut, Surface, SvgIcon, overlay, row_height,
 };
 
 /// 菜单项确认回调；参数为菜单打开时的焦点上下文。
@@ -681,7 +681,6 @@ impl ContextMenu {
         });
 
         ListItem::new((prefix, ix))
-            .rounded()
             .disabled(*disabled)
             .toggle_state(selected)
             .when(has_toggles, |row| {
@@ -723,7 +722,6 @@ impl ContextMenu {
     ) -> impl IntoElement + use<> {
         let colors = *color::current(cx);
         ListItem::new((prefix, ix))
-            .rounded()
             .disabled(true)
             .when(has_toggles, |row| {
                 row.start_slot(
@@ -828,7 +826,6 @@ impl ContextMenu {
                     .as_ref()
                     .filter(|open| open.trigger_index == ix);
                 let row = ListItem::new(("context-menu-submenu", ix))
-                    .rounded()
                     .disabled(submenu.disabled)
                     .toggle_state(selected || open_for_this.is_some())
                     .when(has_toggles, |row| {
@@ -908,6 +905,7 @@ impl ContextMenu {
             .min(viewport.height * 0.75 - outer_padding)
             .max(Pixels::ZERO);
 
+        let scrollable = state.scroll_handle.max_offset().y > Pixels::ZERO;
         let rows_container = div()
             .id(if child {
                 "submenu-rows"
@@ -923,12 +921,13 @@ impl ContextMenu {
             })
             .max_h(max_height)
             .min_h_0()
+            .when(scrollable, |el| el.pr(MICRO_INSET))
             .track_scroll(&state.scroll_handle)
             .overflow_y_scroll()
             .children(rows);
 
         Surface::floating(cx)
-            .nested(ListItem::CORNER_RADIUS, scale::S4)
+            .panel_box()
             .id(if child {
                 "submenu-surface"
             } else {

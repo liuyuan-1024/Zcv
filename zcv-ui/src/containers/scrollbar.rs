@@ -12,9 +12,10 @@ use gpui::{
 };
 use zcv_theme::{color, scale};
 
-const WIDTH: DefiniteLength = scale::S6;
-/// 滑块距滚动视口边缘与轨道两端的统一留白（交互命中区同宽扩展到边缘）。
-const INSET: DefiniteLength = scale::S2;
+use crate::OUTER_INSET;
+
+/// 滑块视觉宽度；小于 [`OUTER_INSET`] 以便在行外侧沟槽内对称居中且不压住选中框。
+const WIDTH: DefiniteLength = scale::S4;
 /// thumb 最小高度。
 pub(crate) const MIN_THUMB_SIZE: Pixels = px(25.);
 
@@ -324,7 +325,8 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
         let viewport_bounds = bounds + self.origin;
         let max_scroll = self.handle.max_offset(cx).along(self.axis);
         let width = scale::to_pixels(WIDTH, window);
-        let inset = scale::to_pixels(INSET, window);
+        let row_inset = scale::to_pixels(OUTER_INSET, window);
+        let inset = ((row_inset - width) / 2.).max(px(1.));
         let track_length = (viewport_bounds.size.along(self.axis) - inset * 2.).max(Pixels::ZERO);
         let (thumb_length, thumb_position, scroll_per_pixel) = thumb_geometry(
             track_length,
@@ -348,7 +350,7 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
                 size(thumb_length, width),
             ),
         };
-        // 可见滑块保持紧凑；交互区域扩展到右侧边缘，避免细滑块难以命中。
+        // 可见滑块居中于 OUTER_INSET 沟槽；交互命中区铺满整条沟槽且不侵入行内控件。
         let interaction_bounds = match self.axis {
             Axis::Vertical => Bounds::new(
                 point(thumb_bounds.left() - inset, thumb_bounds.top()),

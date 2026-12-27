@@ -19,12 +19,14 @@ impl Global for ThemeColorsGlobal {}
 /// 当前主题提供给 UI 组件的颜色角色。
 #[derive(Clone, Copy, Debug)]
 pub struct ThemeColors {
-    /// 应用最底层背景。
-    pub background: Rgba,
-    /// 面板、编辑区等基础表面背景。
-    pub surface_background: Rgba,
-    /// Tooltip、菜单等浮层背景。
-    pub elevated_surface_background: Rgba,
+    /// L0 窗口底座表面（顶栏、底栏与左右无边框侧边栏共享）。
+    pub shell: Rgba,
+    /// L1 主悬浮画布表面（编辑区与活动标签）。
+    pub canvas: Rgba,
+    /// L1 次级悬浮画布与辅助面板表面（终端、提交卡片、文件头等）。
+    pub canvas_secondary: Rgba,
+    /// L2 抬升浮层表面（Tooltip、菜单、选择器、弹窗、Toast）。
+    pub elevated: Rgba,
     /// 实心控件与内联容器的常态背景（按钮、输入框外壳、开关轨道等）。
     pub element_background: Rgba,
     /// 模态浮层背后的遮罩层背景。
@@ -81,22 +83,6 @@ pub struct ThemeColors {
     pub version_control_word_deleted: Rgba,
     /// 冲突条目颜色。
     pub status_conflict: Rgba,
-    /// 顶栏背景。
-    pub title_bar_background: Rgba,
-    /// 状态栏背景。
-    pub status_bar_background: Rgba,
-    /// 标签栏背景。
-    pub tab_bar_background: Rgba,
-    /// 活动标签背景。
-    pub tab_active_background: Rgba,
-    /// 工具栏背景。
-    pub toolbar_background: Rgba,
-    /// 面板背景。
-    pub panel_background: Rgba,
-    /// 编辑区背景。
-    pub editor_background: Rgba,
-    /// 多文件编辑器文件标题等编辑器次级标题背景。
-    pub editor_subheader_background: Rgba,
     /// 编辑器活动行背景。
     pub editor_active_line_background: Rgba,
     /// 普通缩进引导线。

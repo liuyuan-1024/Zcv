@@ -24,7 +24,7 @@ fn resize_handle_requires_a_complete_double_click(cx: &mut TestAppContext) {
                 .child(
                     Divider::resize_handle(
                         "handle",
-                        Axis::Vertical,
+                        ResizeEdge::CanvasLeft,
                         false,
                         move |cx| {
                             view.update(cx, |this, _| this.resets += 1);

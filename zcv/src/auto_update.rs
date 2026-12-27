@@ -24,7 +24,7 @@ use gpui::{
 use gpui_util::new_std_command;
 use zcv_actions::CheckForUpdates;
 use zcv_settings::config_dir;
-use zcv_ui::{Button, ToastKind};
+use zcv_ui::{Button, ButtonSize, ToastKind};
 use zcv_update::{
     DownloadVerifier, SelectedRelease, UpdateInstallation, UpdateResult, UpdateResultStatus,
     UpdateTransaction, Version, atomic_write_json, extract_verified_archive, prepare_helper,
@@ -658,6 +658,7 @@ impl Render for UpdateButton {
                 "top-bar.update-downloading",
                 "icons/download.svg",
                 format!("{progress_percent}%"),
+                ButtonSize::Compact,
             )
             .label(format!("正在下载 Zcv {version}"))
             .disabled(true)
@@ -666,6 +667,7 @@ impl Render for UpdateButton {
                 "top-bar.update-ready",
                 "icons/refresh_title.svg",
                 "重启以更新",
+                ButtonSize::Compact,
             )
             .label(format!("Zcv {version} 已就绪"))
             .on_click(|_, _, cx| restart_to_update(cx))

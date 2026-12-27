@@ -9,24 +9,35 @@
 //! - 紧凑交互控件（`Button`、`Checkbox`、`TreeDisclosure`、`IconFrame`）外盒距容器水平或垂直边界 [`control_inset`]（默认 `6px`）；
 //! - 树与列表容器顶/底距面板边界 [`tree_vertical_inset`]（默认 `4px`），使首/末行图标边缘距顶/底与距左边界保持 1:1 光学等宽。
 
-use gpui::{App, DefiniteLength, Div, Pixels, Window, div, prelude::*, px};
-use zcv_theme::{color, scale, typography};
+use gpui::{AbsoluteLength, App, DefiniteLength, Div, Pixels, Window, div, prelude::*, px};
+use zcv_theme::{color, radius, scale, typography};
 
 use crate::{ButtonSize, containers::input_shell::InputShell};
 
-/// 面板内容与图标图形的统一视觉边缘基准线（默认 14px 字号下为 10px）。
-const PANEL_CONTENT_INSET: DefiniteLength = scale::S10;
+/// L0 外盒轨道间距：画布通道、顶底栏边距、侧边栏树行外盒内缩与外圈栏边距共用（默认 14px 字号下为 6px）。
+pub const OUTER_INSET: DefiniteLength = scale::S6;
 
-/// 地平线主栏容纳单行 `InputShell` 时的单侧纵向呼吸留白（默认 14px 字号下为 4px）。
-const HEADER_BAR_BREATHING: DefiniteLength = scale::S4;
+/// L0 悬浮画布与浮层外框的统一圆角：由窗口锚点减去 [`OUTER_INSET`] 派生（默认 10px）。
+pub(crate) const CANVAS_RADIUS: AbsoluteLength = radius::inner(radius::WINDOW, OUTER_INSET);
+
+/// L1 画布/浮层内一级控件的轨道间距：`TabBar`、`Toast` 与画布内栏边距共用（默认 4px）。
+pub(crate) const INNER_INSET: DefiniteLength = scale::S4;
+
+/// L1 画布/浮层内一级控件的统一圆角（Tab、画布内按钮、输入框、列表项、树行）：由 [`CANVAS_RADIUS`] 减去 [`INNER_INSET`] 派生（默认 6px）。
+pub(crate) const INNER_RADIUS: AbsoluteLength = radius::inner(CANVAS_RADIUS, INNER_INSET);
+
+/// L2 框内/行内嵌套微控件的轨道间距（默认 2px）。
+pub(crate) const MICRO_INSET: DefiniteLength = scale::S2;
+
+/// L2 框内/行内嵌套微控件的统一圆角（输入框内开关、复选框、Tab 关闭钮）：由 [`INNER_RADIUS`] 减去 [`MICRO_INSET`] 派生（默认 4px）。
+pub(crate) const MICRO_RADIUS: AbsoluteLength = radius::inner(INNER_RADIUS, MICRO_INSET);
 
 /// 需要跨区域地平线对齐的固定结构栏高度（`TabBar`、`Tab`、单行 `PaneToolbar` 主行、面板首行与底栏共用）。
 ///
 /// 在组合其他区域的高度前吸附到设备像素，避免分数缩放时相邻区域各自取整。
 pub fn bar_height(window: &Window, cx: &App) -> Pixels {
     window.pixel_snap(
-        InputShell::single_line_height(window, cx)
-            + scale::to_pixels(HEADER_BAR_BREATHING, window) * 2.0,
+        InputShell::single_line_height(window, cx) + scale::to_pixels(INNER_INSET, window) * 2.0,
     )
 }
 
@@ -38,18 +49,21 @@ pub fn row_height(window: &Window, cx: &App) -> Pixels {
     .round())
 }
 
-/// 纯内容（文字、只读区块、文件树根图形）距容器边界的留白。
-pub fn content_inset(window: &Window) -> Pixels {
-    scale::to_pixels(PANEL_CONTENT_INSET, window)
+fn compact_optical_inset(window: &Window, cx: &App) -> Pixels {
+    (ButtonSize::Compact.square_size(window, cx) - window.rem_size()) / 2.0
 }
 
-/// 紧凑交互控件（按钮、复选框、折叠钮、`IconFrame`）外盒距容器边界的留白（水平与垂直通用）。
+/// 紧凑交互控件（按钮、复选框、折叠钮、`IconFrame`）外盒距容器边界的留白（同 [`OUTER_INSET`]）。
+pub fn control_inset(window: &Window, _cx: &App) -> Pixels {
+    scale::to_pixels(OUTER_INSET, window)
+}
+
+/// 纯内容（文字、只读区块、文件树根图形）距容器边界的留白。
 ///
-/// 由 [`content_inset`] 减去紧凑控件热区的单侧透明留白自动派生，
-/// 保证控件内部图形边缘与纯内容严格落在同一基准线上。
-pub fn control_inset(window: &Window, cx: &App) -> Pixels {
-    let optical_inset = (ButtonSize::Compact.square_size(window, cx) - window.rem_size()) / 2.0;
-    (content_inset(window) - optical_inset).max(Pixels::ZERO)
+/// 由 [`OUTER_INSET`] 加上紧凑交互控件的单侧透明留白正向派生，
+/// 保证在任意字号与缩放下，控件内部图形边缘与纯内容严格落在同一基准线上。
+pub fn content_inset(window: &Window, cx: &App) -> Pixels {
+    scale::to_pixels(OUTER_INSET, window) + compact_optical_inset(window, cx)
 }
 
 /// 树或列表容器顶部/底部距面板边界的留白。
@@ -58,7 +72,7 @@ pub fn control_inset(window: &Window, cx: &App) -> Pixels {
 /// 保证首/末行图标距面板顶/底与距左边界保持 1:1 光学等宽。
 pub fn tree_vertical_inset(window: &Window, cx: &App) -> Pixels {
     let row_icon_inset = (row_height(window, cx) - window.rem_size()) / 2.0;
-    (content_inset(window) - row_icon_inset).max(Pixels::ZERO)
+    (content_inset(window, cx) - row_icon_inset).max(Pixels::ZERO)
 }
 
 /// 面板与容器的统一居中空状态外壳（占位色、水平垂直居中、文本居中）。
@@ -79,8 +93,8 @@ pub fn centered_empty_state(cx: &App) -> Div {
 pub struct Bar;
 
 impl Bar {
-    /// 栏内相邻动作按钮或工具项的统一水平间距（默认 14px 字号下为 6px）。
-    pub const ACTION_GAP: DefiniteLength = scale::S6;
+    /// 栏内相邻动作按钮或工具项的统一水平间距（同 [`INNER_INSET`]，默认 14px 字号下为 4px）。
+    pub const ACTION_GAP: DefiniteLength = INNER_INSET;
 
     /// 栏内操作按钮组容器：统一横向居中排列与相邻按钮间距（[`Self::ACTION_GAP`]）。
     ///
@@ -89,22 +103,22 @@ impl Bar {
         div().flex().items_center().gap(Self::ACTION_GAP)
     }
 
-    /// 固定高度的地平线主栏（[`bar_height`]）：用于不换行的单行面板栏与底栏。
+    /// 固定高度的 L0 底座地平线主栏（[`bar_height`]，`px(OUTER_INSET)`）：用于底栏等外圈底座栏。
     pub fn header(window: &Window, cx: &App) -> Div {
-        Self::base(window, cx).h(bar_height(window, cx))
+        Self::base(OUTER_INSET).h(bar_height(window, cx))
     }
 
-    /// 最小高度为 [`bar_height`] 的可折行地平线主栏：用于窄宽度下允许换行的面板头部与统计行。
+    /// 最小高度为 [`bar_height`] 的可折行 L0 底座地平线主栏：用于无边框侧边栏头部与统计行。
     pub fn header_flexible(window: &Window, cx: &App) -> Div {
-        Self::base(window, cx).min_h(bar_height(window, cx))
+        Self::base(OUTER_INSET).min_h(bar_height(window, cx))
     }
 
-    fn base(window: &Window, cx: &App) -> Div {
-        div()
-            .w_full()
-            .flex()
-            .flex_none()
-            .items_center()
-            .px(control_inset(window, cx))
+    /// 固定高度的 L1 画布内地平线主栏（[`bar_height`]，`px(INNER_INSET)`）：用于画布/卡片内部栏，与 `TabBar` 对齐。
+    pub fn canvas_header(window: &Window, cx: &App) -> Div {
+        Self::base(INNER_INSET).h(bar_height(window, cx))
+    }
+
+    fn base(inset: DefiniteLength) -> Div {
+        div().w_full().flex().flex_none().items_center().px(inset)
     }
 }

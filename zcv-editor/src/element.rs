@@ -1330,8 +1330,7 @@ impl Element for EditorElement {
                 },
             );
         }
-        // 悬浮文件标题最后覆盖正文和 gutter；
-        // 完整背景遮住其下文本，避免透明区域泄漏。
+        // 悬浮文件标题最后覆盖正文和 gutter；卡片自身不透明且带轻量阴影，四周留白保持透明以便下方 diff 色条与代码自然流过。
         window.with_content_mask(
             Some(ContentMask {
                 bounds: prepaint.layout.block_clip_bounds,

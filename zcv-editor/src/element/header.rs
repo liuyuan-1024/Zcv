@@ -8,8 +8,8 @@ use gpui::{
 };
 
 use zcv_actions::OpenExcerpts;
-use zcv_theme::{color, scale};
-use zcv_ui::{Button, ButtonStyle, Divider, FileHeader, MouseInteraction};
+use zcv_theme::scale;
+use zcv_ui::{Button, ButtonSize, ButtonStyle, Divider, FileHeader, MouseInteraction};
 
 use super::EditorLayout;
 use crate::{
@@ -36,7 +36,6 @@ fn buffer_header_element(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let colors = *color::current(cx);
     let typography = zcv_workspace::typography_for_window(window, cx);
     let block_id: ElementId = if sticky {
         ("sticky-buffer-header-block", row.get()).into()
@@ -53,6 +52,7 @@ fn buffer_header_element(
     let fold_path = path.clone();
     let fold_editor = editor.clone();
     let mut header = FileHeader::new(header_id, block.source.display_path(), typography)
+        .elevated(sticky)
         .start_slot(
             Button::icon(
                 (
@@ -68,6 +68,7 @@ fn buffer_header_element(
                 } else {
                     "icons/chevron_down.svg"
                 },
+                ButtonSize::Compact,
             )
             .label(if folded {
                 "展开文件"
@@ -117,6 +118,7 @@ fn buffer_header_element(
             row.get(),
         ),
         "打开文件",
+        ButtonSize::Compact,
     )
     .style(ButtonStyle::Solid)
     .on_action_click(OpenExcerpts, move |_, _, cx| {
@@ -164,9 +166,7 @@ fn buffer_header_element(
         .id(block_id)
         .w_full()
         .h_full()
-        .when(sticky, |header| {
-            header.bg(colors.editor_background).occlude()
-        })
+        .when(sticky, |header| header.occlude())
         .when(sticky || file_id.is_some(), |header| {
             header.on_primary_press(move |_, window, cx| {
                 if let Some(id) = file_id {

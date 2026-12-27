@@ -19,7 +19,7 @@ use zcv_editor::{Editor, EditorEvent};
 use zcv_language::LanguageRegistry;
 use zcv_text::SearchQuery;
 use zcv_theme::{color, scale};
-use zcv_ui::{Button, MatchOption, MatchOptions, ReplaceInput, SearchInput};
+use zcv_ui::{Button, ButtonSize, MatchOption, MatchOptions, ReplaceInput, SearchInput};
 use zcv_workspace::{Direction, SearchableItemHandle, WeakSearchableItemHandle};
 
 /// 查找栏在宿主工具区中的呈现方式。
@@ -472,6 +472,7 @@ impl FindBar {
                 Button::icon(
                     format!("{}-toggle-replace", self.config.id_prefix),
                     "icons/replace.svg",
+                    ButtonSize::Compact,
                 )
                 .label("替换")
                 .selected(self.show_replace)

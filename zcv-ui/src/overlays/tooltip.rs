@@ -7,9 +7,9 @@
 use std::rc::Rc;
 
 use gpui::{Action, AnyView, App, Context, Render, Window, div, prelude::*};
-use zcv_theme::{color, radius, scale, typography};
+use zcv_theme::{color, scale, typography};
 
-use crate::{Shortcut, Surface, TextSize};
+use crate::{INNER_INSET, Shortcut, Surface, TextSize};
 
 /// 构造提示气泡视图（多行内容 + 可选快捷键关联动作）。
 fn tooltip_view(
@@ -114,7 +114,9 @@ impl Render for TooltipView {
 
         let (font_size, line_height) = TextSize::Sm.resolve(window.rem_size(), cx);
         let mut popup = Surface::tooltip(cx)
-            .nested_xy(radius::R2, scale::S6, scale::S4)
+            .control_shell()
+            .px(scale::S6)
+            .py(INNER_INSET)
             .flex()
             .items_center()
             .gap(scale::S6)

@@ -229,7 +229,7 @@ pub(super) fn build_sticky_scope(
         .h(scope_height)
         .flex()
         .flex_col()
-        .bg(colors.editor_background)
+        .bg(colors.canvas)
         .occlude();
 
     for (index, scope) in lines.into_iter().enumerate() {

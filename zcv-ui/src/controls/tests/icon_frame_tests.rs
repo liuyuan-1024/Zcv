@@ -2,8 +2,8 @@ use gpui::{Context, Render, TestAppContext, Window, div, prelude::*};
 
 use super::IconFrame;
 use crate::{
-    Bar, Button, SvgIcon, Tab, bar_height, content_inset, control_inset, row_height,
-    tree_vertical_inset,
+    Bar, Button, ButtonSize, SvgIcon, Tab, TabBar, bar_height, content_inset, control_inset,
+    row_height, tree_vertical_inset,
 };
 
 struct IconFrameAlignmentHost;
@@ -19,8 +19,23 @@ impl Render for IconFrameAlignmentHost {
                     .child(
                         div()
                             .debug_selector(|| "compact-button".into())
-                            .child(Button::icon("compact-btn", "icons/check.svg")),
+                            .child(Button::icon(
+                                "compact-btn",
+                                "icons/check.svg",
+                                ButtonSize::Compact,
+                            )),
                     ),
+            )
+            .child(
+                Bar::canvas_header(window, cx).child(
+                    div()
+                        .debug_selector(|| "canvas-button".into())
+                        .child(Button::icon(
+                            "canvas-btn",
+                            "icons/check.svg",
+                            ButtonSize::Medium,
+                        )),
+                ),
             )
             .child(
                 Bar::header(window, cx).child(
@@ -32,7 +47,7 @@ impl Render for IconFrameAlignmentHost {
             .child(
                 div()
                     .flex()
-                    .pl(content_inset(window))
+                    .pl(content_inset(window, cx))
                     .debug_selector(|| "content-row".into())
                     .child(
                         div()
@@ -41,15 +56,22 @@ impl Render for IconFrameAlignmentHost {
                     ),
             )
             .child(
-                div().flex().child(
-                    Tab::new("first-tab")
+                TabBar::new().render(
+                    cx,
+                    window,
+                    [Tab::new("first-tab")
                         .start_slot(
                             div()
                                 .debug_selector(|| "tab-start-icon".into())
                                 .child(SvgIcon::new("icons/check.svg")),
                         )
-                        .end_slot(Button::icon("tab-close", "icons/close.svg"))
-                        .child("Cargo.toml"),
+                        .end_slot(Button::icon(
+                            "tab-close",
+                            "icons/close.svg",
+                            ButtonSize::Compact,
+                        ))
+                        .child("Cargo.toml")
+                        .into_any_element()],
                 ),
             )
     }
@@ -61,14 +83,17 @@ fn icon_frame_and_control_bar_align_with_content_inset(cx: &mut TestAppContext) 
 
     let compact_button = visual
         .debug_bounds("compact-button")
-        .expect("紧凑图标按钮应参与布局");
+        .expect("底座栏紧凑图标按钮应参与布局");
+    let canvas_button = visual
+        .debug_bounds("canvas-button")
+        .expect("画布栏常规图标按钮应参与布局");
     let compact_frame = visual
         .debug_bounds("compact-frame")
         .expect("紧凑展示图标框应参与布局");
     assert_eq!(compact_frame.size, compact_button.size);
     assert_eq!(compact_frame.center().x, compact_button.center().x);
 
-    // 验证 ControlBar 内的紧凑控件中心、Tab 起始图标中心与 content_inset 下的裸图标中心落在同一垂线。
+    // 验证 L0 底座栏按钮、L1 画布栏按钮、Tab 起始图标与 content_inset 裸图标全部落在同一光学垂线。
     let content_icon = visual
         .debug_bounds("content-icon")
         .expect("纯内容图标应参与布局");
@@ -77,8 +102,14 @@ fn icon_frame_and_control_bar_align_with_content_inset(cx: &mut TestAppContext) 
         .expect("首个 Tab 图标应参与布局");
     assert!(
         (f32::from(compact_button.center().x) - f32::from(content_icon.center().x)).abs() < 0.5,
-        "ControlBar 内按钮图形中心 ({:?}) 应与 content_inset 纯内容图标中心 ({:?}) 对齐",
+        "L0 底座栏按钮图形中心 ({:?}) 应与 content_inset 纯内容图标中心 ({:?}) 对齐",
         compact_button.center().x,
+        content_icon.center().x
+    );
+    assert!(
+        (f32::from(canvas_button.center().x) - f32::from(content_icon.center().x)).abs() < 0.5,
+        "L1 画布栏按钮图形中心 ({:?}) 应与 content_inset 纯内容图标中心 ({:?}) 对齐",
+        canvas_button.center().x,
         content_icon.center().x
     );
     assert!(
@@ -90,7 +121,7 @@ fn icon_frame_and_control_bar_align_with_content_inset(cx: &mut TestAppContext) 
 
     let (content, control, tree_vertical, rem_size, bar_h, row_h) = visual.update(|window, cx| {
         (
-            content_inset(window),
+            content_inset(window, cx),
             control_inset(window, cx),
             tree_vertical_inset(window, cx),
             window.rem_size(),

@@ -3,9 +3,9 @@
 //! 负责渲染横向滚动标签区，接受 [`ScrollHandle`] 实现程序化滚动。
 //! 标签区右侧提供固定功能插槽（不随标签滚动），插槽内容由构建器在每次渲染时生成。
 
-use crate::{Divider, bar_height, control_inset};
+use crate::{INNER_INSET, OUTER_INSET, bar_height};
 use gpui::{AnyElement, App, ScrollHandle, Window, div, prelude::*};
-use zcv_theme::color;
+use zcv_theme::scale;
 
 /// 标签栏容器，标签渲染由调用方提供子元素。
 pub struct TabBar {
@@ -40,19 +40,13 @@ impl TabBar {
         window: &Window,
         children: impl IntoIterator<Item = AnyElement>,
     ) -> impl gpui::IntoElement {
-        let colors = color::current(cx);
         let trailing = self.trailing;
         let outer = div()
             .flex()
             .items_center()
             .flex_shrink_0()
-            .bg(colors.tab_bar_background)
             .relative()
-            .h(bar_height(window, cx))
-            .child(
-                // 先绘制底线，活动标签的实色背景会覆盖对应区域。
-                Divider::bottom_overlay(cx),
-            );
+            .h(bar_height(window, cx));
 
         let mut bar = outer.child(
             div()
@@ -63,9 +57,13 @@ impl TabBar {
                 .child({
                     let mut scroll_area = div()
                         .id("tab-bar-scroll")
+                        .h_full()
                         .flex()
                         .flex_row()
+                        .items_center()
                         .flex_grow(1.0)
+                        .px(INNER_INSET)
+                        .gap(scale::S2)
                         .overflow_x_scroll();
                     if let Some(ref handle) = self.scroll_handle {
                         scroll_area = scroll_area.track_scroll(handle);
@@ -79,7 +77,8 @@ impl TabBar {
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .px(control_inset(window, cx))
+                    .pl(INNER_INSET)
+                    .pr(OUTER_INSET)
                     .child(trailing),
             );
         }

@@ -261,15 +261,18 @@ impl Render for AnnotationControls {
             ),
             AnnotationNavigationScope::All => (colors.text_muted, "上一条标注", "下一条标注"),
         };
-        let trigger = Button::text("editor-annotation-scope", progress_text)
-            .style(ButtonStyle::Ghost)
-            .size(ButtonSize::Compact)
-            .color(text_color)
-            .label("切换标注筛选类型")
-            .selected(self.menu.is_open())
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.toggle_scope_menu(window, cx);
-            }));
+        let trigger = Button::text(
+            "editor-annotation-scope",
+            progress_text,
+            ButtonSize::Compact,
+        )
+        .style(ButtonStyle::Ghost)
+        .color(text_color)
+        .label("切换标注筛选类型")
+        .selected(self.menu.is_open())
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.toggle_scope_menu(window, cx);
+        }));
         let scope_selector = div()
             .relative()
             .debug_selector(|| "editor-annotation-scope-trigger".into())
@@ -278,9 +281,7 @@ impl Render for AnnotationControls {
         let nav_button =
             |id: &'static str, icon: &'static str, tooltip: &'static str, forward: bool| {
                 let nav_editor = editor.downgrade();
-                let button = Button::icon(id, icon)
-                    .size(ButtonSize::Compact)
-                    .label(tooltip);
+                let button = Button::icon(id, icon, ButtonSize::Compact).label(tooltip);
                 let on_click = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                     if let Some(editor) = nav_editor.upgrade() {
                         editor.update(cx, |editor, cx| {

@@ -3,12 +3,9 @@
 //! 持有左右两侧的 StatusItemView 列表，在中心 Pane 变化时向每个 item 广播 set_active_pane_item 消息。
 //! 每个 item 自行订阅 Item 变化。
 
-use gpui::{
-    AbsoluteLength, AnyElement, App, Context, DefiniteLength, Div, Entity, Render, Subscription,
-    Window, div, prelude::*,
-};
-use zcv_theme::{color, radius, scale};
-use zcv_ui::{Bar, Divider, DividerTone, TextSize, TextTone};
+use gpui::{AnyElement, App, Context, Div, Entity, Render, Subscription, Window, div, prelude::*};
+use zcv_theme::color;
+use zcv_ui::{Bar, OUTER_INSET, TextSize, TextTone};
 
 use crate::{ItemHandle, pane::Pane};
 
@@ -51,11 +48,6 @@ pub struct StatusBar {
 }
 
 impl StatusBar {
-    const PADDING: DefiniteLength = scale::S6;
-    /// 底栏贴边控件的同心圆角：`WINDOW_CORNER - PADDING`。
-    pub(crate) const ITEM_RADIUS: AbsoluteLength =
-        radius::inner(radius::WINDOW_CORNER, Self::PADDING);
-
     // ═══ 构造与生命周期 ═══════════════════════════════════════════
 
     pub fn new(pane: Entity<Pane>, cx: &mut Context<Self>) -> Self {
@@ -123,7 +115,6 @@ impl Render for StatusBar {
         bar_frame(window, cx)
             .id("status-bar")
             .relative()
-            .child(Divider::top_fade(cx))
             .child(left_region(&self.left_items))
             .child(right_region(&self.right_items))
     }
@@ -132,15 +123,14 @@ impl Render for StatusBar {
 fn bar_frame(window: &Window, cx: &App) -> Div {
     let (font_size, line_height) = TextSize::Sm.resolve(window.rem_size(), cx);
     Bar::header(window, cx)
+        .px(OUTER_INSET)
         .justify_between()
         .gap(Bar::ACTION_GAP)
         .overflow_hidden()
-        .bg(color::current(cx).status_bar_background)
+        .bg(color::current(cx).shell)
         .text_size(font_size)
         .line_height(line_height)
         .text_color(TextTone::Muted.color(cx))
-        .border_t_1()
-        .border_color(Divider::color(DividerTone::Structural, cx))
 }
 
 /// 左侧弹性区域：占据除右侧自然宽度以外的全部剩余空间，供后台任务等长提示自由延展。

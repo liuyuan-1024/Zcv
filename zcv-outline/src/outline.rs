@@ -13,7 +13,7 @@ use zcv_editor::{Editor, EditorEvent, OutlineEntry, OutlineVersion};
 use zcv_language::LanguageRegistry;
 use zcv_theme::color;
 use zcv_ui::{
-    UniformListScroll, bar_height, centered_empty_state, content_inset, search_box,
+    OUTER_INSET, UniformListScroll, bar_height, centered_empty_state, content_inset, search_box,
     tree_vertical_inset,
 };
 use zcv_workspace::{Pane, Panel, PanelEvent, Workspace, WorkspaceEvent};
@@ -270,7 +270,7 @@ impl Render for OutlinePanel {
                                 }
                             };
                             let weak_panel_for_toggle = weak_panel.clone();
-                            outline_item::render(
+                            div().w_full().px(OUTER_INSET).child(outline_item::render(
                                 row,
                                 outline_item::OutlineItemFold {
                                     has_children,
@@ -313,7 +313,7 @@ impl Render for OutlinePanel {
                                         window.focus(&focus_handle, cx);
                                     }
                                 },
-                            )
+                            ))
                         })
                         .collect()
                 }),
@@ -330,7 +330,7 @@ impl Render for OutlinePanel {
             );
             centered_empty_state(cx)
                 .flex_1()
-                .px(content_inset(window))
+                .px(content_inset(window, cx))
                 .child(message)
                 .into_any_element()
         } else {

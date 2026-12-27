@@ -14,7 +14,8 @@ use gpui::{
 use serde::{Deserialize, Serialize};
 use zcv_actions::NewTerminal;
 use zcv_project::Project;
-use zcv_ui::{Button, ToastKind, bar_height};
+use zcv_theme::scale;
+use zcv_ui::{Button, ButtonSize, OUTER_INSET, ToastKind};
 use zcv_workspace::{
     DockPosition, Pane, PaneEvent, Panel, PanelEvent, PanelMaximization, Workspace,
 };
@@ -76,8 +77,12 @@ impl TerminalPanel {
                 div()
                     .debug_selector(|| "terminal-new".into())
                     .child(
-                        Button::icon("terminal-new-terminal", "icons/plus.svg")
-                            .on_action(NewTerminal),
+                        Button::icon(
+                            "terminal-new-terminal",
+                            "icons/plus.svg",
+                            ButtonSize::Compact,
+                        )
+                        .on_action(NewTerminal),
                     )
                     .into_any_element()
             });
@@ -171,8 +176,9 @@ mod tests;
 
 impl Panel for TerminalPanel {
     fn default_size(&self, window: &mut Window, cx: &mut App) -> Pixels {
-        // Dock 顶边占用的高度与标签栏内覆盖的底线相同。
-        (self.default_content_height)(window, cx) + bar_height(window, cx)
+        // 底部 Dock 在终端卡片上方留有 OUTER_INSET 呼吸通道，加上该通道后卡片高度与左侧提交信息卡片完全齐平。
+        let card_height = (self.default_content_height)(window, cx);
+        window.pixel_snap(card_height + scale::to_pixels(OUTER_INSET, window))
     }
 
     fn pane(&self, _cx: &App) -> Option<Entity<Pane>> {

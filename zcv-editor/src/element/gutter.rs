@@ -10,7 +10,7 @@ use gpui::{
 use zcv_buffer_diff::{DiffHunkKind, DiffHunkStaging};
 use zcv_text::Line;
 use zcv_theme::color;
-use zcv_ui::Button;
+use zcv_ui::{Button, ButtonSize};
 
 use super::{
     EditorLayout,
@@ -244,6 +244,7 @@ fn build_gutter_controls(
                     Button::icon(
                         ("gutter-add-annotation", row.logical_line.get()),
                         "icons/plus.svg",
+                        ButtonSize::Inline,
                     )
                     .inline_height(side)
                     .label("添加标注（上下拖动可选择多行）"),
@@ -272,7 +273,7 @@ fn build_gutter_controls(
         let line = row.logical_line;
         let editor = editor.clone();
         let focus = editor.read(cx).focus_handle();
-        let mut toggle = Button::icon(("gutter_crease", line.get()), path)
+        let mut toggle = Button::icon(("gutter_crease", line.get()), path, ButtonSize::Compact)
             .label(if folded { "展开" } else { "折叠" })
             .on_click(move |_event, window, cx| {
                 window.focus(&focus, cx);

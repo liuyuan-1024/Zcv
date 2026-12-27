@@ -4,7 +4,7 @@ use gpui::{AnyElement, AnyView, App, Context, Div, Entity, WeakEntity, Window, d
 use zcv_actions::OpenSettings;
 use zcv_project::Project;
 use zcv_theme::scale;
-use zcv_ui::{Button, PopoverLayer, TitleBar};
+use zcv_ui::{Button, ButtonSize, PopoverLayer, TitleBar};
 
 use crate::{
     Pane, ProjectOpener, Workspace, quick_access::QuickAccess, recent_projects::RecentProjects,
@@ -123,10 +123,13 @@ fn trailing_slots(update_control: Option<&AnyView>) -> Vec<AnyElement> {
         div()
             .debug_selector(|| "top-bar-settings".into())
             .child(
-                Button::icon("top-bar.settings", "icons/settings.svg")
-                    .corner_radius(TitleBar::ITEM_RADIUS)
-                    .label("设置")
-                    .on_action(OpenSettings),
+                Button::icon(
+                    "top-bar.settings",
+                    "icons/settings.svg",
+                    ButtonSize::Compact,
+                )
+                .label("设置")
+                .on_action(OpenSettings),
             )
             .into_any_element(),
     );

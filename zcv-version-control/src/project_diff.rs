@@ -27,7 +27,6 @@ use zcv_project::{
     ProjectDiffSource, ProjectEvent,
 };
 use zcv_text::{Line, Snapshot};
-use zcv_theme::color;
 use zcv_ui::{Bar, Button, ButtonSize};
 use zcv_workspace::{
     DefaultPage, Item, ItemEvent, ItemHandle, PaneToolbarItemLocation, SearchableItemHandle,
@@ -138,14 +137,20 @@ impl FindToolbarHost for DiffView {
             .flex_none()
             .child(folding)
             .child(
-                Button::icon("project-diff-prev-hunk", "icons/chevron_up.svg")
-                    .size(ButtonSize::Compact)
-                    .on_action_in(&self.empty_focus, PrevHunk),
+                Button::icon(
+                    "project-diff-prev-hunk",
+                    "icons/chevron_up.svg",
+                    ButtonSize::Compact,
+                )
+                .on_action_in(&self.empty_focus, PrevHunk),
             )
             .child(
-                Button::icon("project-diff-next-hunk", "icons/chevron_down.svg")
-                    .size(ButtonSize::Compact)
-                    .on_action_in(&self.empty_focus, NextHunk),
+                Button::icon(
+                    "project-diff-next-hunk",
+                    "icons/chevron_down.svg",
+                    ButtonSize::Compact,
+                )
+                .on_action_in(&self.empty_focus, NextHunk),
             )
             .into_any_element();
         Some(("project-diff-file-tools", controls))
@@ -599,7 +604,6 @@ impl Render for DiffView {
                 view.navigate_hunk(false, cx);
             }))
             .size_full()
-            .bg(color::current(cx).editor_background)
             .child(content)
     }
 }

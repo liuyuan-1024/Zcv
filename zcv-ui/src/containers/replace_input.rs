@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui::{AnyElement, App, SharedString, Window, prelude::*};
 use zcv_actions::{ReplaceAll, ReplaceNext};
 
-use crate::Button;
+use crate::{Button, ButtonSize};
 
 use super::input_shell::InputShell;
 
@@ -53,16 +53,24 @@ impl RenderOnce for ReplaceInput {
         let mut shell = InputShell::new(self.input);
         if let Some(replace) = self.replace {
             shell = shell.external(
-                Button::icon(format!("{prefix}-replace"), "icons/replace_next.svg")
-                    .label("替换")
-                    .on_action_click(ReplaceNext, move |_, window, cx| replace(window, cx)),
+                Button::icon(
+                    format!("{prefix}-replace"),
+                    "icons/replace_next.svg",
+                    ButtonSize::Compact,
+                )
+                .label("替换")
+                .on_action_click(ReplaceNext, move |_, window, cx| replace(window, cx)),
             );
         }
         if let Some(replace_all) = self.replace_all {
             shell = shell.external(
-                Button::icon(format!("{prefix}-replace-all"), "icons/replace_all.svg")
-                    .label("全部替换")
-                    .on_action_click(ReplaceAll, move |_, window, cx| replace_all(window, cx)),
+                Button::icon(
+                    format!("{prefix}-replace-all"),
+                    "icons/replace_all.svg",
+                    ButtonSize::Compact,
+                )
+                .label("全部替换")
+                .on_action_click(ReplaceAll, move |_, window, cx| replace_all(window, cx)),
             );
         }
         shell

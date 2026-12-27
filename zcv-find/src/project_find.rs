@@ -15,8 +15,7 @@ use zcv_editor::{Editor, EditorEvent};
 use zcv_multi_buffer::{ExcerptLocation, ExcerptRange, MultiBuffer};
 use zcv_project::{FileSaveConflictPolicy, Project};
 use zcv_text::SearchQuery;
-use zcv_theme::color;
-use zcv_ui::{Button, MatchOptions};
+use zcv_ui::{Button, ButtonSize, MatchOptions};
 use zcv_workspace::{
     Direction, Item, ItemEvent, ItemHandle, SearchEvent, SearchableItem, SearchableItemHandle,
     SerializedItemProvider, SerializedPaneItem, StatusItemView, Workspace,
@@ -313,7 +312,6 @@ impl Focusable for ProjectFindView {
 
 impl Render for ProjectFindView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = color::current(cx);
         let (match_count, _) = SearchableItem::search_count(self, cx);
         let has_results = match_count > 0;
         let has_query = !self.find_bar.read(cx).query_text(cx).is_empty();
@@ -340,7 +338,6 @@ impl Render for ProjectFindView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(colors.editor_background)
             .child(
                 div()
                     .flex_1()
@@ -585,15 +582,19 @@ impl StatusItemView for ProjectFindButton {
 impl Render for ProjectFindButton {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let workspace = self.workspace.clone();
-        Button::icon("project-find-button", "icons/magnifying_glass.svg")
-            .on_action_click(DeployProjectFind, move |_, window, cx| {
-                workspace
-                    .update(cx, |workspace, cx| {
-                        crate::deploy_project_find(workspace, window, cx);
-                    })
-                    .ok();
-            })
-            .into_any_element()
+        Button::icon(
+            "project-find-button",
+            "icons/magnifying_glass.svg",
+            ButtonSize::Compact,
+        )
+        .on_action_click(DeployProjectFind, move |_, window, cx| {
+            workspace
+                .update(cx, |workspace, cx| {
+                    crate::deploy_project_find(workspace, window, cx);
+                })
+                .ok();
+        })
+        .into_any_element()
     }
 }
 

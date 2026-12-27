@@ -3,12 +3,12 @@
 //! 列表行的选中样式和内容布局。
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, CursorStyle, Div, ElementId, IntoElement, RenderOnce,
-    Stateful, Window, div, prelude::*,
+    AnyElement, App, CursorStyle, Div, ElementId, IntoElement, RenderOnce, Stateful, Window, div,
+    prelude::*,
 };
-use zcv_theme::{color, radius, scale};
+use zcv_theme::{color, scale};
 
-use crate::{Text, TextSize, TextTone, row_height};
+use crate::{INNER_RADIUS, Text, TextSize, TextTone, row_height};
 
 /// 行内光标：禁用行显示禁用光标，其余行提示可点击。
 fn cursor_for_state(disabled: bool) -> CursorStyle {
@@ -25,7 +25,6 @@ pub struct ListItem {
     id: ElementId,
     disabled: bool,
     selected: bool,
-    rounded: bool,
     start_slot: Option<AnyElement>,
     child: Option<AnyElement>,
     subtitle: Option<AnyElement>,
@@ -33,11 +32,18 @@ pub struct ListItem {
 }
 
 impl ListItem {
-    /// 圆角模式下的行圆角，供外层容器（如 `ContextMenu`）推导同心外圆角。
-    pub const CORNER_RADIUS: AbsoluteLength = radius::R4;
-
-    /// 自行布局内容的操作行。菜单与选择器由键盘和指针共同维护选中项，使用 new 渲染。
+    /// 自行布局内容的常规交互行（默认带 L1 同心圆角 `INNER_RADIUS`）。
+    /// 菜单与选择器由键盘和指针共同维护选中项，使用 `new` 渲染。
     pub fn interactive(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
+        Self::interactive_row(id, selected, cx).rounded(INNER_RADIUS)
+    }
+
+    /// 贴边铺满宽度的表格行（无圆角），用于提交历史表等整行列表。
+    pub fn table_row(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
+        Self::interactive_row(id, selected, cx)
+    }
+
+    fn interactive_row(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
         let colors = *color::current(cx);
         div()
             .id(id)
@@ -62,7 +68,6 @@ impl ListItem {
             id: id.into(),
             disabled: false,
             selected: false,
-            rounded: false,
             start_slot: None,
             child: None,
             subtitle: None,
@@ -73,12 +78,6 @@ impl ListItem {
     /// 禁用时显示禁用光标并置灰文本。
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
-        self
-    }
-
-    /// 在有内边距的菜单与选择器浮层中启用圆角行样式。
-    pub fn rounded(mut self) -> Self {
-        self.rounded = true;
         self
     }
 
@@ -139,7 +138,7 @@ impl RenderOnce for ListItem {
             .when(!disabled && !self.selected, |row| {
                 row.hover(move |style| style.text_color(colors.text))
             })
-            .when(self.rounded, |row| row.rounded(Self::CORNER_RADIUS))
+            .rounded(INNER_RADIUS)
             .cursor(cursor_for_state(disabled))
             // test cfg 下注册 debug bounds，供行高断言使用。
             .debug_selector(|| "list-item".into());

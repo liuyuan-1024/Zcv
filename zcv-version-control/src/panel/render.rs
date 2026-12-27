@@ -12,12 +12,12 @@ use zcv_editor::Editor;
 use zcv_git::{DiffStat, FileStatus};
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{DiffGrouping, GitOperationKind, GitScanState, RemoteOperationState};
-use zcv_theme::{color, radius, scale};
+use zcv_theme::{color, scale};
 use zcv_ui::{
-    Bar, Button, ButtonSize, ButtonStyle, Checkbox, Clickable, Divider, DividerTone, IconFrame,
-    MouseInteraction, Surface, SvgIcon, Text, TooltipSpec, TreeDisclosure, TreeNodeRow,
-    TreeRowFrame, TreeState, UniformListScroll, content_inset, control_inset, selection_border,
-    tree_row_label, tree_vertical_inset,
+    Badge, Bar, Button, ButtonSize, ButtonStyle, Checkbox, Clickable, Divider, DividerTone,
+    IconFrame, MouseInteraction, OUTER_INSET, Surface, SvgIcon, Text, TooltipSpec, TreeDisclosure,
+    TreeNodeRow, TreeRowFrame, TreeState, UniformListScroll, content_inset, control_inset,
+    selection_border, tree_row_label, tree_vertical_inset,
 };
 use zcv_workspace::OpenOptions;
 
@@ -170,7 +170,7 @@ fn render_repository_header(
                 .child(branch_picker)
                 .into_any_element()
         } else {
-            Button::text("version-control.branch", "无分支")
+            Button::text("version-control.branch", "无分支", ButtonSize::Compact)
                 .label("当前仓库没有分支")
                 .disabled(true)
                 .into_any_element()
@@ -183,7 +183,6 @@ fn render_repository_header(
         .gap_x(scale::S6)
         .gap_y(scale::S2)
         .text_color(colors.text)
-        .child(Divider::bottom_overlay(cx))
         .child(
             div()
                 .debug_selector(|| "version-control-repository-button".into())
@@ -228,6 +227,7 @@ fn render_remote_operations(
                 "version-control-git-pull",
                 "icons/arrow_down.svg",
                 state.behind.to_string(),
+                ButtonSize::Compact,
             )
             .label(operation_label.unwrap_or("拉取"))
             .disabled(busy)
@@ -247,6 +247,7 @@ fn render_remote_operations(
                 "version-control-git-push",
                 "icons/arrow_up.svg",
                 state.ahead.to_string(),
+                ButtonSize::Compact,
             )
             .label(operation_label.unwrap_or("推送"))
             .disabled(busy)
@@ -261,16 +262,20 @@ fn render_remote_operations(
     }
     let weak = weak;
     buttons.child(
-        Button::icon("version-control-git-fetch", "icons/arrow_circle.svg")
-            .label(operation_label.unwrap_or("获取远程更新"))
-            .disabled(busy)
-            .on_click(move |_, window, cx| {
-                if let Some(panel) = weak.upgrade() {
-                    panel.update(cx, |panel, cx| {
-                        panel.run_git_operation(GitOperationKind::Fetch, window, cx);
-                    });
-                }
-            }),
+        Button::icon(
+            "version-control-git-fetch",
+            "icons/arrow_circle.svg",
+            ButtonSize::Compact,
+        )
+        .label(operation_label.unwrap_or("获取远程更新"))
+        .disabled(busy)
+        .on_click(move |_, window, cx| {
+            if let Some(panel) = weak.upgrade() {
+                panel.update(cx, |panel, cx| {
+                    panel.run_git_operation(GitOperationKind::Fetch, window, cx);
+                });
+            }
+        }),
     )
 }
 
@@ -323,6 +328,7 @@ fn render_stats_row(
         } else {
             "icons/list_tree.svg"
         },
+        ButtonSize::Compact,
     )
     .label(if grouped {
         "按目录显示"
@@ -338,13 +344,17 @@ fn render_stats_row(
             cx.notify();
         });
     });
-    let graph_button = Button::icon("version-control-git-graph", "icons/git_graph.svg")
-        .label("版本控制图")
-        .on_click(move |_, window, cx| {
-            if let Some(panel) = weak.upgrade() {
-                panel.update(cx, |panel, cx| panel.open_git_graph(window, cx));
-            }
-        });
+    let graph_button = Button::icon(
+        "version-control-git-graph",
+        "icons/git_graph.svg",
+        ButtonSize::Compact,
+    )
+    .label("版本控制图")
+    .on_click(move |_, window, cx| {
+        if let Some(panel) = weak.upgrade() {
+            panel.update(cx, |panel, cx| panel.open_git_graph(window, cx));
+        }
+    });
 
     let counts = div()
         .flex()
@@ -360,7 +370,7 @@ fn render_stats_row(
         )
         .when_some(render_diff_stat(total, cx), |counts, numbers| {
             // 复用 IconFrame 单侧透明留白作为数字间距，使 `±` 到 `+N` 与 `+N` 到 `−M` 等距。
-            let number_gap = content_inset(window) - control_inset(window, cx);
+            let number_gap = content_inset(window, cx) - control_inset(window, cx);
             counts.child(
                 div()
                     .flex()
@@ -377,7 +387,6 @@ fn render_stats_row(
         .flex_wrap()
         .gap_x(scale::S6)
         .gap_y(scale::S2)
-        .child(Divider::bottom_overlay_subtle(cx))
         .child(counts.debug_selector(|| "version-control-diff-counts".into()))
         .child(
             div()
@@ -421,6 +430,8 @@ fn render_list(
                         let sel = row_entry_key(row) == selected;
                         div()
                             .id(("version-control-context-row", index))
+                            .w_full()
+                            .px(OUTER_INSET)
                             .debug_selector(move || format!("version-control-list-row-{index}"))
                             .on_context_press({
                                 let weak = render_context.weak.clone();
@@ -520,13 +531,7 @@ fn render_row(
                 frame = frame.tree_depth(1);
             }
             if *file_count > 0 {
-                frame = frame.trailing(
-                    Surface::inline(cx)
-                        .shell(radius::R4)
-                        .flex_none()
-                        .px(scale::S4)
-                        .child(Text::xs_muted(window, cx).child(file_count.to_string())),
-                );
+                frame = frame.trailing(Badge::new(file_count.to_string()));
                 if section != ProjectDiffKind::Conflict {
                     frame =
                         frame.trailing(group_checkbox(section, role, render_context.weak.clone()));
@@ -537,8 +542,9 @@ fn render_row(
                 .on_primary_press(move |_, _, cx| toggle(cx))
                 .into_any_element()
         }
-        // 空分组提示只是树内容的一部分，不参与选择、焦点或鼠标交互。
+        // 空分组提示只是树内容的一部分，不参与选择、焦点或鼠标交互；通过 tree_depth(0) 与分组标题文字左对齐。
         GitRow::Empty(section) => TreeRowFrame::default()
+            .tree_depth(0)
             .content(section_empty_message(*section))
             .render(window, cx)
             .text_color(color::current(cx).text_placeholder)
@@ -705,7 +711,6 @@ fn render_commit_footer(
     let editor_focus = editor.read(cx).focus_handle();
     let body = div()
         .key_context("CommitEditor")
-        .bg(colors.editor_background)
         .cursor_text()
         .on_primary_press(move |_, window, cx| {
             window.focus(&editor_focus, cx);
@@ -766,18 +771,22 @@ fn render_commit_footer(
                 div()
                     .debug_selector(|| "version-control-uncommit-button".into())
                     .child(
-                        Button::icon("version-control-uncommit", "icons/undo.svg")
-                            .label("撤销提交")
-                            .on_click({
-                                let weak = weak.clone();
-                                move |_, _, cx| {
-                                    if let Some(panel) = weak.upgrade() {
-                                        panel.update(cx, |panel, cx| {
-                                            panel.uncommit(cx);
-                                        });
-                                    }
+                        Button::icon(
+                            "version-control-uncommit",
+                            "icons/undo.svg",
+                            ButtonSize::Compact,
+                        )
+                        .label("撤销提交")
+                        .on_click({
+                            let weak = weak.clone();
+                            move |_, _, cx| {
+                                if let Some(panel) = weak.upgrade() {
+                                    panel.update(cx, |panel, cx| {
+                                        panel.uncommit(cx);
+                                    });
                                 }
-                            }),
+                            }
+                        }),
                     ),
             )
         });
@@ -785,16 +794,14 @@ fn render_commit_footer(
 }
 
 fn last_commit_bar(window: &Window, cx: &App) -> Div {
-    Bar::header(window, cx)
+    Bar::canvas_header(window, cx)
         .border_t_1()
         .border_color(Divider::color(DividerTone::Subtle, cx))
         .gap(scale::S6)
 }
 
 fn commit_button(label: &'static str) -> Button {
-    Button::text("version-control-commit", label)
-        .size(ButtonSize::Medium)
-        .style(ButtonStyle::Solid)
+    Button::text("version-control-commit", label, ButtonSize::Medium).style(ButtonStyle::Accent)
 }
 
 #[derive(PartialEq)]
@@ -850,35 +857,40 @@ fn commit_section(
     editor: impl IntoElement,
     button: Button,
     last_commit: Div,
-    window: &Window,
+    _window: &Window,
     cx: &App,
 ) -> Div {
-    let pad = content_inset(window);
     div()
         .debug_selector(|| "version-control-commit-section".into())
-        .border_t_1()
-        .border_color(Divider::color(DividerTone::Subtle, cx))
+        .px(OUTER_INSET)
         .flex()
         .flex_col()
         .child(
-            body.flex()
+            Surface::canvas_secondary(cx)
+                .flex()
                 .flex_col()
-                .child(div().pt(pad).px(pad).child(editor))
                 .child(
-                    div()
-                        .id("version-control-commit-footer")
-                        .debug_selector(|| "version-control-commit-footer".into())
-                        .p(pad)
-                        .flex()
-                        .justify_end()
+                    body.flex()
+                        .flex_col()
+                        .child(div().pt(scale::S8).px(scale::S8).child(editor))
                         .child(
                             div()
-                                .debug_selector(|| "version-control-commit-button".into())
-                                .child(button),
+                                .id("version-control-commit-footer")
+                                .debug_selector(|| "version-control-commit-footer".into())
+                                .pt(scale::S4)
+                                .pb(scale::S6)
+                                .px(scale::S6)
+                                .flex()
+                                .justify_end()
+                                .child(
+                                    div()
+                                        .debug_selector(|| "version-control-commit-button".into())
+                                        .child(button),
+                                ),
                         ),
-                ),
+                )
+                .child(last_commit),
         )
-        .child(last_commit)
 }
 
 fn centered_placeholder(cx: &App) -> Div {
@@ -896,9 +908,8 @@ fn render_empty_state(panel: WeakEntity<VersionControlPanel>, cx: &App) -> Div {
         div()
             .debug_selector(|| "version-control-init".into())
             .child(
-                Button::text("version-control-init", "初始化仓库")
-                    .style(ButtonStyle::Solid)
-                    .size(ButtonSize::Loose)
+                Button::text("version-control-init", "初始化仓库", ButtonSize::Loose)
+                    .style(ButtonStyle::Accent)
                     .on_click(move |_, _, cx| {
                         panel.update(cx, |panel, cx| panel.init_repository(cx)).ok();
                     }),

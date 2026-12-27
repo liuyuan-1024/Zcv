@@ -2,12 +2,15 @@
 
 use gpui::{Bounds, Context, Div, Pixels, Point, Window, div, prelude::*};
 use zcv_theme::scale;
+use zcv_ui::{OUTER_INSET, Surface};
 
 use super::Workspace;
 use crate::dock::{self, DockPosition};
 
 impl Workspace {
     pub(super) fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let left_open = self.left_dock.read(cx).is_open();
+        let right_open = self.right_dock.read(cx).is_open();
         let maximized = self.maximized_panel(cx);
         let center_element = self.center.render(cx.weak_entity(), window, cx);
         let center = div()
@@ -20,13 +23,12 @@ impl Workspace {
             )
             .child(center_element);
         let expanded = maximized.map(|panel| {
-            div()
+            Surface::canvas_secondary(cx)
                 .debug_selector(|| "workspace-maximized-panel".into())
                 .key_context(panel.persistent_name())
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .overflow_hidden()
                 .child(panel.to_any())
         });
         let center_column = div()
@@ -35,6 +37,8 @@ impl Workspace {
             .flex_col()
             .size_full()
             .min_w(scale::S16)
+            .when(!left_open, |this| this.pl(OUTER_INSET))
+            .when(!right_open, |this| this.pr(OUTER_INSET))
             .overflow_hidden()
             .relative()
             // 中心 Pane 保留焦点子树，明确的中心导航仍由 Workspace 揭示。

@@ -358,7 +358,7 @@ fn commit_section_reserves_editor_lines_and_footer_across_font_sizes(cx: &mut Te
             window.draw(cx).clear(cx);
             (
                 zcv_workspace::typography_for_window(window, cx).ui_line(),
-                zcv_ui::content_inset(window),
+                zcv_ui::content_inset(window, cx),
                 zcv_ui::bar_height(window, cx),
             )
         });

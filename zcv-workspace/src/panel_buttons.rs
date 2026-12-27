@@ -6,14 +6,14 @@ use gpui::{
     App, ClickEvent, Context, ElementId, Empty, Entity, Render, Subscription, WeakEntity, Window,
     prelude::*,
 };
-use zcv_ui::{Bar, Button, Divider};
+use zcv_ui::{Bar, Button, ButtonSize, Divider};
 
 use zcv_actions::FocusOrHidePanel;
 
 use crate::{
     ItemHandle, Workspace,
     dock::{Dock, DockPosition},
-    status_bar::{StatusBar, StatusItemView},
+    status_bar::StatusItemView,
 };
 
 /// 底栏按钮组：绑定一个 Dock Entity，渲染其所有面板。
@@ -77,12 +77,15 @@ impl Render for PanelButtons {
                     }
                 };
 
-                Button::icon(ElementId::Name(icon_path.into()), icon_path)
-                    .corner_radius(StatusBar::ITEM_RADIUS)
-                    .label(label)
-                    .selected(is_active)
-                    .on_action_click(shortcut_action, on_click)
-                    .into_any_element()
+                Button::icon(
+                    ElementId::Name(icon_path.into()),
+                    icon_path,
+                    ButtonSize::Compact,
+                )
+                .label(label)
+                .selected(is_active)
+                .on_action_click(shortcut_action, on_click)
+                .into_any_element()
             })
             .collect();
 

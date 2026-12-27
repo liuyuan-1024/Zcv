@@ -13,10 +13,10 @@ use std::{
 use gpui::{
     Along, AnyElement, App, Axis, Bounds, CursorStyle, Element, ElementId, Entity, GlobalElementId,
     Hitbox, HitboxBehavior, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    Size, Style, WeakEntity, Window, div, fill, prelude::*, px, relative, size,
+    Size, Style, WeakEntity, Window, prelude::*, px, relative, size,
 };
-use zcv_theme::fixed;
-use zcv_ui::{Divider, on_hitbox_press};
+use zcv_theme::{fixed, scale};
+use zcv_ui::{Divider, OUTER_INSET, ResizeEdge, Surface, on_hitbox_press};
 
 use crate::{Pane, Workspace};
 
@@ -248,9 +248,8 @@ impl PaneGroupNode {
         cx: &mut App,
     ) -> AnyElement {
         match self {
-            Self::Pane(pane) => div()
+            Self::Pane(pane) => Surface::canvas(cx)
                 .size_full()
-                .overflow_hidden()
                 .child(pane.clone())
                 .into_any_element(),
             Self::Axis(axis) => axis.render(basis, workspace, window, cx),
@@ -485,7 +484,6 @@ struct PaneAxisChildLayout {
 
 struct PaneAxisHandleLayout {
     hitbox: Hitbox,
-    divider_bounds: Bounds<Pixels>,
 }
 
 struct ResizeContext {
@@ -576,25 +574,18 @@ impl PaneAxisElement {
     fn layout_handle(
         axis: Axis,
         child_bounds: Bounds<Pixels>,
+        gap: Pixels,
         window: &mut Window,
     ) -> PaneAxisHandleLayout {
+        let hit_size = gap.max(Divider::RESIZE_HITBOX);
         let handle_bounds = Bounds {
             origin: child_bounds.origin.apply_along(axis, |origin| {
-                origin + child_bounds.size.along(axis) - Divider::RESIZE_HITBOX / 2.0
+                origin + child_bounds.size.along(axis) + (gap - hit_size) / 2.0
             }),
-            size: child_bounds
-                .size
-                .apply_along(axis, |_| Divider::RESIZE_HITBOX),
-        };
-        let divider_bounds = Bounds {
-            origin: child_bounds
-                .origin
-                .apply_along(axis, |origin| origin + child_bounds.size.along(axis)),
-            size: child_bounds.size.apply_along(axis, |_| fixed::HAIRLINE),
+            size: child_bounds.size.apply_along(axis, |_| hit_size),
         };
         PaneAxisHandleLayout {
             hitbox: window.insert_hitbox(handle_bounds, HitboxBehavior::BlockMouse),
-            divider_bounds,
         }
     }
 }
@@ -646,8 +637,9 @@ impl Element for PaneAxisElement {
         );
         let flexes = self.flexes.lock().expect("PaneAxis flexes 锁中毒").clone();
         let len = self.children.len();
-        let total_dividers = fixed::HAIRLINE * len.saturating_sub(1) as f32;
-        let available_along = (bounds.size.along(self.axis) - total_dividers).max(Pixels::ZERO);
+        let gap = scale::to_pixels(OUTER_INSET, window);
+        let total_gaps = gap * len.saturating_sub(1) as f32;
+        let available_along = (bounds.size.along(self.axis) - total_gaps).max(Pixels::ZERO);
         let space_per_flex = if len > 0 {
             available_along / len as f32
         } else {
@@ -681,14 +673,12 @@ impl Element for PaneAxisElement {
             child.prepaint_at(origin, window, cx);
 
             let handle = if ix + 1 < len {
-                Some(Self::layout_handle(self.axis, child_bounds, window))
+                Some(Self::layout_handle(self.axis, child_bounds, gap, window))
             } else {
                 None
             };
 
-            origin = origin.apply_along(self.axis, |pos| {
-                pos + child_size.along(self.axis) + fixed::HAIRLINE
-            });
+            origin = origin.apply_along(self.axis, |pos| pos + child_size.along(self.axis) + gap);
 
             layout.children.push(PaneAxisChildLayout {
                 bounds: child_bounds,
@@ -715,17 +705,31 @@ impl Element for PaneAxisElement {
             Axis::Vertical => CursorStyle::ResizeUpDown,
         };
 
-        for (ix, child) in layout.children.iter_mut().enumerate() {
+        for child in &mut layout.children {
             child.element.paint(window, cx);
+        }
 
+        let (leading_edge, trailing_edge) = match self.axis {
+            Axis::Horizontal => (ResizeEdge::CanvasRight, ResizeEdge::CanvasLeft),
+            Axis::Vertical => (ResizeEdge::CanvasBottom, ResizeEdge::CanvasTop),
+        };
+        let child_bounds: Vec<Bounds<Pixels>> =
+            layout.children.iter().map(|child| child.bounds).collect();
+
+        for (ix, child) in layout.children.iter().enumerate() {
             let Some(handle) = child.handle.as_ref() else {
                 continue;
             };
 
             let is_dragged = *layout.dragged_handle.borrow() == Some(ix);
             let is_hovered = handle.hitbox.is_hovered(window);
-            let divider_color = Divider::resize_color(is_dragged || is_hovered, cx);
-            window.paint_quad(fill(handle.divider_bounds, divider_color));
+            if is_dragged || is_hovered {
+                let edge_color = Divider::resize_color(is_dragged, cx);
+                Divider::paint_resize_edge(leading_edge, child_bounds[ix], edge_color, window);
+                if let Some(&next_bounds) = child_bounds.get(ix + 1) {
+                    Divider::paint_resize_edge(trailing_edge, next_bounds, edge_color, window);
+                }
+            }
             window.set_cursor_style(cursor_style, &handle.hitbox);
 
             // 左键按下开始拖拽；双击重置当前轴比例为等分。

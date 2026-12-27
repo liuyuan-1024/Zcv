@@ -4,7 +4,7 @@ use gpui::{
     App, Context, EntityId, EventEmitter, Render, Subscription, WeakEntity, Window, div, prelude::*,
 };
 use zcv_actions::TogglePreview;
-use zcv_ui::{Bar, Button};
+use zcv_ui::{Bar, Button, ButtonSize};
 
 use crate::{
     ItemEvent, ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView,
@@ -28,7 +28,7 @@ impl PreviewControls {
     }
 
     fn open_button(label: &'static str) -> Button {
-        Button::icon("toolbar-preview", "icons/eye.svg").label(label)
+        Button::icon("toolbar-preview", "icons/eye.svg", ButtonSize::Compact).label(label)
     }
 
     fn action(&self, cx: &App) -> Option<(EntityId, PreviewAction)> {
@@ -85,7 +85,12 @@ impl Render for PreviewControls {
         };
         let (button, preview) = match action {
             PreviewAction::Source(preview) => (
-                Button::icon("preview-toolbar-source", "icons/code.svg").label("源码"),
+                Button::icon(
+                    "preview-toolbar-source",
+                    "icons/code.svg",
+                    ButtonSize::Compact,
+                )
+                .label("源码"),
                 Some(preview),
             ),
             PreviewAction::Tab { .. } => (Self::open_button("预览"), None),
@@ -107,7 +112,7 @@ impl Render for PreviewControls {
                     "锁定同步滚动"
                 };
                 div().debug_selector(|| "preview-scroll-sync".into()).child(
-                    Button::icon("preview-toolbar-scroll-sync", icon)
+                    Button::icon("preview-toolbar-scroll-sync", icon, ButtonSize::Compact)
                         .label(label)
                         .selected(locked)
                         .on_click(move |_, _, cx| {

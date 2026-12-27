@@ -5,7 +5,7 @@
 use gpui::{Context, ElementId, Render, Window, div, prelude::*};
 use zcv_actions::ToggleHarnessMode;
 use zcv_theme::scale;
-use zcv_ui::{Button, Divider};
+use zcv_ui::{Button, ButtonSize, Divider};
 use zcv_workspace::{ItemHandle, StatusItemView};
 
 pub(crate) struct HarnessButton {
@@ -39,13 +39,17 @@ impl Render for HarnessButton {
             .gap(scale::S6)
             .child(Divider::vertical_subtle(cx))
             .child(
-                Button::icon(ElementId::Name("harness".into()), "icons/zed_assistant.svg")
-                    .label("Harness 模式")
-                    .selected(self.harness_on)
-                    .on_action_click(
-                        ToggleHarnessMode,
-                        cx.listener(|button, _, _window, cx| button.toggle(cx)),
-                    ),
+                Button::icon(
+                    ElementId::Name("harness".into()),
+                    "icons/zed_assistant.svg",
+                    ButtonSize::Compact,
+                )
+                .label("Harness 模式")
+                .selected(self.harness_on)
+                .on_action_click(
+                    ToggleHarnessMode,
+                    cx.listener(|button, _, _window, cx| button.toggle(cx)),
+                ),
             )
             .into_any_element()
     }

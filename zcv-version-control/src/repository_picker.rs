@@ -10,8 +10,8 @@ use zcv_fuzzy::Matcher;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{GitStore, GitStoreEvent};
 use zcv_ui::{
-    Button, ListItem, PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, PopoverLayer, SvgIcon,
-    active_check_icon,
+    Button, ButtonSize, ListItem, PICKER_WIDTH, Picker, PickerDelegate, PickerPopover,
+    PopoverLayer, SvgIcon, active_check_icon,
 };
 
 pub(crate) type OnRepositorySelected = Rc<dyn Fn(AbsolutePathBuf, &mut Window, &mut App)>;
@@ -134,7 +134,6 @@ impl PickerDelegate for RepositoryPickerDelegate {
             .as_ref()
             .is_some_and(|workdir| workdir.as_path() == choice.workdir.as_path());
         ListItem::new(index)
-            .rounded()
             .toggle_state(selected)
             .start_slot(SvgIcon::new("icons/folder.svg"))
             .child(choice.name.clone())
@@ -243,6 +242,7 @@ impl Render for RepositoryPicker {
             "version-control.repository",
             "icons/folder.svg",
             display_name,
+            ButtonSize::Compact,
         )
         .label("选择活动仓库")
         .selected(self.popover.is_open())

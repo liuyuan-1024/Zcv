@@ -14,8 +14,8 @@ use zcv_fuzzy::Matcher;
 use zcv_git::Branch;
 use zcv_project::{GitStore, GitStoreEvent};
 use zcv_ui::{
-    Button, ListItem, PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, PopoverLayer, SvgIcon,
-    active_check_icon,
+    Button, ButtonSize, ListItem, PICKER_WIDTH, Picker, PickerDelegate, PickerPopover,
+    PopoverLayer, SvgIcon, active_check_icon,
 };
 
 // ═══ 回调 ════════════════════════════════════════════════════════
@@ -127,7 +127,6 @@ impl PickerDelegate for BranchPickerDelegate {
     ) -> gpui::AnyElement {
         if index == self.filtered.len() {
             return ListItem::new(("create-branch", index))
-                .rounded()
                 .toggle_state(is_selected)
                 .start_slot(SvgIcon::new("icons/plus.svg"))
                 .child(format!("创建分支：{}", self.query))
@@ -136,7 +135,6 @@ impl PickerDelegate for BranchPickerDelegate {
         }
         let branch = &self.branches[self.filtered[index]];
         let row = ListItem::new(index)
-            .rounded()
             .toggle_state(is_selected)
             .start_slot(
                 SvgIcon::new("icons/git_branch.svg")
@@ -151,11 +149,15 @@ impl PickerDelegate for BranchPickerDelegate {
             let branch_name = branch.name.clone();
             let on_delete = self.on_select.clone();
             row.end_slot(
-                Button::icon(("delete-branch", index), "icons/trash.svg")
-                    .label("删除分支")
-                    .on_click(move |_, window, cx| {
-                        on_delete(GitBranchAction::Delete(branch_name.clone()), window, cx);
-                    }),
+                Button::icon(
+                    ("delete-branch", index),
+                    "icons/trash.svg",
+                    ButtonSize::Compact,
+                )
+                .label("删除分支")
+                .on_click(move |_, window, cx| {
+                    on_delete(GitBranchAction::Delete(branch_name.clone()), window, cx);
+                }),
             )
         };
         row.into_any_element()
@@ -257,6 +259,7 @@ impl Render for BranchPicker {
             "version-control.branch",
             "icons/git_branch.svg",
             display_name,
+            ButtonSize::Compact,
         )
         .label("分支")
         .selected(self.popover.is_open())

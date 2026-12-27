@@ -20,11 +20,10 @@ use zcv_multi_buffer::{MultiBufferSnapshot, OutlineEntry};
 use zcv_path::RelativePathBuf;
 use zcv_project::{Project, ProjectEvent, owning_workspace_root};
 use zcv_text::BufferVersion;
-use zcv_theme::{FileIcons, color, fixed, radius, scale, syntax, typography};
+use zcv_theme::{FileIcons, color, fixed, scale, syntax, typography};
 use zcv_ui::{
-    Divider, ListItem, MouseInteraction, OverlayAnchor, PICKER_LIST_PADDING, Picker,
-    PickerDelegate, PopoverHost, PopoverLayer, Shortcut, Surface, SvgIcon, Text, TextSize,
-    TextTone, bar_height, overlay,
+    Divider, ListItem, MouseInteraction, OverlayAnchor, Picker, PickerDelegate, PopoverHost,
+    PopoverLayer, Shortcut, Surface, SvgIcon, Text, TextSize, TextTone, bar_height, overlay,
 };
 
 use crate::{OpenOptions, Pane, Workspace, WorkspaceEvent};
@@ -826,7 +825,6 @@ impl PickerDelegate for QuickAccessDelegate {
                     );
                 }
                 let mut item = ListItem::new(("quick-access-command", index))
-                    .rounded()
                     .toggle_state(selected)
                     .start_slot(SvgIcon::new("icons/chevron_right.svg"))
                     .child(content);
@@ -854,7 +852,6 @@ impl PickerDelegate for QuickAccessDelegate {
                     );
                 }
                 let mut item = ListItem::new(("quick-access-file", index))
-                    .rounded()
                     .toggle_state(selected)
                     .start_slot(
                         div()
@@ -878,7 +875,6 @@ impl PickerDelegate for QuickAccessDelegate {
             }
             SearchResult::LineColumn { line, column } => {
                 ListItem::new(("quick-access-line-column", index))
-                    .rounded()
                     .toggle_state(selected)
                     .start_slot(SvgIcon::new("icons/hash.svg"))
                     .child(format!("跳转到第 {} 行，第 {} 列", line + 1, column + 1))
@@ -910,7 +906,6 @@ impl PickerDelegate for QuickAccessDelegate {
                     );
                 }
                 let mut item = ListItem::new(("quick-access-symbol", index))
-                    .rounded()
                     .toggle_state(selected)
                     .child(content);
                 if let Some(line) = symbol.line {
@@ -1315,7 +1310,7 @@ impl QuickAccess {
             })
             .child(
                 Surface::modal(cx)
-                    .shell(radius::outer(ListItem::CORNER_RADIUS, PICKER_LIST_PADDING))
+                    .panel_shell()
                     .id("quick-access-palette")
                     .debug_selector(|| "quick-access-palette".into())
                     .w(current_width)
@@ -1356,16 +1351,18 @@ impl Render for QuickAccess {
         let colors = *color::current(cx);
         let is_open = self.host.is_open();
         let shortcut = Shortcut::for_action(&FocusQuickAccess, cx);
+        let trigger_height = search_height(window, cx);
         let right_padding = if shortcut.is_some() {
-            // 快捷键键帽圆角为 R4、上下留白为 S2，右侧同样取 S2 以保持与外框 R6 的同心圆角。
-            scale::S2
+            // 与 Shortcut 键帽保持上、下、右三边等距留白，使外框（6px）与键帽（4px）严格同心。
+            ((trigger_height - fixed::HAIRLINE * 2.0 - Shortcut::height(window)) / 2.0)
+                .max(Pixels::ZERO)
         } else {
-            scale::S6
+            scale::to_pixels(scale::S8, window)
         };
         let mut trigger = Surface::inline(cx)
             .bg(colors.element_hover)
-            .border_color(colors.border_variant)
-            .shell(radius::R6)
+            .border_color(colors.border)
+            .control_shell()
             .id("top-bar.quick-access")
             .debug_selector(|| "quick-access-input".into())
             .relative()
@@ -1374,8 +1371,8 @@ impl Render for QuickAccess {
             .min_w_0()
             .w(TRIGGER_WIDTH)
             .max_w_full()
-            .h(search_height(window, cx))
-            .pl(scale::S6)
+            .h(trigger_height)
+            .pl(scale::S8)
             .pr(right_padding)
             .gap(scale::S6)
             .cursor_pointer()

@@ -19,8 +19,8 @@ use zcv_actions::{DeleteRecentProject, ToggleRecentProjects};
 use zcv_fuzzy::Matcher;
 use zcv_project::{GitStoreEvent, Project, ProjectEvent};
 use zcv_ui::{
-    Button, ListItem, PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, PopoverLayer, SvgIcon,
-    ToastKind, active_check_icon,
+    Button, ButtonSize, ListItem, PICKER_WIDTH, Picker, PickerDelegate, PickerPopover,
+    PopoverLayer, SvgIcon, ToastKind, active_check_icon,
 };
 
 use crate::{
@@ -241,7 +241,6 @@ impl PickerDelegate for RecentProjectsDelegate {
         let entry = &self.projects[self.filtered[index]];
         let is_current = self.is_current_project(entry, cx);
         let item = ListItem::new(index)
-            .rounded()
             .toggle_state(is_selected)
             .start_slot(SvgIcon::new("icons/folder.svg"))
             .child(
@@ -281,9 +280,13 @@ impl PickerDelegate for RecentProjectsDelegate {
                 }
             });
             item.end_slot(
-                Button::icon(("delete-project", index), "icons/trash.svg")
-                    .label("移除")
-                    .on_action_click(DeleteRecentProject, remove),
+                Button::icon(
+                    ("delete-project", index),
+                    "icons/trash.svg",
+                    ButtonSize::Compact,
+                )
+                .label("移除")
+                .on_action_click(DeleteRecentProject, remove),
             )
         };
         item.into_any_element()
@@ -310,7 +313,6 @@ impl PickerDelegate for RecentProjectsDelegate {
             .debug_selector(move || spec.footer_selector.into())
             .child(
                 ListItem::new(spec.id)
-                    .rounded()
                     .toggle_state(selected)
                     .start_slot(SvgIcon::new(spec.icon))
                     .child(spec.label)
@@ -457,7 +459,7 @@ impl Render for RecentProjects {
                 )
             });
 
-        let button = Button::custom("recent-projects", button_content)
+        let button = Button::custom("recent-projects", button_content, ButtonSize::Compact)
             .selected(self.popover.is_open())
             .label("最近项目")
             .on_action_click(

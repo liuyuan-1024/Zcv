@@ -159,7 +159,7 @@ fn dropdown_panel_keeps_its_rounded_surface_outside_the_anchor_clip(cx: &mut Tes
 
     visual.update(|window, cx| {
         let bounds = panel.scale(window.scale_factor());
-        let background = color::current(cx).elevated_surface_background.into();
+        let background = color::current(cx).elevated.into();
         let surfaces = window
             .painted_quads()
             .into_iter()

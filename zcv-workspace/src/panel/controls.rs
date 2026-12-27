@@ -1,7 +1,7 @@
 //! 宿主提供的面板布局控件，不依赖具体面板或停靠位置。
 
 use gpui::{Context, Entity, EntityId, Render, Subscription, WeakEntity, Window, div, prelude::*};
-use zcv_ui::Button;
+use zcv_ui::{Button, ButtonSize};
 
 use super::{Panel, PanelMaximization};
 use crate::Workspace;
@@ -50,6 +50,7 @@ impl Render for PanelControls {
                     } else {
                         "icons/maximize.svg"
                     },
+                    ButtonSize::Compact,
                 )
                 .label(if maximized { "还原" } else { "最大化" })
                 .on_click(cx.listener(|controls, _, window, cx| {

@@ -8,8 +8,8 @@ use zcv_actions::Newline;
 
 use super::*;
 use crate::{
-    Button, EditorFactory, ErasedEditor, ErasedEditorEvent, ListItem, PICKER_WIDTH, PickerPopover,
-    PopoverHost, PopoverLayer,
+    Button, ButtonSize, EditorFactory, ErasedEditor, ErasedEditorEvent, ListItem, PICKER_WIDTH,
+    PickerPopover, PopoverHost, PopoverLayer,
 };
 
 struct StubEditor {
@@ -424,7 +424,11 @@ impl PickerDelegate for ScrollDelegate {
             .end_slot(
                 div()
                     .debug_selector(move || format!("picker-action-{index}"))
-                    .child(Button::icon(("scroll-action", index), "icons/trash.svg")),
+                    .child(Button::icon(
+                        ("scroll-action", index),
+                        "icons/trash.svg",
+                        ButtonSize::Compact,
+                    )),
             )
             .into_any_element()
     }

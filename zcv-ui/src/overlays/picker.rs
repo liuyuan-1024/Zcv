@@ -5,15 +5,13 @@
 mod picker_view;
 
 use gpui::{
-    App, Context, DefiniteLength, DismissEvent, Div, ElementId, Entity, FocusHandle, IntoElement,
-    MouseDownEvent, Pixels, Subscription, Window, div, prelude::*, px,
+    App, Context, DismissEvent, Div, ElementId, Entity, FocusHandle, IntoElement, MouseDownEvent,
+    Pixels, Subscription, Window, div, prelude::*, px,
 };
 pub use picker_view::{Picker, PickerDelegate};
-use zcv_theme::{color, radius, scale};
+use zcv_theme::{color, scale};
 
-use crate::{
-    IconFrame, ListItem, OverlayAnchor, PopoverHost, PopoverLayer, Surface, SvgIcon, overlay,
-};
+use crate::{IconFrame, OverlayAnchor, PopoverHost, PopoverLayer, Surface, SvgIcon, overlay};
 
 /// 选择器浮层会话：统一拥有 PopoverHost、Picker 实体与关闭订阅。
 ///
@@ -126,7 +124,7 @@ impl<D: PickerDelegate> PickerPopover<D> {
                 .on_dismiss(self.host.dismiss_on_mouse_down())
                 .child(
                     Surface::floating(cx)
-                        .shell(radius::outer(ListItem::CORNER_RADIUS, PICKER_LIST_PADDING))
+                        .panel_shell()
                         .flex()
                         .flex_col()
                         .max_h(max_height)
@@ -135,9 +133,6 @@ impl<D: PickerDelegate> PickerPopover<D> {
         )
     }
 }
-
-/// 选择器列表四周与外框之间的留白，供宿主推导同心外圆角与内容对齐基准。
-pub const PICKER_LIST_PADDING: DefiniteLength = scale::S4;
 
 /// 浮层默认宽度，宿主不指定时统一取此值。
 pub const PICKER_WIDTH: Pixels = px(360.0);

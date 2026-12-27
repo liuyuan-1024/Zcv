@@ -19,7 +19,7 @@ fn assert_close(actual: Pixels, expected: Pixels, what: &str) {
 }
 
 struct ButtonHeightHost {
-    compact_height: Pixels,
+    default_height: Pixels,
 }
 
 impl Render for ButtonHeightHost {
@@ -30,17 +30,22 @@ impl Render for ButtonHeightHost {
             .child(
                 div()
                     .debug_selector(|| "icon-button".into())
-                    .child(Button::icon("icon", "icons/close.svg")),
+                    .child(Button::icon("icon", "icons/close.svg", ButtonSize::Compact)),
             )
             .child(
-                div()
-                    .debug_selector(|| "text-button".into())
-                    .child(Button::text("text", "关闭").style(ButtonStyle::Solid)),
+                div().debug_selector(|| "text-button".into()).child(
+                    Button::text("text", "关闭", ButtonSize::Compact).style(ButtonStyle::Solid),
+                ),
             )
             .child(
                 div()
                     .debug_selector(|| "icon-text-button".into())
-                    .child(Button::icon_text("icon-text", "icons/close.svg", "关闭")),
+                    .child(Button::icon_text(
+                        "icon-text",
+                        "icons/close.svg",
+                        "关闭",
+                        ButtonSize::Compact,
+                    )),
             )
     }
 }
@@ -48,7 +53,7 @@ impl Render for ButtonHeightHost {
 #[gpui::test]
 fn content_and_visual_style_share_the_default_height(cx: &mut TestAppContext) {
     let (host, cx) = cx.add_window_view(|window, cx| ButtonHeightHost {
-        compact_height: expected_height(
+        default_height: expected_height(
             typography::ui_line_at(window.rem_size(), cx),
             ButtonSize::Compact,
             window,
@@ -59,11 +64,11 @@ fn content_and_visual_style_share_the_default_height(cx: &mut TestAppContext) {
     let icon_text = cx
         .debug_bounds("icon-text-button")
         .expect("图文按钮应参与布局");
-    let compact_height = cx.read_entity(&host, |host, _| host.compact_height);
+    let default_height = cx.read_entity(&host, |host, _| host.default_height);
 
     assert_eq!(icon.size.height, text.size.height);
     assert_eq!(text.size.height, icon_text.size.height);
-    assert_close(icon.size.height, compact_height, "按钮高度");
+    assert_close(icon.size.height, default_height, "按钮高度");
 }
 
 struct LooseButtonHost {
@@ -77,17 +82,17 @@ impl Render for LooseButtonHost {
             .flex()
             .flex_col()
             .child(
-                div().debug_selector(|| "loose-icon".into()).child(
-                    Button::icon("loose-icon-btn", "icons/close.svg").size(ButtonSize::Loose),
-                ),
+                div()
+                    .debug_selector(|| "loose-icon".into())
+                    .child(Button::icon(
+                        "loose-icon-btn",
+                        "icons/close.svg",
+                        ButtonSize::Loose,
+                    )),
             )
-            .child(
-                div().debug_selector(|| "loose-text".into()).child(
-                    Button::text("loose-text-btn", "确定")
-                        .size(ButtonSize::Loose)
-                        .style(ButtonStyle::Solid),
-                ),
-            )
+            .child(div().debug_selector(|| "loose-text".into()).child(
+                Button::text("loose-text-btn", "确定", ButtonSize::Loose).style(ButtonStyle::Solid),
+            ))
     }
 }
 
@@ -154,17 +159,16 @@ impl Render for ScrollButtonHost {
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, _| {
                         panic!("按钮按下不应触发行操作")
                     })
-                    .child(
-                        div()
-                            .debug_selector(|| "disabled-button".into())
-                            .child(Button::text("disabled", "不可用").disabled(true)),
-                    )
+                    .child(div().debug_selector(|| "disabled-button".into()).child(
+                        Button::text("disabled", "不可用", ButtonSize::Compact).disabled(true),
+                    ))
                     .on_click(move |_, _, _| row_clicks.set(row_clicks.get() + 1))
                     .child(
                         div().debug_selector(|| "scrollable-button".into()).child(
-                            Button::text("scrollable-button", "移除").on_click(move |_, _, _| {
-                                button_clicks.set(button_clicks.get() + 1)
-                            }),
+                            Button::text("scrollable-button", "移除", ButtonSize::Compact)
+                                .on_click(move |_, _, _| {
+                                    button_clicks.set(button_clicks.get() + 1)
+                                }),
                         ),
                     ),
             )

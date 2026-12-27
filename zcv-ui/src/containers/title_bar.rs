@@ -2,12 +2,9 @@
 
 mod platform;
 
-use crate::{Divider, bar_height};
-use gpui::{
-    AbsoluteLength, App, DefiniteLength, Div, ElementId, Pixels, Stateful, Window,
-    WindowControlArea, div, prelude::*,
-};
-use zcv_theme::{color, radius, scale};
+use crate::{OUTER_INSET, bar_height};
+use gpui::{App, Div, ElementId, Pixels, Stateful, Window, WindowControlArea, div, prelude::*};
+use zcv_theme::{color, scale};
 
 use platform::WindowControls;
 
@@ -18,10 +15,6 @@ pub struct TitleBar {
 }
 
 impl TitleBar {
-    const PADDING: DefiniteLength = scale::S6;
-    /// 顶栏贴边控件的同心圆角：`WINDOW_CORNER - PADDING`。
-    pub const ITEM_RADIUS: AbsoluteLength = radius::inner(radius::WINDOW_CORNER, Self::PADDING);
-
     fn frame(
         &mut self,
         id: impl Into<ElementId>,
@@ -42,11 +35,10 @@ impl TitleBar {
                 .items_center()
                 .w_full()
                 .h(height)
-                .bg(colors.title_bar_background)
+                .bg(colors.shell)
                 .text_color(colors.text),
         )
         .child(body.flex().items_center().flex_1().min_w_0().h_full())
-        .child(Divider::bottom_overlay(cx))
     }
 
     pub fn render(
@@ -64,7 +56,7 @@ impl TitleBar {
                     .items_center()
                     .flex_1()
                     .min_w_0()
-                    .pr(Self::PADDING)
+                    .pr(OUTER_INSET)
                     .pl(platform::leading_inset(window, height))
                     .gap(scale::S6),
             )
@@ -105,13 +97,7 @@ impl TitleBar {
                     .flex()
                     .items_center()
                     .justify_end()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .pr(Self::PADDING)
-                            .child(trailing),
-                    )
+                    .child(div().flex().items_center().pr(OUTER_INSET).child(trailing))
                     .when_some(platform::trailing(window, cx), |bar, controls| {
                         bar.child(controls)
                     }),

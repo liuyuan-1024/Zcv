@@ -7,10 +7,11 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Font,
-    InteractiveElement, IntoElement, IsZero, MouseButton, PathBuilder, Pixels, Point, Render, Rgba,
-    ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    Task, TextRun, WeakEntity, Window, canvas, div, point, prelude::*, px, uniform_list,
+    App, Axis, Bounds, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    Font, InteractiveElement, IntoElement, IsZero, MouseButton, PathBuilder, Pixels, Point, Render,
+    Rgba, ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, TextRun, WeakEntity, Window, canvas, div, point, prelude::*, px,
+    uniform_list,
 };
 use zcv_actions::{Backtab, DeployDocumentFind, FindNext, FindPrevious, Tab};
 use zcv_git::GraphCommit;
@@ -21,11 +22,11 @@ use zcv_project::{GitStoreEvent, Project};
 use zcv_text::{SearchQuery, WordBoundaryPolicy};
 use zcv_theme::{
     color::{self, ThemeColors},
-    fixed, radius, scale, typography,
+    fixed, scale, typography,
 };
 use zcv_ui::{
-    Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, DividerTone, ListItem,
-    MouseInteraction, Scrollbar, TextSize, TooltipSpec, UniformListScroll,
+    Badge, Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, DividerTone,
+    ListItem, MouseInteraction, ResizeEdge, Scrollbar, TooltipSpec, UniformListScroll,
 };
 use zcv_workspace::{
     Direction, Item, ItemHandle, SearchEvent, SearchableItem, SearchableItemHandle,
@@ -79,7 +80,6 @@ struct GitGraphRowRenderContext {
     colors: ThemeColors,
     palette: [Rgba; 6],
     row_height: Pixels,
-    ref_chip_typography: (Pixels, Pixels),
     column_widths: [Pixels; COLUMN_COUNT],
     graph_content_width: Pixels,
     weak: WeakEntity<GitGraphView>,
@@ -421,7 +421,6 @@ impl Render for GitGraphView {
                     }
                 }
             })
-            .bg(colors.editor_background)
             // 提交文本属于内容：字号走内容通道，字体族沿用 UI 比例字体，只有短 SHA 用等宽。
             .font(typography::ui_font())
             .text_size(type_scale.content_size())
@@ -492,7 +491,6 @@ impl Render for GitGraphView {
             colors,
             palette,
             row_height,
-            ref_chip_typography: TextSize::Xs.resolve(window.rem_size(), cx),
             column_widths,
             graph_content_width,
             weak: weak.clone(),
@@ -956,7 +954,6 @@ fn render_graph_row(
         colors,
         palette,
         row_height,
-        ref_chip_typography,
         column_widths,
         graph_content_width,
         weak,
@@ -966,7 +963,7 @@ fn render_graph_row(
     let layout = row.layout.clone();
     let click_weak = weak.clone();
     let context_weak = weak.clone();
-    ListItem::interactive(("git-graph-row", index), selected, cx)
+    ListItem::table_row(("git-graph-row", index), selected, cx)
         .debug_selector(move || format!("git-graph-row-{index}"))
         .h(row_height)
         .w_full()
@@ -1005,7 +1002,6 @@ fn render_graph_row(
             &row.commit,
             &colors,
             accent,
-            ref_chip_typography,
             column_widths[1],
         ))
         .child(render_muted_column(
@@ -1173,7 +1169,7 @@ fn render_graph_header(
         .flex()
         .items_center()
         .flex_none()
-        .bg(colors.editor_background)
+        .bg(colors.canvas)
         .text_color(colors.text_placeholder)
         .border_b_1()
         .border_color(Divider::color(DividerTone::Subtle, cx));
@@ -1192,7 +1188,7 @@ fn render_graph_header(
             let is_resizing = active_resize_boundary == Some(index);
             let resize_handle = Divider::resize_handle(
                 ("git-graph-column-resize", index),
-                gpui::Axis::Vertical,
+                ResizeEdge::Straight(Axis::Vertical),
                 is_resizing,
                 {
                     let reset_weak = weak.clone();
@@ -1229,7 +1225,6 @@ fn render_commit_column(
     commit: &GraphCommit,
     colors: &ThemeColors,
     accent: Rgba,
-    ref_chip_typography: (Pixels, Pixels),
     width: Pixels,
 ) -> Div {
     let mut column = graph_column(width, colors, true)
@@ -1249,7 +1244,7 @@ fn render_commit_column(
             .max_w(gpui::relative(0.5))
             .overflow_hidden();
         for reference in refs {
-            chips = chips.child(render_ref_chip(&reference, accent, ref_chip_typography));
+            chips = chips.child(render_ref_chip(&reference, accent));
         }
         column = column.child(chips);
     }
@@ -1360,29 +1355,17 @@ fn parse_refs(refs: &[String]) -> Vec<CommitRef> {
 
 /// 渲染单个分支/tag 标签：配色取自该 commit 的 lane 颜色 `accent`，用同色的半透明背景 + 边框 + 文字呈现，使标签与图中圆点/连线颜色呼应；
 /// HEAD（当前分支）用更高的背景与边框不透明度突出。
-fn render_ref_chip(
-    reference: &CommitRef,
-    accent: Rgba,
-    (font_size, line_height): (Pixels, Pixels),
-) -> Div {
+fn render_ref_chip(reference: &CommitRef, accent: Rgba) -> Badge {
     let (bg_alpha, border_alpha) = match reference.kind {
         RefKind::Head => (0.20, 0.70),
         RefKind::Tag => (0.10, 0.34),
         RefKind::Branch => (0.12, 0.42),
     };
-    div()
-        .flex_none()
-        .whitespace_nowrap()
-        .px(scale::S4)
+    Badge::new(reference.label.clone())
         .py(scale::S2)
-        .rounded(radius::R4)
-        .border_1()
         .bg(accent.opacity(bg_alpha))
         .border_color(accent.opacity(border_alpha))
-        .text_size(font_size)
-        .line_height(line_height)
         .text_color(accent)
-        .child(reference.label.clone())
 }
 
 /// 由 unix 时间戳与当前时间差计算中文相对时间（不引入时区/时间库依赖）。

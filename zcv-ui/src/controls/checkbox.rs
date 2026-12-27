@@ -3,9 +3,9 @@
 //! 构建在 [`Clickable`] 交互底座之上：外层使用统一的紧凑正方形热区承载点击与悬停反馈，内层视觉方框保持 `window.rem_size()`，使视觉尺寸与图标体系一致而交互热区易于命中。
 
 use gpui::{Action, App, ElementId, IntoElement, RenderOnce, Window, div, prelude::*};
-use zcv_theme::{color, radius};
+use zcv_theme::color;
 
-use crate::{Clickable, SvgIcon};
+use crate::{Clickable, MICRO_RADIUS, SvgIcon};
 
 use super::clickable::keyboard_focus;
 
@@ -87,7 +87,7 @@ impl RenderOnce for Checkbox {
                 .id((self.id, "box"))
                 .debug_selector(|| "checkbox-box".into())
                 .size(ui_size)
-                .rounded(radius::R2)
+                .rounded(MICRO_RADIUS)
                 .when_else(
                     self.checked,
                     |el| el.bg(colors.element_selected),

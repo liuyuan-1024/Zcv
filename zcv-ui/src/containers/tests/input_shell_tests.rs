@@ -10,9 +10,13 @@ impl Render for InputShellLayoutHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui_line = typography::ui_line_at(window.rem_size(), cx);
         let with_internal = InputShell::new(div().w_full().h(ui_line).into_any_element()).internal(
-            div().debug_selector(|| "internal-button".into()).child(
-                Button::icon("shell-case", "icons/case_sensitive.svg").size(ButtonSize::Inline),
-            ),
+            div()
+                .debug_selector(|| "internal-button".into())
+                .child(Button::icon(
+                    "shell-case",
+                    "icons/case_sensitive.svg",
+                    ButtonSize::Inline,
+                )),
         );
         let without_internal = InputShell::new(div().w_full().h(ui_line).into_any_element());
 

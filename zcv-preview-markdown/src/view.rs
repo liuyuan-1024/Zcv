@@ -368,7 +368,6 @@ impl Render for MarkdownPreviewView {
             .on_action(cx.listener(Self::handle_select_down))
             .relative()
             .overflow_hidden()
-            .bg(color::current(cx).editor_background)
             .child(event_surface)
             .child(
                 div()

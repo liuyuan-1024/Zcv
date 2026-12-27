@@ -255,6 +255,7 @@ pub fn file_folding_button(
         } else {
             "icons/chevron_up_down.svg"
         },
+        zcv_ui::ButtonSize::Compact,
     )
     .label(if expanded {
         "折叠全部文件"

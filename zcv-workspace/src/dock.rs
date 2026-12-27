@@ -5,12 +5,12 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, Axis, Context, Div, EventEmitter, FocusHandle, Focusable, Pixels, Render, Subscription,
-    Window, deferred, div, prelude::*, px,
+    App, Context, Div, EventEmitter, FocusHandle, Focusable, Pixels, Render, Subscription, Window,
+    deferred, div, prelude::*, px,
 };
 use serde::{Deserialize, Serialize};
 use zcv_theme::{color, scale};
-use zcv_ui::Divider;
+use zcv_ui::{Divider, OUTER_INSET, ResizeEdge, Surface};
 
 use crate::panel::PanelHandle;
 
@@ -328,6 +328,7 @@ impl Render for Dock {
             None => placeholder_div(cx).into_any_element(),
         };
 
+        let colors = *color::current(cx);
         let position = self.position;
         let frame = div()
             .debug_selector(move || format!("workspace-dock-{position:?}"))
@@ -336,8 +337,8 @@ impl Render for Dock {
             .flex_col()
             .flex_shrink_0()
             .overflow_hidden()
-            .bg(color::current(cx).panel_background)
-            .text_color(color::current(cx).text)
+            .bg(colors.shell)
+            .text_color(colors.text)
             .track_focus(&self.focus)
             .when_some(self.active_panel(), |this, panel| {
                 this.key_context(panel.persistent_name())
@@ -349,35 +350,29 @@ impl Render for Dock {
             Pixels::ZERO
         };
         let frame = match self.position {
-            DockPosition::Left => frame
+            DockPosition::Left | DockPosition::Right => frame
                 .w(size)
                 .h_full()
-                .when(is_open, |this| this.border_r_1())
-                .border_color(color::current(cx).border),
-            DockPosition::Right => frame
-                .w(size)
-                .h_full()
-                .when(is_open, |this| this.border_l_1())
-                .border_color(color::current(cx).border),
+                .child(div().size_full().child(panel_view)),
             DockPosition::Bottom => frame
                 .h(size)
                 .w_full()
-                .when(is_open, |this| this.border_t_1())
-                .border_color(color::current(cx).border),
+                .when(is_open, |this| this.pt(OUTER_INSET))
+                .child(Surface::canvas_secondary(cx).size_full().child(panel_view)),
         };
 
-        let frame = frame.child(div().size_full().child(panel_view));
-
-        // 拖拽调整大小的热区；手柄中心压在 dock 边界线上，deferred 提升渲染层避免负偏移被裁剪。
+        // 拖拽调整大小的热区：中心精确压在相邻圆角画布的边缘上，高亮弧边顺着画布圆角自然弯曲；
+        // deferred 提升渲染层，确保跨越 Dock 边界的偏移不被父级 overflow_hidden 裁剪。
         let dock_entity = cx.entity().clone();
         let area = self.position;
-        let line_axis = match area {
-            DockPosition::Left | DockPosition::Right => Axis::Vertical,
-            DockPosition::Bottom => Axis::Horizontal,
+        let edge = match area {
+            DockPosition::Left => ResizeEdge::CanvasLeft,
+            DockPosition::Right => ResizeEdge::CanvasRight,
+            DockPosition::Bottom => ResizeEdge::CanvasBottom,
         };
         let handle = Divider::resize_handle(
             "resize-handle",
-            line_axis,
+            edge,
             false,
             move |cx| {
                 dock_entity.update(cx, |_, cx| cx.emit(DockEvent::ResetSizeRequested));
@@ -389,20 +384,14 @@ impl Render for Dock {
             cx.new(|_| DraggedDock(area))
         });
 
-        let half = Divider::RESIZE_HITBOX * -0.5;
+        let half = Divider::RESIZE_HITBOX * 0.5;
         let handle = match area {
-            DockPosition::Left => deferred(handle.right(half)),
-            DockPosition::Right => deferred(handle.left(half)),
-            DockPosition::Bottom => deferred(handle.top(half)),
+            DockPosition::Left => deferred(handle.right(-half)),
+            DockPosition::Right => deferred(handle.left(-half)),
+            DockPosition::Bottom => deferred(handle.top(-half)),
         };
 
-        frame.when(is_open, |frame| {
-            frame
-                .when(area == DockPosition::Bottom, |this| {
-                    this.child(Divider::top_fade(cx))
-                })
-                .child(handle)
-        })
+        frame.when(is_open, |frame| frame.child(handle))
     }
 }
 

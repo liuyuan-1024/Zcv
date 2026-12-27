@@ -10,8 +10,8 @@ use zcv_editor::Editor;
 use zcv_path::AbsolutePathBuf;
 use zcv_theme::color;
 use zcv_ui::{
-    MouseInteraction, TreeNodeRow, TreeState, UniformListScroll, selection_border, tree_row_label,
-    tree_vertical_inset,
+    MouseInteraction, OUTER_INSET, TreeNodeRow, TreeState, UniformListScroll, selection_border,
+    tree_row_label, tree_vertical_inset,
 };
 use zcv_workspace::OpenOptions;
 
@@ -97,19 +97,22 @@ pub(super) fn render_list(
                     let marked =
                         !row.is_new && render_context.active_path.as_ref() == Some(&row.path);
                     let in_set = !row.is_new && state.is_in_selection_set(&row.path);
-                    render_row(
-                        row,
-                        RowVisualState {
-                            selected: sel,
-                            marked,
-                            in_set,
-                            focused: is_focused,
-                        },
-                        render_context.clone(),
-                        window,
-                        cx,
-                    )
-                    .into_any_element()
+                    div()
+                        .w_full()
+                        .px(OUTER_INSET)
+                        .child(render_row(
+                            row,
+                            RowVisualState {
+                                selected: sel,
+                                marked,
+                                in_set,
+                                focused: is_focused,
+                            },
+                            render_context.clone(),
+                            window,
+                            cx,
+                        ))
+                        .into_any_element()
                 })
                 .collect()
         })

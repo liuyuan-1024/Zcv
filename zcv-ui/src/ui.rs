@@ -19,22 +19,23 @@ pub use containers::{
     selection_border, thumb_geometry, tree_row_label,
 };
 pub use controls::{
-    Button, ButtonSize, ButtonStyle, Checkbox, Clickable, IconFrame, ProgressIndicator,
-    ProgressMode, Shortcut, Stepper, SvgIcon, Switch,
+    Badge, Button, ButtonSize, ButtonStyle, Checkbox, Clickable, IconFrame, ProgressIndicator,
+    ProgressMode, SegmentedControl, Shortcut, Stepper, SvgIcon, Switch,
 };
 pub use overlays::{
     ConfirmAnswer, ConfirmOverlay, ContextMenu, ContextMenuEntry, ContextMenuHost, ContextMenuItem,
     ContextMenuSubmenu, DropdownMenu, FocusTrap, OverlayAnchor, OverlayPlacement, OverlaySide,
-    PICKER_LIST_PADDING, PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, PopoverHost,
-    PopoverLayer, SubmenuItem, ToastAction, ToastId, ToastKind, ToastLayer, TooltipSpec,
-    active_check_icon, overlay,
+    PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, PopoverHost, PopoverLayer, SubmenuItem,
+    ToastAction, ToastId, ToastKind, ToastLayer, TooltipSpec, active_check_icon, overlay,
 };
 pub use primitives::{
     ALL_STRAIGHT, AUTOSCROLL_INTERVAL, BOTTOM_LEFT, BOTTOM_RIGHT, Bar, BlinkManager,
-    CanvasImageContent, CanvasViewport, CanvasViewportOptions, Corner, CornerStyle, Divider,
-    DividerTone, DragAutoscroll, MouseInteraction, SelectionContourLine, SelectionSegmentShape,
-    Surface, TOP_LEFT, TOP_RIGHT, Text, TextSize, TextTone, bar_height, centered_empty_state,
-    content_inset, control_inset, ensure_minimum_contrast, on_hitbox_press,
-    paint_selection_segment, row_height, selection_corner_radius, selection_line_end_overshoot,
-    selection_segment_shapes, tree_vertical_inset,
+    CanvasImageContent, CanvasSurface, CanvasViewport, CanvasViewportOptions, Corner, CornerStyle,
+    Divider, DividerTone, DragAutoscroll, MouseInteraction, OUTER_INSET, ResizeEdge,
+    SelectionContourLine, SelectionSegmentShape, Surface, TOP_LEFT, TOP_RIGHT, Text, TextSize,
+    TextTone, bar_height, centered_empty_state, content_inset, control_inset,
+    ensure_minimum_contrast, on_hitbox_press, paint_selection_segment, row_height,
+    selection_corner_radius, selection_line_end_overshoot, selection_segment_shapes,
+    tree_vertical_inset,
 };
+pub(crate) use primitives::{CANVAS_RADIUS, INNER_INSET, INNER_RADIUS, MICRO_INSET, MICRO_RADIUS};

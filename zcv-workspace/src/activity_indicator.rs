@@ -94,10 +94,13 @@ impl Render for ActivityIndicator {
                     .child(content),
             );
         let cancel_button = cancel.map(|cancel| {
-            Button::icon("activity-indicator-cancel", "icons/close.svg")
-                .size(ButtonSize::Compact)
-                .label("取消任务")
-                .on_click(move |_, _, cx| cancel(cx))
+            Button::icon(
+                "activity-indicator-cancel",
+                "icons/close.svg",
+                ButtonSize::Compact,
+            )
+            .label("取消任务")
+            .on_click(move |_, _, cx| cancel(cx))
         });
         div()
             .debug_selector(|| "workspace-background-task".into())

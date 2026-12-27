@@ -2,7 +2,7 @@ use gpui::{Context, Render, TestAppContext, Window, div, prelude::*, px};
 use zcv_theme::typography::Typography;
 
 use super::FileHeader;
-use crate::{Button, ButtonStyle};
+use crate::{Button, ButtonSize, ButtonStyle};
 
 struct FileHeaderHost {
     typography: Typography,
@@ -18,13 +18,15 @@ impl Render for FileHeaderHost {
         .start_slot(
             div()
                 .debug_selector(|| "file-header-start-btn".into())
-                .child(Button::icon("start-btn", "icons/chevron_down.svg")),
+                .child(Button::icon(
+                    "start-btn",
+                    "icons/chevron_down.svg",
+                    ButtonSize::Compact,
+                )),
         )
-        .end_slot(
-            div()
-                .debug_selector(|| "file-header-end-btn".into())
-                .child(Button::text("end-btn", "打开文件").style(ButtonStyle::Solid)),
-        );
+        .end_slot(div().debug_selector(|| "file-header-end-btn".into()).child(
+            Button::text("end-btn", "打开文件", ButtonSize::Compact).style(ButtonStyle::Solid),
+        ));
         div().size_full().flex().flex_col().child(header)
     }
 }

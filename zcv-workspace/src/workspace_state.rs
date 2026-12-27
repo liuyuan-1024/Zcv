@@ -1692,7 +1692,7 @@ fn render_frame(
         .flex_col()
         .size_full()
         .overflow_hidden()
-        .bg(color::current(cx).surface_background)
+        .bg(color::current(cx).shell)
         .text_color(color::current(cx).text)
         .child(
             top_bar

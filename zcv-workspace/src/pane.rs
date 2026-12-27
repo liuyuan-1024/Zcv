@@ -25,7 +25,8 @@ use zcv_project::Project;
 use zcv_settings::{AutosaveSetting, SettingsStore};
 use zcv_theme::{FileIcons, color};
 use zcv_ui::{
-    Button, ContextMenu, ContextMenuEntry, ContextMenuHost, MouseInteraction, SvgIcon, Tab, TabBar,
+    Bar, Button, ButtonSize, ContextMenu, ContextMenuEntry, ContextMenuHost, MouseInteraction,
+    SvgIcon, Tab, TabBar,
 };
 
 use crate::{
@@ -122,7 +123,7 @@ impl Render for DraggedTab {
                 item.as_deref().is_some_and(|item| item.is_dirty(cx)),
                 item.as_deref()
                     .is_some_and(|item| is_preview_item(item, cx)),
-                window.rem_size(),
+                window,
                 cx,
             ))
             .child(title)
@@ -1109,12 +1110,16 @@ impl Render for Pane {
                     div()
                         .debug_selector(move || format!("reopen-closed-tab-{pane_id}"))
                         .child(
-                            Button::icon("reopen-closed-tab", "icons/history_rerun.svg")
-                                .disabled(history.reopening.is_some() || history.entries.is_empty())
-                                .on_action_click(
-                                    ReopenClosedTab,
-                                    cx.listener(|_, _, _, cx| cx.emit(PaneEvent::ReopenClosedTab)),
-                                ),
+                            Button::icon(
+                                "reopen-closed-tab",
+                                "icons/history_rerun.svg",
+                                ButtonSize::Compact,
+                            )
+                            .disabled(history.reopening.is_some() || history.entries.is_empty())
+                            .on_action_click(
+                                ReopenClosedTab,
+                                cx.listener(|_, _, _, cx| cx.emit(PaneEvent::ReopenClosedTab)),
+                            ),
                         )
                 })
             })
@@ -1128,13 +1133,6 @@ impl Render for Pane {
             });
         let pane_focus = self.focus.clone();
 
-        let surface_bg = if self.panel_surface {
-            color::current(cx).panel_background
-        } else {
-            color::current(cx).editor_background
-        };
-        let active_tab_bg = self.panel_surface.then_some(surface_bg);
-
         div()
             .track_focus(&self.focus)
             .key_context("Pane")
@@ -1144,7 +1142,6 @@ impl Render for Pane {
             .flex_col()
             .overflow_hidden()
             .size_full()
-            .bg(surface_bg)
             .on_primary_press(move |_, window, cx| {
                 if !pane_focus.contains_focused(window, cx) {
                     window.focus(&pane_focus, cx);
@@ -1168,7 +1165,6 @@ impl Render for Pane {
                                 trailing,
                                 reopen_button,
                                 tab_bar_controls: self.tab_bar_controls.clone(),
-                                active_tab_bg,
                             },
                             window,
                             cx,
@@ -1212,7 +1208,6 @@ struct TabBarRenderParams<'a> {
     trailing: Option<TabBarTrailing>,
     reopen_button: Option<gpui::Div>,
     tab_bar_controls: Option<AnyView>,
-    active_tab_bg: Option<gpui::Rgba>,
 }
 
 fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> impl IntoElement {
@@ -1220,9 +1215,7 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
         .tabs
         .iter()
         .enumerate()
-        .map(|(ix, item)| {
-            render_tab(item.as_ref(), ix, &params, window.rem_size(), cx).into_any_element()
-        })
+        .map(|(ix, item)| render_tab(item.as_ref(), ix, &params, window, cx).into_any_element())
         .chain(std::iter::once(
             render_tab_bar_drop_target(&params.pane_entity, params.tabs.len(), cx)
                 .into_any_element(),
@@ -1237,7 +1230,7 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
         || params.tab_bar_controls.is_some()
     {
         tab_bar = tab_bar.with_trailing(
-            zcv_ui::Bar::actions()
+            Bar::actions()
                 .children(params.reopen_button)
                 .children(params.trailing.map(|trailing| trailing(cx)))
                 .children(params.tab_bar_controls),
@@ -1277,7 +1270,7 @@ fn render_tab(
     item: &dyn ItemHandle,
     ix: usize,
     params: &TabBarRenderParams<'_>,
-    ui_size: Pixels,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement {
     let item_id = item.item_id();
@@ -1288,12 +1281,9 @@ fn render_tab(
     let context_menu_entity = pane_entity.clone();
     let close_entity = pane_entity.clone();
 
-    let mut tab = Tab::new(("tab", item_id))
+    let tab = Tab::new(("tab", item_id))
         .selected(is_active)
         .italic(is_transient);
-    if let Some(bg) = params.active_tab_bg {
-        tab = tab.active_background(bg);
-    }
 
     tab.start_slot(item_icon(Some(item), cx))
         .end_slot(tab_end_button(
@@ -1301,7 +1291,7 @@ fn render_tab(
             item_id,
             item.is_dirty(cx),
             is_preview_item(item, cx),
-            ui_size,
+            window,
             cx,
         ))
         .child(item.tab_content_text(cx))
@@ -1391,9 +1381,14 @@ fn is_preview_item(item: &dyn ItemHandle, cx: &App) -> bool {
 }
 
 /// 标签关闭按钮。
-fn close_button(pane_entity: &Entity<Pane>, item_id: EntityId, _cx: &App) -> impl IntoElement {
+fn close_button(
+    pane_entity: &Entity<Pane>,
+    item_id: EntityId,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
     let entity = pane_entity.clone();
-    Button::icon(("tab-close", item_id), "icons/close.svg")
+    Tab::action_button(("tab-close", item_id), "icons/close.svg", window, cx)
         .label("关闭")
         .on_action_click(
             CloseTab,
@@ -1429,9 +1424,10 @@ fn tab_end_button(
     item_id: EntityId,
     is_dirty: bool,
     is_preview: bool,
-    ui_size: Pixels,
+    window: &Window,
     cx: &App,
 ) -> AnyElement {
+    let ui_size = window.rem_size();
     let state = tab_end_state(is_dirty, is_preview);
     let is_close = state == TabEndState::Close;
     let indicator = match state {
@@ -1486,7 +1482,7 @@ fn tab_end_button(
                 .group_hover(TAB_HOVER_GROUP, move |style| {
                     if is_close { style } else { style.opacity(1.0) }
                 })
-                .child(close_button(pane_entity, item_id, cx)),
+                .child(close_button(pane_entity, item_id, window, cx)),
         )
         .into_any_element()
 }

@@ -23,18 +23,15 @@ fn theme_registry_has_expected_entries() {
 fn dark_theme_colors_match_default_palette() {
     let theme = theme_by_id("dark").expect("内置深色主题应存在");
     let colors = theme.colors;
-    assert_eq!(colors.background, rgba(0x18191cff));
-    assert_eq!(colors.element_background, rgba(0x2d2f33ff));
+    assert_eq!(colors.shell, rgba(0x121316ff));
+    assert_eq!(colors.canvas, rgba(0x202227ff));
+    assert_eq!(colors.canvas_secondary, rgba(0x1a1c20ff));
+    assert_eq!(colors.elevated, rgba(0x292b31ff));
+    assert_eq!(colors.element_background, rgba(0x2c2f36ff));
     assert_eq!(colors.backdrop_background, rgba(0x00000073));
     assert_eq!(colors.element_hover, rgba(0xccced112));
     assert_eq!(colors.element_active, rgba(0xccced120));
     assert_eq!(colors.element_selected, rgba(0x66aeb230));
-    assert_eq!(colors.title_bar_background, rgba(0x18191cff));
-    assert_eq!(colors.status_bar_background, rgba(0x18191cff));
-    assert_eq!(colors.tab_bar_background, rgba(0x1a1b1eff));
-    assert_eq!(colors.panel_background, rgba(0x1b1c1fff));
-    assert_eq!(colors.editor_background, rgba(0x202124ff));
-    assert_eq!(colors.editor_subheader_background, rgba(0x1b1c1fff));
     assert_eq!(colors.editor_indent_guide, rgba(0x595d6359));
     assert_eq!(colors.editor_indent_guide_active, rgba(0x92969b91));
     assert_eq!(colors.text, rgba(0xccced1ff));
@@ -55,7 +52,6 @@ fn dark_theme_colors_match_default_palette() {
         colors.search_match_background,
         colors.editor_selection_background
     );
-    assert_eq!(colors.elevated_surface_background, rgba(0x2a2b2fff));
     assert_eq!(colors.scrollbar_thumb_hover_background, rgba(0xc4c9d25c));
     assert_eq!(colors.scrollbar_thumb_active_background, rgba(0xc4c9d285));
     assert_eq!(colors.status_info, rgba(0x74bbc0ff));
@@ -96,14 +92,12 @@ fn dark_theme_colors_match_default_palette() {
 fn light_theme_colors_match_default_palette() {
     let theme = theme_by_id("light").expect("内置浅色主题应存在");
     let colors = theme.colors;
-    assert_eq!(colors.background, rgba(0xe9ecf0ff));
-    assert_eq!(colors.element_background, rgba(0xfdfdfeff));
+    assert_eq!(colors.shell, rgba(0xe9ecf0ff));
+    assert_eq!(colors.canvas, rgba(0xffffffff));
+    assert_eq!(colors.canvas_secondary, rgba(0xf4f6f8ff));
+    assert_eq!(colors.elevated, rgba(0xffffffff));
+    assert_eq!(colors.element_background, rgba(0xffffffff));
     assert_eq!(colors.backdrop_background, rgba(0x00000038));
-    assert_eq!(colors.title_bar_background, rgba(0xe9ecf0ff));
-    assert_eq!(colors.status_bar_background, rgba(0xe9ecf0ff));
-    assert_eq!(colors.tab_bar_background, rgba(0xeef0f3ff));
-    assert_eq!(colors.editor_background, rgba(0xfdfdfeff));
-    assert_eq!(colors.editor_subheader_background, rgba(0xf4f5f7ff));
     assert_eq!(colors.editor_indent_guide, rgba(0xc4c9d166));
     assert_eq!(colors.editor_indent_guide_active, rgba(0x7a828e99));
     assert_eq!(colors.text, rgba(0x1f2328ff));
@@ -124,7 +118,6 @@ fn light_theme_colors_match_default_palette() {
         colors.search_match_background,
         colors.editor_selection_background
     );
-    assert_eq!(colors.elevated_surface_background, rgba(0xffffffff));
     assert_eq!(colors.scrollbar_thumb_hover_background, rgba(0x3b404861));
     assert_eq!(colors.scrollbar_thumb_active_background, rgba(0x3b40488a));
     assert_eq!(colors.element_hover, rgba(0x1f23280a));
@@ -175,14 +168,14 @@ fn ui_status_colors_are_shared_across_features() {
         assert_ne!(colors.status_conflict, colors.version_control_deleted);
         // 浮层表面不应低于编辑区明度（深色严格抬升，浅色保持纸面色温一致并靠阴影/边框分离）。
         assert!(
-            colors.elevated_surface_background.r >= colors.editor_background.r,
-            "主题 {} 的浮层背景不应暗于编辑区背景",
+            colors.elevated.r >= colors.canvas.r,
+            "主题 {} 的浮层背景不应暗于画布背景",
             theme.id
         );
         if theme.appearance == WindowAppearance::Dark {
             assert_ne!(
-                colors.elevated_surface_background, colors.editor_background,
-                "深色主题 {} 的浮层背景应严格亮于编辑区背景",
+                colors.elevated, colors.canvas,
+                "深色主题 {} 的浮层背景应严格亮于画布背景",
                 theme.id
             );
         }
@@ -237,9 +230,10 @@ fn minimal_theme() -> String {
         [palette]
         red = "#ff0000"
         [colors]
-        background = "#000000ff"
-        "surface.background" = "#111111ff"
-        "elevated_surface.background" = "#222222ff"
+        "shell.background" = "#000000ff"
+        "canvas.background" = "#333333ff"
+        "canvas.secondary_background" = "#222222ff"
+        "elevated.background" = "#222222ff"
         "element.background" = "#2a2a2aff"
         "backdrop.background" = "#00000073"
         "element.hover" = "#33333312"
@@ -263,14 +257,6 @@ fn minimal_theme() -> String {
         "status.yellow" = "#ffff00ff"
         "status.red" = "#ff0000ff"
         "status.conflict" = "#ff0088ff"
-        "title_bar.background" = "#222222ff"
-        "status_bar.background" = "#111111ff"
-        "tab_bar.background" = "#222222ff"
-        "tab.active_background" = "#111111ff"
-        "toolbar.background" = "#111111ff"
-        "panel.background" = "#222222ff"
-        "editor.background" = "#333333ff"
-        "editor.subheader.background" = "#292929ff"
         "editor.active_line.background" = "#33333380"
         "editor.indent_guide" = "#55555580"
         "editor.indent_guide.active" = "#777777aa"
@@ -343,8 +329,8 @@ fn parse_theme_rejects_unknown_appearance() {
 fn parse_theme_rejects_unquoted_dotted_keys() {
     // 未加引号的点分 key 会解析为嵌套表，语义色取值落空 → 解析失败。
     let src = minimal_theme().replace(
-        "\"surface.background\" = \"#111111ff\"",
-        "surface.background = \"#111111ff\"",
+        "\"shell.background\" = \"#000000ff\"",
+        "shell.background = \"#000000ff\"",
     );
     assert!(parse_theme("test", &src).is_none());
 }
@@ -451,7 +437,7 @@ fn default_themes_keep_text_readable_on_current_line_and_selection() {
     for id in ["light", "dark"] {
         let theme = theme_by_id(id).expect("内置主题应已注册");
         let colors = theme.colors;
-        let page = colors.editor_background;
+        let page = colors.canvas;
         for base in [page, page.blend(colors.editor_active_line_background)] {
             check_text_contrast(theme, base, 4.5);
             check_text_contrast(theme, base.blend(colors.editor_selection_background), 4.5);
@@ -464,7 +450,7 @@ fn default_themes_keep_code_readable_in_search_and_diff_views() {
     for id in ["light", "dark"] {
         let theme = theme_by_id(id).unwrap();
         let c = theme.colors;
-        let page = c.editor_background;
+        let page = c.canvas;
         if id == "dark" {
             assert!((9.0..=10.5).contains(&contrast(page, c.text)));
             check_text_contrast(theme, page, 5.5);
@@ -513,19 +499,15 @@ fn default_themes_keep_code_readable_in_search_and_diff_views() {
 fn default_themes_keep_active_tabs_and_files_prominent() {
     for id in ["light", "dark"] {
         let c = theme_by_id(id).unwrap().colors;
-        assert_eq!(c.tab_active_background, c.editor_background);
-        assert_eq!(c.toolbar_background, c.editor_background);
-        let selected = c.panel_background.blend(c.element_selected);
-        for (active, inactive) in [
-            (c.tab_active_background, c.tab_bar_background),
-            (selected, c.panel_background),
-        ] {
+        let active_tab = c.canvas.blend(c.element_hover);
+        let selected = c.shell.blend(c.element_selected);
+        for (active, inactive) in [(active_tab, c.canvas), (selected, c.shell)] {
             let secondary = contrast(inactive, c.text_muted);
             assert!(secondary >= 4.5, "{id} 的非活动文字应保持清晰");
             assert!(contrast(active, c.text) > secondary, "{id} 应突出活动项");
         }
-        assert!(contrast(c.editor_background, c.border) < 1.4);
-        assert!(contrast(c.panel_background, c.border_variant) < 1.4);
+        assert!(contrast(c.canvas, c.border) < 1.4);
+        assert!(contrast(c.canvas_secondary, c.border_variant) < 1.4);
     }
 }
 
@@ -534,10 +516,11 @@ fn default_themes_keep_controls_and_terminal_colors_readable() {
     for id in ["light", "dark"] {
         let c = theme_by_id(id).unwrap().colors;
         for base in [
-            c.background,
-            c.panel_background,
+            c.shell,
+            c.canvas,
+            c.canvas_secondary,
             c.element_background,
-            c.elevated_surface_background,
+            c.elevated,
         ] {
             for color in [
                 c.text,
@@ -556,8 +539,8 @@ fn default_themes_keep_controls_and_terminal_colors_readable() {
             assert!(contrast(base, c.status_warning) >= warning_minimum);
         }
         assert!(contrast(c.element_background, c.border_focused) >= 3.0);
-        assert!(contrast(c.editor_background, c.editor_cursor) >= 3.0);
-        assert!(contrast(c.panel_background.blend(c.element_selected), c.text) >= 4.5);
+        assert!(contrast(c.canvas, c.editor_cursor) >= 3.0);
+        assert!(contrast(c.shell.blend(c.element_selected), c.text) >= 4.5);
         for accent in [c.accent, c.accent_hover] {
             assert!(contrast(accent, c.text_on_accent) >= 4.5);
         }
@@ -576,7 +559,7 @@ fn default_themes_keep_controls_and_terminal_colors_readable() {
             c.terminal_ansi_bright_cyan,
         ] {
             assert!(
-                contrast(c.panel_background, color) >= 4.5,
+                contrast(c.canvas_secondary, color) >= 4.5,
                 "{id} 的终端颜色 {color:?} 对比度不足"
             );
         }

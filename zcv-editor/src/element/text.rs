@@ -227,7 +227,7 @@ pub(super) fn layout_visible_lines_from_viewport(
     let mut word_diff_rows = vec![Vec::new(); end.saturating_sub(start)];
     let colors = *color::current(cx);
     let contrast = ContrastStyle {
-        editor_background: colors.editor_background,
+        editor_background: colors.canvas,
         selection_background: colors.editor_selection_background,
         minimum: minimum_contrast_for_highlights,
     };

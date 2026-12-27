@@ -1,12 +1,12 @@
 //! 通用输入框外壳。
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, DefiniteLength, IntoElement, ParentElement, Pixels,
-    RenderOnce, Window, div, prelude::*,
+    AnyElement, App, DefiniteLength, IntoElement, ParentElement, Pixels, RenderOnce, Window, div,
+    prelude::*,
 };
-use zcv_theme::{color, fixed, radius, scale, typography};
+use zcv_theme::{color, fixed, scale, typography};
 
-use crate::Surface;
+use crate::{Bar, MICRO_INSET, Surface};
 
 /// 一行 = 一个带边框的输入容器 + 若干个外部插槽(输入容器右侧按钮区);
 /// 输入容器内提供文本输入位 + 若干个内部插槽(边框内右缘)。
@@ -20,11 +20,9 @@ pub(crate) struct InputShell {
 }
 
 impl InputShell {
-    /// 内部插槽控件的圆角基准，与外壳内槽边距共同推导同心外圆角（`R4 + S2 = R6`）。
-    pub(crate) const INNER_RADIUS: AbsoluteLength = radius::R4;
     /// 外壳边框到内部插槽控件上、下、右三边的等距留白；
     /// 内部插槽使用 [`crate::ButtonSize::Inline`]（与单行输入同高 `ui_line`），使单行外壳紧凑保持约 26px。
-    const SLOT_INSET: DefiniteLength = scale::S2;
+    const SLOT_INSET: DefiniteLength = MICRO_INSET;
 
     /// 单行输入框外壳的总高度（`ui_line + SLOT_INSET * 2 + HAIRLINE * 2`，默认 14px 字号下约为 26px）。
     ///
@@ -73,12 +71,13 @@ impl RenderOnce for InputShell {
             .w_full()
             .flex()
             .items_center()
-            .gap(scale::S6)
+            .gap(Bar::ACTION_GAP)
             .child(
                 // 单行输入位与 ButtonSize::Inline 按钮天然同高（ui_line），配合外壳 SLOT_INSET 留白，
-                // 使内部插槽按钮距上/下/右边框等距且与 R6 外圆角同心，总高约 26px，在 34px 地平线栏中保有充足呼吸。
+                // 使内部插槽按钮距上/下/右边框等距且与 INNER_RADIUS（6px）外圆角同心，总高约 26px，在 34px 地平线栏中保有充足呼吸。
                 surface
-                    .nested_xy(Self::INNER_RADIUS, scale::S6, Self::SLOT_INSET)
+                    .control_box()
+                    .px(scale::S6)
                     .flex_1()
                     .flex()
                     .items_center()

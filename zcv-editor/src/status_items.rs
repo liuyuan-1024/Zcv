@@ -14,12 +14,12 @@ use zcv_language::LanguageBuffer;
 use zcv_project::Project;
 use zcv_settings::TabConfig;
 use zcv_text::{LineEnding, TextEncoding};
-use zcv_theme::{radius, scale};
+use zcv_theme::scale;
 use zcv_ui::{
-    Button, ButtonSize, ButtonStyle, Checkbox, ContextMenu, ContextMenuEntry, ContextMenuHost,
-    Divider, FocusTrap, ListItem, OverlayAnchor, PICKER_WIDTH, Picker, PickerDelegate,
-    PickerPopover, PopoverHost, PopoverLayer, Shortcut, Stepper, Surface, Text, TextSize, TextTone,
-    active_check_icon, overlay,
+    Button, ButtonSize, Checkbox, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider,
+    FocusTrap, ListItem, OverlayAnchor, PICKER_WIDTH, Picker, PickerDelegate, PickerPopover,
+    PopoverHost, PopoverLayer, SegmentedControl, Shortcut, Stepper, Surface, Text, TextSize,
+    TextTone, active_check_icon, overlay,
 };
 use zcv_workspace::{ItemHandle, StatusItemView, Workspace};
 
@@ -87,9 +87,13 @@ impl Render for CursorPosition {
         if self.cursor_text.is_empty() {
             return Empty.into_any_element();
         }
-        let button = Button::text("status-bar.cursor", self.cursor_text.clone())
-            .label("跳转到行/列")
-            .disabled(!self.can_navigate);
+        let button = Button::text(
+            "status-bar.cursor",
+            self.cursor_text.clone(),
+            ButtonSize::Compact,
+        )
+        .label("跳转到行/列")
+        .disabled(!self.can_navigate);
         match &self.workspace_focus {
             Some(focus) => button.on_action_in(focus, FocusLineColumn),
             None => button.on_action(FocusLineColumn),
@@ -123,9 +127,13 @@ impl Render for ActiveBufferLanguage {
         if self.language.is_empty() {
             return Empty.into_any_element();
         }
-        Button::text("status-bar.language", self.language.clone())
-            .label("当前语言")
-            .into_any_element()
+        Button::text(
+            "status-bar.language",
+            self.language.clone(),
+            ButtonSize::Compact,
+        )
+        .label("当前语言")
+        .into_any_element()
     }
 }
 
@@ -335,7 +343,7 @@ impl Render for BufferSettings {
         };
         let encoding = source.encoding().label();
         let ending = source.line_ending().label();
-        let encoding_button = Button::text("status-bar.encoding", encoding)
+        let encoding_button = Button::text("status-bar.encoding", encoding, ButtonSize::Compact)
             .label("设置当前文档的编码")
             .disabled(encoding_disabled)
             .keyboard_focusable()
@@ -353,7 +361,7 @@ impl Render for BufferSettings {
                 div()
                     .relative()
                     .child(
-                        Button::text("status-bar.indentation", indentation)
+                        Button::text("status-bar.indentation", indentation, ButtonSize::Compact)
                             .label("设置当前文档的缩进")
                             .disabled(disabled)
                             .keyboard_focusable()
@@ -368,7 +376,7 @@ impl Render for BufferSettings {
                 div()
                     .relative()
                     .child(
-                        Button::text("status-bar.line-ending", ending)
+                        Button::text("status-bar.line-ending", ending, ButtonSize::Compact)
                             .label("设置当前文档的换行符")
                             .disabled(disabled)
                             .keyboard_focusable()
@@ -470,44 +478,29 @@ impl Render for IndentationSettings {
                     .on_increase(move |text, _, cx| Self::update_width(&target, text, 1, cx));
             }
         }
-        let mode_switch = Surface::inline(cx)
-            .nested(ButtonSize::Compact.corner_radius(), scale::S2)
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(scale::S2)
-            .children(
-                [
-                    (true, "indent-spaces", "空格"),
-                    (false, "indent-tabs", "Tab"),
-                ]
-                .into_iter()
-                .map(|(spaces, id, label)| {
-                    let target = source.downgrade();
-                    let selected = tab.insert_spaces == spaces;
-                    Button::text(id, label)
-                        .style(if selected {
-                            ButtonStyle::Solid
-                        } else {
-                            ButtonStyle::Ghost
-                        })
-                        .selected(selected)
-                        .disabled(read_only)
-                        .keyboard_focusable()
-                        .on_click(move |_, _, cx| {
-                            let _ = target.update(cx, |source, cx| {
-                                let tab = source.snapshot().settings.tab;
-                                source.set_tab_override(
-                                    Some(TabConfig {
-                                        insert_spaces: spaces,
-                                        ..tab
-                                    }),
-                                    cx,
-                                );
-                            });
-                        })
-                }),
-            );
+        let mode_switch = [
+            (true, "indent-spaces", "空格"),
+            (false, "indent-tabs", "Tab"),
+        ]
+        .into_iter()
+        .fold(
+            SegmentedControl::new().disabled(read_only),
+            |control, (spaces, id, label)| {
+                let target = source.downgrade();
+                control.option(id, label, tab.insert_spaces == spaces, move |_, _, cx| {
+                    let _ = target.update(cx, |source, cx| {
+                        let tab = source.snapshot().settings.tab;
+                        source.set_tab_override(
+                            Some(TabConfig {
+                                insert_spaces: spaces,
+                                ..tab
+                            }),
+                            cx,
+                        );
+                    });
+                })
+            },
+        );
         let mut inherit_checkbox = Checkbox::new("indent-inherit", inherited)
             .keyboard_focusable()
             .tooltip(if inherited {
@@ -541,7 +534,8 @@ impl Render for IndentationSettings {
                 .child(control)
         };
         let panel = Surface::floating(cx)
-            .nested(radius::R4, scale::S10)
+            .panel_shell()
+            .p(scale::S10)
             .id("indentation-settings")
             .debug_selector(|| "indentation-settings".into())
             .min_w(scale::structural(220.0))
@@ -727,7 +721,6 @@ impl PickerDelegate for EncodingPickerDelegate {
             .upgrade()
             .is_some_and(|source| source.read(cx).encoding() == encoding);
         ListItem::new(("encoding-match", ix))
-            .rounded()
             .toggle_state(selected)
             .child(encoding.label())
             .when(is_current, |item| {
@@ -765,7 +758,6 @@ impl PickerDelegate for EncodingPickerDelegate {
             .debug_selector(move || id.into())
             .child(
                 ListItem::new(id)
-                    .rounded()
                     .toggle_state(selected)
                     .disabled(!enabled)
                     .child(label)

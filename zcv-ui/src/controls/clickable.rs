@@ -5,13 +5,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, BoxShadow, ClickEvent, CursorStyle, DefiniteLength, Div,
-    ElementId, FocusHandle, IntoElement, MouseButton, MouseUpEvent, ParentElement, Pixels,
+    AbsoluteLength, Action, AnyElement, App, BoxShadow, ClickEvent, CursorStyle, DefiniteLength,
+    Div, ElementId, FocusHandle, IntoElement, MouseButton, MouseUpEvent, ParentElement, Pixels,
     RenderOnce, Rgba, Stateful, Window, div, prelude::*, px,
 };
-use zcv_theme::{color, radius, scale, typography};
+use zcv_theme::{color, scale, typography};
 
-use crate::{MouseInteraction, TooltipSpec};
+use crate::{INNER_RADIUS, MICRO_RADIUS, MouseInteraction, TooltipSpec};
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -25,6 +25,11 @@ fn interactive_backgrounds(style: ButtonStyle, colors: &color::ThemeColors) -> (
             // 完全不透明的覆盖色也应保留主题底色的透明度。
             let blend = |overlay| base.blend(overlay).alpha(base.a);
             (blend(colors.element_hover), blend(colors.element_active))
+        }
+        ButtonStyle::Accent => {
+            let hover = colors.accent_hover;
+            let active = hover.blend(colors.element_active).alpha(hover.a);
+            (hover, active)
         }
     }
 }
@@ -44,21 +49,22 @@ fn cursor_for_state(disabled: bool, has_click_handler: bool) -> Option<CursorSty
 pub enum ButtonStyle {
     /// 幽灵样式：悬停才显示背景，用于工具栏/状态栏等高频轻量操作。
     Ghost,
-    /// 实心样式：常驻边框与背景，用于突出主操作。
+    /// 实心样式：常驻边框与背景，用于次要实体按钮。
     Solid,
+    /// 主操作强调样式：使用主题强调色填充，用于主 CTA（提交、确认、初始化等）。
+    Accent,
 }
 
-/// 按钮尺寸：内边距与圆角随尺寸档位缩放，高度 = UI 行高 + 上下内边距。
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+/// 按钮尺寸：按空间层级显式指定高度、内边距与同心圆角（不提供隐式默认值）。
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ButtonSize {
-    /// 框内紧凑：无额外纵向内边距（与 UI 行高同高），用于输入框内嵌微按钮（如搜索选项开关）。
+    /// L2 框内微按钮：无额外纵向内边距（与 UI 行高同高），用于输入框内嵌微按钮（如搜索选项开关）。
     Inline,
-    /// 紧凑：小内边距、小圆角，用于工具栏/状态栏等高频轻量操作（默认）。
-    #[default]
+    /// 紧凑控件：高约 22px（`ui_line + S2×2`），圆角 `INNER_RADIUS`（6px），用于工具栏图标按钮、侧边栏头部按钮与文件头按钮。
     Compact,
-    /// 中等：中等内边距，用于编辑器内容上的悬浮操作。
+    /// L1 常规图文控件：高约 26px（`ui_line + S4×2`），与 `Tab`、`InputShell` 同高同圆角（`INNER_RADIUS`）。
     Medium,
-    /// 宽松：大内边距、大圆角，用于主操作按钮。
+    /// L1 宽松主操作按钮：大内边距，用于主 CTA（提交、确认、初始化等）。
     Loose,
 }
 
@@ -92,11 +98,11 @@ impl ButtonSize {
         self.height_at(typography::ui_line_at(window.rem_size(), cx), window)
     }
 
-    /// 按钮档位对应的圆角半径。
+    /// 按钮档位对应的圆角半径（严格绑定三阶同心常量）。
     pub const fn corner_radius(self) -> AbsoluteLength {
         match self {
-            ButtonSize::Inline | ButtonSize::Compact | ButtonSize::Medium => radius::R4,
-            ButtonSize::Loose => radius::R6,
+            ButtonSize::Inline => MICRO_RADIUS,
+            ButtonSize::Compact | ButtonSize::Medium | ButtonSize::Loose => INNER_RADIUS,
         }
     }
 }
@@ -134,7 +140,7 @@ impl Clickable {
             flex_sizing: FlexSizing::Fixed,
             padding_x: ButtonSize::Compact.horizontal_padding(),
             padding_y: ButtonSize::Compact.padding(),
-            corner_radius: radius::R4,
+            corner_radius: ButtonSize::Compact.corner_radius(),
             style: ButtonStyle::Ghost,
             hover_fill: true,
             disabled: false,
@@ -212,8 +218,8 @@ impl Clickable {
     }
 
     /// 绑定关联动作并在点击时派发给当前焦点链；同时自动挂载默认标题与实时快捷键提示。
-    pub fn on_action(mut self, action: impl gpui::Action + 'static) -> Self {
-        let action: Rc<dyn gpui::Action> = Rc::new(action);
+    pub fn on_action(mut self, action: impl Action + 'static) -> Self {
+        let action: Rc<dyn Action> = Rc::new(action);
         self.tooltip = self.tooltip.with_action(action.clone());
         self.on_click = Some(Rc::new(move |_, window, cx| {
             window.dispatch_action(action.boxed_clone(), cx);
@@ -222,12 +228,8 @@ impl Clickable {
     }
 
     /// 绑定关联动作并在点击时精准派发给指定焦点目标（不改变当前焦点）；同时自动挂载默认标题与实时快捷键提示。
-    pub fn on_action_in(
-        mut self,
-        focus: &gpui::FocusHandle,
-        action: impl gpui::Action + 'static,
-    ) -> Self {
-        let action: Rc<dyn gpui::Action> = Rc::new(action);
+    pub fn on_action_in(mut self, focus: &FocusHandle, action: impl Action + 'static) -> Self {
+        let action: Rc<dyn Action> = Rc::new(action);
         let focus = focus.clone();
         self.tooltip = self.tooltip.with_action(action.clone());
         self.on_click = Some(Rc::new(move |_, window, cx| {
@@ -239,10 +241,10 @@ impl Clickable {
     /// 绑定关联动作与自定义点击回调；同时自动挂载默认标题与实时快捷键提示。
     pub fn on_action_click(
         mut self,
-        action: impl gpui::Action + 'static,
+        action: impl Action + 'static,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        let action: Rc<dyn gpui::Action> = Rc::new(action);
+        let action: Rc<dyn Action> = Rc::new(action);
         self.tooltip = self.tooltip.with_action(action);
         self.on_click = Some(Rc::new(handler));
         self
@@ -304,11 +306,24 @@ impl Clickable {
             FlexSizing::Shrink => element.flex_shrink(1.0).min_w_0().max_w_full(),
         };
 
-        if self.style == ButtonStyle::Solid {
-            element = element
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.element_background);
+        match self.style {
+            ButtonStyle::Ghost => {}
+            ButtonStyle::Solid => {
+                element = element
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.element_background);
+            }
+            ButtonStyle::Accent => {
+                element = if self.disabled {
+                    element
+                        .border_1()
+                        .border_color(colors.border)
+                        .bg(colors.element_background)
+                } else {
+                    element.bg(colors.accent)
+                };
+            }
         }
 
         if let Some(cursor) = cursor_for_state(self.disabled, interactive) {

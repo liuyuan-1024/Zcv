@@ -101,9 +101,10 @@ fn parse_colors(colors: &toml::Table, appearance: WindowAppearance) -> Option<Th
             (0.12, 0.06, 0.36, 0.24)
         };
     Some(ThemeColors {
-        background: parse("background")?,
-        surface_background: parse("surface.background")?,
-        elevated_surface_background: parse("elevated_surface.background")?,
+        shell: parse("shell.background")?,
+        canvas: parse("canvas.background")?,
+        canvas_secondary: parse("canvas.secondary_background")?,
+        elevated: parse("elevated.background")?,
         element_background: parse("element.background")?,
         backdrop_background: parse("backdrop.background")?,
         element_hover: parse("element.hover")?,
@@ -132,14 +133,6 @@ fn parse_colors(colors: &toml::Table, appearance: WindowAppearance) -> Option<Th
         version_control_word_added: status_green.opacity(word_diff_opacity),
         version_control_word_deleted: status_red.opacity(word_diff_opacity),
         status_conflict,
-        title_bar_background: parse("title_bar.background")?,
-        status_bar_background: parse("status_bar.background")?,
-        tab_bar_background: parse("tab_bar.background")?,
-        tab_active_background: parse("tab.active_background")?,
-        toolbar_background: parse("toolbar.background")?,
-        panel_background: parse("panel.background")?,
-        editor_background: parse("editor.background")?,
-        editor_subheader_background: parse("editor.subheader.background")?,
         editor_active_line_background: parse("editor.active_line.background")?,
         editor_indent_guide: parse("editor.indent_guide")?,
         editor_indent_guide_active: parse("editor.indent_guide.active")?,

@@ -7,34 +7,31 @@ fn default_px(length: AbsoluteLength) -> f32 {
 }
 
 #[test]
-fn radius_tokens_match_even_pixel_grid_at_default_size() {
-    assert!((default_px(radius::R2) - 2.0).abs() < 0.001);
-    assert!((default_px(radius::R4) - 4.0).abs() < 0.001);
-    assert!((default_px(radius::R6) - 6.0).abs() < 0.001);
-    assert!((default_px(radius::R8) - 8.0).abs() < 0.001);
-    assert!((default_px(radius::WINDOW_CORNER) - 10.0).abs() < 0.001);
+fn window_anchor_and_three_tier_derivation_match_even_pixel_grid() {
+    let canvas = radius::inner(radius::WINDOW, scale::S6);
+    let inner = radius::inner(canvas, scale::S4);
+    let micro = radius::inner(inner, scale::S2);
+
+    assert!((default_px(radius::WINDOW) - 16.0).abs() < 0.001);
+    assert!((default_px(canvas) - 10.0).abs() < 0.001);
+    assert!((default_px(inner) - 6.0).abs() < 0.001);
+    assert!((default_px(micro) - 4.0).abs() < 0.001);
 }
 
 #[test]
 fn radius_scales_with_rem_size() {
-    let doubled = f32::from(radius::R6.to_pixels(px(scale::DEFAULT_UI_SIZE * 2.0)));
-    assert!((doubled - 12.0).abs() < 0.001);
-}
-
-#[test]
-fn outer_derives_concentric_radius_and_clamps_to_max() {
-    assert!((default_px(radius::outer(radius::R4, scale::S2)) - 6.0).abs() < 0.001);
-    assert!((default_px(radius::outer(radius::R4, scale::S4)) - 8.0).abs() < 0.001);
-    assert!((default_px(radius::outer(radius::R4, scale::S6)) - 10.0).abs() < 0.001);
-    assert!((default_px(radius::outer(radius::R6, scale::S10)) - 12.0).abs() < 0.001);
-    assert!((default_px(radius::outer(radius::R6, scale::S12)) - 12.0).abs() < 0.001);
+    let canvas = radius::inner(radius::WINDOW, scale::S6);
+    let doubled = f32::from(canvas.to_pixels(px(scale::DEFAULT_UI_SIZE * 2.0)));
+    assert!((doubled - 20.0).abs() < 0.001);
 }
 
 #[test]
 fn inner_derives_concentric_radius_and_clamps_to_min() {
-    assert!((default_px(radius::inner(radius::WINDOW_CORNER, scale::S6)) - 4.0).abs() < 0.001);
-    assert!((default_px(radius::inner(radius::R8, scale::S4)) - 4.0).abs() < 0.001);
-    assert!((default_px(radius::inner(radius::R6, scale::S8)) - 2.0).abs() < 0.001);
+    let canvas = radius::inner(radius::WINDOW, scale::S6);
+    let inner = radius::inner(canvas, scale::S4);
+
+    assert!((default_px(radius::inner(canvas, scale::S4)) - 6.0).abs() < 0.001);
+    assert!((default_px(radius::inner(inner, scale::S8)) - 2.0).abs() < 0.001);
 }
 
 #[gpui::test]

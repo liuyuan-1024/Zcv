@@ -13,10 +13,10 @@ use gpui::{
 use zcv_actions::{MoveDown, MoveUp, picker};
 use zcv_theme::{color, scale};
 
-use super::{PICKER_LIST_PADDING, PICKER_MAX_HEIGHT};
+use super::PICKER_MAX_HEIGHT;
 use crate::{
-    Divider, EditorFactory, ErasedEditor, ErasedEditorEvent, MouseInteraction, Scrollbar,
-    search_box,
+    Divider, EditorFactory, ErasedEditor, ErasedEditorEvent, INNER_INSET, MouseInteraction,
+    OUTER_INSET, Scrollbar, search_box,
 };
 
 /// 键盘导航当前所在的区域：候选列表或固定底栏。
@@ -395,13 +395,7 @@ impl<D: PickerDelegate> Picker<D> {
                 .flex_none()
                 .debug_selector(|| "picker-footer".into())
                 .child(Divider::horizontal(cx))
-                .child(
-                    div()
-                        .p(PICKER_LIST_PADDING)
-                        .flex()
-                        .flex_col()
-                        .children(rows),
-                )
+                .child(div().p(INNER_INSET).flex().flex_col().children(rows))
                 .into_any_element(),
         )
     }
@@ -448,10 +442,12 @@ impl<D: PickerDelegate> Picker<D> {
                 div()
                     .id(("picker-match", index))
                     // Infer 首次测量尚无视口宽度；换行必须使用与最终布局相同的选择器宽度。
+                    // 右侧预留 OUTER_INSET（6px）给 Scrollbar 沟槽（1px + 4px 滑块 + 1px），避免滑块压住列表项选中框。
                     .w(width)
-                    .px(PICKER_LIST_PADDING)
-                    .when(is_first, |row| row.pt(PICKER_LIST_PADDING))
-                    .when(is_last, |row| row.pb(PICKER_LIST_PADDING))
+                    .pl(INNER_INSET)
+                    .pr(OUTER_INSET)
+                    .when(is_first, |row| row.pt(INNER_INSET))
+                    .when(is_last, |row| row.pb(INNER_INSET))
                     .debug_selector(move || format!("picker-match-{index}"))
                     .on_mouse_move(cx.listener(move |picker, _, _, cx| {
                         picker.select_match(index, false, cx);

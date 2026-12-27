@@ -185,9 +185,7 @@ impl RenderOnce for SearchInput {
         for option in MatchOption::ALL {
             if let Some(toggle) = &self.toggle {
                 let handler = toggle.clone();
-                let button = Button::icon(option.id(prefix), option.icon())
-                    .size(ButtonSize::Inline)
-                    .corner_radius(InputShell::INNER_RADIUS)
+                let button = Button::icon(option.id(prefix), option.icon(), ButtonSize::Inline)
                     .label(option.label())
                     .selected(option.active(self.options))
                     .on_click(move |_, window, cx| handler(option, window, cx));
@@ -196,16 +194,24 @@ impl RenderOnce for SearchInput {
         }
         if let Some(previous) = self.previous {
             shell = shell.external(
-                Button::icon(format!("{prefix}-previous"), "icons/chevron_left.svg")
-                    .label("上一个匹配")
-                    .on_action_click(FindPrevious, move |_, window, cx| previous(window, cx)),
+                Button::icon(
+                    format!("{prefix}-previous"),
+                    "icons/chevron_left.svg",
+                    ButtonSize::Compact,
+                )
+                .label("上一个匹配")
+                .on_action_click(FindPrevious, move |_, window, cx| previous(window, cx)),
             );
         }
         if let Some(next) = self.next {
             shell = shell.external(
-                Button::icon(format!("{prefix}-next"), "icons/chevron_right.svg")
-                    .label("下一个匹配")
-                    .on_action_click(FindNext, move |_, window, cx| next(window, cx)),
+                Button::icon(
+                    format!("{prefix}-next"),
+                    "icons/chevron_right.svg",
+                    ButtonSize::Compact,
+                )
+                .label("下一个匹配")
+                .on_action_click(FindNext, move |_, window, cx| next(window, cx)),
             );
         }
         if let Some(error) = self.error {
@@ -251,7 +257,7 @@ pub fn search_box(content: impl IntoElement, window: &Window, cx: &App) -> Div {
         .flex_none()
         .items_center()
         .overflow_hidden()
-        .px(content_inset(window))
+        .px(content_inset(window, cx))
         .py(scale::S6)
         .border_b_1()
         .border_color(Divider::color(DividerTone::Structural, cx))

@@ -8,7 +8,7 @@ use gpui::{
     AnyView, App, Context, Entity, EntityId, EventEmitter, Render, Window, div, prelude::*,
 };
 use zcv_theme::scale;
-use zcv_ui::{Divider, bar_height, control_inset};
+use zcv_ui::{Bar, Divider, OUTER_INSET, bar_height};
 
 use crate::ItemHandle;
 
@@ -161,7 +161,7 @@ impl Render for PaneToolbar {
             .debug_selector(|| "pane-toolbar".into())
             .relative()
             .w_full()
-            .px(control_inset(window, cx))
+            .px(OUTER_INSET)
             .when(!secondary.is_empty(), |this| this.pb(scale::S4))
             .flex()
             .flex_col()
@@ -191,7 +191,7 @@ impl Render for PaneToolbar {
                 );
             }
             if has_right {
-                let mut actions = zcv_ui::Bar::actions()
+                let mut actions = Bar::actions()
                     .justify_end()
                     .when(has_left, |this| this.flex_none())
                     .when(!has_left, |this| this.flex_1());
@@ -211,7 +211,6 @@ impl Render for PaneToolbar {
 
         container
             .children(secondary)
-            .child(Divider::bottom_overlay_subtle(cx))
             .child(Divider::bottom_fade(cx))
             .into_any_element()
     }

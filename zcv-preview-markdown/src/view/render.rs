@@ -21,9 +21,9 @@ use pulldown_cmark::Alignment;
 use zcv_language::{HighlightSpan, SnippetHighlights};
 use zcv_multi_buffer::MultiBufferAnchor;
 use zcv_project::ImageDocument;
-use zcv_theme::{color, fixed, radius, scale, syntax, typography};
+use zcv_theme::{color, fixed, scale, syntax, typography};
 use zcv_ui::{
-    SelectionContourLine, Text, paint_selection_segment, selection_corner_radius,
+    SelectionContourLine, Surface, Text, paint_selection_segment, selection_corner_radius,
     selection_line_end_overshoot, selection_segment_shapes,
 };
 use zcv_workspace::OpenPathCallback;
@@ -93,9 +93,10 @@ pub(super) fn render_block(
             text,
             highlights,
         } => {
-            let mut code = div()
-                .rounded(radius::R8)
-                .bg(color::current(cx).panel_background)
+            let mut code = Surface::inline(cx)
+                .bg(color::current(cx).canvas_secondary)
+                .border_color(color::current(cx).border_variant)
+                .control_shell()
                 .p(scale::S12)
                 .font(typography::content_font())
                 .text_size(type_scale.content_size())
@@ -224,7 +225,9 @@ pub(super) fn render_block(
             header,
             rows,
         } => {
-            let mut table = div()
+            let mut table = Surface::inline(cx)
+                .transparent_bg()
+                .control_shell()
                 .id(ElementId::named_usize(
                     format!("markdown-table-{namespace}"),
                     key,
@@ -232,9 +235,6 @@ pub(super) fn render_block(
                 .w_full()
                 .overflow_x_scroll()
                 .restrict_scroll_to_axis()
-                .rounded(radius::R6)
-                .border_1()
-                .border_color(color::current(cx).border)
                 .flex()
                 .flex_col();
             if !header.is_empty() {
@@ -393,7 +393,7 @@ fn render_table_row(
     div()
         .flex()
         .w_full()
-        .when(is_header, |row| row.bg(colors.panel_background))
+        .when(is_header, |row| row.bg(colors.canvas_secondary))
         .when(!is_header, |row| {
             row.border_t_1().border_color(colors.border_variant)
         })

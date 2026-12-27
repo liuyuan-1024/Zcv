@@ -434,7 +434,7 @@ fn settings_scrollbar_hover_and_drag_leave_controls_clear(cx: &mut gpui::TestApp
     let sidebar = visual.debug_bounds("settings-sidebar").unwrap();
     let control = visual.debug_bounds("settings-control-soft-wrap").unwrap();
     let (right, inset) =
-        visual.update(|window, _| (window.bounds().right(), content_inset(window)));
+        visual.update(|window, cx| (window.bounds().right(), content_inset(window, cx)));
     assert!(control.right() <= right - inset, "右侧控件应避开滑块命中区");
 
     let thumb = point(right - inset / 2., sidebar.top() + px(12.));

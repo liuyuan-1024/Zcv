@@ -9,8 +9,8 @@ use std::{
 
 use gpui::{
     AnyElement, App, Bounds, Context, DisplayId, Div, Entity, FocusHandle, Focusable, IntoElement,
-    Modifiers, Pixels, Render, ScrollHandle, Size, Subscription, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, prelude::*, px, size,
+    Modifiers, Pixels, Render, ScrollHandle, SharedString, Size, Subscription, TitlebarOptions,
+    Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
 use zcv_actions::{CloseWindow, MinimizeWindow, OpenSettingsFile, ToggleMaximizeWindow};
 use zcv_settings::{
@@ -20,9 +20,9 @@ use zcv_settings::{
 };
 use zcv_theme::{color, fixed, scale, typography};
 use zcv_ui::{
-    Button, ContextMenuEntry, Divider, DividerTone, DropdownMenu, ListItem, MouseInteraction,
-    PopoverLayer, Scrollbar, Stepper, SvgIcon, Switch, Text, TextSize, TextTone, TitleBar,
-    ToastKind, ToastLayer, content_inset,
+    Button, ButtonSize, ContextMenuEntry, Divider, DividerTone, DropdownMenu, ListItem,
+    MouseInteraction, OUTER_INSET, PopoverLayer, Scrollbar, Stepper, Surface, SvgIcon, Switch,
+    Text, TextSize, TextTone, TitleBar, ToastKind, ToastLayer, content_inset,
 };
 
 const DEFAULT_SIZE: Size<Pixels> = size(px(900.0), px(680.0));
@@ -152,11 +152,15 @@ impl SettingsWindow {
     }
 
     fn render_top_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let open_file = Button::icon("settings-open-file", "icons/file_text_outlined.svg")
-            .label("打开设置文件")
-            .on_click(|_, window, cx| {
-                window.dispatch_action(Box::new(OpenSettingsFile), cx);
-            });
+        let open_file = Button::icon(
+            "settings-open-file",
+            "icons/file_text_outlined.svg",
+            ButtonSize::Compact,
+        )
+        .label("打开设置文件")
+        .on_click(|_, window, cx| {
+            window.dispatch_action(Box::new(OpenSettingsFile), cx);
+        });
 
         let content = div()
             .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("设置"))
@@ -173,9 +177,11 @@ impl SettingsWindow {
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .pr(OUTER_INSET)
+            .pb(OUTER_INSET)
             .child(self.render_sidebar(window, cx))
             .child(
-                div()
+                Surface::canvas(cx)
                     .relative()
                     .flex()
                     .flex_1()
@@ -198,7 +204,6 @@ impl SettingsWindow {
                 .gap(scale::S6)
                 .px(scale::S6)
                 .py(scale::S4)
-                .rounded(ListItem::CORNER_RADIUS)
                 .child(
                     SvgIcon::new(page.icon())
                         .size(window.rem_size())
@@ -215,15 +220,13 @@ impl SettingsWindow {
             .w(width)
             .flex_shrink_0()
             .h_full()
-            .border_r_1()
-            .border_color(Divider::color(DividerTone::Structural, cx))
-            .bg(colors.surface_background)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(scale::S2)
-                    .p(scale::S6)
+                    .px(OUTER_INSET)
+                    .pb(OUTER_INSET)
                     .children(rows),
             )
     }
@@ -523,7 +526,7 @@ impl SettingsWindow {
             explicit_override_count(&overrides)
         ));
 
-        let inset = content_inset(window);
+        let inset = content_inset(window, cx);
         let body = div()
             .id("settings-scroll")
             .flex_1()
@@ -742,7 +745,7 @@ impl Render for SettingsWindow {
                     cx.stop_propagation();
                 }
             })
-            .bg(colors.panel_background)
+            .bg(colors.shell)
             .child(self.render_top_bar(window, cx))
             .child(
                 div()
@@ -808,18 +811,18 @@ fn parse_number<T: std::str::FromStr + PartialOrd + std::fmt::Display>(
     text: &str,
     min: T,
     max: T,
-) -> Result<T, gpui::SharedString> {
+) -> Result<T, SharedString> {
     let value = text
         .trim()
         .parse::<T>()
-        .map_err(|_| gpui::SharedString::from("请输入有效数值"))?;
+        .map_err(|_| SharedString::from("请输入有效数值"))?;
     if !(value >= min && value <= max) {
         return Err(format!("请输入 {min}–{max} 范围内的数值").into());
     }
     Ok(value)
 }
 
-type NumberParser<T> = Box<dyn Fn(&str) -> Result<T, gpui::SharedString>>;
+type NumberParser<T> = Box<dyn Fn(&str) -> Result<T, SharedString>>;
 
 struct NumberAdjustment<T> {
     value: String,
@@ -899,7 +902,7 @@ fn render_stepper<T: Copy + 'static>(
             .update(cx, |settings, cx| {
                 settings.update_setting(cx, title, |content| write(content, value));
             })
-            .map_err(|_| gpui::SharedString::from("设置窗口已关闭"))?;
+            .map_err(|_| SharedString::from("设置窗口已关闭"))?;
         Ok(())
     });
     let submit = change.clone();

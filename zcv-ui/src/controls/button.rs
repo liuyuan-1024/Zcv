@@ -4,12 +4,12 @@
 //! 图标部分委托 `SvgIcon` 渲染。
 
 use gpui::{
-    AbsoluteLength, Action, AnyElement, App, ClickEvent, ElementId, FocusHandle, IntoElement,
-    Pixels, RenderOnce, Rgba, Window, div, prelude::*,
+    Action, AnyElement, App, ClickEvent, ElementId, FocusHandle, IntoElement, Pixels, RenderOnce,
+    Rgba, Window, div, prelude::*,
 };
 use zcv_theme::{color, scale, typography};
 
-use crate::{ButtonSize, ButtonStyle, Clickable, SvgIcon};
+use crate::{ButtonSize, ButtonStyle, Clickable, MICRO_RADIUS, SvgIcon};
 
 use super::clickable::keyboard_focus;
 
@@ -27,7 +27,7 @@ pub struct Button {
     content: ButtonContent,
     size: ButtonSize,
     inline_height: Option<Pixels>,
-    corner_radius: Option<AbsoluteLength>,
+    micro_radius: bool,
     color: Option<Rgba>,
     selected: bool,
     wrap_text: bool,
@@ -35,18 +35,19 @@ pub struct Button {
 }
 
 impl Button {
-    pub fn icon(id: impl Into<ElementId>, path: &'static str) -> Self {
-        Self::new(id, ButtonContent::Icon(path))
+    pub fn icon(id: impl Into<ElementId>, path: &'static str, size: ButtonSize) -> Self {
+        Self::new(id, ButtonContent::Icon(path), size)
     }
 
-    pub fn text(id: impl Into<ElementId>, text: impl Into<String>) -> Self {
-        Self::new(id, ButtonContent::Text(text.into()))
+    pub fn text(id: impl Into<ElementId>, text: impl Into<String>, size: ButtonSize) -> Self {
+        Self::new(id, ButtonContent::Text(text.into()), size)
     }
 
     pub fn icon_text(
         id: impl Into<ElementId>,
         path: &'static str,
         text: impl Into<String>,
+        size: ButtonSize,
     ) -> Self {
         Self::new(
             id,
@@ -54,21 +55,22 @@ impl Button {
                 icon: path,
                 text: text.into(),
             },
+            size,
         )
     }
 
     /// 自定义内容的按钮：复用 `Button` 统一的尺寸、内边距、圆角与状态样式。
-    pub fn custom(id: impl Into<ElementId>, content: impl IntoElement) -> Self {
-        Self::new(id, ButtonContent::Custom(content.into_any_element()))
+    pub fn custom(id: impl Into<ElementId>, content: impl IntoElement, size: ButtonSize) -> Self {
+        Self::new(id, ButtonContent::Custom(content.into_any_element()), size)
     }
 
-    fn new(id: impl Into<ElementId>, content: ButtonContent) -> Self {
+    fn new(id: impl Into<ElementId>, content: ButtonContent, size: ButtonSize) -> Self {
         Self {
             base: Clickable::new(id),
             content,
-            size: ButtonSize::Compact,
+            size,
             inline_height: None,
-            corner_radius: None,
+            micro_radius: false,
             color: None,
             selected: false,
             wrap_text: false,
@@ -88,15 +90,8 @@ impl Button {
         self
     }
 
-    /// 设置尺寸（默认紧凑）。
-    pub fn size(mut self, size: ButtonSize) -> Self {
-        self.size = size;
-        self
-    }
-
     /// 使用宿主提供的行内净高，点击区域占满这一高度，文字仅在行盒放不下时缩小。
     pub fn inline_height(mut self, height: Pixels) -> Self {
-        self.size = ButtonSize::Inline;
         self.inline_height = Some(height);
         self
     }
@@ -135,9 +130,9 @@ impl Button {
         self
     }
 
-    /// 显式覆盖按钮圆角（用于输入框内嵌按钮或顶栏/底栏边缘按钮的同心推导）。
-    pub fn corner_radius(mut self, corner_radius: AbsoluteLength) -> Self {
-        self.corner_radius = Some(corner_radius);
+    /// L2 复合控件外框（`Surface::control_box`）内的微圆角覆盖（`MICRO_RADIUS = 4px`），仅限 `zcv-ui` 内部组件使用。
+    pub(crate) fn micro_radius(mut self) -> Self {
+        self.micro_radius = true;
         self
     }
 
@@ -190,6 +185,7 @@ impl RenderOnce for Button {
             match self.base.button_style() {
                 ButtonStyle::Ghost => (colors.icon_muted, colors.text_muted),
                 ButtonStyle::Solid => (colors.icon, colors.text),
+                ButtonStyle::Accent => (colors.text_on_accent, colors.text_on_accent),
             }
         };
 
@@ -197,9 +193,11 @@ impl RenderOnce for Button {
         let height = self
             .inline_height
             .unwrap_or_else(|| self.size.height_at(ui_line, window));
-        let corner_radius = self
-            .corner_radius
-            .unwrap_or_else(|| self.size.corner_radius());
+        let corner_radius = if self.micro_radius {
+            MICRO_RADIUS
+        } else {
+            self.size.corner_radius()
+        };
         let button_id = self.base.id();
         let element = self
             .base

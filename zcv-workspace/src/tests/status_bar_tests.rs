@@ -4,6 +4,7 @@ use gpui::{Empty, Pixels, TestAppContext, px, size};
 use zcv_activity::{ActivityChanged, ActivityPhase, ActivitySource, BackgroundActivity};
 use zcv_language::LanguageRegistry;
 use zcv_settings::{SettingsStore, UserSettings};
+use zcv_theme::scale;
 
 use super::*;
 use crate::{ActivityIndicator, Workspace, test_support::empty_workspace};

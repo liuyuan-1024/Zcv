@@ -198,7 +198,7 @@ impl Render for DraggedEntryView {
                         .px(scale::S4)
                         .rounded(radius::FULL)
                         .bg(theme.text)
-                        .text_color(theme.background)
+                        .text_color(theme.shell)
                         .text_size(badge_size)
                         .line_height(badge_line)
                         .font_weight(FontWeight::BOLD)
@@ -215,10 +215,10 @@ fn entry_card(elevated: bool, window: &Window, cx: &App) -> Div {
     let surface = if elevated {
         Surface::tooltip(cx)
     } else {
-        Surface::inline(cx).bg(color::current(cx).elevated_surface_background)
+        Surface::inline(cx).bg(color::current(cx).elevated)
     };
     surface
-        .shell(radius::R6)
+        .control_shell()
         .flex()
         .flex_row()
         .items_center()

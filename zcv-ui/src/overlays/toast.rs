@@ -473,6 +473,7 @@ impl Render for ToastLayer {
             let mut leading = div()
                 .flex()
                 .items_center()
+                .pl(scale::S2)
                 .gap(scale::S6)
                 .child(IconFrame::new(
                     SvgIcon::new(icon).color(icon_color).size(ui_size),
@@ -502,34 +503,41 @@ impl Render for ToastLayer {
             } else {
                 ("icons/copy.svg", "复制")
             };
-            let copy_button = Button::icon(format!("toast-copy-{}", id.sequence), copy_icon)
-                .when(toast.copied, |button| {
-                    button.color(color::current(cx).status_success)
-                })
-                .label(copy_label)
-                .on_click(move |_, _window, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(message.to_string()));
-                    layer.update(cx, |layer, cx| layer.mark_copied(id, cx));
-                });
+            let copy_button = Button::icon(
+                format!("toast-copy-{}", id.sequence),
+                copy_icon,
+                ButtonSize::Compact,
+            )
+            .when(toast.copied, |button| {
+                button.color(color::current(cx).status_success)
+            })
+            .label(copy_label)
+            .on_click(move |_, _window, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(message.to_string()));
+                layer.update(cx, |layer, cx| layer.mark_copied(id, cx));
+            });
 
             let layer = cx.entity().clone();
-            let close_button =
-                Button::icon(format!("toast-close-{}", id.sequence), "icons/close.svg")
-                    .label("关闭")
-                    .on_click(move |_, _window, cx| {
-                        layer.update(cx, |layer, cx| layer.hide(id, cx));
-                    });
+            let close_button = Button::icon(
+                format!("toast-close-{}", id.sequence),
+                "icons/close.svg",
+                ButtonSize::Compact,
+            )
+            .label("关闭")
+            .on_click(move |_, _window, cx| {
+                layer.update(cx, |layer, cx| layer.hide(id, cx));
+            });
 
-            let mut bubble = Surface::inline(cx)
-                .bg(color::current(cx).elevated_surface_background)
+            let has_actions = !toast.actions.is_empty();
+            let mut bubble = Surface::floating(cx)
                 .border_color(border_color)
-                .nested(ButtonSize::Compact.corner_radius(), scale::S8)
+                .panel_box()
                 .id(("toast-bubble", id.sequence as usize))
                 .debug_selector(move || format!("toast-{}", id.sequence))
                 .flex()
                 .flex_col()
                 .flex_shrink_0()
-                .gap(scale::S8)
+                .gap(scale::S6)
                 .w_full()
                 .max_h(relative(1.0))
                 .overflow_hidden()
@@ -553,7 +561,7 @@ impl Render for ToastLayer {
                             div()
                                 .flex()
                                 .flex_row()
-                                .gap(scale::S6)
+                                .gap(scale::S2)
                                 .child(copy_button)
                                 .child(close_button),
                         ),
@@ -564,12 +572,14 @@ impl Render for ToastLayer {
                         .flex_1()
                         .min_w_0()
                         .min_h_0()
+                        .px(scale::S6)
+                        .when(!has_actions, |el| el.pb(scale::S6))
                         .overflow_y_scroll()
                         .text_color(color::current(cx).text)
                         .child(toast.message.clone()),
                 );
 
-            if !toast.actions.is_empty() {
+            if has_actions {
                 let mut buttons = div()
                     .flex_shrink_0()
                     .flex()
@@ -587,6 +597,7 @@ impl Render for ToastLayer {
                                 Button::text(
                                     format!("toast-action-{}-{index}", id.sequence),
                                     action.label.clone(),
+                                    ButtonSize::Medium,
                                 )
                                 .style(ButtonStyle::Solid)
                                 .on_click(move |_, window, cx| {

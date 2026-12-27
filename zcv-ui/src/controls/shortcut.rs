@@ -4,9 +4,9 @@
 //! 业务层通过 [`Shortcut::for_action`] 按 Action 实时解析，不手拼快捷键文本。
 
 use gpui::{Action, App, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px};
-use zcv_theme::{color, radius, scale, typography};
+use zcv_theme::{color, fixed, scale, typography};
 
-use crate::TextTone;
+use crate::{MICRO_RADIUS, TextTone};
 
 /// 快捷键展示文本。
 #[derive(IntoElement)]
@@ -35,6 +35,12 @@ impl Shortcut {
         self
     }
 
+    /// 键帽在当前窗口字号下的实际高度（含上下 1px 边框），供宿主容器精确推导同心右边距。
+    pub fn height(window: &Window) -> gpui::Pixels {
+        let font_size = typography::ui_xs(window.rem_size());
+        px((f32::from(font_size) * 1.25).round()) + fixed::HAIRLINE * 2.0
+    }
+
     pub fn debug_selector(mut self, selector: impl Into<String>) -> Self {
         self.debug_selector = Some(selector.into());
         self
@@ -58,7 +64,7 @@ impl RenderOnce for Shortcut {
             .line_height(line_height)
             .text_color(tone.color(cx))
             .px(scale::S4)
-            .rounded(radius::R4)
+            .rounded(MICRO_RADIUS)
             .bg(colors.element_hover)
             .border_1()
             .border_color(colors.border_variant)

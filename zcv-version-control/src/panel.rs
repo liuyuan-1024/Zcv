@@ -45,7 +45,7 @@ use crate::{
     repository_picker::RepositoryPicker,
 };
 
-const COMMIT_LINES: usize = 7;
+const COMMIT_LINES: usize = 8;
 
 /// 面板只发布明确的领域请求，工作区接入入口负责执行跨实体操作。
 #[derive(Clone)]

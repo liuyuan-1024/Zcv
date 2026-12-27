@@ -7,11 +7,13 @@ use gpui::{
     LayoutId, MouseDownEvent, Pixels, Window, div, prelude::*, px,
 };
 use zcv_theme::{
-    color, radius, scale,
+    color, scale,
     typography::{self, FILE_HEADER_LINES, Typography},
 };
 
-use crate::{MouseInteraction, SvgIcon, content_inset, control_inset};
+use crate::{
+    INNER_INSET, MICRO_INSET, MouseInteraction, Surface, SvgIcon, content_inset, control_inset,
+};
 
 type RightClickHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
@@ -23,6 +25,7 @@ pub struct FileHeader {
     start_slots: Vec<AnyElement>,
     end_slot: Option<AnyElement>,
     on_right_click: Option<RightClickHandler>,
+    elevated: bool,
 }
 
 impl FileHeader {
@@ -34,7 +37,14 @@ impl FileHeader {
             start_slots: Vec::new(),
             end_slot: None,
             on_right_click: None,
+            elevated: false,
         }
+    }
+
+    /// 吸顶悬浮态：为文件头卡片叠加轻量阴影，使滚动内容可从四周留白自然流过。
+    pub fn elevated(mut self, elevated: bool) -> Self {
+        self.elevated = elevated;
+        self
     }
 
     pub fn start_slot(mut self, slot: impl IntoElement) -> Self {
@@ -152,7 +162,7 @@ impl FileHeader {
             if has_control {
                 control_inset(window, cx)
             } else {
-                content_inset(window)
+                content_inset(window, cx)
             }
         };
         let start_slots = std::mem::take(&mut self.start_slots);
@@ -183,18 +193,26 @@ impl FileHeader {
         let rem_size = window.rem_size();
         let ui_line = typography::ui_line_at(rem_size, cx);
         let slot_height = self.typography.content_line() * FILE_HEADER_LINES as f32;
+        let surface = if self.elevated {
+            Surface::tooltip(cx)
+        } else {
+            Surface::inline(cx)
+        };
         div()
             .debug_selector(|| "file-header".into())
             .w_full()
             .h(slot_height)
             .flex_shrink_0()
-            .p(scale::S2)
+            .px(INNER_INSET)
+            .py(MICRO_INSET)
             .cursor_default()
             .font(typography::ui_font())
             .text_size(rem_size)
             .line_height(ui_line)
             .child(
-                div()
+                surface
+                    .bg(colors.canvas_secondary)
+                    .control_shell()
                     .id(self.id.clone())
                     .debug_selector(move || path_selector.clone())
                     .size_full()
@@ -204,10 +222,6 @@ impl FileHeader {
                     .gap(scale::S6)
                     .pl(edge_inset(!start_slots.is_empty()))
                     .pr(edge_inset(end_slot.is_some()))
-                    .rounded(radius::R4)
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.editor_subheader_background)
                     .when_some(on_right_click, |header, handler| {
                         header.on_context_press(move |event, window, cx| {
                             handler(event, window, cx);

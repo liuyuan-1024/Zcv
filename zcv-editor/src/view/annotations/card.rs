@@ -112,7 +112,7 @@ impl Editor {
         let view = editor.read(cx);
         let wrapper = div().w_full().py(scale::S4).pr(scale::S12);
         let shell = Surface::inline(cx)
-            .shell(radius::R6)
+            .control_shell()
             .w_full()
             .max_w(px(CARD_MAX_WIDTH))
             .px(scale::S10)
@@ -164,16 +164,14 @@ impl Editor {
                 .justify_end()
                 .gap(scale::S4)
                 .child(
-                    Button::text("cancel-annotation", "取消")
-                        .size(ButtonSize::Compact)
+                    Button::text("cancel-annotation", "取消", ButtonSize::Compact)
                         .label("取消")
                         .on_action_click(zcv_actions::Cancel, move |_, w, cx| {
                             cancel.update(cx, |e, cx| e.finish_annotation(false, w, cx))
                         }),
                 )
                 .child(
-                    Button::text("submit-annotation", "提交")
-                        .size(ButtonSize::Compact)
+                    Button::text("submit-annotation", "提交", ButtonSize::Compact)
                         .style(ButtonStyle::Solid)
                         .label("提交标注")
                         .on_action_click(zcv_actions::SubmitAnnotation, move |_, w, cx| {
@@ -212,8 +210,7 @@ impl Editor {
         let button = |label: &'static str, icon: &'static str, op: Operation| {
             let editor = editor.clone();
             let key = key.clone();
-            Button::icon((label, index), icon)
-                .size(ButtonSize::Compact)
+            Button::icon((label, index), icon, ButtonSize::Compact)
                 .label(label)
                 .on_click(move |_, w, cx| {
                     editor.update(cx, |e, cx| e.annotation_operation(key.clone(), op, w, cx))
@@ -232,25 +229,28 @@ impl Editor {
                     div()
                         .debug_selector(|| "annotation-toggle-original".into())
                         .child(
-                            Button::text(("annotation-original", index), "原代码")
-                                .style(ButtonStyle::Ghost)
-                                .size(ButtonSize::Compact)
-                                .selected(original)
-                                .label(if original {
-                                    "隐藏原代码"
-                                } else {
-                                    "对比原代码"
+                            Button::text(
+                                ("annotation-original", index),
+                                "原代码",
+                                ButtonSize::Compact,
+                            )
+                            .style(ButtonStyle::Ghost)
+                            .selected(original)
+                            .label(if original {
+                                "隐藏原代码"
+                            } else {
+                                "对比原代码"
+                            })
+                            .on_click(move |_, w, cx| {
+                                original_editor.update(cx, |e, cx| {
+                                    e.annotation_operation(
+                                        original_key.clone(),
+                                        Operation::Original,
+                                        w,
+                                        cx,
+                                    )
                                 })
-                                .on_click(move |_, w, cx| {
-                                    original_editor.update(cx, |e, cx| {
-                                        e.annotation_operation(
-                                            original_key.clone(),
-                                            Operation::Original,
-                                            w,
-                                            cx,
-                                        )
-                                    })
-                                }),
+                            }),
                         ),
                 )
                 .child(button(
@@ -272,29 +272,32 @@ impl Editor {
         let weak = editor.downgrade();
         let target = key.clone();
         let focus = view.focus_handle();
-        let more = Button::icon(("annotation-more", index), "icons/ellipsis.svg")
-            .size(ButtonSize::Compact)
-            .label("更多操作")
-            .on_click(move |event, window, cx| {
-                let menu = ContextMenu::build(window, cx, |menu, _, _| {
-                    let mut menu = menu.context(focus.clone());
-                    for &(label, op) in &menu_items {
-                        let editor = weak.clone();
-                        let key = target.clone();
-                        if matches!(op, Operation::Delete) {
-                            menu = menu.separator();
-                        }
-                        menu = menu.entry(ContextMenuEntry::new(label).handler(move |_, w, cx| {
-                            let _ = editor
-                                .update(cx, |e, cx| e.annotation_operation(key.clone(), op, w, cx));
-                        }));
+        let more = Button::icon(
+            ("annotation-more", index),
+            "icons/ellipsis.svg",
+            ButtonSize::Compact,
+        )
+        .label("更多操作")
+        .on_click(move |event, window, cx| {
+            let menu = ContextMenu::build(window, cx, |menu, _, _| {
+                let mut menu = menu.context(focus.clone());
+                for &(label, op) in &menu_items {
+                    let editor = weak.clone();
+                    let key = target.clone();
+                    if matches!(op, Operation::Delete) {
+                        menu = menu.separator();
                     }
-                    menu
-                });
-                let _ = weak.update(cx, |e, cx| {
-                    e.deploy_context_menu(menu, event.position(), window, cx)
-                });
+                    menu = menu.entry(ContextMenuEntry::new(label).handler(move |_, w, cx| {
+                        let _ = editor
+                            .update(cx, |e, cx| e.annotation_operation(key.clone(), op, w, cx));
+                    }));
+                }
+                menu
             });
+            let _ = weak.update(cx, |e, cx| {
+                e.deploy_context_menu(menu, event.position(), window, cx)
+            });
+        });
         bar = bar.child(
             actions.child(
                 div()

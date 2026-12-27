@@ -3,10 +3,9 @@
 use std::rc::Rc;
 
 use gpui::{Action, AnyElement, Context, Entity, Render, SharedString, Window, div, prelude::*};
-use zcv_theme::color;
 use zcv_ui::{
-    Button, ContextMenu, ContextMenuEntry, ContextMenuHost, ContextMenuSubmenu, OverlayAnchor,
-    PopoverLayer, SubmenuItem, TitleBar,
+    Button, ButtonSize, ContextMenu, ContextMenuEntry, ContextMenuHost, ContextMenuSubmenu,
+    OverlayAnchor, PopoverLayer, SubmenuItem,
 };
 
 use super::super::super::TopBar;
@@ -136,12 +135,14 @@ impl Render for ApplicationMenuView {
             .items_center()
             .debug_selector(|| "application-menu-trigger".into())
             .track_focus(&self.host.focus_handle())
-            .rounded(TitleBar::ITEM_RADIUS)
-            .when(open, |slot| slot.bg(color::current(cx).element_selected))
             .child(
-                Button::icon("application-menu-trigger", "icons/zcv_mark.svg")
-                    .corner_radius(TitleBar::ITEM_RADIUS)
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_menu(window, cx))),
+                Button::icon(
+                    "application-menu-trigger",
+                    "icons/zcv_mark.svg",
+                    ButtonSize::Compact,
+                )
+                .selected(open)
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_menu(window, cx))),
             )
             .children(self.host.render_right_click(window))
     }

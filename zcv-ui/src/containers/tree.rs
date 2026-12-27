@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use gpui::{AnyElement, App, Div, ElementId, Pixels, Window, div, prelude::*};
 use zcv_theme::{FileIcons, color, fixed, scale, typography};
 
-use crate::{ButtonSize, SvgIcon, content_inset, control_inset, row_height};
+use crate::{
+    ButtonSize, INNER_RADIUS, OUTER_INSET, SvgIcon, content_inset, control_inset, row_height,
+};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum LeadingKind {
@@ -93,7 +95,8 @@ impl TreeRowFrame {
 
     pub fn render(self, window: &Window, cx: &App) -> Div {
         let ui_size = window.rem_size();
-        let content_left = content_inset(window);
+        let content_left = content_inset(window, cx);
+        let row_inset = scale::to_pixels(OUTER_INSET, window);
         let colors = color::current(cx);
         let left_padding = match (self.depth, self.leading_kind) {
             (Some(depth), LeadingKind::Icon) => content_left + ui_size * depth as f32,
@@ -111,11 +114,12 @@ impl TreeRowFrame {
         let mut row = div()
             .w_full()
             .h(row_height(window, cx))
+            .rounded(INNER_RADIUS)
             .flex()
             .items_center()
             .relative()
-            .pl(left_padding)
-            .pr(right_padding)
+            .pl((left_padding - row_inset).max(Pixels::ZERO))
+            .pr((right_padding - row_inset).max(Pixels::ZERO))
             .text_size(ui_size)
             .line_height(typography::ui_line_at(ui_size, cx))
             .text_color(if self.selected {
@@ -130,7 +134,7 @@ impl TreeRowFrame {
             });
 
         if let Some(depth) = self.depth {
-            let first_guide = content_left + (ui_size - fixed::HAIRLINE) / 2.0;
+            let first_guide = content_left - row_inset + (ui_size - fixed::HAIRLINE) / 2.0;
             let slot_width = if self.leading_kind == LeadingKind::Icon {
                 ui_size
             } else {
@@ -246,11 +250,12 @@ impl TreeNodeRow {
     }
 }
 
-/// 选中框——absolute 覆盖整行，不参与行布局。
+/// 选中框——absolute 覆盖整行，与内缩圆角行保持同圆角。
 pub fn selection_border(cx: &App) -> Div {
     div()
         .absolute()
         .inset_0()
+        .rounded(INNER_RADIUS)
         .border_1()
         .border_color(color::current(cx).border_focused)
 }

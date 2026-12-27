@@ -112,8 +112,8 @@ fn render_unsupported_file(content: Div, path: PathBuf, window: &Window, cx: &Ap
                     "open-with-system",
                     "icons/arrow_up_right.svg",
                     "使用本机默认应用打开",
+                    ButtonSize::Loose,
                 )
-                .size(ButtonSize::Loose)
                 .style(ButtonStyle::Solid)
                 .on_click(move |_, _, cx| cx.open_with_system(&path)),
             )
@@ -247,7 +247,6 @@ fn home_row(
         .gap(scale::S8)
         .px(scale::S8)
         .py(scale::S4)
-        .rounded(ListItem::CORNER_RADIUS)
         .child(
             div()
                 .flex()

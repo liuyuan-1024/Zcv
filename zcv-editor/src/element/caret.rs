@@ -77,7 +77,7 @@ pub(super) fn layout_caret_at_buffer_offset(
             let run = TextRun {
                 len: grapheme.len(),
                 font,
-                color: colors.editor_background.into(),
+                color: colors.canvas.into(),
                 background_color: None,
                 underline: None,
                 strikethrough: None,

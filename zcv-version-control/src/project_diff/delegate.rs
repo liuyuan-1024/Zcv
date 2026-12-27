@@ -26,8 +26,8 @@ pub(super) struct ProjectDiffHunkDelegate {
 fn inline_action_bar(height: Pixels, cx: &App) -> (Div, Pixels) {
     let colors = *color::current(cx);
     let bar = Surface::inline(cx)
-        .bg(colors.editor_background)
-        .shell(ButtonSize::Inline.corner_radius())
+        .bg(colors.canvas)
+        .micro_shell()
         .h(height)
         .debug_selector(|| "project-diff-hunk-actions".into())
         .flex()
@@ -79,12 +79,11 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
                 let excerpt = excerpt.clone();
                 let upwards = gap.end < gap.total && lines.end >= gap.end;
                 let button = match icon {
-                    Some(icon) => Button::icon_text((id, row), icon, title),
-                    None => Button::text((id, row), title),
+                    Some(icon) => Button::icon_text((id, row), icon, title, ButtonSize::Inline),
+                    None => Button::text((id, row), title, ButtonSize::Inline),
                 };
                 button
                     .style(ButtonStyle::Ghost)
-                    .size(ButtonSize::Inline)
                     .keyboard_focusable()
                     .on_click(move |_, window, cx| {
                         cx.stop_propagation();
@@ -272,7 +271,7 @@ impl ProjectDiffHunkDelegate {
         let make_button = |id: String, label: &'static str, choice: ConflictChoice| {
             let view_for_click = self.view.clone();
             let path = path.clone();
-            Button::text(id, label)
+            Button::text(id, label, ButtonSize::Inline)
                 .inline_height(button_height)
                 .on_click(move |_, _, cx| {
                     if let Some(view) = view_for_click.upgrade() {
@@ -329,7 +328,7 @@ impl ProjectDiffHunkDelegate {
                              operation: GitHunkOperation| {
             let view = self.view.clone();
             let hunk = hunk_source.clone();
-            Button::text((id, row), text)
+            Button::text((id, row), text, ButtonSize::Inline)
                 .inline_height(button_height)
                 .label(label)
                 .on_click(move |_event, _window, cx| {

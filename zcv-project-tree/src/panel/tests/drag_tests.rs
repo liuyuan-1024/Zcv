@@ -35,7 +35,7 @@ fn drag_preview_cards_follow_window_zoom(cx: &mut gpui::TestAppContext) {
         });
         visual.run_until_parked();
         visual.update(|window, cx| {
-            let background = color::current(cx).elevated_surface_background.into();
+            let background = color::current(cx).elevated.into();
             let line_height = typography::ui_line_at(px(size), cx).scale(window.scale_factor());
             // 圆角背景可能拆成多个绘制片段，同一张卡片的片段共享完整边界。
             let mut cards = Vec::new();

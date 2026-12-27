@@ -9,7 +9,7 @@ use gpui::{
 use zcv_actions::{ClearFind, DeployDocumentFind, DeployDocumentReplace};
 use zcv_editor::Editor;
 use zcv_language::LanguageRegistry;
-use zcv_ui::Button;
+use zcv_ui::{Button, ButtonSize};
 use zcv_workspace::{
     ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView,
 };
@@ -106,13 +106,17 @@ impl Render for DocumentFindButton {
         let find_bar = self.find_bar.clone();
         let visible = find_bar.read(cx).visible();
         let weak = find_bar.downgrade();
-        let find_toggle = Button::icon("toolbar-document-find", "icons/magnifying_glass.svg")
-            .label(if visible {
-                "关闭文档查找"
-            } else {
-                "在文档中查找"
-            })
-            .selected(visible);
+        let find_toggle = Button::icon(
+            "toolbar-document-find",
+            "icons/magnifying_glass.svg",
+            ButtonSize::Compact,
+        )
+        .label(if visible {
+            "关闭文档查找"
+        } else {
+            "在文档中查找"
+        })
+        .selected(visible);
         let on_toggle = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
             if let Some(bar) = weak.upgrade() {
                 bar.update(cx, |bar, cx| bar.toggle_find(window, cx));

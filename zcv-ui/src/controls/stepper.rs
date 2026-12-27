@@ -102,7 +102,7 @@ impl RenderOnce for Stepper {
         });
         let state_for_outside = state.clone();
         Surface::inline(cx)
-            .nested(ButtonSize::Compact.corner_radius(), scale::S2)
+            .control_box()
             .id(self.id)
             .debug_selector(|| "stepper".into())
             .on_mouse_down_out(move |_, window, cx| {
@@ -249,7 +249,8 @@ impl Render for StepperInput {
             div()
                 .debug_selector(|| "stepper-value".into())
                 .child(
-                    Button::text("value", self.display.to_string())
+                    Button::text("value", self.display.to_string(), ButtonSize::Compact)
+                        .micro_radius()
                         .color(color::current(cx).text)
                         .label("输入数值")
                         .keyboard_focusable()
@@ -278,7 +279,7 @@ impl Render for StepperInput {
                     div()
                         .debug_selector(|| "stepper-error".into())
                         .text_color(color::current(cx).status_error)
-                        .text_size(zcv_theme::typography::ui_sm(_window.rem_size()))
+                        .text_size(typography::ui_sm(_window.rem_size()))
                         .child(error),
                 )
             })
@@ -291,7 +292,10 @@ fn step_button(
     label: String,
     action: Option<ButtonAction>,
 ) -> impl IntoElement {
-    let button = Button::icon(id, icon).label(label).keyboard_focusable();
+    let button = Button::icon(id, icon, ButtonSize::Compact)
+        .micro_radius()
+        .label(label)
+        .keyboard_focusable();
     let button = match action {
         Some(action) => button.on_click(move |_, window, cx| action(window, cx)),
         None => button.disabled(true),

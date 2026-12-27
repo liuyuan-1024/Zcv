@@ -43,9 +43,10 @@ impl Render for VersionControlPanel {
         let git_store = project.git_store();
         let store = git_store.read(cx);
         let status = store.active_repository_status();
+        let rows = self.state.borrow().row_snapshot();
+        let has_changes = !rows.is_empty();
         let content = match status {
             Some(GitScanState::Ready(_)) => {
-                let rows = self.state.borrow().row_snapshot();
                 if rows.is_empty() {
                     centered_placeholder(cx)
                         .debug_selector(|| "version-control-no-changes".into())
@@ -116,13 +117,14 @@ impl Render for VersionControlPanel {
                 cx,
             ));
             if let Some(snapshot) = snapshot {
-                body = body.child(render_stats_row(
-                    store.diff_stat_for_repository(workdir),
-                    store.diff_grouping(),
-                    cx.weak_entity(),
-                    window,
-                    cx,
-                ));
+                if has_changes {
+                    body = body.child(render_stats_row(
+                        store.diff_stat_for_repository(workdir),
+                        store.diff_grouping(),
+                        window,
+                        cx,
+                    ));
+                }
                 let key = AbsolutePathBuf::new(workdir.to_path_buf())
                     .expect("仓库工作目录必须是绝对路径");
                 footer = self.commit_states.get(&key).map(|state| {
@@ -156,7 +158,7 @@ impl Render for VersionControlPanel {
 // ═══ 私有渲染辅助函数 ═══════════════════════════════════════════
 
 /// 仓库标题行：项目名按钮打开仓库选择器，分支名按钮打开当前仓库分支选择器，
-/// 右侧依次是拉取、推送、获取远程更新入口。
+/// 右侧依次是拉取、推送、获取远程更新与版本控制图入口。
 fn render_repository_header(
     repository_picker: Entity<RepositoryPicker>,
     branch_picker: Entity<BranchPicker>,
@@ -167,6 +169,7 @@ fn render_repository_header(
     cx: &App,
 ) -> impl IntoElement {
     let colors = color::current(cx);
+    let show_graph = has_branch.is_some();
     let branch = has_branch.map(|has_branch| {
         if has_branch {
             div()
@@ -179,6 +182,36 @@ fn render_repository_header(
                 .disabled(true)
                 .into_any_element()
         }
+    });
+    let actions = (remote_state.has_remote || show_graph).then(|| {
+        let mut actions = Bar::actions().ml_auto().flex_none();
+        if remote_state.has_remote {
+            actions = actions.child(
+                render_remote_operations(remote_state, weak.clone())
+                    .debug_selector(|| "version-control-remote-operations".into()),
+            );
+        }
+        if show_graph {
+            actions = actions.child(
+                div()
+                    .debug_selector(|| "version-control-git-graph-button".into())
+                    .flex_none()
+                    .child(
+                        Button::icon(
+                            "version-control-git-graph",
+                            "icons/git_graph.svg",
+                            ButtonSize::Compact,
+                        )
+                        .label("版本控制图")
+                        .on_click(move |_, window, cx| {
+                            if let Some(panel) = weak.upgrade() {
+                                panel.update(cx, |panel, cx| panel.open_git_graph(window, cx));
+                            }
+                        }),
+                    ),
+            );
+        }
+        actions
     });
     Bar::header_flexible(window, cx)
         .id(ElementId::Name("version-control-repository-header".into()))
@@ -206,14 +239,7 @@ fn render_repository_header(
                     .child(div().min_w_0().child(branch)),
             )
         })
-        .when(remote_state.has_remote, |header| {
-            header.child(
-                render_remote_operations(remote_state, weak)
-                    .debug_selector(|| "version-control-remote-operations".into())
-                    .flex_none()
-                    .ml_auto(),
-            )
-        })
+        .children(actions)
 }
 
 /// 拉取、推送、获取远程更新按钮：只对活动仓库的远程状态生效。
@@ -221,7 +247,7 @@ fn render_remote_operations(
     state: RemoteOperationState,
     weak: WeakEntity<VersionControlPanel>,
 ) -> Div {
-    let mut buttons = div().flex().items_center().gap(scale::S2);
+    let mut buttons = Bar::actions();
     let busy = state.operation.is_some();
     let operation_label = remote_operation_label(&state);
     if state.behind > 0 {
@@ -264,7 +290,6 @@ fn render_remote_operations(
             }),
         );
     }
-    let weak = weak;
     buttons.child(
         Button::icon(
             "version-control-git-fetch",
@@ -316,11 +341,10 @@ fn render_diff_stat(stat: DiffStat, cx: &App) -> Option<[Div; 2]> {
     ])
 }
 
-/// 面板统计行：活动仓库的新增/删除行数，右侧是版本控制图入口。
+/// 变更统计行（仅在有变更时显示）：活动仓库的新增/删除行数，右侧是分组切换入口。
 fn render_stats_row(
     total: DiffStat,
     grouping: Entity<DiffGrouping>,
-    weak: WeakEntity<VersionControlPanel>,
     window: &Window,
     cx: &App,
 ) -> Div {
@@ -347,17 +371,6 @@ fn render_stats_row(
             };
             cx.notify();
         });
-    });
-    let graph_button = Button::icon(
-        "version-control-git-graph",
-        "icons/git_graph.svg",
-        ButtonSize::Compact,
-    )
-    .label("版本控制图")
-    .on_click(move |_, window, cx| {
-        if let Some(panel) = weak.upgrade() {
-            panel.update(cx, |panel, cx| panel.open_git_graph(window, cx));
-        }
     });
 
     let counts = render_diff_stat(total, cx).map(|numbers| {
@@ -396,23 +409,9 @@ fn render_stats_row(
         .child(
             div()
                 .ml_auto()
-                .flex()
-                .flex_wrap()
-                .max_w_full()
-                .justify_end()
-                .gap(scale::S2)
-                .child(
-                    div()
-                        .debug_selector(|| "version-control-grouping-button".into())
-                        .flex_none()
-                        .child(toggle),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| "version-control-git-graph-button".into())
-                        .flex_none()
-                        .child(graph_button),
-                ),
+                .debug_selector(|| "version-control-grouping-button".into())
+                .flex_none()
+                .child(toggle),
         )
 }
 

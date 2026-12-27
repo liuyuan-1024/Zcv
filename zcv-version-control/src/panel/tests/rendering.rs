@@ -6,7 +6,7 @@ use super::{super::*, support::*};
 use crate::test_support::test_project;
 
 #[gpui::test]
-fn stats_row_wraps_and_keeps_graph_button_right_aligned(cx: &mut TestAppContext) {
+fn stats_row_wraps_and_keeps_grouping_button_right_aligned(cx: &mut TestAppContext) {
     init_test_context(cx);
     let (root, _temp) = test_repo();
     let project = test_project(root, cx);
@@ -21,20 +21,20 @@ fn stats_row_wraps_and_keeps_graph_button_right_aligned(cx: &mut TestAppContext)
         (
             cx.debug_bounds("version-control-diff-counts")
                 .expect("应显示变更行数统计"),
-            cx.debug_bounds("version-control-git-graph-button")
-                .expect("应显示版本控制图按钮"),
+            cx.debug_bounds("version-control-grouping-button")
+                .expect("应显示分组切换按钮"),
         )
     };
 
-    let (wide_counts, wide_graph) = bounds(cx, px(420.));
-    assert!(wide_graph.left() >= wide_counts.right());
-    let (counts, graph) = bounds(cx, px(75.));
-    assert!(graph.top() >= counts.bottom(), "版本控制图按钮应换行");
-    assert_eq!(px(75.) - graph.right(), px(420.) - wide_graph.right());
+    let (wide_counts, wide_grouping) = bounds(cx, px(420.));
+    assert!(wide_grouping.left() >= wide_counts.right());
+    let (counts, grouping) = bounds(cx, px(75.));
+    assert!(grouping.top() >= counts.bottom(), "分组切换按钮应换行");
+    assert_eq!(px(75.) - grouping.right(), px(420.) - wide_grouping.right());
 }
 
 #[gpui::test]
-fn stats_row_hides_diff_counts_when_no_line_changes(cx: &mut TestAppContext) {
+fn stats_row_hides_when_no_changes_and_keeps_graph_button(cx: &mut TestAppContext) {
     init_test_context(cx);
     let (root, _temp) = test_repo();
     run_in(&root, &["git", "checkout", "--", "tracked.txt"]);
@@ -48,12 +48,16 @@ fn stats_row_hides_diff_counts_when_no_line_changes(cx: &mut TestAppContext) {
 
     assert!(
         cx.debug_bounds("version-control-diff-counts").is_none(),
-        "无增删行数时应连同统计图标一并隐藏"
+        "无变更时应隐藏变更行数统计"
+    );
+    assert!(
+        cx.debug_bounds("version-control-grouping-button").is_none(),
+        "无变更时应隐藏整条变更统计栏"
     );
     assert!(
         cx.debug_bounds("version-control-git-graph-button")
             .is_some(),
-        "隐藏行数统计时仍应保留版本控制图按钮"
+        "无变更时仓库标题行仍应保留版本控制图按钮"
     );
 }
 

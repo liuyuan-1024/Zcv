@@ -118,7 +118,7 @@ pub(super) fn entry_keys(rows: &[GitRow]) -> Vec<(ProjectDiffKind, String)> {
     rows.iter()
         .filter_map(|row| match row {
             GitRow::Entry(entry) => Some((entry.section, entry.name.clone())),
-            GitRow::Header { .. } | GitRow::Empty(_) => None,
+            GitRow::Header { .. } => None,
         })
         .collect()
 }
@@ -165,7 +165,7 @@ pub(super) fn section_entries(panel: &VersionControlPanel) -> Vec<(ProjectDiffKi
         .iter()
         .filter_map(|row| match row {
             GitRow::Entry(entry) => Some((entry.section, entry.name.clone())),
-            GitRow::Header { .. } | GitRow::Empty(_) => None,
+            GitRow::Header { .. } => None,
         })
         .collect()
 }

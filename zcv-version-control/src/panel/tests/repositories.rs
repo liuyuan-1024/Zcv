@@ -444,6 +444,13 @@ fn empty_state_initializes_repository_and_builds_section_tree(cx: &mut TestAppCo
     cx.run_until_parked(); // init job 完成
     cx.run_until_parked(); // 其触发的重扫落地 → Repositories 事件 → 重建行模型
 
+    let _ = cx.refresh();
+    cx.update(|_, _| {});
+    assert!(
+        cx.debug_bounds("version-control-no-changes").is_some(),
+        "初始化空仓库后应显示无更改默认空状态"
+    );
+
     cx.read_entity(&panel, |panel, cx| {
         assert!(
             panel
@@ -454,14 +461,6 @@ fn empty_state_initializes_repository_and_builds_section_tree(cx: &mut TestAppCo
                 .has_repositories(),
             "焦点不在面板时点击初始化仓库按钮仍应创建仓库"
         );
-        let rows = panel.state.borrow().row_snapshot();
-        let headers: Vec<_> = rows
-            .iter()
-            .filter_map(|row| match row {
-                GitRow::Header { section, .. } => Some(crate::project_diff::diff_title(*section)),
-                GitRow::Empty(_) | GitRow::Entry(_) => None,
-            })
-            .collect();
-        assert_eq!(headers, vec!["冲突区", "暂存区", "工作区"]);
+        assert!(panel.state.borrow().row_snapshot().is_empty());
     });
 }

@@ -33,9 +33,9 @@ fn first_click_on_unfocused_panel_focuses_and_opens(cx: &mut TestAppContext) {
     });
     cx.run_until_parked(); // 扫描完成，行模型就绪。
 
-    // 行布局：三组标题/空提示，加上未暂存组中的一个文件行。
+    // 行布局：工作区标题 + 未暂存组中的一个文件行。
     let row_count = cx.read_entity(&panel, |panel, _| panel.state.borrow().rows().len());
-    assert_eq!(row_count, 6);
+    assert_eq!(row_count, 2);
 
     // 扫描完成后强制重绘：首帧是空态，点击命中测试需要最新帧的行布局。
     // refresh 只入队 effect，需要一次 update 周期 flush 后窗口才真正重绘。
@@ -43,10 +43,10 @@ fn first_click_on_unfocused_panel_focuses_and_opens(cx: &mut TestAppContext) {
     cx.update(|_, _| {});
     cx.run_until_parked();
 
-    // 单击 tracked.txt（第 5 行）内容区（x=100 避开行尾复选框）：
+    // 单击 tracked.txt（第 1 行）内容区（x=100 避开行尾复选框）：
     // 打开差异并保留变更面板焦点（focus_opened_item=false）。
     let click = |cx: &mut VisualTestContext| {
-        let y = list_row_center_y(cx, 5);
+        let y = list_row_center_y(cx, 1);
         cx.simulate_click(point(px(100.), y), Modifiers::default());
         cx.run_until_parked();
     };
@@ -68,7 +68,7 @@ fn first_click_on_unfocused_panel_focuses_and_opens(cx: &mut TestAppContext) {
 
     assert!(!last_focus_opened.get(), "单击打开差异后焦点应留在变更面板");
 
-    let position = point(px(100.), list_row_center_y(cx, 5));
+    let position = point(px(100.), list_row_center_y(cx, 1));
     cx.simulate_event(MouseDownEvent {
         position,
         modifiers: Modifiers::default(),
@@ -140,8 +140,8 @@ fn collapsed_section_keeps_header_checkbox_and_select_all(cx: &mut TestAppContex
     });
     cx.run_until_parked();
 
-    // 冲突组固定在顶部，折叠后的未暂存标题行是第 6 个列表行。
-    assert_hover_tooltip(cx, 4);
+    // 仅工作区非空，折叠后的工作区标题行是第 0 行。
+    assert_hover_tooltip(cx, 0);
 
     // 折叠态下整组操作也必须生效（不能因条目不可见而找不到路径）。
     cx.update_entity(&panel, |panel, cx| {
@@ -319,8 +319,8 @@ fn checkbox_click_stages_file_without_opening_it(cx: &mut TestAppContext) {
     cx.update(|_, _| {});
     cx.run_until_parked();
 
-    // tracked.txt（未暂存组，第 5 行）行尾复选框：窗口 1920 宽，右边缘 6px + 复选框半宽 7px。
-    let y = list_row_center_y(cx, 5);
+    // tracked.txt（工作区，第 1 行）行尾复选框：窗口 1920 宽，右边缘 6px + 复选框半宽 7px。
+    let y = list_row_center_y(cx, 1);
     cx.simulate_click(point(px(1907.), y), Modifiers::default());
     cx.run_until_parked();
     cx.run_until_parked();

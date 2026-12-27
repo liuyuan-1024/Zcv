@@ -114,7 +114,7 @@ fn insert_entry(
     }
 }
 
-/// 树 → 有序行列表：分组头前置，展开的空组显示一行提示，非空组按 DFS 先序展开；折叠的分区只留标题行。
+/// 树 → 有序行列表：跳过空分区，非空分区分组头前置并按 DFS 先序展开；折叠的分区只留标题行。
 pub(super) fn flatten_rows(
     trees: &[SectionTree],
     expanded: &HashSet<(ProjectDiffKind, AbsolutePathBuf)>,
@@ -123,8 +123,11 @@ pub(super) fn flatten_rows(
 ) -> Vec<GitRow> {
     let mut rows = Vec::new();
     for group in trees {
-        let section = group.kind;
         let tree = &group.roots;
+        if tree.is_empty() {
+            continue;
+        }
+        let section = group.kind;
         let section_collapsed = collapsed.contains(&(section, None));
         rows.push(GitRow::Header {
             section,
@@ -134,9 +137,7 @@ pub(super) fn flatten_rows(
             paths: tree.iter().map(|node| node.path.clone()).collect(),
         });
         if !section_collapsed {
-            if tree.is_empty() {
-                rows.push(GitRow::Empty(section));
-            } else if let Some(root) = role_root {
+            if let Some(root) = role_root {
                 let mut files = Vec::new();
                 collect_role_files(tree, root, &mut files);
                 files.sort_by_key(|(role, ..)| *role);
@@ -254,7 +255,7 @@ fn collect_dirs(
     }
 }
 
-/// 统一行模型：分组头和空分组提示不可选择，只有条目行参与树交互。
+/// 统一行模型：分组头不可选择，只有条目行参与树交互。
 #[derive(Clone, Debug)]
 pub(super) enum GitRow {
     Header {
@@ -264,7 +265,6 @@ pub(super) enum GitRow {
         collapsed: bool,
         paths: Rc<[AbsolutePathBuf]>,
     },
-    Empty(ProjectDiffKind),
     Entry(GitTreeRow),
 }
 
@@ -314,7 +314,7 @@ impl TreeRow for GitRow {
     fn depth(&self) -> usize {
         match self {
             GitRow::Entry(entry) => entry.depth,
-            GitRow::Header { .. } | GitRow::Empty(_) => 0,
+            GitRow::Header { .. } => 0,
         }
     }
     fn expanded(&self) -> bool {
@@ -322,10 +322,10 @@ impl TreeRow for GitRow {
     }
 }
 
-/// 行 → 选中/展开键（分组头和空分组提示为 None）。
+/// 行 → 选中/展开键（分组头为 None）。
 pub(super) fn row_entry_key(row: &GitRow) -> Option<(ProjectDiffKind, AbsolutePathBuf)> {
     match row {
         GitRow::Entry(entry) => Some((entry.section, entry.path.clone())),
-        GitRow::Header { .. } | GitRow::Empty(_) => None,
+        GitRow::Header { .. } => None,
     }
 }

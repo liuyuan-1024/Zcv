@@ -118,9 +118,6 @@ impl VersionControlPanel {
                 false,
                 None,
             ),
-            GitRow::Empty(_) => {
-                return None;
-            }
         };
         let store = self.project.read(cx).git_store();
         let store = store.read(cx);

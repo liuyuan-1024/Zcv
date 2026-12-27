@@ -34,6 +34,30 @@ fn stats_row_wraps_and_keeps_graph_button_right_aligned(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn stats_row_hides_diff_counts_when_no_line_changes(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    let (root, _temp) = test_repo();
+    run_in(&root, &["git", "checkout", "--", "tracked.txt"]);
+    let project = test_project(root, cx);
+    let (_, cx) =
+        cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
+    cx.run_until_parked();
+    let _ = cx.refresh();
+    cx.update(|_, _| {});
+    cx.run_until_parked();
+
+    assert!(
+        cx.debug_bounds("version-control-diff-counts").is_none(),
+        "无增删行数时应连同统计图标一并隐藏"
+    );
+    assert!(
+        cx.debug_bounds("version-control-git-graph-button")
+            .is_some(),
+        "隐藏行数统计时仍应保留版本控制图按钮"
+    );
+}
+
+#[gpui::test]
 fn repository_header_wraps_long_names_and_keeps_remote_buttons_right_aligned(
     cx: &mut TestAppContext,
 ) {
@@ -96,8 +120,8 @@ fn hovering_unchecked_checkbox_shows_tooltip(cx: &mut TestAppContext) {
     cx.update(|_, _| {});
     cx.run_until_parked();
 
-    // 未暂存组 tracked.txt 行尾复选框；空的已暂存组占一行提示。
-    assert_hover_tooltip(cx, 5);
+    // 行布局：工作区标题 + tracked.txt。
+    assert_hover_tooltip(cx, 1);
 }
 
 #[gpui::test]
@@ -151,9 +175,9 @@ fn hover_tooltip_survives_row_rebuild(cx: &mut TestAppContext) {
     cx.update(|_, _| {});
     cx.run_until_parked();
 
-    // 先悬停未暂存组的一个文件复选框（第 5 行），确认 tooltip 正常。
-    let row5_y = list_row_center_y(cx, 5);
-    cx.simulate_mouse_move(point(px(1907.), row5_y), None, Modifiers::default());
+    // 先悬停工作区第一个文件复选框（第 1 行），确认 tooltip 正常。
+    let row1_y = list_row_center_y(cx, 1);
+    cx.simulate_mouse_move(point(px(1907.), row1_y), None, Modifiers::default());
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
     let _ = cx.refresh();
@@ -164,23 +188,32 @@ fn hover_tooltip_survives_row_rebuild(cx: &mut TestAppContext) {
         "重建前悬停复选框应显示 tooltip"
     );
 
-    // 触发行重建：暂存第二个文件（空格选中并暂存），行集合变化。
+    // 触发行重建：选中并暂存一个文件，行集合变为：暂存区头/文件、工作区头/剩余文件。
     cx.update(|window, cx| {
         let focus = panel.read(cx).changes_tree_focus.clone();
         window.focus(&focus, cx);
     });
-    cx.simulate_keystrokes("down");
-    cx.simulate_keystrokes("space");
+    cx.dispatch_action(SelectNext);
+    cx.dispatch_action(ToggleStaged);
     cx.run_until_parked();
     cx.run_until_parked();
     let _ = cx.refresh();
     cx.update(|_, _| {});
     cx.run_until_parked();
+    assert_eq!(
+        cx.read_entity(&panel, |panel, _| section_entries(panel))
+            .iter()
+            .filter(|(section, _)| *section == ProjectDiffKind::Staged)
+            .count(),
+        1,
+        "应已暂存一个文件并触发行重建"
+    );
 
-    // 移开鼠标再移回剩余未暂存文件的复选框。
-    cx.simulate_mouse_move(point(px(100.), row5_y), None, Modifiers::default());
+    // 移开鼠标再移回剩余未暂存文件的复选框（第 3 行）。
+    let remaining_y = list_row_center_y(cx, 3);
+    cx.simulate_mouse_move(point(px(100.), remaining_y), None, Modifiers::default());
     cx.run_until_parked();
-    cx.simulate_mouse_move(point(px(1907.), row5_y), None, Modifiers::default());
+    cx.simulate_mouse_move(point(px(1907.), remaining_y), None, Modifiers::default());
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
     let _ = cx.refresh();
@@ -211,8 +244,8 @@ fn hover_tooltip_with_partially_staged_file(cx: &mut TestAppContext) {
     cx.update(|_, _| {});
     cx.run_until_parked();
 
-    // 行布局：冲突头/空、已暂存头、已暂存 tracked.txt、未暂存头、未暂存 tracked.txt（第 5 行）。
-    let y = list_row_center_y(cx, 5);
+    // 行布局：已暂存头、已暂存 tracked.txt、未暂存头、未暂存 tracked.txt（第 3 行）。
+    let y = list_row_center_y(cx, 3);
     cx.simulate_mouse_move(point(px(1907.), y), None, Modifiers::default());
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
@@ -238,21 +271,26 @@ fn hovering_checked_checkbox_shows_tooltip(cx: &mut TestAppContext) {
     cx.update(|_, _| {});
     cx.run_until_parked();
 
-    // 先暂存文件（空格），行移到已暂存组（带对勾）。
+    // 先暂存文件，行移到已暂存组（带对勾）。
     cx.update(|window, cx| {
         let focus = panel.read(cx).changes_tree_focus.clone();
         window.focus(&focus, cx);
     });
-    cx.simulate_keystrokes("down");
-    cx.simulate_keystrokes("space");
+    cx.dispatch_action(SelectNext);
+    cx.dispatch_action(ToggleStaged);
     cx.run_until_parked();
     cx.run_until_parked();
     let _ = cx.refresh();
     cx.update(|_, _| {});
     cx.run_until_parked();
+    assert_eq!(
+        cx.read_entity(&panel, |panel, _| section_entries(panel)),
+        vec![(ProjectDiffKind::Staged, "tracked.txt".into())],
+        "文件应已进入暂存区"
+    );
 
-    // 已暂存组复选框（带对勾）。
-    assert_hover_tooltip(cx, 4);
+    // 已暂存组复选框（带对勾）：行布局为暂存区头 + tracked.txt（第 1 行）。
+    assert_hover_tooltip(cx, 1);
 }
 
 #[gpui::test]

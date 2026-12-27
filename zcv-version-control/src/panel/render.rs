@@ -21,10 +21,7 @@ use zcv_ui::{
 };
 use zcv_workspace::OpenOptions;
 
-use super::{
-    COMMIT_LINES, GitRow, ProjectDiffKind, Role, VersionControlPanel, row_entry_key,
-    section_empty_message,
-};
+use super::{COMMIT_LINES, GitRow, ProjectDiffKind, Role, VersionControlPanel, row_entry_key};
 use crate::{
     branch_picker::BranchPicker, project_diff::diff_title, repository_picker::RepositoryPicker,
 };
@@ -49,21 +46,28 @@ impl Render for VersionControlPanel {
         let content = match status {
             Some(GitScanState::Ready(_)) => {
                 let rows = self.state.borrow().row_snapshot();
-                let render_context = GitPanelRenderContext {
-                    grouped: *store.diff_grouping().read(cx) == DiffGrouping::Role,
-                    state: Rc::clone(&self.state),
-                    rows,
-                    focus: self.changes_tree_focus.clone(),
-                    weak: cx.weak_entity(),
-                };
-                render_list(
-                    &self.scroll,
-                    render_context,
-                    self.changes_tree_focus.is_focused(window),
-                    window,
-                    cx,
-                )
-                .into_any_element()
+                if rows.is_empty() {
+                    centered_placeholder(cx)
+                        .debug_selector(|| "version-control-no-changes".into())
+                        .child("没有更改")
+                        .into_any_element()
+                } else {
+                    let render_context = GitPanelRenderContext {
+                        grouped: *store.diff_grouping().read(cx) == DiffGrouping::Role,
+                        state: Rc::clone(&self.state),
+                        rows,
+                        focus: self.changes_tree_focus.clone(),
+                        weak: cx.weak_entity(),
+                    };
+                    render_list(
+                        &self.scroll,
+                        render_context,
+                        self.changes_tree_focus.is_focused(window),
+                        window,
+                        cx,
+                    )
+                    .into_any_element()
+                }
             }
             Some(GitScanState::Pending) => render_centered_message("正在读取 Git 状态…", cx),
             Some(GitScanState::Failed(error)) => render_centered_message(error.clone(), cx),
@@ -356,22 +360,23 @@ fn render_stats_row(
         }
     });
 
-    let counts = div()
-        .flex()
-        .flex_none()
-        .flex_wrap()
-        .max_w_full()
-        .items_center()
-        .gap_y(scale::S2)
-        .child(
-            IconFrame::new(SvgIcon::new("icons/diff.svg"))
-                .id(ElementId::Name("version-control-total-diff".into()))
-                .label("变更行数统计"),
-        )
-        .when_some(render_diff_stat(total, cx), |counts, numbers| {
-            // 复用 IconFrame 单侧透明留白作为数字间距，使 `±` 到 `+N` 与 `+N` 到 `−M` 等距。
-            let number_gap = content_inset(window, cx) - control_inset(window, cx);
-            counts.child(
+    let counts = render_diff_stat(total, cx).map(|numbers| {
+        // 复用 IconFrame 单侧透明留白作为数字间距，使 `±` 到 `+N` 与 `+N` 到 `−M` 等距。
+        let number_gap = content_inset(window, cx) - control_inset(window, cx);
+        div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .max_w_full()
+            .items_center()
+            .gap_y(scale::S2)
+            .debug_selector(|| "version-control-diff-counts".into())
+            .child(
+                IconFrame::new(SvgIcon::new("icons/diff.svg"))
+                    .id(ElementId::Name("version-control-total-diff".into()))
+                    .label("变更行数统计"),
+            )
+            .child(
                 div()
                     .flex()
                     .flex_wrap()
@@ -380,14 +385,14 @@ fn render_stats_row(
                     .gap_y(scale::S2)
                     .children(numbers),
             )
-        });
+    });
 
     Bar::header_flexible(window, cx)
         .relative()
         .flex_wrap()
         .gap_x(scale::S6)
         .gap_y(scale::S2)
-        .child(counts.debug_selector(|| "version-control-diff-counts".into()))
+        .children(counts)
         .child(
             div()
                 .ml_auto()
@@ -530,25 +535,15 @@ fn render_row(
             if role.is_some() {
                 frame = frame.tree_depth(1);
             }
-            if *file_count > 0 {
-                frame = frame.trailing(Badge::new(file_count.to_string()));
-                if section != ProjectDiffKind::Conflict {
-                    frame =
-                        frame.trailing(group_checkbox(section, role, render_context.weak.clone()));
-                }
+            frame = frame.trailing(Badge::new(file_count.to_string()));
+            if section != ProjectDiffKind::Conflict {
+                frame = frame.trailing(group_checkbox(section, role, render_context.weak.clone()));
             }
             frame
                 .interactive(format!("version-control-header-row-{id}"), window, cx)
                 .on_primary_press(move |_, _, cx| toggle(cx))
                 .into_any_element()
         }
-        // 空分组提示只是树内容的一部分，不参与选择、焦点或鼠标交互；通过 tree_depth(0) 与分组标题文字左对齐。
-        GitRow::Empty(section) => TreeRowFrame::default()
-            .tree_depth(0)
-            .content(section_empty_message(*section))
-            .render(window, cx)
-            .text_color(color::current(cx).text_placeholder)
-            .into_any_element(),
         GitRow::Entry(entry) => {
             let section = entry.section;
             let path = entry.path.clone();

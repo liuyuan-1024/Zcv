@@ -98,14 +98,6 @@ struct CommitState {
 
 impl EventEmitter<VersionControlEvent> for VersionControlPanel {}
 
-fn section_empty_message(kind: ProjectDiffKind) -> &'static str {
-    match kind {
-        ProjectDiffKind::Staged => "暂存区没有更改",
-        ProjectDiffKind::Unstaged => "工作区没有更改",
-        ProjectDiffKind::Conflict => "冲突区没有未解决的冲突",
-    }
-}
-
 impl VersionControlPanel {
     pub(crate) fn new(
         project: Entity<Project>,

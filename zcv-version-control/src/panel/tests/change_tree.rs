@@ -14,7 +14,7 @@ fn build_rows(root: &Path, snapshot: &RepositorySnapshot) -> Vec<GitRow> {
 }
 
 #[test]
-fn headers_always_appear_and_partially_staged_entries_duplicate_across_sections() {
+fn only_non_empty_sections_appear_and_partially_staged_entries_duplicate_across_sections() {
     let root = absolute(PathBuf::from("/project")).into_path_buf();
     let partial = FileStatus::Tracked {
         index_status: StatusCode::Modified,
@@ -27,10 +27,10 @@ fn headers_always_appear_and_partially_staged_entries_duplicate_across_sections(
         .iter()
         .filter_map(|row| match row {
             GitRow::Header { section, .. } => Some(crate::project_diff::diff_title(*section)),
-            GitRow::Empty(_) | GitRow::Entry(_) => None,
+            GitRow::Entry(_) => None,
         })
         .collect();
-    assert_eq!(headers, vec!["冲突区", "暂存区", "工作区"]);
+    assert_eq!(headers, vec!["暂存区", "工作区"]);
 
     // 条目位于 src/ 下，折叠时两组各出现一个 src 目录行。
     let entries = entry_keys(&rows);
@@ -67,77 +67,14 @@ fn headers_always_appear_and_partially_staged_entries_duplicate_across_sections(
 }
 
 #[test]
-fn expanded_empty_sections_show_unselectable_prompt_rows() {
+fn empty_sections_are_omitted_from_rows() {
     let trees = build_section_trees(None, std::iter::empty());
     let rows = flatten_rows(&trees, &HashSet::new(), &HashSet::new(), None);
-
-    assert_eq!(
-        section_empty_message(ProjectDiffKind::Staged),
-        "暂存区没有更改"
-    );
-    assert_eq!(
-        section_empty_message(ProjectDiffKind::Unstaged),
-        "工作区没有更改"
-    );
-    assert_eq!(rows.len(), 6);
-    assert!(matches!(
-        rows[0],
-        GitRow::Header {
-            section: ProjectDiffKind::Conflict,
-            file_count: 0,
-            ..
-        }
-    ));
-    assert!(matches!(rows[1], GitRow::Empty(ProjectDiffKind::Conflict)));
-    assert!(matches!(
-        rows[2],
-        GitRow::Header {
-            section: ProjectDiffKind::Staged,
-            file_count: 0,
-            ..
-        }
-    ));
-    assert!(matches!(rows[3], GitRow::Empty(ProjectDiffKind::Staged)));
-    assert!(matches!(
-        rows[4],
-        GitRow::Header {
-            section: ProjectDiffKind::Unstaged,
-            file_count: 0,
-            ..
-        }
-    ));
-    assert!(matches!(rows[5], GitRow::Empty(ProjectDiffKind::Unstaged)));
-    assert!(rows.iter().all(|row| row_entry_key(row).is_none()));
+    assert!(rows.is_empty());
 
     let collapsed = HashSet::from([(ProjectDiffKind::Staged, None)]);
     let rows = flatten_rows(&trees, &HashSet::new(), &collapsed, None);
-    assert_eq!(rows.len(), 5);
-    assert!(matches!(
-        rows[0],
-        GitRow::Header {
-            section: ProjectDiffKind::Conflict,
-            file_count: 0,
-            ..
-        }
-    ));
-    assert!(matches!(rows[1], GitRow::Empty(ProjectDiffKind::Conflict)));
-    assert!(matches!(
-        rows[2],
-        GitRow::Header {
-            section: ProjectDiffKind::Staged,
-            file_count: 0,
-            ..
-        }
-    ));
-    assert!(matches!(
-        rows[3],
-        GitRow::Header {
-            section: ProjectDiffKind::Unstaged,
-            file_count: 0,
-            ..
-        }
-    ));
-    assert!(matches!(rows[4], GitRow::Empty(ProjectDiffKind::Unstaged)));
+    assert!(rows.is_empty());
 }
 
 #[test]
@@ -358,7 +295,7 @@ fn consecutive_single_change_directories_are_display_compressed() {
         .iter()
         .filter_map(|row| match row {
             GitRow::Entry(entry) => Some((entry.name.as_str(), entry.path.as_path(), entry.depth)),
-            GitRow::Header { .. } | GitRow::Empty(_) => None,
+            GitRow::Header { .. } => None,
         })
         .collect();
     assert_eq!(entries.len(), 2);

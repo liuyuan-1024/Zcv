@@ -429,7 +429,7 @@ fn asynchronous_files_refresh_current_picker_query_and_keep_single_input(cx: &mu
         assert!(Arc::ptr_eq(&input, picker.search_input()));
         assert_eq!(picker.search_input().text(cx), "second");
         assert!(
-            picker.delegate().state.load_state == FileLoadState::Ready,
+            picker.delegate().file_index.scan_state == ScanState::Fresh,
             "后台扫描应已完成"
         );
         assert!(picker.delegate().results.iter().any(
@@ -805,7 +805,7 @@ fn palette_merges_input_and_results_centered_on_trigger(cx: &mut TestAppContext)
 
     search.update(visual, |search, cx| {
         search.picker.update(cx, |picker, cx| {
-            picker.delegate_mut().state.set_files(
+            picker.delegate_mut().file_index.finish_scan(
                 vec![
                     PathBuf::from("/project/main-one.rs"),
                     PathBuf::from("/project/main-two.rs"),
@@ -855,16 +855,22 @@ fn palette_merges_input_and_results_centered_on_trigger(cx: &mut TestAppContext)
 
 #[test]
 fn ranked_file_result_survives_file_cache_replacement() {
-    let mut state = FileSearchState::new();
-    state.set_files(
+    let mut index = FileIndex::new();
+    index.finish_scan(
         vec![PathBuf::from("/project/src/main.rs")],
         &[PathBuf::from("/project")],
     );
-    let results = ranked_results(&state.files, &[], "main");
-    state.begin_scan();
+    let results = ranked_results(index.files(), &[], "main");
+    index.mark_stale();
+    assert_eq!(
+        ranked_results(index.files(), &[], "main").len(),
+        1,
+        "失效但尚未落地新快照时应保留旧候选"
+    );
+    index.finish_scan(Vec::new(), &[PathBuf::from("/project")]);
     assert!(
-        ranked_results(&state.files, &[], "main").is_empty(),
-        "刷新缓存后不应继续产出旧候选"
+        ranked_results(index.files(), &[], "main").is_empty(),
+        "新快照落地后应原子替换旧候选"
     );
 
     let SearchResult::File { file, location } = &results[0] else {
@@ -1059,7 +1065,7 @@ fn palette_layout_and_result_typography_follow_window_zoom(cx: &mut TestAppConte
     ] {
         search.update_in(visual, |search, _, cx| {
             search.picker.update(cx, |picker, cx| {
-                picker.delegate_mut().state.set_files(
+                picker.delegate_mut().file_index.finish_scan(
                     vec![PathBuf::from("/project/src/zoom-target.rs")],
                     &[PathBuf::from("/project")],
                 );
@@ -1512,4 +1518,104 @@ fn palette_expands_symmetrically_from_compact_trigger_and_respects_reduce_motion
         .debug_bounds("quick-access-palette")
         .expect("减弱动态效果下浮层应直接完成布局");
     assert!((reduced.size.width - expected_expanded).abs() <= px(1.0));
+}
+
+#[gpui::test]
+fn filesystem_refresh_keeps_previous_results_and_preserves_selection(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let languages = Arc::new(LanguageRegistry::new());
+    cx.update(|cx| zcv_editor::init(cx, languages.clone()));
+    let directory = tempfile::tempdir().expect("应能创建临时目录");
+    let alpha = directory.path().join("alpha-match.rs");
+    let beta = directory.path().join("beta-match.rs");
+    fs::write(&alpha, "fn alpha() {}\n").expect("应能写入文件");
+    fs::write(&beta, "fn beta() {}\n").expect("应能写入文件");
+
+    let (search, visual) = cx.add_window_view(|window, cx| {
+        let workspace = cx.new(|cx| empty_workspace(languages.clone(), window, cx));
+        let project = cx.new(|cx| {
+            Project::new_with_watcher(
+                vec![directory.path().to_path_buf()],
+                Arc::new(QuietWatcher),
+                languages,
+                cx,
+            )
+            .expect("应能创建项目")
+        });
+        QuickAccess::new(
+            project,
+            workspace.read(cx).active_pane().clone(),
+            workspace.downgrade(),
+            PopoverLayer::default(),
+            window,
+            cx,
+        )
+    });
+
+    search.update_in(visual, |search, window, cx| {
+        search.focus(window, cx);
+        search.picker.update(cx, |picker, cx| {
+            picker.set_query("match", cx);
+        });
+    });
+    visual.run_until_parked();
+
+    // 选中第二项，模拟用户在浏览结果时触发文件系统失效与后台重扫。
+    visual.dispatch_action(picker::SelectNext);
+    let selected_before = visual.read_entity(&search, |search, cx| {
+        let delegate = search.picker.read(cx).delegate();
+        assert_eq!(delegate.results.len(), 2);
+        assert_eq!(delegate.selected_index, 1);
+        delegate.results[1].clone()
+    });
+
+    // 失效并启动重扫的瞬间，旧快照仍应保留，列表不会塌陷清空。
+    search.update_in(visual, |search, _, cx| {
+        search.picker.update(cx, |picker, cx| {
+            let delegate = picker.delegate_mut();
+            delegate.file_index.mark_stale();
+            delegate.ensure_files_fresh(cx);
+            assert_eq!(
+                delegate.file_index.scan_state,
+                ScanState::Scanning,
+                "应进入后台扫描状态"
+            );
+            assert_eq!(
+                delegate.results.len(),
+                2,
+                "后台重扫期间不应清空已有搜索结果"
+            );
+            assert!(
+                !delegate.file_index.is_initial_loading(),
+                "已有快照时不应回退到首次加载占位态"
+            );
+            // 扫描进行中再次收到失效信号，应合并为 ScanningStale 而非取消在途任务。
+            delegate.file_index.mark_stale();
+            assert_eq!(delegate.file_index.scan_state, ScanState::ScanningStale);
+        });
+    });
+
+    // 在合并补扫落地前新增第三个匹配文件。
+    let gamma = directory.path().join("gamma-match.rs");
+    fs::write(&gamma, "fn gamma() {}\n").expect("应能写入新增文件");
+    visual.run_until_parked();
+
+    visual.read_entity(&search, |search, cx| {
+        let delegate = search.picker.read(cx).delegate();
+        assert_eq!(
+            delegate.file_index.scan_state,
+            ScanState::Fresh,
+            "合并补扫完成后应回到 Fresh 状态"
+        );
+        assert_eq!(
+            delegate.results.len(),
+            3,
+            "合并补扫应拾取扫描期间新增的文件"
+        );
+        assert_eq!(
+            delegate.results.get(delegate.selected_index),
+            Some(&selected_before),
+            "后台更新结果后应按候选项身份保留用户当前选中项"
+        );
+    });
 }

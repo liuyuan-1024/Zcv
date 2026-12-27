@@ -27,7 +27,7 @@ use zcv_ui::{
     TextTone, bar_height, overlay,
 };
 
-use crate::{OpenOptions, Pane, Workspace};
+use crate::{OpenOptions, Pane, Workspace, WorkspaceEvent};
 
 const TRIGGER_WIDTH: DefiniteLength = scale::structural(280.0);
 const EXPANDED_WIDTH: DefiniteLength = scale::structural(540.0);
@@ -78,16 +78,20 @@ impl FileCandidate {
     }
 }
 
-struct FileSearchState {
-    files: Vec<Arc<FileCandidate>>,
-    load_state: FileLoadState,
+/// 文件候选索引：分离「已就绪快照」与「扫描新鲜度状态机」，
+/// 失效和重扫期间保留旧快照并在后台合并并发变更，新快照就绪后原子替换。
+struct FileIndex {
+    snapshot: Option<Vec<Arc<FileCandidate>>>,
+    scan_state: ScanState,
+    scan_task: Option<Task<()>>,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum FileLoadState {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ScanState {
+    Fresh,
     Stale,
-    Loading,
-    Ready,
+    Scanning,
+    ScanningStale,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -400,36 +404,62 @@ fn ranked_symbols(symbols: &[Arc<SymbolCandidate>], query: &str) -> Vec<SearchRe
         .collect()
 }
 
-impl FileSearchState {
+impl FileIndex {
     fn new() -> Self {
         Self {
-            files: Vec::new(),
-            load_state: FileLoadState::Stale,
+            snapshot: None,
+            scan_state: ScanState::Stale,
+            scan_task: None,
         }
     }
 
-    fn begin_scan(&mut self) {
-        self.files.clear();
-        self.load_state = FileLoadState::Loading;
+    fn files(&self) -> &[Arc<FileCandidate>] {
+        self.snapshot.as_deref().unwrap_or(&[])
     }
 
-    fn invalidate(&mut self) {
-        self.files.clear();
-        self.load_state = FileLoadState::Stale;
+    fn is_initial_loading(&self) -> bool {
+        self.snapshot.is_none()
+            && matches!(
+                self.scan_state,
+                ScanState::Scanning | ScanState::ScanningStale
+            )
     }
 
-    fn set_files(&mut self, paths: Vec<PathBuf>, roots: &[PathBuf]) {
-        self.files = paths
-            .into_iter()
-            .map(|path| Arc::new(FileCandidate::new(path, roots)))
-            .collect();
-        self.load_state = FileLoadState::Ready;
+    fn mark_stale(&mut self) {
+        self.scan_state = match self.scan_state {
+            ScanState::Fresh | ScanState::Stale => ScanState::Stale,
+            ScanState::Scanning | ScanState::ScanningStale => ScanState::ScanningStale,
+        };
+    }
+
+    fn begin_scan(&mut self, task: Task<()>) {
+        self.scan_state = ScanState::Scanning;
+        self.scan_task = Some(task);
+    }
+
+    /// 落地一次后台扫描结果；返回 `(是否首次建立快照, 期间是否又收到失效信号需要补扫)`。
+    fn finish_scan(&mut self, paths: Vec<PathBuf>, roots: &[PathBuf]) -> (bool, bool) {
+        let was_initial = self.snapshot.is_none();
+        let rescan_needed = self.scan_state == ScanState::ScanningStale;
+        self.snapshot = Some(
+            paths
+                .into_iter()
+                .map(|path| Arc::new(FileCandidate::new(path, roots)))
+                .collect(),
+        );
+        self.scan_task = None;
+        self.scan_state = if rescan_needed {
+            ScanState::Stale
+        } else {
+            ScanState::Fresh
+        };
+        (was_initial, rescan_needed)
     }
 }
 
 /// 快速访问的业务数据；输入、列表和通用选择交互由 Picker 拥有。
 struct QuickAccessDelegate {
-    state: FileSearchState,
+    file_index: FileIndex,
     symbols: SymbolSearchState,
     workspace: WeakEntity<Workspace>,
     active_pane: Entity<Pane>,
@@ -439,7 +469,6 @@ struct QuickAccessDelegate {
     last_query: String,
     selected_index: usize,
     project: Entity<Project>,
-    scan_task: Option<Task<()>>,
     symbol_task: Option<Task<()>>,
     _project_subscription: Subscription,
     _workspace_subscription: Option<Subscription>,
@@ -462,24 +491,28 @@ impl QuickAccessDelegate {
                         | ProjectEvent::WorktreeRemoved { .. }
                         | ProjectEvent::WorktreeRootChanged { .. }
                 ) {
-                    picker.delegate_mut().invalidate_files();
+                    picker.delegate_mut().file_index.mark_stale();
                     let query = picker.search_input().text(cx);
                     if picker.search_input().focus_handle(cx).is_focused(window)
                         && matches!(input_mode(&query), InputMode::Mixed { .. })
+                        && let Some(was_initial) = picker.delegate_mut().ensure_files_fresh(cx)
+                        && picker
+                            .delegate_mut()
+                            .reconcile_mixed_results(&query, was_initial)
                     {
-                        picker.refresh(cx);
+                        picker.matches_updated(cx);
                     }
                 }
             });
         let workspace_subscription = workspace.upgrade().map(|workspace| {
-            cx.subscribe(&workspace, |picker, _, event: &crate::WorkspaceEvent, _| {
-                if let crate::WorkspaceEvent::ActivePaneChanged { pane } = event {
+            cx.subscribe(&workspace, |picker, _, event: &WorkspaceEvent, _| {
+                if let WorkspaceEvent::ActivePaneChanged { pane } = event {
                     picker.delegate_mut().active_pane = pane.clone();
                 }
             })
         });
         Self {
-            state: FileSearchState::new(),
+            file_index: FileIndex::new(),
             symbols: SymbolSearchState::new(),
             workspace,
             active_pane,
@@ -489,7 +522,6 @@ impl QuickAccessDelegate {
             last_query: String::new(),
             selected_index: 0,
             project,
-            scan_task: None,
             symbol_task: None,
             _project_subscription: project_subscription,
             _workspace_subscription: workspace_subscription,
@@ -500,12 +532,12 @@ impl QuickAccessDelegate {
         &self.active_pane
     }
 
-    fn invalidate_files(&mut self) {
-        self.scan_task = None;
-        self.state.invalidate();
-    }
-
-    fn start_scan(&mut self, cx: &mut Context<Picker<Self>>) {
+    /// 当索引处于 `Stale` 时确保刷新；若无项目根则同步落空并返回 `Some(was_initial)`，
+    /// 否则在后台启动单次扫描并返回 `None`。
+    fn ensure_files_fresh(&mut self, cx: &mut Context<Picker<Self>>) -> Option<bool> {
+        if self.file_index.scan_state != ScanState::Stale {
+            return None;
+        }
         let roots: Vec<PathBuf> = self
             .project
             .read(cx)
@@ -513,20 +545,54 @@ impl QuickAccessDelegate {
             .map(Path::to_path_buf)
             .collect();
         if roots.is_empty() {
-            self.state.set_files(Vec::new(), &[]);
-            return;
+            let (was_initial, _) = self.file_index.finish_scan(Vec::new(), &[]);
+            return Some(was_initial);
         }
         let scan = self.project.read(cx).searchable_file_paths(cx);
-        self.state.begin_scan();
-        self.scan_task = Some(cx.spawn(async move |picker, cx| {
+        let task = cx.spawn(async move |picker, cx| {
             let files = scan.await;
             let _ = picker.update(cx, |picker, cx| {
-                let delegate = picker.delegate_mut();
-                delegate.scan_task = None;
-                delegate.state.set_files(files, &roots);
-                picker.refresh(cx);
+                let query = picker.search_input().text(cx);
+                let in_mixed = matches!(input_mode(&query), InputMode::Mixed { .. });
+                let (was_initial, rescan_needed) =
+                    picker.delegate_mut().file_index.finish_scan(files, &roots);
+                if in_mixed {
+                    let mut changed = picker
+                        .delegate_mut()
+                        .reconcile_mixed_results(&query, was_initial);
+                    if rescan_needed
+                        && let Some(empty_initial) = picker.delegate_mut().ensure_files_fresh(cx)
+                    {
+                        changed |= picker
+                            .delegate_mut()
+                            .reconcile_mixed_results(&query, empty_initial);
+                    }
+                    if changed {
+                        picker.matches_updated(cx);
+                    }
+                }
             });
-        }));
+        });
+        self.file_index.begin_scan(task);
+        None
+    }
+
+    /// 用最新文件快照重新计算混合搜索结果：结果无变化时返回 false 避免重排；
+    /// 结果变化时优先按候选项身份保留当前选中项。
+    fn reconcile_mixed_results(&mut self, query: &str, was_initial: bool) -> bool {
+        let new_results = ranked_results(self.file_index.files(), &self.commands, query);
+        if new_results == self.results {
+            return was_initial;
+        }
+        let previous = self.results.get(self.selected_index).cloned();
+        self.results = new_results;
+        self.selected_index = previous
+            .and_then(|item| self.results.iter().position(|candidate| candidate == &item))
+            .unwrap_or_else(|| {
+                self.selected_index
+                    .min(self.results.len().saturating_sub(1))
+            });
+        true
     }
 
     fn active_item_supports_line_column(&self, cx: &App) -> bool {
@@ -593,9 +659,8 @@ impl PickerDelegate for QuickAccessDelegate {
 
     fn update_matches(&mut self, query: String, cx: &mut Context<Picker<Self>>) {
         let mode = input_mode(&query);
-        if matches!(mode, InputMode::Mixed { .. }) && self.state.load_state == FileLoadState::Stale
-        {
-            self.start_scan(cx);
+        if matches!(mode, InputMode::Mixed { .. }) {
+            let _ = self.ensure_files_fresh(cx);
         }
         if matches!(mode, InputMode::Symbols(_)) {
             self.ensure_symbols_loaded(cx);
@@ -605,7 +670,7 @@ impl PickerDelegate for QuickAccessDelegate {
             InputMode::Empty => self.recent_open_files(cx),
             InputMode::Commands("") => self.ordered_commands(),
             InputMode::Mixed { .. } | InputMode::Commands(_) => {
-                ranked_results(&self.state.files, &self.commands, &query)
+                ranked_results(self.file_index.files(), &self.commands, &query)
             }
             InputMode::LineColumn(location) => {
                 if !self.active_item_supports_line_column(cx) {
@@ -710,9 +775,7 @@ impl PickerDelegate for QuickAccessDelegate {
             },
             InputMode::Empty => "输入文件或命令 · > 命令 · @ 符号 · : 行列",
             InputMode::Commands("") => "输入命令名称",
-            InputMode::Mixed { .. } if self.state.load_state == FileLoadState::Loading => {
-                "正在查找文件…"
-            }
+            InputMode::Mixed { .. } if self.file_index.is_initial_loading() => "正在查找文件…",
             _ => "无搜索结果",
         };
         Some(
@@ -1080,7 +1143,7 @@ impl QuickAccess {
             search.picker.update(cx, |picker, cx| {
                 let query = picker.search_input().text(cx);
                 if matches!(input_mode(&query), InputMode::Mixed { .. }) {
-                    picker.delegate_mut().invalidate_files();
+                    picker.delegate_mut().file_index.mark_stale();
                 }
                 picker.refresh(cx);
             });

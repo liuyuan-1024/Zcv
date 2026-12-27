@@ -1,11 +1,11 @@
+#[cfg(windows)]
+use std::fs::{File, OpenOptions};
+use std::path::Path;
 #[cfg(unix)]
 use std::{
     fs::{self, Permissions},
     path::PathBuf,
 };
-#[cfg(windows)]
-use std::fs::{File, OpenOptions};
-use std::path::Path;
 
 pub(crate) struct WriteBlocker {
     #[cfg(unix)]

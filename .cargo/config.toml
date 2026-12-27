@@ -1,5 +1,5 @@
 [alias]
-rd = "run -p Zcv --no-default-features"
-rr = "run --release -p Zcv"
+rd = "run -p zcv --no-default-features"
+rr = "run --release -p zcv"
 cp = "clippy"
 cpa = "clippy --workspace --all-targets"

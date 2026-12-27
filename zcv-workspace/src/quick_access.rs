@@ -6,11 +6,13 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use gpui::{
-    AnyElement, App, Bounds, Context, DismissEvent, Entity, EntityId, FontWeight, HighlightStyle,
-    Pixels, Render, StyledText, Subscription, Task, WeakEntity, Window, canvas, div, prelude::*,
+    AnyElement, App, Bounds, Context, DefiniteLength, DismissEvent, Entity, EntityId, FontWeight,
+    HighlightStyle, Pixels, Render, StyledText, Subscription, Task, WeakEntity, Window, canvas,
+    div, point, prelude::*,
 };
 use zcv_actions::{CommandMetadata, FocusQuickAccess, commands};
 use zcv_fuzzy::{MatchScore, Matcher};
@@ -27,7 +29,9 @@ use zcv_ui::{
 
 use crate::{OpenOptions, Pane, Workspace};
 
-const PREFERRED_WIDTH: gpui::DefiniteLength = scale::structural(540.0);
+const TRIGGER_WIDTH: DefiniteLength = scale::structural(280.0);
+const EXPANDED_WIDTH: DefiniteLength = scale::structural(540.0);
+const EXPAND_DURATION: Duration = Duration::from_millis(140);
 const MAX_RESULTS: usize = 100;
 const MAX_SYMBOL_INDENT_DEPTH: usize = 6;
 const QUICK_ACCESS_PLACEHOLDER: &str = "搜索文件、命令（>）、符号（@）或行列（:）";
@@ -1044,6 +1048,7 @@ pub(crate) struct QuickAccess {
     host: PopoverHost,
     workspace: WeakEntity<Workspace>,
     slot_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    expand_started_at: Option<Instant>,
     _focus_subscription: Subscription,
     _blur_subscription: Subscription,
     _picker_subscription: Subscription,
@@ -1064,7 +1069,7 @@ impl QuickAccess {
                 QuickAccessDelegate::new(project, initial_pane, workspace.clone(), window, cx);
             Picker::new(
                 delegate,
-                scale::to_pixels(PREFERRED_WIDTH, window),
+                scale::to_pixels(EXPANDED_WIDTH, window),
                 window,
                 cx,
             )
@@ -1083,6 +1088,7 @@ impl QuickAccess {
         });
         let blur_subscription = cx.on_blur(&input_focus, window, |search, _, cx| {
             search.host.clear();
+            search.expand_started_at = None;
             search.picker.update(cx, |picker, cx| {
                 let query = picker.search_input().text(cx);
                 if matches!(
@@ -1107,6 +1113,7 @@ impl QuickAccess {
             host,
             workspace,
             slot_bounds: Rc::new(Cell::new(None)),
+            expand_started_at: None,
             _focus_subscription: focus_subscription,
             _blur_subscription: blur_subscription,
             _picker_subscription: picker_subscription,
@@ -1114,13 +1121,21 @@ impl QuickAccess {
         }
     }
 
+    fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was_open = self.host.is_open();
+        self.host.activate(window, cx);
+        if !was_open {
+            self.expand_started_at = Some(cx.background_executor().now());
+        }
+        window.focus(&self.picker.read(cx).search_input().focus_handle(cx), cx);
+        cx.notify();
+    }
+
     fn open_with_query(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.picker.update(cx, |picker, cx| {
             picker.set_query(query, cx);
         });
-        self.host.activate(window, cx);
-        window.focus(&self.picker.read(cx).search_input().focus_handle(cx), cx);
-        cx.notify();
+        self.activate(window, cx);
     }
 
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1135,9 +1150,7 @@ impl QuickAccess {
                 picker.refresh(cx);
             }
         });
-        self.host.activate(window, cx);
-        window.focus(&self.picker.read(cx).search_input().focus_handle(cx), cx);
-        cx.notify();
+        self.activate(window, cx);
     }
 
     pub(crate) fn focus_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1154,6 +1167,7 @@ impl QuickAccess {
 
     fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.host.dismiss(window, cx);
+        self.expand_started_at = None;
         self.picker.update(cx, |picker, cx| {
             picker.set_query("", cx);
         });
@@ -1170,13 +1184,47 @@ impl QuickAccess {
         cx.notify();
     }
 
+    fn expand_progress(
+        &self,
+        target_width: Pixels,
+        trigger_width: Pixels,
+        window: &mut Window,
+        cx: &App,
+    ) -> f32 {
+        if cx.reduce_motion() || target_width <= trigger_width {
+            return 1.0;
+        }
+        let Some(started_at) = self.expand_started_at else {
+            return 1.0;
+        };
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(started_at);
+        let raw = (elapsed.as_secs_f32() / EXPAND_DURATION.as_secs_f32()).clamp(0.0, 1.0);
+        if raw < 1.0 {
+            window.request_animation_frame();
+        }
+        // 三次缓出，起手迅速、落位干脆。
+        1.0 - (1.0 - raw).powi(3)
+    }
+
     fn palette(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
         slot: Bounds<Pixels>,
     ) -> AnyElement {
-        let width = slot.size.width;
+        let target_width = slot.size.width;
+        let trigger_width = scale::to_pixels(TRIGGER_WIDTH, window).min(target_width);
+        let progress = self.expand_progress(target_width, trigger_width, window, cx);
+        let current_width = trigger_width + (target_width - trigger_width) * progress;
+        let origin = point(
+            slot.left() + (target_width - current_width) / 2.0,
+            slot.top(),
+        );
+        // 结果列表按目标宽度排版，展开期间由外层裁剪，避免每帧宽度变化引起路径省略号抖动。
+        let inner_width = (target_width - fixed::HAIRLINE * 2.0).max(Pixels::ZERO);
 
         let (input, results, mode_icon) = self.picker.update(cx, |picker, cx| {
             let mode_icon = match input_mode(&picker.search_input().text(cx)) {
@@ -1187,7 +1235,7 @@ impl QuickAccess {
             };
             (
                 picker.render_input(cx),
-                picker.render_results(width - fixed::HAIRLINE * 2.0, window, cx),
+                picker.render_results(inner_width, window, cx),
                 mode_icon,
             )
         });
@@ -1197,8 +1245,8 @@ impl QuickAccess {
         let colors = *color::current(cx);
         let weak = cx.weak_entity();
         overlay(window)
-            .anchor(OverlayAnchor::AtPosition(slot.origin))
-            .min_width(width)
+            .anchor(OverlayAnchor::AtPosition(origin))
+            .min_width(current_width)
             .on_dismiss(move |_, window, cx| {
                 let _ = weak.update(cx, |search, cx| search.restore_focus(window, cx));
             })
@@ -1207,7 +1255,8 @@ impl QuickAccess {
                     .shell(radius::outer(ListItem::CORNER_RADIUS, PICKER_LIST_PADDING))
                     .id("quick-access-palette")
                     .debug_selector(|| "quick-access-palette".into())
-                    .w(width)
+                    .w(current_width)
+                    .overflow_hidden()
                     .flex()
                     .flex_col()
                     .on_primary_press(cx.listener(|search, _, window, cx| {
@@ -1233,7 +1282,7 @@ impl QuickAccess {
                             .child(div().flex_1().min_w_0().child(input)),
                     )
                     .child(Divider::horizontal(cx).debug_selector(|| "quick-access-divider".into()))
-                    .child(results),
+                    .child(div().w(inner_width).flex_shrink_0().child(results)),
             )
             .into_any_element()
     }
@@ -1244,6 +1293,12 @@ impl Render for QuickAccess {
         let colors = *color::current(cx);
         let is_open = self.host.is_open();
         let shortcut = Shortcut::for_action(&FocusQuickAccess, cx);
+        let right_padding = if shortcut.is_some() {
+            // 快捷键键帽圆角为 R4、上下留白为 S2，右侧同样取 S2 以保持与外框 R6 的同心圆角。
+            scale::S2
+        } else {
+            scale::S6
+        };
         let mut trigger = Surface::inline(cx)
             .bg(colors.element_hover)
             .border_color(colors.border_variant)
@@ -1254,9 +1309,11 @@ impl Render for QuickAccess {
             .flex()
             .items_center()
             .min_w_0()
-            .w_full()
+            .w(TRIGGER_WIDTH)
+            .max_w_full()
             .h(search_height(window, cx))
-            .px(scale::S10)
+            .pl(scale::S6)
+            .pr(right_padding)
             .gap(scale::S6)
             .cursor_pointer()
             .on_primary_press(cx.listener(|search, _, window, cx| {
@@ -1284,8 +1341,9 @@ impl Render for QuickAccess {
         div()
             .flex()
             .flex_initial()
+            .justify_center()
             .min_w_0()
-            .w(PREFERRED_WIDTH)
+            .w(EXPANDED_WIDTH)
             .max_w_full()
             .relative()
             .child(trigger)

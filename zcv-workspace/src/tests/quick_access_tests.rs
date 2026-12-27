@@ -1,16 +1,16 @@
-use super::*;
-use crate::test_support::{QuietWatcher, empty_workspace, workspace_with_project};
-use std::{cell::Cell, fs, rc::Rc};
-use zcv_actions::picker;
+use std::fs;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Modifiers, SharedString,
-    TestAppContext, point, px, size,
+    EventEmitter, FocusHandle, Focusable, Modifiers, SharedString, TestAppContext, px, size,
 };
+use zcv_actions::picker;
 use zcv_language::LanguageRegistry;
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_ui::TitleBar;
+
+use super::*;
+use crate::test_support::{QuietWatcher, empty_workspace, workspace_with_project};
 
 struct NavigableItem {
     focus: FocusHandle,
@@ -245,7 +245,10 @@ fn line_column_entry_reuses_input_and_normal_search_does_not_offer_navigation(
         });
     });
     cx.run_until_parked();
-    cx.simulate_click(point(px(10.0), px(10.0)), Modifiers::default());
+    let trigger = cx
+        .debug_bounds("quick-access-input")
+        .expect("应显示快速访问触发条");
+    cx.simulate_click(trigger.center(), Modifiers::default());
     cx.run_until_parked();
     search.update_in(cx, |search, _, cx| {
         search.picker.update(cx, |picker, cx| {
@@ -265,7 +268,10 @@ fn line_column_entry_reuses_input_and_normal_search_does_not_offer_navigation(
     });
     cx.update(|window, cx| window.focus(&other, cx));
     cx.run_until_parked();
-    cx.simulate_click(point(px(10.0), px(10.0)), Modifiers::default());
+    let trigger = cx
+        .debug_bounds("quick-access-input")
+        .expect("应显示快速访问触发条");
+    cx.simulate_click(trigger.center(), Modifiers::default());
     cx.run_until_parked();
     search.update_in(cx, |search, _, cx| {
         search.picker.update(cx, |picker, cx| {
@@ -493,7 +499,7 @@ impl Render for OffsetQuickAccessHost {
                 div()
                     .ml(px(220.0))
                     .mt(px(180.0))
-                    .w(PREFERRED_WIDTH)
+                    .w(EXPANDED_WIDTH)
                     .max_w(window.viewport_size().width - px(240.0))
                     .child(self.search.clone()),
             )
@@ -1411,4 +1417,99 @@ fn symbol_prefix_lists_filters_and_navigates_active_editor_symbols(cx: &mut Test
     visual.read_entity(&search, |search, _| {
         assert!(!search.host.is_open(), "确认符号跳转后应关闭浮层");
     });
+}
+
+#[gpui::test]
+fn palette_expands_symmetrically_from_compact_trigger_and_respects_reduce_motion(
+    cx: &mut TestAppContext,
+) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let languages = Arc::new(LanguageRegistry::new());
+    cx.update(|cx| zcv_editor::init(cx, languages.clone()));
+    let (host, visual) = cx.add_window_view(|window, cx| {
+        let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
+        let project = workspace.read(cx).project().clone();
+        let pane = workspace.read(cx).active_pane().clone();
+        TitleBarQuickAccessHost {
+            title_bar: TitleBar::default(),
+            search: cx.new(|cx| {
+                QuickAccess::new(
+                    project,
+                    pane,
+                    workspace.downgrade(),
+                    PopoverLayer::default(),
+                    window,
+                    cx,
+                )
+            }),
+            _workspace: workspace,
+        }
+    });
+    let window = *visual.windows().last().expect("窗口应已创建");
+    visual.simulate_window_resize(window, size(px(1200.0), px(600.0)));
+    visual.run_until_parked();
+    let search = visual.read_entity(&host, |host, _| host.search.clone());
+
+    let trigger = visual
+        .debug_bounds("quick-access-input")
+        .expect("收起态触发条应完成布局");
+    let expected_trigger = visual.update(|window, _| scale::to_pixels(TRIGGER_WIDTH, window));
+    let expected_expanded = visual.update(|window, _| scale::to_pixels(EXPANDED_WIDTH, window));
+    assert!(
+        (trigger.size.width - expected_trigger).abs() <= px(1.0),
+        "宽窗口下收起态触发条应保持紧凑宽度"
+    );
+
+    search.update_in(visual, |search, window, cx| search.focus(window, cx));
+    visual.run_until_parked();
+    let start = visual
+        .debug_bounds("quick-access-palette")
+        .expect("展开首帧浮层应完成布局");
+    assert!((start.size.width - trigger.size.width).abs() <= px(1.0));
+    assert!((start.center().x - trigger.center().x).abs() <= px(1.0));
+
+    visual.executor().advance_clock(EXPAND_DURATION / 2);
+    visual.update(|window, cx| window.simulate_next_frame(cx));
+    visual.run_until_parked();
+    let mid = visual
+        .debug_bounds("quick-access-palette")
+        .expect("展开中段浮层应完成布局");
+    assert!(
+        mid.size.width > start.size.width && mid.size.width < expected_expanded,
+        "展开中段浮层宽度应介于触发条与目标宽度之间：start={:?}, mid={:?}, target={:?}",
+        start.size.width,
+        mid.size.width,
+        expected_expanded
+    );
+    assert!((mid.center().x - trigger.center().x).abs() <= px(1.0));
+
+    visual.executor().advance_clock(EXPAND_DURATION);
+    visual.update(|window, cx| window.simulate_next_frame(cx));
+    visual.run_until_parked();
+    let end = visual
+        .debug_bounds("quick-access-palette")
+        .expect("展开完成浮层应完成布局");
+    assert!((end.size.width - expected_expanded).abs() <= px(1.0));
+    assert!((end.center().x - trigger.center().x).abs() <= px(1.0));
+
+    // 已展开时切换模式不应重播展开动画。
+    search.update_in(visual, |search, window, cx| {
+        search.focus_commands(window, cx);
+    });
+    visual.run_until_parked();
+    let switched = visual
+        .debug_bounds("quick-access-palette")
+        .expect("切换模式后浮层应保持布局");
+    assert!((switched.size.width - expected_expanded).abs() <= px(1.0));
+
+    // 开启减弱动态效果后应首帧直接到达目标宽度。
+    visual.dispatch_action(picker::Cancel);
+    visual.run_until_parked();
+    visual.update(|_, cx| cx.set_reduce_motion(true));
+    search.update_in(visual, |search, window, cx| search.focus(window, cx));
+    visual.run_until_parked();
+    let reduced = visual
+        .debug_bounds("quick-access-palette")
+        .expect("减弱动态效果下浮层应直接完成布局");
+    assert!((reduced.size.width - expected_expanded).abs() <= px(1.0));
 }

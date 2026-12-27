@@ -1,4 +1,4 @@
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{Modifiers, Render, TestAppContext, px, size};
 use zcv_language::LanguageRegistry;
@@ -106,17 +106,49 @@ fn quick_access_leaves_room_for_top_bar_buttons_at_large_ui_sizes(cx: &mut TestA
 
         bar.update_in(visual, |bar, window, cx| bar.focus_quick_access(window, cx));
         visual.run_until_parked();
+        let initial_palette = bounds(visual, "quick-access-palette");
+        assert_eq!(
+            trigger.left(),
+            initial_palette.left(),
+            "展开首帧浮层应贴合触发条左侧"
+        );
+        assert_eq!(
+            trigger.right(),
+            initial_palette.right(),
+            "展开首帧浮层应贴合触发条右侧"
+        );
+
+        visual.executor().advance_clock(Duration::from_millis(200));
+        visual.update(|window, cx| window.simulate_next_frame(cx));
+        visual.run_until_parked();
         let palette = bounds(visual, "quick-access-palette");
         assert!(
             project.right() <= palette.left() && palette.right() <= settings.left(),
-            "浮层应留在两侧按钮之间，窗口宽度 {width}，字号 {ui_size}"
+            "展开完成后的浮层应留在两侧按钮之间，窗口宽度 {width}，字号 {ui_size}"
         );
-        assert_eq!(
-            trigger.left(),
-            palette.left(),
-            "收起时的触发条应贴合浮层左侧"
-        );
-        assert_eq!(trigger.right(), palette.right(), "浮层右侧不应留出透明占位");
+        if centered {
+            assert!(
+                palette.size.width > trigger.size.width,
+                "空间充裕时浮层展开后应宽于收起态触发条"
+            );
+            let center_delta =
+                (f32::from(palette.center().x) - f32::from(trigger.center().x)).abs();
+            assert!(
+                center_delta <= 1.0,
+                "浮层应以触发条中轴对称展开，实际偏移 {center_delta}px"
+            );
+        } else {
+            assert_eq!(
+                trigger.left(),
+                palette.left(),
+                "空间紧张时触发条与浮层左侧应重合"
+            );
+            assert_eq!(
+                trigger.right(),
+                palette.right(),
+                "空间紧张时浮层右侧不应留出透明占位"
+            );
+        }
 
         visual.simulate_click(settings.center(), Modifiers::default());
         assert!(

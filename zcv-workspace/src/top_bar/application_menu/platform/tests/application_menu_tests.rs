@@ -5,6 +5,7 @@ use gpui::{
     Window, point, px, size,
 };
 use zcv_actions::{About, CheckForUpdates, Undo, menu};
+use zcv_theme::color;
 
 use super::*;
 

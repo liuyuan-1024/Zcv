@@ -217,7 +217,7 @@ impl Surface {
         }
     }
 
-    /// 轻提示浮层（L2）：`Tooltip` 等轻浮层。
+    /// 轻提示浮层（L2）：`Tooltip`、`Toast` 等轻浮层。
     pub fn tooltip(cx: &App) -> Self {
         let colors = color::current(cx);
         Self {
@@ -227,7 +227,7 @@ impl Surface {
         }
     }
 
-    /// 交互浮层（L3）：菜单、选择器面板、`Toast` 等。
+    /// 交互浮层（L3）：菜单、选择器面板等交互浮层。
     pub fn floating(cx: &App) -> Self {
         let colors = color::current(cx);
         Self {

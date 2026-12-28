@@ -403,3 +403,54 @@ fn toast_stack_blocks_only_its_own_area(cx: &mut TestAppContext) {
     cx.simulate_click(point(px(20.), px(20.)), Modifiers::default());
     assert_eq!(clicks.get(), 1, "提示以外仍应能操作工作区");
 }
+
+#[gpui::test]
+fn toast_stack_reserves_padding_for_bubble_shadow_on_all_sides(cx: &mut TestAppContext) {
+    let (layer, cx) = cx.add_window_view(|_, _| ToastLayer::default());
+    layer.update(cx, |layer, cx| {
+        layer.show(ToastKind::Info, "阴影不变量测试", vec![], None, cx);
+    });
+    let stack = cx
+        .debug_bounds("toast-stack")
+        .expect("toast-stack 应参与布局");
+    let bubble = cx.debug_bounds("toast-0").expect("toast-0 应参与布局");
+
+    let (need_left, need_right, need_top, need_bottom) = cx.update(|_, cx| {
+        let mut left = 0.0_f32;
+        let mut right = 0.0_f32;
+        let mut top = 0.0_f32;
+        let mut bottom = 0.0_f32;
+        for shadow in zcv_theme::shadow::light(cx) {
+            let blur = f32::from(shadow.blur_radius);
+            let spread = f32::from(shadow.spread_radius);
+            let ox = f32::from(shadow.offset.x);
+            let oy = f32::from(shadow.offset.y);
+            left = left.max((blur + spread - ox).max(0.0));
+            right = right.max((blur + spread + ox).max(0.0));
+            top = top.max((blur + spread - oy).max(0.0));
+            bottom = bottom.max((blur + spread + oy).max(0.0));
+        }
+        (left, right, top, bottom)
+    });
+
+    assert!(
+        f32::from(bubble.left() - stack.left()) >= need_left,
+        "左侧内边距 ({:?}) 必须能容纳气泡阴影 ({need_left}px)",
+        bubble.left() - stack.left()
+    );
+    assert!(
+        f32::from(stack.right() - bubble.right()) >= need_right,
+        "右侧内边距 ({:?}) 必须能容纳气泡阴影 ({need_right}px)",
+        stack.right() - bubble.right()
+    );
+    assert!(
+        f32::from(bubble.top() - stack.top()) >= need_top,
+        "顶部内边距 ({:?}) 必须能容纳气泡阴影 ({need_top}px)",
+        bubble.top() - stack.top()
+    );
+    assert!(
+        f32::from(stack.bottom() - bubble.bottom()) >= need_bottom,
+        "底部内边距 ({:?}) 必须能容纳气泡阴影 ({need_bottom}px)",
+        stack.bottom() - bubble.bottom()
+    );
+}

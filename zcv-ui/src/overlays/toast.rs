@@ -445,15 +445,20 @@ impl ToastLayer {
 impl Render for ToastLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui_size = window.rem_size();
+        // `Surface::tooltip` 的轻阴影最大扩散为 8px（offset_y 2px + blur 6px），
+        // 四边统一留出 `scale::S8`（8px）内边距，避免 `overflow_y_scroll` 直角裁剪框裁断圆角阴影。
+        let edge_inset = scale::to_pixels(scale::S8, window);
+        let stack_max_w = scale::to_pixels(TOAST_MAX_WIDTH, window) + edge_inset * 2.0;
         let mut stack = div()
             .id("toast-stack")
-            .occlude()
+            .debug_selector(|| "toast-stack".into())
             .flex()
             .flex_col()
             .items_end()
             .w_full()
-            .max_w(TOAST_MAX_WIDTH)
+            .max_w(stack_max_w)
             .max_h(relative(1.0))
+            .p(edge_inset)
             .overflow_y_scroll()
             .track_scroll(&self.scroll_handle);
         let mut content = ToastStackContent {
@@ -529,11 +534,12 @@ impl Render for ToastLayer {
             });
 
             let has_actions = !toast.actions.is_empty();
-            let mut bubble = Surface::floating(cx)
+            let mut bubble = Surface::tooltip(cx)
                 .border_color(border_color)
                 .panel_box()
                 .id(("toast-bubble", id.sequence as usize))
                 .debug_selector(move || format!("toast-{}", id.sequence))
+                .occlude()
                 .flex()
                 .flex_col()
                 .flex_shrink_0()
@@ -642,8 +648,6 @@ impl Render for ToastLayer {
             .flex()
             .items_end()
             .justify_end()
-            .pb(scale::S8)
-            .pr(scale::S8)
             .child(stack)
     }
 }

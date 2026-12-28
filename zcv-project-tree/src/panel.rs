@@ -797,7 +797,6 @@ impl gpui::Render for ProjectTreePanel {
                     .project
                     .read(cx)
                     .project_relative_path(dest.as_path())
-                    .map(|path| path.display().to_string())
                     .unwrap_or_else(|| dest.display().to_string());
                 let index = session.decisions().len() + 1;
                 let weak = weak.clone();

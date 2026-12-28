@@ -310,8 +310,11 @@ fn context_menu_resolves_paths_relative_to_repository_only_for_entries() {
     ] {
         let mut target = target(section, modified());
         let path = target.resolved_path().unwrap();
-        assert_eq!(path.absolute, target.workdir.join("file.txt"));
-        assert_eq!(path.relative.as_deref(), Some(Path::new("file.txt")));
+        assert_eq!(
+            path.absolute.as_path(),
+            target.workdir.join("file.txt").as_path()
+        );
+        assert_eq!(path.relative.as_deref(), Some("file.txt"));
         target.path = None;
         assert!(target.resolved_path().is_none());
     }

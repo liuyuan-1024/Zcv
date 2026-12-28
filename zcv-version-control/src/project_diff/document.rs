@@ -163,6 +163,7 @@ impl DiffDocument {
                     .project
                     .read(cx)
                     .project_relative_path(&file.path)
+                    .map(PathBuf::from)
                     .unwrap_or_else(|| file.path.clone());
                 let content = if projected.contains(&file.path) {
                     FileDisplayContent::Text
@@ -246,6 +247,7 @@ impl DiffDocument {
                 .project
                 .read(cx)
                 .project_relative_path(&file.path)
+                .map(PathBuf::from)
                 .unwrap_or_else(|| file.path.clone());
             let source_id = subscription.source.read(cx).buffer_id();
             let current = attached.get(&source_id);
@@ -348,6 +350,7 @@ impl DiffDocument {
             .project
             .read(cx)
             .project_relative_path(&file.path)
+            .map(PathBuf::from)
             .unwrap_or_else(|| file.path.clone());
         let input = BufferDiffInput {
             working,

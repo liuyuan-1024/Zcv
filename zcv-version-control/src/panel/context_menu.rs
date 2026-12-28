@@ -211,14 +211,14 @@ impl VersionControlPanel {
         let Some(path) = repository_path(&entry.path, workdir.as_path()) else {
             return;
         };
-        let selected = if relative {
-            path.relative
+        if relative {
+            if let Some(relative_path) = path.relative {
+                self.context_menu.dismiss(window, cx);
+                zcv_workspace::copy_text_to_clipboard(&relative_path, cx);
+            }
         } else {
-            Some(path.absolute)
-        };
-        if let Some(selected) = selected {
             self.context_menu.dismiss(window, cx);
-            zcv_workspace::copy_path_to_clipboard(&selected, cx);
+            zcv_workspace::copy_path_to_clipboard(path.absolute.as_path(), cx);
         }
     }
 

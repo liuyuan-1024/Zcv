@@ -307,7 +307,7 @@ impl Project {
     /// - 单根项目：返回根内相对路径，项目根自身返回 `None`。
     /// - 多根项目：前置消歧后的根标签，项目根自身返回根标签。
     /// - 路径位于所有项目根之外时返回 `None`。
-    pub fn project_relative_path(&self, path: &Path) -> Option<PathBuf> {
+    pub fn project_relative_path(&self, path: &Path) -> Option<String> {
         self.worktrees.project_relative_path(path)
     }
 

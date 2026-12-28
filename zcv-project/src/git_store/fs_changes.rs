@@ -65,7 +65,8 @@ impl RefreshScope {
         let mut metadata = false;
         let mut whole_repository = false;
         for path in paths {
-            let path = path.as_path();
+            let native = path.to_native_path_buf();
+            let path = native.as_path();
             if let Some(directory) = git_directory(path) {
                 let relative = path
                     .strip_prefix(directory)

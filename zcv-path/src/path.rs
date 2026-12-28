@@ -61,7 +61,11 @@ impl AbsolutePathBuf {
     }
 
     pub fn join_relative(&self, relative: &RelativePathBuf) -> Self {
-        Self(self.0.join(relative.as_path()))
+        let mut path = self.0.clone();
+        for component in relative.components() {
+            path.push(component);
+        }
+        Self(path)
     }
 
     pub fn relative_path(&self, path: &Path) -> Option<RelativePathBuf> {
@@ -206,12 +210,42 @@ impl RelativePathBuf {
         &self.0
     }
 
-    pub fn as_path(&self) -> &Path {
-        Path::new(&self.0)
+    pub fn components(&self) -> impl Iterator<Item = &str> {
+        self.0.split('/').filter(|component| !component.is_empty())
+    }
+
+    pub fn parent(&self) -> Option<Self> {
+        if self.0.is_empty() {
+            return None;
+        }
+        match self.0.rsplit_once('/') {
+            Some((parent, _)) => Some(Self(parent.to_owned())),
+            None => Some(Self::empty()),
+        }
+    }
+
+    /// 显式转换为当前平台原生相对路径（按 `/` 分段逐级追加）。
+    pub fn to_native_path_buf(&self) -> PathBuf {
+        let mut path = PathBuf::new();
+        for component in self.components() {
+            path.push(component);
+        }
+        path
     }
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// 按路径分量判断 `self` 是否以 `prefix` 为前缀。
+    pub fn starts_with(&self, prefix: &Self) -> bool {
+        if prefix.is_empty() {
+            return true;
+        }
+        self.0 == prefix.0
+            || (self.0.len() > prefix.0.len()
+                && self.0.starts_with(&prefix.0)
+                && self.0.as_bytes()[prefix.0.len()] == b'/')
     }
 
     pub fn join(&self, other: &Self) -> Self {
@@ -222,16 +256,6 @@ impl RelativePathBuf {
         } else {
             Self(format!("{}/{}", self.0, other.0))
         }
-    }
-
-    pub fn into_path_buf(self) -> PathBuf {
-        PathBuf::from(self.0)
-    }
-}
-
-impl AsRef<Path> for RelativePathBuf {
-    fn as_ref(&self) -> &Path {
-        self.as_path()
     }
 }
 
@@ -318,8 +342,12 @@ impl DisplayPath {
         &self.relative
     }
 
+    pub fn full_path(&self) -> AbsolutePathBuf {
+        self.root.full_path.join_relative(&self.relative)
+    }
+
     /// 显示路径统一使用 `/` 连接根标签和根内路径，项目根自身仅显示根标签。
-    pub fn to_path_buf(&self) -> PathBuf {
+    pub fn to_display_string(&self) -> String {
         let label = self.root.label();
         let mut text = match PathStyle::local() {
             PathStyle::Unix => label.to_owned(),
@@ -331,19 +359,18 @@ impl DisplayPath {
             }
             text.push_str(self.relative.as_str());
         }
-        PathBuf::from(text)
+        text
     }
 
     /// 按单根／多根规则格式化项目相对路径。
     ///
     /// - `include_root == true`（多根项目）：前置消歧后的根标签；项目根自身返回根标签。
     /// - `include_root == false`（单根项目）：仅返回根内相对路径；项目根自身无有效相对路径，返回 `None`。
-    pub fn project_relative_path(&self, include_root: bool) -> Option<PathBuf> {
+    pub fn project_relative_path(&self, include_root: bool) -> Option<String> {
         if include_root {
-            Some(self.to_path_buf())
+            Some(self.to_display_string())
         } else {
-            let relative = self.relative.as_path();
-            (!relative.as_os_str().is_empty()).then(|| relative.to_path_buf())
+            (!self.relative.is_empty()).then(|| self.relative.as_str().to_owned())
         }
     }
 }

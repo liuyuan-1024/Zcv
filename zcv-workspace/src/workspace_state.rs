@@ -1543,7 +1543,7 @@ impl Workspace {
         };
         if let Some(resolved) = crate::ResolvedFilePath::from_project(&path, self.project.read(cx))
         {
-            crate::copy_path_to_clipboard(&resolved.absolute, cx);
+            crate::copy_path_to_clipboard(resolved.absolute.as_path(), cx);
         }
     }
 
@@ -1559,7 +1559,7 @@ impl Workspace {
         if let Some(relative) = crate::ResolvedFilePath::from_project(&path, self.project.read(cx))
             .and_then(|resolved| resolved.relative)
         {
-            crate::copy_path_to_clipboard(&relative, cx);
+            crate::copy_text_to_clipboard(&relative, cx);
         }
     }
 }

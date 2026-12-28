@@ -221,17 +221,14 @@ fn project_paths_keep_root_identity_and_display_paths_are_derived() {
         full_path,
     };
     let display = DisplayPath::new(root_display.clone(), relative);
-    // Windows 的路径相等比较会忽略分隔符差异，剪贴板和界面消费的是实际文本。
+    // 显示文本与复制文本统一使用 `/` 分隔符。
+    assert_eq!(display.to_display_string(), "apps/frontend/src/main.rs");
     assert_eq!(
-        display.to_path_buf().to_str(),
-        Some("apps/frontend/src/main.rs")
-    );
-    assert_eq!(
-        display.project_relative_path(false).unwrap().to_str(),
+        display.project_relative_path(false).as_deref(),
         Some("src/main.rs")
     );
     assert_eq!(
-        display.project_relative_path(true).unwrap().to_str(),
+        display.project_relative_path(true).as_deref(),
         Some("apps/frontend/src/main.rs")
     );
     assert_eq!(display.root().id, first_root);
@@ -240,11 +237,11 @@ fn project_paths_keep_root_identity_and_display_paths_are_derived() {
         root_display,
         RelativePathBuf::from_path(Path::new("")).expect("空相对路径应表示项目根"),
     );
-    assert_eq!(root_only.to_path_buf(), PathBuf::from("apps/frontend"));
+    assert_eq!(root_only.to_display_string(), "apps/frontend");
     assert_eq!(root_only.project_relative_path(false), None);
     assert_eq!(
-        root_only.project_relative_path(true),
-        Some(PathBuf::from("apps/frontend"))
+        root_only.project_relative_path(true).as_deref(),
+        Some("apps/frontend")
     );
 }
 
@@ -260,8 +257,65 @@ fn display_path_joins_volume_root_without_an_extra_separator() {
         full_path: AbsolutePathBuf::new(PathBuf::from(label)).unwrap(),
     };
     let file = RelativePathBuf::from_path(Path::new("main.rs")).unwrap();
+    assert_eq!(DisplayPath::new(root, file).to_display_string(), expected);
+}
+
+#[test]
+fn join_relative_and_full_path_use_native_separators() {
+    #[cfg(target_os = "windows")]
+    let root_path = PathBuf::from(r"C:\Users\demo\Zcv");
+    #[cfg(unix)]
+    let root_path = PathBuf::from("/tmp/Zcv");
+    let root = AbsolutePathBuf::new(root_path).expect("根路径应为绝对路径");
+    let nested = RelativePathBuf::from_path(Path::new("scripts/bundle-windows.ps1"))
+        .expect("相对路径应有效");
+    let joined = root.join_relative(&nested);
+    let expected = root.as_path().join("scripts").join("bundle-windows.ps1");
+    assert_eq!(joined.as_path(), expected.as_path());
+    if cfg!(target_os = "windows") {
+        assert!(!joined.to_string().contains('/'));
+    }
+
+    let empty = RelativePathBuf::empty();
+    assert_eq!(root.join_relative(&empty), root);
+
+    let display = DisplayPath::new(
+        ProjectRootDisplay {
+            id: ProjectRootId::new(1),
+            label: Arc::from("Zcv"),
+            full_path: root,
+        },
+        nested,
+    );
+    assert_eq!(display.full_path(), joined);
+}
+
+#[test]
+fn relative_path_structural_helpers_handle_components_parent_and_native_buf() {
+    let empty = RelativePathBuf::empty();
+    assert_eq!(empty.components().collect::<Vec<_>>(), Vec::<&str>::new());
+    assert_eq!(empty.parent(), None);
+    assert_eq!(empty.to_native_path_buf(), PathBuf::new());
+
+    let single = RelativePathBuf::from_path(Path::new("Cargo.toml")).unwrap();
+    assert_eq!(single.components().collect::<Vec<_>>(), vec!["Cargo.toml"]);
+    assert_eq!(single.parent(), Some(RelativePathBuf::empty()));
+    assert_eq!(single.to_native_path_buf(), PathBuf::from("Cargo.toml"));
+
+    let nested =
+        RelativePathBuf::from_path(Path::new("zcv-workspace/src/file_actions.rs")).unwrap();
     assert_eq!(
-        DisplayPath::new(root, file).to_path_buf().to_str(),
-        Some(expected)
+        nested.components().collect::<Vec<_>>(),
+        vec!["zcv-workspace", "src", "file_actions.rs"]
+    );
+    assert_eq!(
+        nested.parent().as_ref().map(RelativePathBuf::as_str),
+        Some("zcv-workspace/src")
+    );
+    assert_eq!(
+        nested.to_native_path_buf(),
+        PathBuf::from("zcv-workspace")
+            .join("src")
+            .join("file_actions.rs")
     );
 }

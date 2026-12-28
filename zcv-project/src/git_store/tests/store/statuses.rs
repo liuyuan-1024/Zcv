@@ -233,7 +233,7 @@ fn status_entries_are_scoped_to_their_owning_repository(cx: &mut TestAppContext)
     assert!(
         outer_paths
             .iter()
-            .all(|path| !path.as_path().starts_with("nested")),
+            .all(|path| path.as_str() != "nested" && !path.as_str().starts_with("nested/")),
         "外层仓库不能包含嵌套仓库的状态：{outer_paths:?}"
     );
 
@@ -245,9 +245,7 @@ fn status_entries_are_scoped_to_their_owning_repository(cx: &mut TestAppContext)
             .collect::<Vec<_>>()
     });
     assert!(
-        nested_paths
-            .iter()
-            .any(|path| path.as_path() == Path::new("new.txt")),
+        nested_paths.iter().any(|path| path.as_str() == "new.txt"),
         "嵌套仓库应包含自己的未跟踪文件：{nested_paths:?}"
     );
 }

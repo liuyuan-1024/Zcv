@@ -44,14 +44,7 @@ impl ProjectTreePanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.copy_paths_as_text(
-            |path, project| {
-                project
-                    .project_relative_path(path)
-                    .map(|relative| relative.to_string_lossy().into_owned())
-            },
-            cx,
-        );
+        self.copy_paths_as_text(|path, project| project.project_relative_path(path), cx);
     }
 
     /// 把选中路径文本写入系统剪贴板，每行一条；无有效输出时不改动系统剪贴板。

@@ -243,10 +243,10 @@ impl Render for Breadcrumbs {
             (display_path, project.has_multiple_roots(), resolved_path)
         };
         // Item 只负责根内相对路径；根段由 Breadcrumbs 统一添加。
-        let item_path = display_path
+        let relative_native = display_path
             .as_ref()
-            .map(|path| path.relative().as_path())
-            .or(active_path.as_deref());
+            .map(|path| path.relative().to_native_path_buf());
+        let item_path = relative_native.as_deref().or(active_path.as_deref());
         let segments = self
             .item
             .as_ref()

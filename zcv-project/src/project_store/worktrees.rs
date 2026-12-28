@@ -196,7 +196,7 @@ impl WorktreeSet {
         Some(DisplayPath::new(self.root_display(index), relative))
     }
 
-    pub(super) fn project_relative_path(&self, path: &Path) -> Option<PathBuf> {
+    pub(super) fn project_relative_path(&self, path: &Path) -> Option<String> {
         self.display_path_for_path(path)
             .and_then(|display| display.project_relative_path(self.has_multiple_roots()))
     }

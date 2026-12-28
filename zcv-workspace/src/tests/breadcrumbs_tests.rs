@@ -307,29 +307,41 @@ fn resolved_file_path_distinguishes_in_project_and_external_paths(cx: &mut TestA
     cx.read_entity(&project, |project, _| {
         let resolved_inside =
             ResolvedFilePath::from_project(&inside, project).expect("项目内文件应可解析");
-        assert_eq!(resolved_inside.absolute, inside);
-        assert_eq!(resolved_inside.relative, Some(PathBuf::from("src/main.rs")));
+        assert_eq!(resolved_inside.absolute.as_path(), inside.as_path());
+        assert_eq!(resolved_inside.relative.as_deref(), Some("src/main.rs"));
+
+        let nested_script = root.as_path().join("scripts").join("bundle-windows.ps1");
+        let resolved_nested =
+            ResolvedFilePath::from_project(&nested_script, project).expect("多级子路径应可解析");
+        assert_eq!(resolved_nested.absolute.as_path(), nested_script.as_path());
+        if cfg!(target_os = "windows") {
+            assert!(!resolved_nested.absolute.to_string().contains('/'));
+        }
+        assert_eq!(
+            resolved_nested.relative.as_deref(),
+            Some("scripts/bundle-windows.ps1")
+        );
 
         let resolved_root =
             ResolvedFilePath::from_project(root.as_path(), project).expect("项目根应可解析");
-        assert_eq!(resolved_root.absolute, root.as_path());
+        assert_eq!(resolved_root.absolute.as_path(), root.as_path());
         assert_eq!(resolved_root.relative, None);
 
         let resolved_external =
             ResolvedFilePath::from_project(&external, project).expect("项目外绝对路径应可解析");
-        assert_eq!(resolved_external.absolute, external);
+        assert_eq!(resolved_external.absolute.as_path(), external.as_path());
         assert_eq!(resolved_external.relative, None);
     });
 
-    let source = root.as_path().join("src/lib.rs");
+    let source = root.as_path().join("src").join("lib.rs");
     let from_parts = ResolvedFilePath::from_parts(&source, Path::new("src/lib.rs"))
         .expect("组合文档文件头路径应可解析");
-    assert_eq!(from_parts.absolute, source);
-    assert_eq!(from_parts.relative, Some(PathBuf::from("src/lib.rs")));
+    assert_eq!(from_parts.absolute.as_path(), source.as_path());
+    assert_eq!(from_parts.relative.as_deref(), Some("src/lib.rs"));
 
     let external_parts =
         ResolvedFilePath::from_parts(&external, &external).expect("外部显示路径应可解析");
-    assert_eq!(external_parts.absolute, external);
+    assert_eq!(external_parts.absolute.as_path(), external.as_path());
     assert_eq!(external_parts.relative, None);
 
     // 多根（含重名根）：相对路径前置消歧后的根标签，根自身返回根标签。
@@ -340,7 +352,7 @@ fn resolved_file_path_distinguishes_in_project_and_external_paths(cx: &mut TestA
     std::fs::create_dir_all(second_root_dir.join("src")).expect("应创建第二个根");
     let first_root = AbsolutePathBuf::canonicalize(&first_root_dir).expect("第一个根应可规范化");
     let second_root = AbsolutePathBuf::canonicalize(&second_root_dir).expect("第二个根应可规范化");
-    let first_file = first_root.as_path().join("src/main.rs");
+    let first_file = first_root.as_path().join("src").join("main.rs");
     let multi_project = cx.new(|cx| {
         Project::new_with_watcher(
             vec![
@@ -358,19 +370,16 @@ fn resolved_file_path_distinguishes_in_project_and_external_paths(cx: &mut TestA
     cx.read_entity(&multi_project, |project, _| {
         let resolved_file =
             ResolvedFilePath::from_project(&first_file, project).expect("多根文件应可解析");
-        assert_eq!(resolved_file.absolute, first_file);
+        assert_eq!(resolved_file.absolute.as_path(), first_file.as_path());
         assert_eq!(
-            resolved_file.relative,
-            Some(PathBuf::from("apps/frontend/src/main.rs"))
+            resolved_file.relative.as_deref(),
+            Some("apps/frontend/src/main.rs")
         );
 
         let resolved_root =
             ResolvedFilePath::from_project(second_root.as_path(), project).expect("多根根应可解析");
-        assert_eq!(resolved_root.absolute, second_root.as_path());
-        assert_eq!(
-            resolved_root.relative,
-            Some(PathBuf::from("packages/frontend"))
-        );
+        assert_eq!(resolved_root.absolute.as_path(), second_root.as_path());
+        assert_eq!(resolved_root.relative.as_deref(), Some("packages/frontend"));
     });
 }
 
@@ -379,7 +388,7 @@ fn breadcrumbs_right_click_opens_context_menu_and_copies_paths(cx: &mut TestAppC
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let dir = tempfile::tempdir().expect("应创建临时项目目录");
     let root = AbsolutePathBuf::canonicalize(dir.path()).expect("项目根应可规范化");
-    let file = root.as_path().join("src/main.rs");
+    let file = root.as_path().join("src").join("main.rs");
 
     let project = cx.new(|cx| {
         Project::new_with_watcher(

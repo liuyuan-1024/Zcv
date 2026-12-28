@@ -356,10 +356,7 @@ pub(super) fn directory_statuses(
         if entry.status.is_ignored() {
             continue;
         }
-        let mut parent = path
-            .as_path()
-            .parent()
-            .map(|parent| RelativePathBuf::from_path(parent).expect("Git 相对路径必须有效"));
+        let mut parent = path.parent();
         while let Some(directory) = parent.as_ref().filter(|directory| !directory.is_empty()) {
             let directory = directory.clone();
             directories
@@ -370,10 +367,7 @@ pub(super) fn directory_statuses(
                     }
                 })
                 .or_insert(entry.status);
-            parent = directory
-                .as_path()
-                .parent()
-                .map(|parent| RelativePathBuf::from_path(parent).expect("Git 相对路径必须有效"));
+            parent = directory.parent();
         }
     }
     directories

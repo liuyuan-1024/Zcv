@@ -71,7 +71,8 @@ fn multi_root_project_preserves_order_and_answers_root_queries(cx: &mut TestAppC
         let first_label = first_root
             .as_path()
             .file_name()
-            .expect("临时项目根应有目录名");
+            .expect("临时项目根应有目录名")
+            .to_string_lossy();
         let nested = first_root.join("nested").join("a.rs");
         assert_eq!(
             project.root_for_path(nested.as_path()),
@@ -79,11 +80,11 @@ fn multi_root_project_preserves_order_and_answers_root_queries(cx: &mut TestAppC
         );
         assert_eq!(
             project.project_relative_path(nested.as_path()),
-            Some(PathBuf::from(first_label).join("nested/a.rs"))
+            Some(format!("{first_label}/nested/a.rs"))
         );
         assert_eq!(
             project.project_relative_path(first_root.as_path()),
-            Some(PathBuf::from(first_label))
+            Some(first_label.into_owned())
         );
         assert_eq!(
             project.project_relative_path(Path::new("/definitely/outside")),
@@ -143,24 +144,24 @@ fn project_paths_are_root_scoped_and_display_labels_disambiguate(cx: &mut TestAp
         assert_eq!(first_display.root().label(), "apps/frontend");
         assert_eq!(second_display.root().label(), "packages/frontend");
         assert_eq!(
-            first_display.to_path_buf(),
-            PathBuf::from("apps/frontend/src/main.rs")
+            first_display.to_display_string(),
+            "apps/frontend/src/main.rs"
         );
         assert_eq!(
             project.project_relative_path(&first_file),
-            Some(PathBuf::from("apps/frontend/src/main.rs"))
+            Some("apps/frontend/src/main.rs".to_owned())
         );
         assert_eq!(
             project.project_relative_path(&second_file),
-            Some(PathBuf::from("packages/frontend/src/main.rs"))
+            Some("packages/frontend/src/main.rs".to_owned())
         );
         assert_eq!(
             project.project_relative_path(first_root.as_path()),
-            Some(PathBuf::from("apps/frontend"))
+            Some("apps/frontend".to_owned())
         );
         assert_eq!(
             project.project_relative_path(second_root.as_path()),
-            Some(PathBuf::from("packages/frontend"))
+            Some("packages/frontend".to_owned())
         );
     });
 

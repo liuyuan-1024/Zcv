@@ -69,16 +69,13 @@ use crate::text_file::UnsupportedTextReason;
 const UNCOMMITTED_DIFF_KEY: u64 = u64::MAX;
 
 fn coalesce_refresh_paths(mut paths: Vec<RelativePathBuf>) -> Vec<RelativePathBuf> {
-    paths.sort_by(|left, right| {
-        left.as_path()
-            .components()
-            .cmp(right.as_path().components())
-    });
+    paths.sort_by(|left, right| left.components().cmp(right.components()));
     let mut coalesced = Vec::with_capacity(paths.len());
     for path in paths {
-        if coalesced.last().is_some_and(|ancestor: &RelativePathBuf| {
-            path.as_path().starts_with(ancestor.as_path())
-        }) {
+        if coalesced
+            .last()
+            .is_some_and(|ancestor: &RelativePathBuf| path.starts_with(ancestor))
+        {
             continue;
         }
         coalesced.push(path);
@@ -809,20 +806,14 @@ impl GitStore {
         statuses: &'a BTreeMap<RelativePathBuf, StatusEntry>,
         relative: &RelativePathBuf,
     ) -> Option<&'a StatusEntry> {
-        let mut ancestor = relative
-            .as_path()
-            .parent()
-            .map(|parent| RelativePathBuf::from_path(parent).expect("Git 相对路径必须有效"));
+        let mut ancestor = relative.parent();
         while let Some(dir) = ancestor {
             if let Some(entry) = statuses.get(&dir)
                 && entry.status.is_ignored()
             {
                 return Some(entry);
             }
-            ancestor = dir
-                .as_path()
-                .parent()
-                .map(|parent| RelativePathBuf::from_path(parent).expect("Git 相对路径必须有效"));
+            ancestor = dir.parent();
         }
         None
     }
@@ -889,7 +880,7 @@ impl GitStore {
 
     /// 状态条目是否归指定仓库自身所有；嵌套仓库的条目不能计入外层仓库。
     fn status_belongs_to_repository(&self, workdir: &Path, relative: &RelativePathBuf) -> bool {
-        self.repo_for_path(&workdir.join(relative.as_path()))
+        self.repo_for_path(&workdir.join(relative.to_native_path_buf()))
             .is_some_and(|owner| owner.repository.working_directory() == workdir)
     }
 
@@ -1091,8 +1082,7 @@ impl GitStore {
                                     statuses
                                         .iter()
                                         .filter(|(path, entry)| {
-                                            path.as_path().starts_with(rel.as_path())
-                                                && matches(entry)
+                                            path.starts_with(&rel) && matches(entry)
                                         })
                                         .map(|(path, _)| path.clone()),
                                 ),

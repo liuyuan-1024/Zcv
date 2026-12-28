@@ -209,7 +209,7 @@ pub(super) async fn execute_job(
             let mut result = Ok(());
             for (index, repository) in repositories.into_iter().enumerate() {
                 for path in &grouped_paths[index] {
-                    if let Err(error) = repository.clear_conflict(path.as_path()) {
+                    if let Err(error) = repository.clear_conflict(&path.to_native_path_buf()) {
                         result = Err(error);
                         break;
                     }
@@ -230,20 +230,19 @@ pub(super) async fn execute_job(
                 .into_iter()
                 .enumerate()
                 .find_map(|(index, repository)| {
-                    grouped_paths[index]
-                        .first()
-                        .map(|path| match &next_index_text {
-                            Some(index_text) => {
-                                repository.set_index_text(path.as_path(), index_text)
-                            }
+                    grouped_paths[index].first().map(|path| {
+                        let native = path.to_native_path_buf();
+                        match &next_index_text {
+                            Some(index_text) => repository.set_index_text(&native, index_text),
                             None => repository.restore_worktree(
-                                path.as_path(),
+                                &native,
                                 &edits,
                                 working_snapshot
                                     .as_ref()
                                     .expect("Restore 必须携带工作区文本快照"),
                             ),
-                        })
+                        }
+                    })
                 })
                 .unwrap_or_else(|| Err(anyhow::anyhow!("hunk 所属仓库已不可用")));
             JobResult::GitOperation(result)
@@ -344,11 +343,9 @@ fn scan_repository_sync(repository: &Arc<dyn GitRepository>) -> anyhow::Result<R
         .statuses
         .into_iter()
         .map(|(relative, status)| {
-            let staged_diff_stat = staged.get(relative.as_path()).copied().unwrap_or_default();
-            let unstaged_diff_stat = unstaged
-                .get(relative.as_path())
-                .copied()
-                .unwrap_or_default();
+            let native = relative.to_native_path_buf();
+            let staged_diff_stat = staged.get(&native).copied().unwrap_or_default();
+            let unstaged_diff_stat = unstaged.get(&native).copied().unwrap_or_default();
             let entry = StatusEntry {
                 status,
                 diff_stat: add_diff_stats(staged_diff_stat, unstaged_diff_stat),
@@ -443,7 +440,12 @@ fn clean_conflict_paths(
             if *status != FileStatus::Unmerged {
                 return None;
             }
-            let file = File::open(repository.working_directory().join(path.as_path())).ok()?;
+            let file = File::open(
+                repository
+                    .working_directory()
+                    .join(path.to_native_path_buf()),
+            )
+            .ok()?;
             let text = decode_to_string(file).ok()?;
             parse_conflict_regions(&text)
                 .is_empty()
@@ -467,8 +469,7 @@ fn clean_conflicts_for_snapshot(
 fn native_paths(paths: &[RelativePathBuf]) -> Vec<PathBuf> {
     paths
         .iter()
-        .cloned()
-        .map(RelativePathBuf::into_path_buf)
+        .map(RelativePathBuf::to_native_path_buf)
         .collect()
 }
 
@@ -485,7 +486,7 @@ pub(super) fn merge_refresh(prev: &mut RepositorySnapshot, data: RefreshData) ->
     for path in &data.paths {
         let mut to_remove = Vec::new();
         for (key, _) in prev.statuses_by_path.range(path.clone()..) {
-            if key.as_path().starts_with(path.as_path()) {
+            if key.starts_with(path) {
                 to_remove.push(key.clone());
             } else {
                 break;
@@ -498,16 +499,9 @@ pub(super) fn merge_refresh(prev: &mut RepositorySnapshot, data: RefreshData) ->
     }
 
     for (relative, status) in data.statuses.statuses {
-        let staged_diff_stat = data
-            .staged
-            .get(relative.as_path())
-            .copied()
-            .unwrap_or_default();
-        let unstaged_diff_stat = data
-            .unstaged
-            .get(relative.as_path())
-            .copied()
-            .unwrap_or_default();
+        let native = relative.to_native_path_buf();
+        let staged_diff_stat = data.staged.get(&native).copied().unwrap_or_default();
+        let unstaged_diff_stat = data.unstaged.get(&native).copied().unwrap_or_default();
         let entry = StatusEntry {
             status,
             diff_stat: add_diff_stats(staged_diff_stat, unstaged_diff_stat),

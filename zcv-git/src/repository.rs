@@ -25,7 +25,7 @@ use crate::{
 };
 use anyhow::{Context as _, Result, bail, ensure};
 use gpui_util::new_std_command;
-use zcv_path::AbsolutePathBuf;
+use zcv_path::{AbsolutePathBuf, RelativePathBuf};
 
 mod platform;
 
@@ -682,7 +682,8 @@ impl GitRepository for RealGitRepository {
         let current = String::from_utf8_lossy(&current);
         let restored = apply_hunk_edits_to_text(&current, edits);
         fs::write(
-            self.working_directory.join(relative_path.as_path()),
+            self.working_directory
+                .join(relative_path.to_native_path_buf()),
             restored,
         )
         .with_context(|| format!("写入还原后的工作区文件失败：{relative_path}"))
@@ -765,7 +766,7 @@ impl GitRepository for RealGitRepository {
         ensure!(
             !status.statuses.iter().any(|(path, status)| paths
                 .iter()
-                .any(|target| target == path.as_path())
+                .any(|target| RelativePathBuf::from_path(target).ok().as_ref() == Some(path))
                 && matches!(status, FileStatus::Untracked | FileStatus::Unmerged)),
             "目标包含未跟踪或冲突文件，请刷新后重试"
         );

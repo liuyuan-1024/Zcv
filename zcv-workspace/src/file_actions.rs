@@ -2,11 +2,12 @@
 //!
 //! 本模块不拥有菜单或选择状态；部署时机、浮层生命周期与错误提示策略由各调用方控制。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context as _, Result, bail};
 use gpui::{App, ClipboardItem, Window};
 use zcv_actions::{CopyPath, CopyRelativePath};
+use zcv_path::{AbsolutePathBuf, RelativePathBuf};
 use zcv_project::Project;
 use zcv_ui::{ContextMenu, ContextMenuEntry};
 
@@ -15,48 +16,52 @@ use crate::Workspace;
 /// 经项目上下文或显示元数据解析后的文件路径。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedFilePath {
-    pub absolute: PathBuf,
-    pub relative: Option<PathBuf>,
+    pub absolute: AbsolutePathBuf,
+    pub relative: Option<String>,
 }
 
 impl ResolvedFilePath {
-    /// 基于项目 worktree 解析绝对路径与可选的项目相对路径。
+    /// 基于项目 worktree 解析原生绝对路径与可选的项目相对路径文本。
     ///
     /// 单根项目的根本身没有有效相对路径（`relative` 为 `None`）；
     /// 多根项目前置消歧后的根标签（根本身返回根标签）；
     /// 项目外的绝对路径返回 `relative: None`。
     pub fn from_project(path: &Path, project: &Project) -> Option<Self> {
         if let Some(display_path) = project.display_path_for_path(path) {
-            let relative_path = display_path.relative().as_path();
-            let absolute = display_path.root().full_path.as_path().join(relative_path);
-            let relative = display_path.project_relative_path(project.has_multiple_roots());
-            return Some(Self { absolute, relative });
+            return Some(Self {
+                absolute: display_path.full_path(),
+                relative: display_path.project_relative_path(project.has_multiple_roots()),
+            });
         }
-        path.is_absolute().then(|| Self {
-            absolute: path.to_path_buf(),
-            relative: None,
-        })
+        AbsolutePathBuf::new(path.to_path_buf())
+            .ok()
+            .map(|absolute| Self {
+                absolute,
+                relative: None,
+            })
     }
 
     /// 由已知的源路径和显示路径构造解析结果（供组合文档文件头等不持有 `Project` 的视图使用）。
     pub fn from_parts(path: &Path, display_path: &Path) -> Option<Self> {
-        if path.as_os_str().is_empty() {
-            return None;
-        }
-        let relative = (display_path.is_relative() && !display_path.as_os_str().is_empty())
-            .then(|| display_path.to_path_buf());
-        Some(Self {
-            absolute: path.to_path_buf(),
-            relative,
-        })
+        let absolute = AbsolutePathBuf::new(path.to_path_buf()).ok()?;
+        let relative =
+            (display_path.is_relative() && !display_path.as_os_str().is_empty()).then(|| {
+                RelativePathBuf::from_path(display_path)
+                    .map(|normalized| normalized.as_str().to_owned())
+                    .unwrap_or_else(|_| display_path.to_string_lossy().into_owned())
+            });
+        Some(Self { absolute, relative })
     }
+}
+
+/// 将文本写入系统剪贴板。
+pub fn copy_text_to_clipboard(text: &str, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
 }
 
 /// 将路径文本写入系统剪贴板。
 pub fn copy_path_to_clipboard(path: &Path, cx: &mut App) {
-    cx.write_to_clipboard(ClipboardItem::new_string(
-        path.to_string_lossy().into_owned(),
-    ));
+    copy_text_to_clipboard(&path.to_string_lossy(), cx);
 }
 
 /// 目录直接打开，文件定位并选中；具体系统调用交给 GPUI。
@@ -130,19 +135,19 @@ pub fn append_path_menu_entries(
 
     let copy_absolute =
         ContextMenuEntry::action_handler(COPY_ABSOLUTE, CopyPath, move |_, _, cx| {
-            copy_path_to_clipboard(&absolute_for_copy, cx);
+            copy_path_to_clipboard(absolute_for_copy.as_path(), cx);
         });
 
     let copy_relative =
         ContextMenuEntry::action_handler(COPY_RELATIVE, CopyRelativePath, move |_, _, cx| {
             if let Some(relative) = relative.as_deref() {
-                copy_path_to_clipboard(relative, cx);
+                copy_text_to_clipboard(relative, cx);
             }
         })
         .disabled(relative_disabled);
 
     let reveal = ContextMenuEntry::new(REVEAL).handler(move |_, window, cx| {
-        if let Err(error) = reveal_existing_in_file_manager(&absolute_for_reveal, cx)
+        if let Err(error) = reveal_existing_in_file_manager(absolute_for_reveal.as_path(), cx)
             && !Workspace::show_error_toast_in_window(
                 format!("在系统文件管理器中打开失败：{error:#}"),
                 window,

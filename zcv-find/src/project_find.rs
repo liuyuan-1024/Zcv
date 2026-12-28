@@ -214,10 +214,11 @@ impl ProjectFindView {
                 });
                 let project_path = item.project_path.clone();
                 // 根标签只用于消歧多根项目；单根项目的搜索 header 与大纲显示相对路径。
-                let display_path = item
-                    .display_path
-                    .project_relative_path(show_root)
-                    .unwrap_or_else(|| item.display_path.to_path_buf());
+                let display_path = PathBuf::from(
+                    item.display_path
+                        .project_relative_path(show_root)
+                        .unwrap_or_else(|| item.display_path.to_display_string()),
+                );
                 let Ok(source) = loading.await else {
                     continue;
                 };

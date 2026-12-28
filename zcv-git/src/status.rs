@@ -368,8 +368,7 @@ impl GitStatus {
                     },
                     (a, b) if a == b => a,
                     _ => anyhow::bail!(
-                        "同一路径存在互相冲突的 Git 状态：{}（{previous:?}、{status:?}）",
-                        path.as_path().display()
+                        "同一路径存在互相冲突的 Git 状态：{path}（{previous:?}、{status:?}）"
                     ),
                 };
             } else {

@@ -89,7 +89,7 @@ pub fn diff_file_list<'a>(
         .statuses_by_path
         .iter()
         .filter_map(|(relative, entry)| {
-            let path = workdir.join(relative.as_path());
+            let path = workdir.join(relative.to_native_path_buf());
             let owner =
                 owning_workspace_root(&path, repositories.iter().map(|(candidate, _)| *candidate));
             (kind.includes(entry.status) && owner == Some(workdir)).then_some(GitChangeFile {

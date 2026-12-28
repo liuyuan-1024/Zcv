@@ -371,7 +371,9 @@ fn shared_source_rename_updates_single_and_composite_editors(cx: &mut TestAppCon
             vec![
                 ExcerptRange::line_range(source.clone(), 0..1, cx)
                     .with_project_path(file.project_path().unwrap().clone())
-                    .with_display_path(file.display_path().unwrap().to_path_buf()),
+                    .with_display_path(PathBuf::from(
+                        file.display_path().unwrap().to_display_string(),
+                    )),
             ],
             cx,
         );
@@ -404,10 +406,7 @@ fn shared_source_rename_updates_single_and_composite_editors(cx: &mut TestAppCon
         .unwrap();
     cx.run_until_parked();
     let file = source.read_with(cx, |source, _| source.file().unwrap());
-    assert_eq!(
-        file.project_path().unwrap().relative().as_path(),
-        Path::new("moved.rs")
-    );
+    assert_eq!(file.project_path().unwrap().relative().as_str(), "moved.rs");
     for editor in [&first, &second] {
         editor.read_with(cx, |editor, cx| {
             assert_eq!(editor.file_path(cx), Some(moved.clone()));

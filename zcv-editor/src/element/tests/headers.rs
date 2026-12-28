@@ -232,6 +232,9 @@ fn next_file_header_pushes_sticky_header_out() {
 #[gpui::test]
 fn file_header_right_click_opens_context_menu_and_copies_paths(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
+    #[cfg(target_os = "windows")]
+    let abs_path = PathBuf::from(r"C:\workspace\src\main.rs");
+    #[cfg(unix)]
     let abs_path = PathBuf::from("/workspace/src/main.rs");
     let rel_path = PathBuf::from("src/main.rs");
     let source_text = Buffer::from_text("fn main() {}\n".to_owned(), BufferConfig::default())
@@ -289,7 +292,7 @@ fn file_header_right_click_opens_context_menu_and_copies_paths(cx: &mut TestAppC
     cx.dispatch_action(zcv_actions::menu::Confirm);
     cx.run_until_parked();
     let copied_abs = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
-    assert_eq!(copied_abs.as_deref(), Some("/workspace/src/main.rs"));
+    assert_eq!(copied_abs.as_deref(), abs_path.to_str());
 
     cx.simulate_mouse_down(
         header_bounds.center(),

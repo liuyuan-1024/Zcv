@@ -75,17 +75,17 @@ fn status_reports_all_states() {
     let by_path: HashMap<_, _> = status
         .statuses
         .iter()
-        .map(|(p, s)| (p.as_path(), s))
+        .map(|(p, s)| (p.as_str(), s))
         .collect();
 
     assert!(
         by_path
-            .get(Path::new("tracked.txt"))
+            .get("tracked.txt")
             .expect("应有 tracked.txt")
             .is_modified()
     );
     assert!(matches!(
-        by_path.get(Path::new("new.txt")).expect("应有 new.txt"),
+        by_path.get("new.txt").expect("应有 new.txt"),
         FileStatus::Untracked
     ));
 }
@@ -283,35 +283,33 @@ fn status_reports_ignored_entries_with_ignored_matching() {
     let by_path: HashMap<_, _> = status
         .statuses
         .iter()
-        .map(|(p, s)| (p.as_path(), s))
+        .map(|(p, s)| (p.as_str(), s))
         .collect();
 
     assert!(
         by_path
-            .get(Path::new("node_modules"))
+            .get("node_modules")
             .expect("忽略目录应有条目")
             .is_ignored()
     );
     assert!(
         by_path
-            .get(Path::new("ignored.log"))
+            .get("ignored.log")
             .expect("忽略文件应有条目")
             .is_ignored()
     );
     assert!(matches!(
-        by_path
-            .get(Path::new("new.txt"))
-            .expect("未跟踪文件应有条目"),
+        by_path.get("new.txt").expect("未跟踪文件应有条目"),
         FileStatus::Untracked
     ));
     assert!(
         by_path
-            .get(Path::new("tracked.txt"))
+            .get("tracked.txt")
             .expect("已跟踪修改应有条目")
             .is_modified()
     );
     // 忽略目录内部不逐文件展开。
-    assert!(!by_path.contains_key(Path::new("node_modules/pkg/index.js")));
+    assert!(!by_path.contains_key("node_modules/pkg/index.js"));
 }
 
 #[test]
@@ -326,11 +324,11 @@ fn status_reports_info_exclude_ignores() {
     let by_path: HashMap<_, _> = status
         .statuses
         .iter()
-        .map(|(p, s)| (p.as_path(), s))
+        .map(|(p, s)| (p.as_str(), s))
         .collect();
     assert!(
         by_path
-            .get(Path::new("secret.log"))
+            .get("secret.log")
             .expect("info/exclude 命中应有条目")
             .is_ignored()
     );
@@ -350,11 +348,11 @@ fn status_with_path_prefix_reports_file_level_ignored() {
     let by_path: HashMap<_, _> = status
         .statuses
         .iter()
-        .map(|(p, s)| (p.as_path(), s))
+        .map(|(p, s)| (p.as_str(), s))
         .collect();
     assert!(
         by_path
-            .get(Path::new("ignored.log"))
+            .get("ignored.log")
             .expect("路径参数下忽略文件应有条目")
             .is_ignored()
     );
@@ -695,7 +693,7 @@ fn stage_and_unstage_paths_move_index_state() {
     let by_path: HashMap<_, _> = status
         .statuses
         .iter()
-        .map(|(path, status)| (path.as_path(), status))
+        .map(|(path, status)| (path.to_native_path_buf(), status))
         .collect();
     assert_eq!(index_status(by_path[tracked]), StatusCode::Unmodified);
     assert!(by_path[tracked].is_modified());
@@ -709,7 +707,7 @@ fn stage_and_unstage_paths_move_index_state() {
     let by_path: HashMap<_, _> = status
         .statuses
         .iter()
-        .map(|(path, status)| (path.as_path(), status))
+        .map(|(path, status)| (path.to_native_path_buf(), status))
         .collect();
     assert_eq!(index_status(by_path[tracked]), StatusCode::Modified);
     assert_eq!(index_status(by_path[new_file]), StatusCode::Added);
@@ -722,7 +720,7 @@ fn stage_and_unstage_paths_move_index_state() {
     let by_path: HashMap<_, _> = status
         .statuses
         .iter()
-        .map(|(path, status)| (path.as_path(), status))
+        .map(|(path, status)| (path.to_native_path_buf(), status))
         .collect();
     assert_eq!(index_status(by_path[tracked]), StatusCode::Unmodified);
     assert!(matches!(by_path[new_file], FileStatus::Untracked));
@@ -832,12 +830,9 @@ fn uncommit_returns_full_message_and_rewinds_head() {
     let by_path: HashMap<_, _> = status
         .statuses
         .iter()
-        .map(|(path, status)| (path.as_path(), status))
+        .map(|(path, status)| (path.as_str(), status))
         .collect();
-    assert_eq!(
-        index_status(by_path[Path::new("tracked.txt")]),
-        StatusCode::Modified
-    );
+    assert_eq!(index_status(by_path["tracked.txt"]), StatusCode::Modified);
 }
 
 #[test]
@@ -873,7 +868,7 @@ fn uncommit_root_commit_preserves_staged_work_and_unborn_branch() {
     let entry = status
         .statuses
         .iter()
-        .find(|(path, _)| path.as_path() == Path::new("tracked.txt"))
+        .find(|(path, _)| path.as_str() == "tracked.txt")
         .map(|(_, status)| *status)
         .expect("撤销后应保留文件状态");
     assert!(entry.is_created(), "撤销根提交后文件应继续处于新增状态");

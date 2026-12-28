@@ -48,11 +48,18 @@ impl PartialEq for PathOrder {
     }
 }
 
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct ProjectPathIdentity {
+    path: ProjectPath,
+    native: Box<Path>,
+}
+
 /// 路径身份的两种来源：项目根作用域的稳定坐标，或没有项目归属的绝对/匿名路径。
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum PathIdentity {
     /// 项目搜索、项目大纲等跨根文档使用的稳定身份：根 id + 根内相对路径。
-    Project(ProjectPath),
+    /// `native` 为原生相对路径缓存，供 `as_path()`、`PathOrder::Grouped` 与排序使用。
+    Project(Arc<ProjectPathIdentity>),
     /// 单文档 diff、匿名 Buffer 等没有项目根归属的来源。
     Unscoped { path: Arc<Path> },
 }
@@ -83,9 +90,10 @@ impl PathKey {
 
     /// 项目路径使用根 id + 相对路径作为身份；这是跨根组合文档的唯一排序输入。
     pub(crate) fn for_project_path(path: ProjectPath, order: &PathOrder) -> Self {
+        let native = path.relative().to_native_path_buf().into_boxed_path();
         Self {
-            order: Some(order.key(path.relative().as_path())),
-            identity: PathIdentity::Project(path),
+            order: Some(order.key(&native)),
+            identity: PathIdentity::Project(Arc::new(ProjectPathIdentity { path, native })),
         }
     }
 
@@ -122,7 +130,7 @@ impl PathKey {
 
     pub(crate) fn as_path(&self) -> &Path {
         match &self.identity {
-            PathIdentity::Project(path) => path.relative().as_path(),
+            PathIdentity::Project(identity) => &identity.native,
             PathIdentity::Unscoped { path } => path,
         }
     }
@@ -130,14 +138,10 @@ impl PathKey {
     fn cmp_identity(&self, other: &Self) -> Ordering {
         match (&self.identity, &other.identity) {
             (PathIdentity::Project(left), PathIdentity::Project(right)) => {
-                left.root().cmp(&right.root()).then_with(|| {
-                    self.order.cmp(&other.order).then_with(|| {
-                        compare_relative(
-                            self.order,
-                            left.relative().as_path(),
-                            right.relative().as_path(),
-                        )
-                    })
+                left.path.root().cmp(&right.path.root()).then_with(|| {
+                    self.order
+                        .cmp(&other.order)
+                        .then_with(|| compare_relative(self.order, &left.native, &right.native))
                 })
             }
             // 不同身份来源同时出现时保持确定性全序；项目身份优先于无作用域路径。

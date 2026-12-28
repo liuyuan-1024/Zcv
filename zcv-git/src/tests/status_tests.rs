@@ -2,12 +2,12 @@ use super::*;
 use FileStatus::*;
 use std::path::Path;
 
-fn parse(output: &str) -> Vec<(PathBuf, FileStatus)> {
+fn parse(output: &str) -> Vec<(String, FileStatus)> {
     GitStatus::from_bytes(output.as_bytes())
         .expect("解析应成功")
         .statuses
         .into_iter()
-        .map(|(path, status)| (path.into_path_buf(), status))
+        .map(|(path, status)| (path.as_str().to_owned(), status))
         .collect()
 }
 
@@ -110,7 +110,7 @@ fn parses_all_status_code_combinations() {
     assert_eq!(statuses.len(), 9);
     let by_path: HashMap<&str, FileStatus> = statuses
         .iter()
-        .map(|(path, status)| (path.to_str().expect("路径应可转 str"), *status))
+        .map(|(path, status)| (path.as_str(), *status))
         .collect();
     assert!(matches!(
         by_path["src/main.rs"],
@@ -174,7 +174,7 @@ fn skips_untracked_directories() {
     let output = ["?? new-dir/", "?? dir/file.txt"].join("\0");
     let statuses = parse(&output);
     assert_eq!(statuses.len(), 1);
-    assert_eq!(statuses[0].0, PathBuf::from("dir/file.txt"));
+    assert_eq!(statuses[0].0, "dir/file.txt");
 }
 
 #[test]
@@ -184,11 +184,11 @@ fn keeps_ignored_directories_without_trailing_slash() {
     let output = ["!! node_modules/", "!! ignored.log", "?? src/new.rs"].join("\0");
     let statuses = parse(&output);
     assert_eq!(statuses.len(), 3);
-    assert_eq!(statuses[0].0, PathBuf::from("ignored.log"));
+    assert_eq!(statuses[0].0, "ignored.log");
     assert!(statuses[0].1.is_ignored());
-    assert_eq!(statuses[1].0, PathBuf::from("node_modules"));
+    assert_eq!(statuses[1].0, "node_modules");
     assert!(statuses[1].1.is_ignored());
-    assert_eq!(statuses[2].0, PathBuf::from("src/new.rs"));
+    assert_eq!(statuses[2].0, "src/new.rs");
     assert!(matches!(statuses[2].1, FileStatus::Untracked));
 }
 
@@ -197,7 +197,7 @@ fn preserves_paths_with_spaces_and_unicode() {
     let output = "?? 带 空格 的文件.txt\0".to_owned();
     let statuses = parse(&output);
     assert_eq!(statuses.len(), 1);
-    assert_eq!(statuses[0].0, PathBuf::from("带 空格 的文件.txt"));
+    assert_eq!(statuses[0].0, "带 空格 的文件.txt");
 }
 
 #[test]
@@ -210,15 +210,8 @@ fn rejects_invalid_status_code() {
 fn sorts_entries_by_path() {
     let output = ["?? b.txt", "?? a.txt", "?? c.txt"].join("\0");
     let statuses = parse(&output);
-    let paths: Vec<_> = statuses.iter().map(|(path, _)| path).collect();
-    assert_eq!(
-        paths,
-        vec![
-            &PathBuf::from("a.txt"),
-            &PathBuf::from("b.txt"),
-            &PathBuf::from("c.txt")
-        ]
-    );
+    let paths: Vec<_> = statuses.iter().map(|(path, _)| path.as_str()).collect();
+    assert_eq!(paths, vec!["a.txt", "b.txt", "c.txt"]);
 }
 
 #[test]

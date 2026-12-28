@@ -211,7 +211,7 @@ impl MultiBuffer {
             excerpt.path = path.clone();
             if project_scoped {
                 excerpt.display_path = match file.as_ref().and_then(|file| file.display_path()) {
-                    Some(display) => PathKey::new(display.to_path_buf()),
+                    Some(display) => PathKey::new(display.to_display_string()),
                     None => PathKey::new(source.file_path.clone()),
                 };
             } else if excerpt.display_path == old_path {

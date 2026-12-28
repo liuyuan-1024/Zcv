@@ -30,7 +30,7 @@ fn index_replacement_refreshes_status_without_repository_discovery_or_metadata()
     }
     let scope = RefreshScope::new(&[RelativePathBuf::from_path(Path::new(".git/index")).unwrap()]);
     assert!(!scope.metadata);
-    assert_eq!(scope.paths[0].as_path(), Path::new(""));
+    assert!(scope.paths[0].is_empty());
 }
 
 #[test]
@@ -88,5 +88,5 @@ fn merging_index_and_head_requests_keeps_the_broader_scope() {
     let scope = RefreshScope::new(&paths);
     assert!(scope.metadata);
     assert_eq!(scope.paths.len(), 1);
-    assert_eq!(scope.paths[0].as_path(), Path::new(""));
+    assert!(scope.paths[0].is_empty());
 }

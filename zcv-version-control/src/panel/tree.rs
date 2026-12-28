@@ -78,7 +78,7 @@ fn insert_entry(
     diff_stat: DiffStat,
 ) {
     let mut current = nodes;
-    let mut components = relative.as_path().components().peekable();
+    let mut components = relative.components().peekable();
     let mut prefix = workdir.to_path_buf();
     while let Some(component) = components.next() {
         prefix.push(component);
@@ -94,7 +94,7 @@ fn insert_entry(
                     GitTreeNode {
                         path: AbsolutePathBuf::new(prefix.clone())
                             .expect("Git 状态路径必须为绝对路径"),
-                        name: component.as_os_str().to_string_lossy().into_owned(),
+                        name: component.to_owned(),
                         is_dir,
                         status,
                         diff_stat: DiffStat::default(),

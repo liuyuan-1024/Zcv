@@ -1224,7 +1224,16 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
 
     let handle = params.scroll_handle.clone();
     let pane_id = params.pane_entity.entity_id();
-    let mut tab_bar = TabBar::new().track_scroll(params.scroll_handle);
+    let active_tab = params.active_item_id.and_then(|active_id| {
+        params
+            .tabs
+            .iter()
+            .position(|item| item.item_id() == active_id)
+            .map(|ix| (ix, active_id.as_u64()))
+    });
+    let mut tab_bar = TabBar::new()
+        .track_scroll(params.scroll_handle)
+        .active_tab(active_tab);
     if params.trailing.is_some()
         || params.reopen_button.is_some()
         || params.tab_bar_controls.is_some()
@@ -1283,6 +1292,7 @@ fn render_tab(
 
     let tab = Tab::new(("tab", item_id))
         .selected(is_active)
+        .managed_indicator()
         .italic(is_transient);
 
     tab.start_slot(item_icon(Some(item), cx))

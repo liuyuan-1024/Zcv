@@ -24,8 +24,8 @@ pub use focus_trap::FocusTrap;
 pub(crate) use focus_trap::register_focus_stop;
 pub use input::{EditorFactory, ErasedEditor, ErasedEditorEvent};
 pub use layout::{
-    Bar, OUTER_INSET, bar_height, centered_empty_state, content_inset, control_inset, row_height,
-    tree_vertical_inset,
+    BAR_ACTION_GAP, OUTER_INSET, bar_actions, bar_height, centered_empty_state, content_inset,
+    control_inset, row_height,
 };
 pub(crate) use layout::{CANVAS_RADIUS, INNER_INSET, INNER_RADIUS, MICRO_INSET, MICRO_RADIUS};
 pub use mouse::{MouseInteraction, on_hitbox_press};

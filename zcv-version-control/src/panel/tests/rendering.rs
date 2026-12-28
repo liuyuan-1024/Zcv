@@ -6,6 +6,43 @@ use super::{super::*, support::*};
 use crate::test_support::test_project;
 
 #[gpui::test]
+fn header_stats_and_first_list_row_share_uniform_row_height(cx: &mut TestAppContext) {
+    init_test_context(cx);
+    let (root, _temp) = test_repo();
+    let project = test_project(root, cx);
+    let (_, cx) =
+        cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
+    cx.simulate_resize(size(px(420.), px(740.)));
+    cx.run_until_parked();
+    let _ = cx.refresh();
+    cx.update(|_, _| {});
+    cx.run_until_parked();
+
+    let expected = cx.update(|window, cx| zcv_ui::row_height(window, cx));
+    let header = cx
+        .debug_bounds("version-control-repository-header")
+        .expect("应显示仓库标题行");
+    let stats = cx
+        .debug_bounds("version-control-stats-row")
+        .expect("应显示变更统计行");
+    let first_row = cx
+        .debug_bounds("version-control-list-row-0")
+        .expect("应显示变更列表首行");
+
+    assert_eq!(header.size.height, expected, "仓库标题行应使用 row_height");
+    assert_eq!(stats.size.height, expected, "变更统计行应使用 row_height");
+    assert_eq!(
+        first_row.size.height, expected,
+        "变更列表首行应使用 row_height"
+    );
+    assert_eq!(
+        stats.center().y - header.center().y,
+        first_row.center().y - stats.center().y,
+        "顶部三行的中心距应严格一致"
+    );
+}
+
+#[gpui::test]
 fn stats_row_wraps_and_keeps_grouping_button_right_aligned(cx: &mut TestAppContext) {
     init_test_context(cx);
     let (root, _temp) = test_repo();

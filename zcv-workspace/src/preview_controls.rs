@@ -4,7 +4,7 @@ use gpui::{
     App, Context, EntityId, EventEmitter, Render, Subscription, WeakEntity, Window, div, prelude::*,
 };
 use zcv_actions::TogglePreview;
-use zcv_ui::{Bar, Button, ButtonSize};
+use zcv_ui::{Button, ButtonSize, bar_actions};
 
 use crate::{
     ItemEvent, ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView,
@@ -123,7 +123,7 @@ impl Render for PreviewControls {
             });
 
         let workspace = self.workspace.clone();
-        Bar::actions()
+        bar_actions()
             .debug_selector(|| "document-preview".into())
             .child(button.on_action_click(TogglePreview, move |_, window, cx| {
                 let _ = workspace.update(cx, |workspace, cx| {

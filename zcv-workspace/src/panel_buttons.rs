@@ -6,7 +6,7 @@ use gpui::{
     App, ClickEvent, Context, ElementId, Empty, Entity, Render, Subscription, WeakEntity, Window,
     prelude::*,
 };
-use zcv_ui::{Bar, Button, ButtonSize, Divider};
+use zcv_ui::{Button, ButtonSize, Divider, bar_actions};
 
 use zcv_actions::FocusOrHidePanel;
 
@@ -94,14 +94,14 @@ impl Render for PanelButtons {
         // 右侧面板按钮组的分隔线画在按钮组之前，承担与底栏按钮组之间的分隔；
         // 底栏按钮组不画线——它在右侧区域中部，画前导线时一旦左侧状态项隐藏（如未打开文件）就会悬空。
         let divider = Divider::vertical_subtle(cx);
-        let content = Bar::actions().flex_none().children(buttons);
+        let content = bar_actions().flex_none().children(buttons);
         match area {
-            DockPosition::Left => Bar::actions()
+            DockPosition::Left => bar_actions()
                 .flex_none()
                 .child(content)
                 .child(divider)
                 .into_any_element(),
-            DockPosition::Right => Bar::actions()
+            DockPosition::Right => bar_actions()
                 .flex_none()
                 .child(divider)
                 .child(content)

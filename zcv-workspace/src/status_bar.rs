@@ -5,7 +5,7 @@
 
 use gpui::{AnyElement, App, Context, Div, Entity, Render, Subscription, Window, div, prelude::*};
 use zcv_theme::color;
-use zcv_ui::{Bar, OUTER_INSET, TextSize, TextTone};
+use zcv_ui::{BAR_ACTION_GAP, OUTER_INSET, TextSize, TextTone, bar_actions, bar_height};
 
 use crate::{ItemHandle, pane::Pane};
 
@@ -122,10 +122,15 @@ impl Render for StatusBar {
 
 fn bar_frame(window: &Window, cx: &App) -> Div {
     let (font_size, line_height) = TextSize::Sm.resolve(window.rem_size(), cx);
-    Bar::header(window, cx)
+    div()
+        .w_full()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(bar_height(window, cx))
         .px(OUTER_INSET)
         .justify_between()
-        .gap(Bar::ACTION_GAP)
+        .gap(BAR_ACTION_GAP)
         .overflow_hidden()
         .bg(color::current(cx).shell)
         .text_size(font_size)
@@ -142,13 +147,13 @@ fn left_region(items: &[Box<dyn StatusItemViewHandle>]) -> Div {
         .flex()
         .items_center()
         .justify_start()
-        .gap(Bar::ACTION_GAP)
+        .gap(BAR_ACTION_GAP)
         .children(items.iter().map(|handle| handle.element()))
 }
 
 /// 右侧固定区域：按实际可见控件自然宽度贴右排布，不与左侧平分底栏宽度。
 fn right_region(items: &[Box<dyn StatusItemViewHandle>]) -> Div {
-    Bar::actions()
+    bar_actions()
         .flex_none()
         .justify_end()
         .children(items.iter().map(|handle| handle.element()))

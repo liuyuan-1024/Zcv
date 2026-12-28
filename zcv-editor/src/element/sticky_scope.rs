@@ -290,7 +290,7 @@ pub(super) fn build_sticky_scope(
         container = container.child(row);
     }
 
-    container = container.child(Divider::bottom_overlay_subtle(cx));
+    container = container.child(Divider::bottom_fade(cx));
     let mut element = container.into_any_element();
     let available_space = size(
         AvailableSpace::Definite(width),

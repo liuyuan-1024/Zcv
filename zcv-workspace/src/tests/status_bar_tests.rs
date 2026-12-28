@@ -117,7 +117,7 @@ fn activity_indicator_uses_full_available_middle_width_without_truncating_early(
     visual.simulate_window_resize(window, size(px(1000.0), px(200.0)));
     visual.run_until_parked();
 
-    let gap = visual.update(|window, _| scale::to_pixels(Bar::ACTION_GAP, window));
+    let gap = visual.update(|window, _| scale::to_pixels(BAR_ACTION_GAP, window));
     let left_btn = visual.debug_bounds("left-btn").expect("左侧按钮应完成布局");
     let right_btn = visual
         .debug_bounds("right-btn")
@@ -216,7 +216,7 @@ fn hidden_status_items_do_not_add_extra_gaps_between_buttons(cx: &mut TestAppCon
     visual.simulate_window_resize(window, size(px(900.0), px(200.0)));
     visual.run_until_parked();
 
-    let gap = visual.update(|window, _| scale::to_pixels(Bar::ACTION_GAP, window));
+    let gap = visual.update(|window, _| scale::to_pixels(BAR_ACTION_GAP, window));
     let left_a = visual.debug_bounds("left-a").expect("left-a 应存在");
     let left_b = visual.debug_bounds("left-b").expect("left-b 应存在");
     let right_a = visual.debug_bounds("right-a").expect("right-a 应存在");

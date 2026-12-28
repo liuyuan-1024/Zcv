@@ -2,11 +2,14 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyElement, App, Div, ElementId, Pixels, Window, div, prelude::*};
+use gpui::{
+    AnyElement, App, Div, ElementId, IntoElement, Pixels, RenderOnce, Role, Window, div, prelude::*,
+};
 use zcv_theme::{FileIcons, color, fixed, scale, typography};
 
 use crate::{
-    ButtonSize, INNER_RADIUS, OUTER_INSET, SvgIcon, content_inset, control_inset, row_height,
+    ButtonSize, Clickable, INNER_RADIUS, OUTER_INSET, SvgIcon, TooltipSpec, content_inset,
+    control_inset, row_height,
 };
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -258,6 +261,46 @@ pub fn selection_border(cx: &App) -> Div {
         .rounded(INNER_RADIUS)
         .border_1()
         .border_color(color::current(cx).border_focused)
+}
+
+/// 树行的折叠控件；展开状态由所在面板提供。
+///
+/// 构建在 [`Clickable`] 之上：外层使用紧凑热区扩大可点击范围并保留父行悬停，内层折叠图标保持 `window.rem_size()`，与树形图标体系对齐。
+#[derive(IntoElement)]
+pub struct TreeDisclosure {
+    base: Clickable,
+    expanded: bool,
+}
+
+impl TreeDisclosure {
+    pub fn new(
+        id: impl Into<ElementId>,
+        expanded: bool,
+        on_toggle: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        Self {
+            base: Clickable::new(id).on_click(move |_, _, cx| on_toggle(cx)),
+            expanded,
+        }
+    }
+}
+
+impl RenderOnce for TreeDisclosure {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (label, icon) = if self.expanded {
+            ("折叠", "icons/chevron_down.svg")
+        } else {
+            ("展开", "icons/chevron_right.svg")
+        };
+
+        self.base
+            .tooltip(TooltipSpec::from_lines([label]))
+            .render_compact_target(window, cx)
+            .role(Role::Button)
+            .aria_label(label)
+            .aria_expanded(self.expanded)
+            .child(SvgIcon::new(icon))
+    }
 }
 
 #[cfg(test)]

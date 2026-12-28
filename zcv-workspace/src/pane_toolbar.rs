@@ -8,7 +8,7 @@ use gpui::{
     AnyView, App, Context, Entity, EntityId, EventEmitter, Render, Window, div, prelude::*,
 };
 use zcv_theme::scale;
-use zcv_ui::{Bar, Divider, OUTER_INSET, bar_height};
+use zcv_ui::{Divider, OUTER_INSET, bar_actions, bar_height};
 
 use crate::ItemHandle;
 
@@ -170,8 +170,8 @@ impl Render for PaneToolbar {
         let has_left = left.peek().is_some();
         let has_right = right.peek().is_some();
         if has_left || has_right {
-            // 与 TitleBar / TabBar 统一使用绝对定位底线，主行直接对齐 bar_height 地平线，
-            // 无需手动扣除 1px 边框；展开 Secondary 次行时主行位置不变，次行向下抽屉式展开。
+            // 主行高度对齐 bar_height（容纳单行输入框及上下同心留白）；
+            // 展开 Secondary 次行时主行位置不变，次行向下抽屉式展开。
             let mut row = div()
                 .w_full()
                 .min_h(bar_height(window, cx))
@@ -191,7 +191,7 @@ impl Render for PaneToolbar {
                 );
             }
             if has_right {
-                let mut actions = Bar::actions()
+                let mut actions = bar_actions()
                     .justify_end()
                     .when(has_left, |this| this.flex_none())
                     .when(!has_left, |this| this.flex_1());

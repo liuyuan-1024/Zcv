@@ -11,7 +11,7 @@ use zcv_path::AbsolutePathBuf;
 use zcv_theme::color;
 use zcv_ui::{
     MouseInteraction, OUTER_INSET, TreeNodeRow, TreeState, UniformListScroll, selection_border,
-    tree_row_label, tree_vertical_inset,
+    tree_row_label,
 };
 use zcv_workspace::OpenOptions;
 
@@ -82,8 +82,6 @@ pub(super) fn render_list(
     len: usize,
     is_focused: bool,
     render_context: ProjectTreeRenderContext,
-    window: &Window,
-    cx: &App,
 ) -> gpui::UniformList {
     scroll.bind(
         uniform_list("project-tree-list", len, move |range, window, cx| {
@@ -117,9 +115,7 @@ pub(super) fn render_list(
                 .collect()
         })
         // Infer：列表高度随内容自适应（不超过可用空间），行数不足时由空白区域占据剩余空间。
-        // py 设在 uniform_list 自身上：静止时首末行保持光学留白，滚动时内容直抵顶/底边线再平滑裁剪。
         .w_full()
-        .py(tree_vertical_inset(window, cx))
         .with_sizing_behavior(ListSizingBehavior::Infer),
     )
 }

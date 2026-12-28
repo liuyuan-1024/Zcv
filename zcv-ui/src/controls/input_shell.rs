@@ -6,7 +6,7 @@ use gpui::{
 };
 use zcv_theme::{color, scale};
 
-use crate::{Bar, Divider, DividerTone, MICRO_INSET, Surface, content_inset};
+use crate::{BAR_ACTION_GAP, DividerTone, MICRO_INSET, Surface, content_inset};
 
 /// 一行 = 一个带边框的输入容器 + 若干个外部插槽(输入容器右侧按钮区);
 /// 输入容器内提供文本输入位 + 若干个内部插槽(边框内右缘)。
@@ -62,10 +62,10 @@ impl RenderOnce for InputShell {
             .w_full()
             .flex()
             .items_center()
-            .gap(Bar::ACTION_GAP)
+            .gap(BAR_ACTION_GAP)
             .child(
                 // 单行输入位与 ButtonSize::Inline 按钮天然同高（ui_line），配合外壳 SLOT_INSET 留白，
-                // 使内部插槽按钮距上/下/右边框等距且与 INNER_RADIUS（6px）外圆角同心，总高约 26px，在 34px 地平线栏中保有充足呼吸。
+                // 使内部插槽按钮距上/下/右边框等距且与 INNER_RADIUS（6px）外圆角同心，总高约 26px，在 34px 主栏中保有充足呼吸。
                 surface
                     .control_box()
                     .px(scale::S6)
@@ -103,7 +103,7 @@ pub fn search_box(content: impl IntoElement, window: &Window, cx: &App) -> Div {
         .px(content_inset(window, cx))
         .py(scale::S6)
         .border_b_1()
-        .border_color(Divider::color(DividerTone::Structural, cx))
+        .border_color(DividerTone::Structural.color(cx))
         .child(content)
 }
 

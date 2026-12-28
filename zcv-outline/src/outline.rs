@@ -14,7 +14,6 @@ use zcv_language::LanguageRegistry;
 use zcv_theme::color;
 use zcv_ui::{
     OUTER_INSET, UniformListScroll, bar_height, centered_empty_state, content_inset, search_box,
-    tree_vertical_inset,
 };
 use zcv_workspace::{Pane, Panel, PanelEvent, Workspace, WorkspaceEvent};
 
@@ -318,8 +317,7 @@ impl Render for OutlinePanel {
                         .collect()
                 }),
             )
-            .size_full()
-            .py(tree_vertical_inset(window, cx)),
+            .size_full(),
         );
 
         let content = if rows_len == 0 {

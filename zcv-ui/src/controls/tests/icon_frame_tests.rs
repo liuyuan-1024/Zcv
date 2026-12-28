@@ -2,8 +2,8 @@ use gpui::{Context, Render, TestAppContext, Window, div, prelude::*};
 
 use super::IconFrame;
 use crate::{
-    Bar, Button, ButtonSize, SvgIcon, Tab, TabBar, bar_height, content_inset, control_inset,
-    row_height, tree_vertical_inset,
+    Button, ButtonSize, INNER_INSET, OUTER_INSET, SvgIcon, Tab, TabBar, bar_height, content_inset,
+    control_inset, row_height,
 };
 
 struct IconFrameAlignmentHost;
@@ -14,7 +14,13 @@ impl Render for IconFrameAlignmentHost {
             .flex()
             .flex_col()
             .child(
-                Bar::header(window, cx)
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(bar_height(window, cx))
+                    .px(OUTER_INSET)
                     .debug_selector(|| "control-bar".into())
                     .child(
                         div()
@@ -27,22 +33,36 @@ impl Render for IconFrameAlignmentHost {
                     ),
             )
             .child(
-                Bar::canvas_header(window, cx).child(
-                    div()
-                        .debug_selector(|| "canvas-button".into())
-                        .child(Button::icon(
-                            "canvas-btn",
-                            "icons/check.svg",
-                            ButtonSize::Medium,
-                        )),
-                ),
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(bar_height(window, cx))
+                    .px(INNER_INSET)
+                    .child(
+                        div()
+                            .debug_selector(|| "canvas-button".into())
+                            .child(Button::icon(
+                                "canvas-btn",
+                                "icons/check.svg",
+                                ButtonSize::Medium,
+                            )),
+                    ),
             )
             .child(
-                Bar::header(window, cx).child(
-                    div()
-                        .debug_selector(|| "compact-frame".into())
-                        .child(IconFrame::new(SvgIcon::new("icons/check.svg"))),
-                ),
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(bar_height(window, cx))
+                    .px(OUTER_INSET)
+                    .child(
+                        div()
+                            .debug_selector(|| "compact-frame".into())
+                            .child(IconFrame::new(SvgIcon::new("icons/check.svg"))),
+                    ),
             )
             .child(
                 div()
@@ -119,12 +139,10 @@ fn icon_frame_and_control_bar_align_with_content_inset(cx: &mut TestAppContext) 
         compact_button.center().x
     );
 
-    let (content, control, tree_vertical, rem_size, bar_h, row_h) = visual.update(|window, cx| {
+    let (content, control, bar_h, row_h) = visual.update(|window, cx| {
         (
             content_inset(window, cx),
             control_inset(window, cx),
-            tree_vertical_inset(window, cx),
-            window.rem_size(),
             bar_height(window, cx),
             row_height(window, cx),
         )
@@ -136,14 +154,5 @@ fn icon_frame_and_control_bar_align_with_content_inset(cx: &mut TestAppContext) 
     assert!(
         control < content,
         "控件边距 ({control:?}) 应小于纯内容视觉边距 ({content:?})"
-    );
-    assert!(
-        tree_vertical < control,
-        "树列表垂直留白 ({tree_vertical:?}) 应小于控件边距 ({control:?})"
-    );
-    let tree_icon_top = tree_vertical + (row_h - rem_size) / 2.0;
-    assert!(
-        (f32::from(tree_icon_top) - f32::from(content)).abs() < 0.5,
-        "树首行图标距顶 ({tree_icon_top:?}) 应与 content_inset ({content:?}) 达成 1:1 光学等宽"
     );
 }

@@ -8,7 +8,7 @@ use zcv_language::LanguageRegistry;
 use zcv_path::RelativePathBuf;
 use zcv_project::{RepositorySnapshot, StatusEntry};
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_ui::{bar_height, row_height, tree_vertical_inset};
+use zcv_ui::row_height;
 
 use super::super::*;
 
@@ -170,13 +170,9 @@ pub(super) fn section_entries(panel: &VersionControlPanel) -> Vec<(ProjectDiffKi
         .collect()
 }
 
-/// 计算变更树第 `row_index` 行的纵坐标中心（含顶部两行 `bar_height` 与列表顶部 `tree_vertical_inset`）。
+/// 计算变更树第 `row_index` 行的纵坐标中心（含顶部两行 `row_height`：仓库头与统计行）。
 pub(super) fn list_row_center_y(cx: &mut VisualTestContext, row_index: usize) -> Pixels {
-    cx.update(|window, cx| {
-        bar_height(window, cx) * 2.0
-            + tree_vertical_inset(window, cx)
-            + row_height(window, cx) * (row_index as f32 + 0.5)
-    })
+    cx.update(|window, cx| row_height(window, cx) * (row_index as f32 + 2.5))
 }
 
 /// 悬停指定行尾的复选框并断言 tooltip 气泡出现。

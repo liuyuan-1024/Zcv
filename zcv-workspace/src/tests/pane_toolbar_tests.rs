@@ -160,7 +160,7 @@ fn single_row_pane_toolbar_aligns_with_bar_height_and_keeps_input_breathing(
 
     assert_eq!(
         bar.size.height, expected_bar_h,
-        "单行工具栏应严格对齐 bar_height 地平线"
+        "单行工具栏应严格对齐 bar_height"
     );
     let top_gap = f32::from(item.top() - bar.top());
     let bottom_gap = f32::from(bar.bottom() - item.bottom());

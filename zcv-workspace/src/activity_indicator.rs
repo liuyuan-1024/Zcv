@@ -5,7 +5,9 @@ use std::rc::Rc;
 use gpui::{Empty, Render, Subscription, Window, div, prelude::*};
 use zcv_activity::{ActivityChanged, ActivityPhase, ActivitySource, BackgroundActivity};
 use zcv_theme::color;
-use zcv_ui::{Bar, Button, ButtonSize, Clickable, ProgressIndicator, ProgressMode, TooltipSpec};
+use zcv_ui::{
+    BAR_ACTION_GAP, Button, ButtonSize, Clickable, ProgressIndicator, ProgressMode, TooltipSpec,
+};
 
 use crate::{ItemHandle, StatusItemView};
 
@@ -85,7 +87,7 @@ impl Render for ActivityIndicator {
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(Bar::ACTION_GAP)
+                    .gap(BAR_ACTION_GAP)
                     .text_color(color::current(cx).text_muted)
                     .child(ProgressIndicator::new(
                         "activity-progress",
@@ -108,7 +110,7 @@ impl Render for ActivityIndicator {
             .max_w_full()
             .flex()
             .items_center()
-            .gap(Bar::ACTION_GAP)
+            .gap(BAR_ACTION_GAP)
             .child(indicator)
             .children(cancel_button)
             .into_any_element()

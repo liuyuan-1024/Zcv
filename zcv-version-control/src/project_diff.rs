@@ -27,7 +27,7 @@ use zcv_project::{
     ProjectDiffSource, ProjectEvent,
 };
 use zcv_text::{Line, Snapshot};
-use zcv_ui::{Bar, Button, ButtonSize};
+use zcv_ui::{Button, ButtonSize, bar_actions};
 use zcv_workspace::{
     DefaultPage, Item, ItemEvent, ItemHandle, PaneToolbarItemLocation, SearchableItemHandle,
     SerializedItemProvider, SerializedPaneItem, Workspace,
@@ -133,7 +133,7 @@ impl FindToolbarHost for DiffView {
         if self.kind == ProjectDiffKind::Conflict {
             return Some(("project-diff-file-tools", folding));
         }
-        let controls = Bar::actions()
+        let controls = bar_actions()
             .flex_none()
             .child(folding)
             .child(

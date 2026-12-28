@@ -25,8 +25,8 @@ use zcv_project::Project;
 use zcv_settings::{AutosaveSetting, SettingsStore};
 use zcv_theme::{FileIcons, color};
 use zcv_ui::{
-    Bar, Button, ButtonSize, ContextMenu, ContextMenuEntry, ContextMenuHost, MouseInteraction,
-    SvgIcon, Tab, TabBar,
+    Button, ButtonSize, ContextMenu, ContextMenuEntry, ContextMenuHost, MouseInteraction, SvgIcon,
+    Tab, TabBar, bar_actions,
 };
 
 use crate::{
@@ -1230,7 +1230,7 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
         || params.tab_bar_controls.is_some()
     {
         tab_bar = tab_bar.with_trailing(
-            Bar::actions()
+            bar_actions()
                 .children(params.reopen_button)
                 .children(params.trailing.map(|trailing| trailing(cx)))
                 .children(params.tab_bar_controls),

@@ -20,9 +20,9 @@ use zcv_settings::{
 };
 use zcv_theme::{color, fixed, scale, typography};
 use zcv_ui::{
-    Button, ButtonSize, ContextMenuEntry, Divider, DividerTone, DropdownMenu, ListItem,
-    MouseInteraction, OUTER_INSET, PopoverLayer, Scrollbar, Stepper, Surface, SvgIcon, Switch,
-    Text, TextSize, TextTone, TitleBar, ToastKind, ToastLayer, content_inset,
+    Button, ButtonSize, ContextMenuEntry, DividerTone, DropdownMenu, ListItem, MouseInteraction,
+    OUTER_INSET, PopoverLayer, Scrollbar, Stepper, Surface, SvgIcon, Switch, Text, TextSize,
+    TextTone, TitleBar, ToastKind, ToastLayer, content_inset,
 };
 
 const DEFAULT_SIZE: Size<Pixels> = size(px(900.0), px(680.0));
@@ -768,7 +768,7 @@ fn render_dependent_row(row: Div, cx: &App) -> Div {
             .top(scale::S4)
             .bottom(scale::S4)
             .w(fixed::HAIRLINE)
-            .bg(Divider::color(DividerTone::Subtle, cx)),
+            .bg(DividerTone::Subtle.color(cx)),
     )
 }
 

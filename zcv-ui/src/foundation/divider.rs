@@ -84,46 +84,21 @@ impl Divider {
             .bg(DividerTone::Subtle.color(cx))
     }
 
-    /// 不占布局高度的底部覆盖弱发丝线（用于滚动吸顶作用域等需要弱边界提示的浮层）。
-    pub fn bottom_overlay_subtle(cx: &App) -> Div {
-        div()
-            .absolute()
-            .inset_0()
-            .border_b_1()
-            .border_color(DividerTone::Subtle.color(cx))
-    }
-
-    /// 贴在容器底边外侧、向下淡出的极轻渐变过渡（用于面包屑工具栏下方柔和滚动裁切边缘）。
+    /// 贴在容器底边外侧、向下淡出的极轻渐变过渡（用于面包屑工具栏与代码吸顶作用域底部柔和滚动裁切边缘）。
     pub fn bottom_fade(cx: &App) -> Deferred {
-        Self::edge_fade(180.0, false, cx)
-    }
-
-    /// 贴在容器顶边外侧、向上淡出的极轻渐变过渡（用于底部停靠面板与底栏上方建立层次）。
-    pub fn top_fade(cx: &App) -> Deferred {
-        Self::edge_fade(0.0, true, cx)
-    }
-
-    fn edge_fade(angle_deg: f32, above_top: bool, cx: &App) -> Deferred {
-        let fade = div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .h(Self::EDGE_FADE_HEIGHT)
-            .bg(linear_gradient(
-                angle_deg,
-                linear_color_stop(shadow::edge_fade_color(cx), 0.0),
-                linear_color_stop(transparent_black(), 1.0),
-            ));
-        deferred(if above_top {
-            fade.bottom_full()
-        } else {
-            fade.top_full()
-        })
-    }
-
-    /// 按语义强度返回对应边线色，供容器直接绘制单边 `border_*_1()` 使用。
-    pub fn color(tone: DividerTone, cx: &App) -> Rgba {
-        tone.color(cx)
+        deferred(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top_full()
+                .h(Self::EDGE_FADE_HEIGHT)
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(shadow::edge_fade_color(cx), 0.0),
+                    linear_color_stop(transparent_black(), 1.0),
+                )),
+        )
     }
 
     /// 可拖拽边界高亮色：使用主题强调色 `colors.accent`，悬停态适度柔和、拖拽态全饱和。

@@ -1172,7 +1172,7 @@ fn render_graph_header(
         .bg(colors.canvas)
         .text_color(colors.text_placeholder)
         .border_b_1()
-        .border_color(Divider::color(DividerTone::Subtle, cx));
+        .border_color(DividerTone::Subtle.color(cx));
 
     for (index, label) in labels.into_iter().enumerate() {
         let mut cell = graph_column(column_widths[index], &colors, index + 1 < COLUMN_COUNT)

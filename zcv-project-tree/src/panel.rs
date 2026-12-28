@@ -723,14 +723,7 @@ impl gpui::Render for ProjectTreePanel {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .child(render_list(
-                        &self.scroll,
-                        len,
-                        is_focused,
-                        render_context,
-                        window,
-                        cx,
-                    ))
+                    .child(render_list(&self.scroll, len, is_focused, render_context))
                     // 列表预绘制后才有最新滚动范围。目录展开或视口缩小时，静止的边缘拖拽也可恢复。
                     .when(
                         self.drag_scroll_step != Pixels::ZERO && self.drag_scroll_task.is_none(),

@@ -14,10 +14,10 @@ use zcv_path::AbsolutePathBuf;
 use zcv_project::{DiffGrouping, GitOperationKind, GitScanState, RemoteOperationState};
 use zcv_theme::{color, scale};
 use zcv_ui::{
-    Badge, Bar, Button, ButtonSize, ButtonStyle, Checkbox, Clickable, Divider, DividerTone,
+    BAR_ACTION_GAP, Badge, Button, ButtonSize, ButtonStyle, Checkbox, Clickable, DividerTone,
     IconFrame, MouseInteraction, OUTER_INSET, Surface, SvgIcon, Text, TooltipSpec, TreeDisclosure,
-    TreeNodeRow, TreeRowFrame, TreeState, UniformListScroll, content_inset, control_inset,
-    selection_border, tree_row_label, tree_vertical_inset,
+    TreeNodeRow, TreeRowFrame, TreeState, UniformListScroll, bar_actions, bar_height,
+    content_inset, control_inset, row_height, selection_border, tree_row_label,
 };
 use zcv_workspace::OpenOptions;
 
@@ -64,8 +64,6 @@ impl Render for VersionControlPanel {
                         &self.scroll,
                         render_context,
                         self.changes_tree_focus.is_focused(window),
-                        window,
-                        cx,
                     )
                     .into_any_element()
                 }
@@ -184,7 +182,7 @@ fn render_repository_header(
         }
     });
     let actions = (remote_state.has_remote || show_graph).then(|| {
-        let mut actions = Bar::actions().ml_auto().flex_none();
+        let mut actions = bar_actions().ml_auto().flex_none();
         if remote_state.has_remote {
             actions = actions.child(
                 render_remote_operations(remote_state, weak.clone())
@@ -213,12 +211,9 @@ fn render_repository_header(
         }
         actions
     });
-    Bar::header_flexible(window, cx)
+    panel_row(window, cx)
         .id(ElementId::Name("version-control-repository-header".into()))
-        .relative()
-        .flex_wrap()
-        .gap_x(scale::S6)
-        .gap_y(scale::S2)
+        .debug_selector(|| "version-control-repository-header".into())
         .text_color(colors.text)
         .child(
             div()
@@ -247,7 +242,7 @@ fn render_remote_operations(
     state: RemoteOperationState,
     weak: WeakEntity<VersionControlPanel>,
 ) -> Div {
-    let mut buttons = Bar::actions();
+    let mut buttons = bar_actions();
     let busy = state.operation.is_some();
     let operation_label = remote_operation_label(&state);
     if state.behind > 0 {
@@ -400,11 +395,8 @@ fn render_stats_row(
             )
     });
 
-    Bar::header_flexible(window, cx)
-        .relative()
-        .flex_wrap()
-        .gap_x(scale::S6)
-        .gap_y(scale::S2)
+    panel_row(window, cx)
+        .debug_selector(|| "version-control-stats-row".into())
         .children(counts)
         .child(
             div()
@@ -415,12 +407,25 @@ fn render_stats_row(
         )
 }
 
+/// 版本控制面板顶部可折行紧凑工具行（仓库头与变更统计行共用），与下方树行共享 `row_height`。
+fn panel_row(window: &Window, cx: &App) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_none()
+        .flex_wrap()
+        .items_center()
+        .relative()
+        .min_h(row_height(window, cx))
+        .px(OUTER_INSET)
+        .gap_x(scale::S6)
+        .gap_y(scale::S2)
+}
+
 fn render_list(
     scroll: &UniformListScroll,
     render_context: GitPanelRenderContext,
     changes_tree_focused: bool,
-    window: &Window,
-    cx: &App,
 ) -> gpui::UniformList {
     let len = render_context.rows.len();
     scroll.bind(
@@ -464,8 +469,7 @@ fn render_list(
                 })
                 .collect()
         })
-        .size_full()
-        .py(tree_vertical_inset(window, cx)),
+        .size_full(),
     )
 }
 
@@ -788,9 +792,15 @@ fn render_commit_footer(
 }
 
 fn last_commit_bar(window: &Window, cx: &App) -> Div {
-    Bar::canvas_header(window, cx)
+    div()
+        .w_full()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(bar_height(window, cx))
+        .px(BAR_ACTION_GAP)
         .border_t_1()
-        .border_color(Divider::color(DividerTone::Subtle, cx))
+        .border_color(DividerTone::Subtle.color(cx))
         .gap(scale::S6)
 }
 

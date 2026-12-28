@@ -10,7 +10,7 @@ use zcv_theme::{
     color, scale,
     typography::{self, FILE_HEADER_LINES, Typography},
 };
-use zcv_ui::{Bar, MouseInteraction, Surface, SvgIcon, content_inset, control_inset};
+use zcv_ui::{BAR_ACTION_GAP, MouseInteraction, Surface, SvgIcon, content_inset, control_inset};
 
 type RightClickHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
@@ -204,7 +204,7 @@ impl FileHeader {
             .w_full()
             .h(slot_height)
             .flex_shrink_0()
-            .px(Bar::ACTION_GAP)
+            .px(BAR_ACTION_GAP)
             .py(scale::S2)
             .cursor_default()
             .font(typography::ui_font())

@@ -7,10 +7,10 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    App, Axis, Bounds, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    Font, InteractiveElement, IntoElement, IsZero, MouseButton, PathBuilder, Pixels, Point, Render,
-    Rgba, ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Task, TextRun, WeakEntity, Window, canvas, div, point, prelude::*, px,
+    App, Axis, Bounds, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
+    Focusable, Font, InteractiveElement, IntoElement, IsZero, MouseButton, PathBuilder, Pixels,
+    Point, Render, Rgba, ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement,
+    Styled, Subscription, Task, TextRun, WeakEntity, Window, canvas, div, point, prelude::*, px,
     uniform_list,
 };
 use zcv_actions::{Backtab, DeployDocumentFind, FindNext, FindPrevious, Tab};
@@ -25,8 +25,8 @@ use zcv_theme::{
     fixed, scale, typography,
 };
 use zcv_ui::{
-    Badge, Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, DividerTone,
-    ListItem, MouseInteraction, ResizeEdge, Scrollbar, TooltipSpec, UniformListScroll,
+    Badge, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, DividerTone, ListItem,
+    MouseInteraction, ResizeEdge, Scrollbar, TooltipSpec, UniformListScroll,
 };
 use zcv_workspace::{
     Direction, Item, ItemHandle, SearchEvent, SearchableItem, SearchableItemHandle,
@@ -1003,23 +1003,27 @@ fn render_graph_row(
             &colors,
             accent,
             column_widths[1],
+            cx,
         ))
         .child(render_muted_column(
             format!("git-graph-author-{}", row.commit.oid),
             row.commit.author_name.clone(),
             &colors,
             column_widths[2],
+            cx,
         ))
         .child(render_muted_column(
             format!("git-graph-time-{}", row.commit.oid),
             relative_time(row.commit.timestamp),
             &colors,
             column_widths[3],
+            cx,
         ))
         .child(render_sha_column(
             &row.commit.oid,
             &colors,
             column_widths[4],
+            cx,
         ))
 }
 
@@ -1226,6 +1230,7 @@ fn render_commit_column(
     colors: &ThemeColors,
     accent: Rgba,
     width: Pixels,
+    cx: &App,
 ) -> Div {
     let mut column = graph_column(width, colors, true)
         .flex_1()
@@ -1250,61 +1255,69 @@ fn render_commit_column(
     }
 
     column.child(
-        Clickable::new(format!("git-graph-subject-{}", commit.oid))
-            .flex_grow()
-            .without_hover_fill()
-            .padding(scale::S2)
-            .tooltip(TooltipSpec::from_lines([&commit.subject]))
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .truncate()
-                    .text_color(colors.text)
-                    .child(commit.subject.clone()),
-            ),
+        div()
+            .id(ElementId::Name(
+                format!("git-graph-subject-{}", commit.oid).into(),
+            ))
+            .flex_1()
+            .min_w_0()
+            .p(scale::S2)
+            .overflow_hidden()
+            .truncate()
+            .text_color(colors.text)
+            .when_some(
+                TooltipSpec::from_lines([&commit.subject]).build(cx),
+                |el, build| el.tooltip(build),
+            )
+            .child(commit.subject.clone()),
     )
 }
 
 /// 文本列（作者 / 相对时间）：独立列宽，内容截断时通过 tooltip 查看完整值。
-fn render_muted_column(id: String, text: String, colors: &ThemeColors, width: Pixels) -> Div {
+fn render_muted_column(
+    id: String,
+    text: String,
+    colors: &ThemeColors,
+    width: Pixels,
+    cx: &App,
+) -> Div {
     graph_column(width, colors, true)
         .min_w_0()
         .overflow_hidden()
         .child(
-            Clickable::new(id)
-                .without_hover_fill()
-                .padding(scale::S2)
-                .tooltip(TooltipSpec::from_lines([&text]))
-                .child(
-                    div()
-                        .overflow_hidden()
-                        .truncate()
-                        .text_color(colors.text_muted)
-                        .child(text),
-                ),
+            div()
+                .id(ElementId::Name(id.into()))
+                .min_w_0()
+                .p(scale::S2)
+                .overflow_hidden()
+                .truncate()
+                .text_color(colors.text_muted)
+                .when_some(TooltipSpec::from_lines([&text]).build(cx), |el, build| {
+                    el.tooltip(build)
+                })
+                .child(text),
         )
 }
 
 /// 短哈希列：展示短值，tooltip 保留完整 OID。
-fn render_sha_column(oid: &str, colors: &ThemeColors, width: Pixels) -> Div {
+fn render_sha_column(oid: &str, colors: &ThemeColors, width: Pixels, cx: &App) -> Div {
     let short_sha = oid.get(..7).unwrap_or(oid).to_string();
     graph_column(width, colors, false)
         .min_w_0()
         .overflow_hidden()
         .child(
-            Clickable::new(format!("git-graph-sha-{oid}"))
-                .without_hover_fill()
-                .padding(scale::S2)
-                .tooltip(TooltipSpec::from_lines([oid]))
-                .child(
-                    div()
-                        .overflow_hidden()
-                        .truncate()
-                        .text_color(colors.text_muted)
-                        .font(typography::content_font())
-                        .child(short_sha),
-                ),
+            div()
+                .id(ElementId::Name(format!("git-graph-sha-{oid}").into()))
+                .min_w_0()
+                .p(scale::S2)
+                .overflow_hidden()
+                .truncate()
+                .text_color(colors.text_muted)
+                .font(typography::content_font())
+                .when_some(TooltipSpec::from_lines([oid]).build(cx), |el, build| {
+                    el.tooltip(build)
+                })
+                .child(short_sha),
         )
 }
 

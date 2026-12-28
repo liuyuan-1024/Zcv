@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use gpui::{
     AbsoluteLength, Action, AnyElement, App, BoxShadow, ClickEvent, CursorStyle, DefiniteLength,
-    Div, ElementId, FocusHandle, IntoElement, MouseButton, MouseUpEvent, ParentElement, Pixels,
-    RenderOnce, Rgba, Stateful, Window, div, prelude::*, px,
+    Div, ElementId, FocusHandle, IntoElement, MouseButton, ParentElement, Pixels, RenderOnce, Rgba,
+    Stateful, Window, div, prelude::*, px,
 };
 use zcv_theme::{color, scale, typography};
 
@@ -107,8 +107,6 @@ impl ButtonSize {
     }
 }
 
-type RightClickHandler = Rc<dyn Fn(&MouseUpEvent, &mut Window, &mut App)>;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FlexSizing {
     Fixed,
@@ -129,7 +127,6 @@ pub struct Clickable {
     disabled: bool,
     tooltip: TooltipSpec,
     on_click: Option<ClickHandler>,
-    on_right_click: Option<RightClickHandler>,
     children: Vec<AnyElement>,
 }
 
@@ -146,13 +143,11 @@ impl Clickable {
             disabled: false,
             tooltip: TooltipSpec::default(),
             on_click: None,
-            on_right_click: None,
             children: Vec::new(),
         }
     }
 
     /// 仅作为透明交互热区使用，不绘制外层悬停/按下背景块（用于 Checkbox、Switch 等自带实体图形的控件）。
-    /// 关闭默认悬停背景填充：用于仅承接右键菜单或 tooltip、由外层行统一提供悬停态的容器。
     pub fn without_hover_fill(mut self) -> Self {
         self.hover_fill = false;
         self
@@ -258,15 +253,6 @@ impl Clickable {
         self.on_click = Some(Rc::new(handler));
         self
     }
-
-    /// 设置右键点击回调。
-    pub fn on_right_click(
-        mut self,
-        handler: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_right_click = Some(Rc::new(handler));
-        self
-    }
 }
 
 impl ParentElement for Clickable {
@@ -293,7 +279,7 @@ impl Clickable {
     }
 
     pub(crate) fn render_root(self, cx: &App) -> Stateful<Div> {
-        let interactive = self.on_click.is_some() || self.on_right_click.is_some();
+        let interactive = self.on_click.is_some();
         let colors = color::current(cx);
         let mut element = div()
             .id(self.id)
@@ -340,19 +326,6 @@ impl Clickable {
             element = element.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         } else if let Some(on_click) = self.on_click {
             element = element.on_action_click(move |event, window, cx| on_click(event, window, cx));
-        }
-        if let Some(on_right_click) = self.on_right_click.filter(|_| !self.disabled) {
-            element =
-                element
-                    .on_context_press(|_, _, _| {})
-                    .on_aux_click(move |event, window, cx| {
-                        if let ClickEvent::Mouse(click) = event
-                            && event.is_right_click()
-                        {
-                            cx.stop_propagation();
-                            on_right_click(&click.up, window, cx);
-                        }
-                    });
         }
         if let Some(build) = self.tooltip.build(cx) {
             element = element.tooltip(build);

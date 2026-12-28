@@ -133,9 +133,7 @@ impl Render for PaneToolbarHost {
 }
 
 #[gpui::test]
-fn single_row_pane_toolbar_aligns_with_bar_height_and_keeps_input_breathing(
-    cx: &mut TestAppContext,
-) {
+fn single_row_pane_toolbar_uses_row_height_with_bottom_inset(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
 
     let (_, visual) = cx.add_window_view(|window, cx| {
@@ -150,7 +148,11 @@ fn single_row_pane_toolbar_aligns_with_bar_height_and_keeps_input_breathing(
         PaneToolbarHost { pane_toolbar }
     });
 
-    let expected_bar_h = visual.update(|window, cx| bar_height(window, cx));
+    let (expected_total, expected_bottom) = visual.update(|window, cx| {
+        let row_h = row_height(window, cx);
+        let bottom = zcv_theme::scale::to_pixels(zcv_theme::scale::S4, window);
+        (window.pixel_snap(row_h + bottom), window.pixel_snap(bottom))
+    });
     let bar = visual
         .debug_bounds("pane-toolbar")
         .expect("单行工具栏应参与布局");
@@ -159,14 +161,12 @@ fn single_row_pane_toolbar_aligns_with_bar_height_and_keeps_input_breathing(
         .expect("工具项应参与布局");
 
     assert_eq!(
-        bar.size.height, expected_bar_h,
-        "单行工具栏应严格对齐 bar_height"
+        bar.size.height, expected_total,
+        "单行工具栏应为 row_height 加底部 S4 留白"
     );
-    let top_gap = f32::from(item.top() - bar.top());
-    let bottom_gap = f32::from(bar.bottom() - item.bottom());
     assert!(
-        top_gap >= 3.0 && bottom_gap >= 3.0,
-        "26px 输入框在单行工具栏中上下应保有充足呼吸空间：top_gap={top_gap}, bottom_gap={bottom_gap}"
+        f32::from(bar.bottom() - item.bottom()) >= f32::from(expected_bottom) - 0.5,
+        "26px 输入框底部应保留 S4 呼吸留白"
     );
 }
 

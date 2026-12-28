@@ -1,13 +1,13 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FontWeight, MouseUpEvent, Pixels, Point, Render,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, MouseDownEvent, Pixels, Point, Render,
     SharedString, Subscription, Task, Window, div, prelude::*,
 };
 use zcv_path::DisplayPath;
 use zcv_project::{Project, ProjectEvent};
 use zcv_theme::{color, scale};
-use zcv_ui::{Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost};
+use zcv_ui::{Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, MouseInteraction};
 
 use crate::{
     ItemEvent, ItemHandle, OpenOptions, PaneToolbarItemEvent, PaneToolbarItemLocation,
@@ -326,24 +326,21 @@ impl Render for Breadcrumbs {
             }
         }
 
-        let content = Clickable::new("breadcrumbs-content")
-            .without_hover_fill()
+        let content = div()
+            .id("breadcrumbs-content")
+            .flex()
+            .items_center()
+            .gap(scale::S4)
+            .text_size(typography.ui_sm())
+            .line_height(typography.ui_line())
             .when_some(resolved_path, |element, target| {
-                element.on_right_click(cx.listener(
-                    move |this, event: &MouseUpEvent, window, cx| {
+                element.on_context_press(cx.listener(
+                    move |this, event: &MouseDownEvent, window, cx| {
                         this.deploy_context_menu(target.clone(), event.position, window, cx);
                     },
                 ))
             })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(scale::S4)
-                    .text_size(typography.ui_sm())
-                    .line_height(typography.ui_sm_line())
-                    .children(children),
-            );
+            .children(children);
 
         div()
             .id("breadcrumbs-viewport")

@@ -24,7 +24,7 @@ pub use components::{
 };
 pub use controls::{
     Badge, Button, ButtonSize, ButtonStyle, Checkbox, Clickable, IconFrame, InputShell,
-    ProgressIndicator, ProgressMode, SegmentedControl, Stepper, SvgIcon, Switch, search_box,
+    ProgressIndicator, ProgressMode, SegmentedControl, Stepper, SvgIcon, Switch,
 };
 pub use foundation::{
     AUTOSCROLL_INTERVAL, BAR_ACTION_GAP, BlinkManager, CanvasSurface, Divider, DividerTone,
@@ -34,7 +34,8 @@ pub use foundation::{
     on_hitbox_press, row_height,
 };
 pub(crate) use foundation::{
-    CANVAS_RADIUS, INNER_INSET, INNER_RADIUS, MICRO_INSET, MICRO_RADIUS, register_focus_stop,
+    CANVAS_RADIUS, INNER_INSET, INNER_RADIUS, MICRO_INSET, MICRO_RADIUS, compact_optical_inset,
+    register_focus_stop,
 };
 pub use overlays::{
     ConfirmAnswer, ConfirmOverlay, ContextMenu, ContextMenuEntry, ContextMenuHost, ContextMenuItem,

@@ -1,7 +1,7 @@
 //! 面板 2D 光学边缘对齐、派生栏高与横向栏动作组原语。
 //!
 //! 垂直高度全仓统一收敛为两档，均由真实子控件高度与语义呼吸留白派生（随 UI 字号等比缩放）：
-//! - [`bar_height`]（`InputShell::single_line_height + S4 * 2`，默认约 `34px`）：主结构栏与底栏（`TitleBar`、`TabBar`、`Tab`、大纲搜索栏、版本控制上次提交栏与 `StatusBar`）；
+//! - [`bar_height`]（`InputShell::single_line_height + S4 * 2`，默认约 `34px`）：主结构栏与底栏（`TitleBar`、`TabBar`、`Tab`、版本控制上次提交栏与 `StatusBar`）；
 //! - [`row_height`]（`ui_line + S6`，默认约 `26px`）：密集滚动列表、树行与紧凑工具行（`TreeRowFrame`、单行 `ListItem`、`PaneToolbar` 主行、版本控制仓库头与统计行）。
 //!
 //! 面板四边留白共享唯一视觉基准线 [`content_inset`]（默认 `10px`），按贴边元素形态自动派生：
@@ -41,7 +41,7 @@ pub(crate) fn single_line_input_height(window: &Window, cx: &App) -> Pixels {
     compact_control_height(window, cx) + fixed::HAIRLINE * 2.0
 }
 
-/// 主结构栏高度（`TitleBar`、`TabBar`、`Tab`、大纲搜索栏、提交区上次提交栏与 `StatusBar` 共用）。
+/// 主结构栏高度（`TitleBar`、`TabBar`、`Tab`、提交区上次提交栏与 `StatusBar` 共用）。
 ///
 /// 在组合其他区域的高度前吸附到设备像素，避免分数缩放时相邻区域各自取整。
 pub fn bar_height(window: &Window, cx: &App) -> Pixels {
@@ -58,7 +58,7 @@ pub fn row_height(window: &Window, cx: &App) -> Pixels {
     .round())
 }
 
-fn compact_optical_inset(window: &Window, cx: &App) -> Pixels {
+pub(crate) fn compact_optical_inset(window: &Window, cx: &App) -> Pixels {
     (compact_control_height(window, cx) - window.rem_size()) / 2.0
 }
 

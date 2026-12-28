@@ -11,15 +11,52 @@ use gpui::{
 };
 use zcv_editor::{Editor, EditorEvent, OutlineEntry, OutlineVersion};
 use zcv_language::LanguageRegistry;
-use zcv_theme::color;
+use zcv_theme::{color, scale};
 use zcv_ui::{
-    OUTER_INSET, UniformListScroll, bar_height, centered_empty_state, content_inset, search_box,
+    InputShell, OUTER_INSET, SvgIcon, UniformListScroll, centered_empty_state, content_inset,
 };
 use zcv_workspace::{Pane, Panel, PanelEvent, Workspace, WorkspaceEvent};
 
 mod outline_item;
 mod outline_tree;
 use outline_tree::{OutlineRow, OutlineRowKey, OutlineRowKind, has_multiple_files, outline_rows};
+
+/// 当前活动编辑器的大纲数据生命周期。
+///
+/// 后台增量重算只在 `Ready` 上原地替换快照，不退回 `Loading`，避免编辑期间空态文案反复闪回“正在解析大纲…”。
+enum OutlineData {
+    NoEditor,
+    Loading,
+    Ready {
+        version: OutlineVersion,
+        entries: Vec<Arc<OutlineEntry>>,
+    },
+}
+
+impl OutlineData {
+    fn installed_version(&self) -> Option<OutlineVersion> {
+        match self {
+            Self::Ready { version, .. } => Some(*version),
+            Self::NoEditor | Self::Loading => None,
+        }
+    }
+
+    fn entries(&self) -> &[Arc<OutlineEntry>] {
+        match self {
+            Self::Ready { entries, .. } => entries,
+            Self::NoEditor | Self::Loading => &[],
+        }
+    }
+
+    fn empty_message(&self) -> &'static str {
+        match self {
+            Self::NoEditor => "没有打开的文件",
+            Self::Loading => "正在解析大纲…",
+            Self::Ready { entries, .. } if !entries.is_empty() => "没有匹配的大纲项",
+            Self::Ready { .. } => "当前文件没有可用的大纲",
+        }
+    }
+}
 
 /// 当前活动编辑器的大纲面板。
 pub struct OutlinePanel {
@@ -30,13 +67,13 @@ pub struct OutlinePanel {
     search_input: Entity<Editor>,
     _search_subscription: Subscription,
     _workspace_subscription: Subscription,
-    /// 当前查询筛选与折叠状态下的可见大纲行缓存。
-    visible_rows: Vec<(OutlineRow, bool, bool)>,
-    /// 已安装版本上的未过滤条目；查询变化只在其上重建行。
-    source_entries: Vec<Arc<OutlineEntry>>,
-    /// 已安装 source_entries 对应的失效键；None 表示尚无有效大纲。
-    outline_version: Option<OutlineVersion>,
-    /// 防抖后的后台重算任务；替换或清空即取消旧任务。
+    /// 当前查询筛选与折叠状态下的可见大纲行缓存（行与是否折叠）。
+    visible_rows: Vec<(OutlineRow, bool)>,
+    /// 当前可见大纲是否包含层级或可折叠节点；纯平铺列表时不预留左侧折叠箭头槽位。
+    has_hierarchy: bool,
+    /// 已安装的大纲数据状态。
+    data: OutlineData,
+    /// 后台重算任务；替换或清空即取消旧任务。
     refresh_task: Option<Task<()>>,
     /// 面板是否可见且被 Dock 激活；不可见时不计算。
     active: bool,
@@ -92,8 +129,8 @@ impl OutlinePanel {
             _search_subscription: search_subscription,
             _workspace_subscription: workspace_subscription,
             visible_rows: Vec::new(),
-            source_entries: Vec::new(),
-            outline_version: None,
+            has_hierarchy: false,
+            data: OutlineData::NoEditor,
             refresh_task: None,
             active: false,
             collapsed_rows: HashSet::new(),
@@ -120,35 +157,39 @@ impl OutlinePanel {
                 })
             });
             self.active_editor = next_editor;
-            self.source_entries.clear();
-            self.outline_version = None;
+            self.refresh_task = None;
+            self.data = if self.active_editor.is_some() {
+                OutlineData::Loading
+            } else {
+                OutlineData::NoEditor
+            };
             self.apply_filter(cx);
         }
         self.invalidate_outline(cx);
     }
 
-    /// 订阅唤醒入口：面板可见且失效键变化时，启动一次防抖后台重算。
+    /// 订阅唤醒入口：面板可见且失效键变化时，启动后台重算。
+    ///
+    /// 首次加载（`Loading`）立即计算以减少切换文件时的等待；
+    /// 已有快照（`Ready`）上的后续编辑走防抖并在后台静默替换，不触发空态闪烁。
     fn invalidate_outline(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = self.active_editor.clone() else {
-            self.refresh_task = None;
-            if !self.source_entries.is_empty() || self.outline_version.is_some() {
-                self.source_entries.clear();
-                self.outline_version = None;
-                self.apply_filter(cx);
-            }
             return;
         };
         let version = editor.read(cx).outline_version(cx);
-        let version_changed = self.outline_version != Some(version);
+        let version_changed = self.data.installed_version() != Some(version);
         if !outline_refresh_needed(self.active, version_changed) {
             return;
         }
+        let debounce = matches!(self.data, OutlineData::Ready { .. });
         let source = editor.read(cx).outline_source(cx);
         let editor_id = editor.entity_id();
         self.refresh_task = Some(cx.spawn(async move |panel, cx| {
-            cx.background_executor()
-                .timer(OUTLINE_REFRESH_DEBOUNCE)
-                .await;
+            if debounce {
+                cx.background_executor()
+                    .timer(OUTLINE_REFRESH_DEBOUNCE)
+                    .await;
+            }
             let entries = cx
                 .background_executor()
                 .spawn(async move { source.entries() })
@@ -159,7 +200,6 @@ impl OutlinePanel {
                 })
                 .ok();
         }));
-        cx.notify();
     }
 
     /// 安装后台重算结果；编辑器已切换或版本已过期时丢弃。
@@ -182,22 +222,28 @@ impl OutlinePanel {
                 .map(|editor| editor.read(cx).outline_version(cx))
                 != Some(version)
         {
-            cx.notify();
             return;
         }
-        self.source_entries = entries.into_iter().map(Arc::new).collect();
-        self.outline_version = Some(version);
+        self.data = OutlineData::Ready {
+            version,
+            entries: entries.into_iter().map(Arc::new).collect(),
+        };
         self.apply_filter(cx);
     }
 
     /// 按当前查询在缓存条目上重建行并刷新折叠集合；不访问语法层。
     fn apply_filter(&mut self, cx: &mut Context<Self>) {
         let query = self.search_input.read(cx).text(cx);
-        let tree = has_multiple_files(&self.source_entries);
-        let rows = outline_rows(&self.source_entries, tree, &query, &self.collapsed_rows);
+        let entries = self.data.entries();
+        let tree = has_multiple_files(entries);
+        let rows = outline_rows(entries, tree, &query, &self.collapsed_rows);
         let current_keys: HashSet<_> = rows.iter().map(OutlineRow::key).collect();
         self.collapsed_rows.retain(|key| current_keys.contains(key));
         self.visible_rows = outline_tree::visible_rows(&rows, &self.collapsed_rows);
+        self.has_hierarchy = self
+            .visible_rows
+            .iter()
+            .any(|(row, _)| row.depth > 0 || row.has_children);
         cx.notify();
     }
 
@@ -243,9 +289,16 @@ impl Panel for OutlinePanel {
 impl Render for OutlinePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = *color::current(cx);
-        // 与标签栏共用同一栏高，保证底部分隔线对齐。
-        let search = search_box(self.search_input.clone().into_any_element(), window, cx)
-            .h(bar_height(window, cx));
+        let search = div()
+            .w_full()
+            .flex_none()
+            .px(OUTER_INSET)
+            .pb(scale::S4)
+            .child(
+                InputShell::new(self.search_input.clone().into_any_element())
+                    .on_shell()
+                    .leading(SvgIcon::new("icons/magnifying_glass.svg").size(window.rem_size())),
+            );
         let rows_len = self.visible_rows.len();
         let list = self.scroll.bind(
             uniform_list(
@@ -255,7 +308,7 @@ impl Render for OutlinePanel {
                     let weak_panel = cx.weak_entity();
                     range
                         .map(|index| {
-                            let (row, has_children, collapsed) = panel.visible_rows[index].clone();
+                            let (row, collapsed) = panel.visible_rows[index].clone();
                             let editor = panel.active_editor.clone();
                             let source_editor_id =
                                 panel.active_editor.as_ref().map(Entity::entity_id);
@@ -268,13 +321,15 @@ impl Render for OutlinePanel {
                                     Vec::new()
                                 }
                             };
+                            let mode = if panel.has_hierarchy {
+                                outline_item::OutlineRowMode::Tree { collapsed }
+                            } else {
+                                outline_item::OutlineRowMode::Flat
+                            };
                             let weak_panel_for_toggle = weak_panel.clone();
                             div().w_full().px(OUTER_INSET).child(outline_item::render(
                                 row,
-                                outline_item::OutlineItemFold {
-                                    has_children,
-                                    collapsed,
-                                },
+                                mode,
                                 highlights,
                                 window,
                                 cx,
@@ -321,15 +376,10 @@ impl Render for OutlinePanel {
         );
 
         let content = if rows_len == 0 {
-            let message = outline_empty_message(
-                self.active_editor.is_some(),
-                !self.source_entries.is_empty(),
-                self.refresh_task.is_some(),
-            );
             centered_empty_state(cx)
                 .flex_1()
                 .px(content_inset(window, cx))
-                .child(message)
+                .child(self.data.empty_message())
                 .into_any_element()
         } else {
             list.into_any_element()
@@ -344,22 +394,6 @@ impl Render for OutlinePanel {
             .text_color(colors.text)
             .child(search)
             .child(content)
-    }
-}
-
-fn outline_empty_message(
-    has_editor: bool,
-    has_source_entries: bool,
-    refreshing: bool,
-) -> &'static str {
-    if !has_editor {
-        "没有打开的文件"
-    } else if has_source_entries {
-        "没有匹配的大纲项"
-    } else if refreshing {
-        "正在解析大纲…"
-    } else {
-        "当前文件没有可用的大纲"
     }
 }
 

@@ -1,21 +1,23 @@
 //! 通用输入框外壳。
 
 use gpui::{
-    AnyElement, App, DefiniteLength, Div, IntoElement, ParentElement, RenderOnce, Window, div,
+    AnyElement, App, DefiniteLength, IntoElement, ParentElement, RenderOnce, Window, div,
     prelude::*,
 };
 use zcv_theme::{color, scale};
 
-use crate::{BAR_ACTION_GAP, DividerTone, MICRO_INSET, Surface, content_inset};
+use crate::{BAR_ACTION_GAP, MICRO_INSET, Surface};
 
 /// 一行 = 一个带边框的输入容器 + 若干个外部插槽(输入容器右侧按钮区);
-/// 输入容器内提供文本输入位 + 若干个内部插槽(边框内右缘)。
-/// 组件本身不含搜索/替换语义:输入、内部插槽与外部插槽的内容全部由插入方给定。
+/// 输入容器内提供可选前置图标、文本输入位与若干个内部插槽(边框内右缘)。
+/// 组件本身不含搜索/替换语义:输入、前置图标、内部插槽与外部插槽的内容全部由插入方给定。
 #[derive(IntoElement)]
 pub struct InputShell {
     input: AnyElement,
+    leading: Option<AnyElement>,
     internal: Vec<AnyElement>,
     external: Vec<AnyElement>,
+    on_shell: bool,
     error: bool,
 }
 
@@ -27,15 +29,30 @@ impl InputShell {
     pub fn new(input: impl Into<AnyElement>) -> Self {
         Self {
             input: input.into(),
+            leading: None,
             internal: Vec::new(),
             external: Vec::new(),
+            on_shell: false,
             error: false,
         }
+    }
+
+    /// 声明该输入框直接置于 L0 `shell` 底座上（如侧边栏搜索框）：
+    /// 使用与顶栏快速访问一致的柔和填底，避免透明背景在暖灰底座上缺乏表面层次。
+    pub fn on_shell(mut self) -> Self {
+        self.on_shell = true;
+        self
     }
 
     /// 标记输入存在错误（如正则表达式无效），边框切换为错误色。
     pub fn error(mut self, error: bool) -> Self {
         self.error = error;
+        self
+    }
+
+    /// 前置插槽：控件渲染在输入框边框内、文本的左缘（如搜索图标）。
+    pub fn leading(mut self, element: impl IntoElement) -> Self {
+        self.leading = Some(element.into_any_element());
         self
     }
 
@@ -54,9 +71,14 @@ impl InputShell {
 
 impl RenderOnce for InputShell {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let mut surface = Surface::inline(cx).transparent_bg();
+        let colors = color::current(cx);
+        let mut surface = if self.on_shell {
+            Surface::inline(cx).bg(colors.element_hover)
+        } else {
+            Surface::inline(cx).transparent_bg()
+        };
         if self.error {
-            surface = surface.border_color(color::current(cx).status_error);
+            surface = surface.border_color(colors.status_error);
         }
         div()
             .w_full()
@@ -73,6 +95,9 @@ impl RenderOnce for InputShell {
                     .flex()
                     .items_center()
                     .gap(scale::S6)
+                    .when_some(self.leading, |box_, leading| {
+                        box_.child(div().flex_none().flex().items_center().child(leading))
+                    })
                     .child(div().flex_1().min_w_0().child(self.input))
                     .when(!self.internal.is_empty(), |box_| {
                         box_.pr(Self::SLOT_INSET).child(
@@ -87,24 +112,6 @@ impl RenderOnce for InputShell {
             )
             .children(self.external)
     }
-}
-
-/// 面板顶部搜索行：原始输入内容 + 底部分隔线，不套 [`InputShell`] 的输入框边框。
-///
-/// 选择器浮层与大纲面板用它保持轻量一致的搜索外观；
-/// 需要匹配选项、命中计数与导航按钮时使用 [`InputShell`] 组合。
-pub fn search_box(content: impl IntoElement, window: &Window, cx: &App) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .flex_none()
-        .items_center()
-        .overflow_hidden()
-        .px(content_inset(window, cx))
-        .py(scale::S6)
-        .border_b_1()
-        .border_color(DividerTone::Structural.color(cx))
-        .child(content)
 }
 
 #[cfg(test)]

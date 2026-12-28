@@ -29,7 +29,10 @@ fn entry(path: &str, text: &str, depth: usize) -> Arc<OutlineEntry> {
     })
 }
 
-struct ZoomedOutlineRow(Arc<OutlineEntry>);
+struct ZoomedOutlineRow {
+    entry: Arc<OutlineEntry>,
+    mode: outline_item::OutlineRowMode,
+}
 
 impl Render for ZoomedOutlineRow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -49,13 +52,10 @@ impl Render for ZoomedOutlineRow {
                     OutlineRow {
                         depth: 0,
                         has_children: false,
-                        kind: OutlineRowKind::Symbol(self.0.clone()),
+                        kind: OutlineRowKind::Symbol(self.entry.clone()),
                     },
-                    outline_item::OutlineItemFold {
-                        has_children: false,
-                        collapsed: false,
-                    },
-                    vec![(0..self.0.item.text.len(), highlighted)],
+                    self.mode,
+                    vec![(0..self.entry.item.text.len(), highlighted)],
                     window,
                     cx,
                     |_, _| {},
@@ -67,8 +67,10 @@ impl Render for ZoomedOutlineRow {
 
 #[gpui::test]
 fn outline_symbol_text_and_row_follow_window_zoom(cx: &mut TestAppContext) {
-    let (_, visual) =
-        cx.add_window_view(|_, _| ZoomedOutlineRow(entry("src/a.rs", "fn example()", 0)));
+    let (_, visual) = cx.add_window_view(|_, _| ZoomedOutlineRow {
+        entry: entry("src/a.rs", "fn example()", 0),
+        mode: outline_item::OutlineRowMode::Flat,
+    });
     let [base, larger, smaller] = [14.0, 22.0, 10.0].map(|size| {
         visual.update(|window, _| {
             window.set_rem_size(px(size));
@@ -100,14 +102,69 @@ fn outline_symbol_text_and_row_follow_window_zoom(cx: &mut TestAppContext) {
     );
 }
 
-#[test]
-fn outline_empty_message_distinguishes_filter_loading_and_empty_states() {
-    assert_eq!(outline_empty_message(false, false, false), "没有打开的文件");
-    assert_eq!(outline_empty_message(true, true, false), "没有匹配的大纲项");
-    assert_eq!(outline_empty_message(true, true, true), "没有匹配的大纲项");
-    assert_eq!(outline_empty_message(true, false, true), "正在解析大纲…");
+#[gpui::test]
+fn flat_outline_row_omits_tree_disclosure_gutter(cx: &mut TestAppContext) {
+    let flat_left = {
+        let (_, flat) = cx.add_window_view(|_, _| ZoomedOutlineRow {
+            entry: entry("src/a.md", "## 标题", 0),
+            mode: outline_item::OutlineRowMode::Flat,
+        });
+        flat.update(|window, _| {
+            window
+                .painted_underlines()
+                .into_iter()
+                .next()
+                .expect("平铺行应绘制文本下划线")
+                .bounds
+                .left()
+        })
+    };
+    let tree_left = {
+        let (_, tree) = cx.add_window_view(|_, _| ZoomedOutlineRow {
+            entry: entry("src/a.md", "## 标题", 0),
+            mode: outline_item::OutlineRowMode::Tree { collapsed: false },
+        });
+        tree.update(|window, _| {
+            window
+                .painted_underlines()
+                .into_iter()
+                .next()
+                .expect("树形行应绘制文本下划线")
+                .bounds
+                .left()
+        })
+    };
+    assert!(
+        flat_left < tree_left,
+        "平铺大纲行文本左缘 ({flat_left:?}) 应比预留折叠槽位的树形行 ({tree_left:?}) 更靠左"
+    );
+}
+
+#[gpui::test]
+fn outline_data_empty_message_distinguishes_lifecycle_states(cx: &mut TestAppContext) {
+    let version = cx.update(|cx| {
+        cx.set_global(zcv_settings::SettingsStore::new(
+            zcv_settings::UserSettings::default(),
+        ));
+        let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
+        editor.read(cx).outline_version(cx)
+    });
+    assert_eq!(OutlineData::NoEditor.empty_message(), "没有打开的文件");
+    assert_eq!(OutlineData::Loading.empty_message(), "正在解析大纲…");
     assert_eq!(
-        outline_empty_message(true, false, false),
+        OutlineData::Ready {
+            version,
+            entries: vec![entry("src/a.rs", "fn main()", 0)],
+        }
+        .empty_message(),
+        "没有匹配的大纲项"
+    );
+    assert_eq!(
+        OutlineData::Ready {
+            version,
+            entries: Vec::new(),
+        }
+        .empty_message(),
         "当前文件没有可用的大纲"
     );
 }
@@ -121,10 +178,10 @@ fn texts(rows: &[OutlineRow]) -> Vec<&str> {
         .collect()
 }
 
-fn visible_texts(visible: &[(OutlineRow, bool, bool)]) -> Vec<&str> {
+fn visible_texts(visible: &[(OutlineRow, bool)]) -> Vec<&str> {
     visible
         .iter()
-        .filter_map(|(row, _, _)| match &row.kind {
+        .filter_map(|(row, _)| match &row.kind {
             OutlineRowKind::Symbol(entry) => Some(entry.item.text.as_str()),
             _ => None,
         })
@@ -143,8 +200,8 @@ fn collapsed_parent_hides_descendants_but_not_siblings() {
     let collapsed: HashSet<_> = [rows[0].key()].into_iter().collect();
     let visible = outline_tree::visible_rows(&rows, &collapsed);
     assert_eq!(visible_texts(&visible), vec!["mod", "other"]);
-    assert!(visible[0].1, "折叠父项应有子项");
-    assert!(visible[0].2, "父项应标记为折叠");
+    assert!(visible[0].0.has_children, "折叠父项应有子项");
+    assert!(visible[0].1, "父项应标记为折叠");
 }
 
 #[test]
@@ -184,10 +241,10 @@ fn has_children_follows_next_item_depth() {
     let rows = outline_rows(&entries, false, "", &HashSet::new());
     let visible = outline_tree::visible_rows(&rows, &HashSet::new());
     assert_eq!(visible.len(), 3);
-    assert!(visible[0].1);
-    assert!(!visible[1].1);
-    assert!(!visible[2].1);
-    assert!(visible.iter().all(|(_, _, collapsed)| !collapsed));
+    assert!(visible[0].0.has_children);
+    assert!(!visible[1].0.has_children);
+    assert!(!visible[2].0.has_children);
+    assert!(visible.iter().all(|(_, collapsed)| !collapsed));
 }
 
 #[test]
@@ -227,7 +284,7 @@ fn multiple_files_build_directory_file_symbol_tree() {
     let visible = outline_tree::visible_rows(&rows, &collapsed);
     let visible_structure: Vec<_> = visible
         .iter()
-        .map(|(row, _, _)| match &row.kind {
+        .map(|(row, _)| match &row.kind {
             OutlineRowKind::Directory { name, .. } => format!("dir:{name}"),
             OutlineRowKind::File { name, .. } => format!("file:{name}"),
             OutlineRowKind::Symbol(entry) => format!("sym:{}", entry.item.text),
@@ -267,7 +324,7 @@ fn auto_fold_compresses_single_child_directory_chains() {
     assert_eq!(rebuilt.len(), 1, "折叠的目录链不展开子项");
     let visible = outline_tree::visible_rows(&rebuilt, &collapsed);
     assert_eq!(visible.len(), 1);
-    assert!(visible[0].2, "折叠链应标记为折叠");
+    assert!(visible[0].1, "折叠链应标记为折叠");
 }
 
 #[test]

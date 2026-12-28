@@ -44,18 +44,21 @@ impl OutlineItemKey {
     }
 }
 
-/// 大纲行的折叠呈现状态。
+/// 大纲行的呈现模式：平铺列表省略左侧折叠箭头槽位，树形结构保留层级缩进与折叠控件。
 #[derive(Clone, Copy)]
-pub(crate) struct OutlineItemFold {
-    pub(crate) has_children: bool,
-    pub(crate) collapsed: bool,
+pub(crate) enum OutlineRowMode {
+    Flat,
+    Tree { collapsed: bool },
 }
 
-/// 行绘制上下文：窗口与应用状态在整行渲染期间保持不变。
+/// 行绘制上下文：单行渲染期间不变的窗口、应用与树几何信息。
 #[derive(Clone, Copy)]
 struct RowContext<'a> {
     window: &'a Window,
     cx: &'a App,
+    depth: usize,
+    has_children: bool,
+    mode: OutlineRowMode,
 }
 
 /// 渲染一个大纲树行。
@@ -64,37 +67,33 @@ struct RowContext<'a> {
 /// 目录/文件行：整行切换展开状态，避免与箭头重复响应。
 pub(crate) fn render(
     row: OutlineRow,
-    fold: OutlineItemFold,
+    mode: OutlineRowMode,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     window: &Window,
     cx: &App,
     on_toggle: impl Fn(OutlineRowKey, &mut App) + 'static,
     on_navigate: impl Fn(Arc<OutlineEntry>, usize, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let context = RowContext { window, cx };
+    let context = RowContext {
+        window,
+        cx,
+        depth: row.depth,
+        has_children: row.has_children,
+        mode,
+    };
     match row.kind {
-        OutlineRowKind::Symbol(entry) => render_symbol(
-            entry,
-            row.depth,
-            fold,
-            highlights,
-            context,
-            on_toggle,
-            on_navigate,
-        ),
+        OutlineRowKind::Symbol(entry) => {
+            render_symbol(entry, highlights, context, on_toggle, on_navigate)
+        }
         OutlineRowKind::Directory { path, name } => {
-            render_node(&path, &name, true, row.depth, fold, context, on_toggle)
+            render_node(&path, &name, true, context, on_toggle)
         }
-        OutlineRowKind::File { path, name } => {
-            render_node(&path, &name, false, row.depth, fold, context, on_toggle)
-        }
+        OutlineRowKind::File { path, name } => render_node(&path, &name, false, context, on_toggle),
     }
 }
 
 fn render_symbol(
     entry: Arc<OutlineEntry>,
-    depth: usize,
-    fold: OutlineItemFold,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     context: RowContext<'_>,
     on_toggle: impl Fn(OutlineRowKey, &mut App) + 'static,
@@ -102,16 +101,17 @@ fn render_symbol(
 ) -> AnyElement {
     let key = OutlineRowKey::Symbol(OutlineItemKey::from_item(&entry.item));
     let label = StyledText::new(entry.item.text.clone()).with_highlights(highlights);
-    let mut row = TreeRowFrame::default()
-        .tree_depth(depth)
-        .content(tree_row_label(label));
-    if fold.has_children {
-        let arrow_key = key.clone();
-        row = row.leading_control(TreeDisclosure::new(
-            row_element_id(&key, "toggle"),
-            !fold.collapsed,
-            move |cx| on_toggle(arrow_key.clone(), cx),
-        ));
+    let mut row = TreeRowFrame::default().content(tree_row_label(label));
+    if let OutlineRowMode::Tree { collapsed } = context.mode {
+        row = row.tree_depth(context.depth);
+        if context.has_children {
+            let arrow_key = key.clone();
+            row = row.leading_control(TreeDisclosure::new(
+                row_element_id(&key, "toggle"),
+                !collapsed,
+                move |cx| on_toggle(arrow_key.clone(), cx),
+            ));
+        }
     }
     row.interactive(row_element_id(&key, "row"), context.window, context.cx)
         .on_primary_press(move |event, window, cx| {
@@ -124,8 +124,6 @@ fn render_node(
     path: &Path,
     name: &str,
     is_dir: bool,
-    depth: usize,
-    fold: OutlineItemFold,
     context: RowContext<'_>,
     on_toggle: impl Fn(OutlineRowKey, &mut App) + 'static,
 ) -> AnyElement {
@@ -134,14 +132,15 @@ fn render_node(
     } else {
         OutlineRowKey::File(path.to_path_buf())
     };
+    let collapsed = matches!(context.mode, OutlineRowMode::Tree { collapsed: true });
     let icon = if is_dir {
-        FileIcons::get_folder_icon(!fold.collapsed, path)
+        FileIcons::get_folder_icon(!collapsed, path)
     } else {
         FileIcons::get_icon(path)
     };
     // 目录/文件行不画折叠箭头：文件夹图标本身表达开合，整行负责切换。
     let row = TreeRowFrame::default()
-        .tree_depth(depth)
+        .tree_depth(context.depth)
         .leading_icon(SvgIcon::new(icon))
         .content(tree_row_label(StyledText::new(name.to_owned())));
     let click_key = key.clone();

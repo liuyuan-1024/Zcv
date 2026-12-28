@@ -27,7 +27,9 @@ pub use layout::{
     BAR_ACTION_GAP, OUTER_INSET, bar_actions, bar_height, centered_empty_state, content_inset,
     control_inset, row_height,
 };
-pub(crate) use layout::{CANVAS_RADIUS, INNER_INSET, INNER_RADIUS, MICRO_INSET, MICRO_RADIUS};
+pub(crate) use layout::{
+    CANVAS_RADIUS, INNER_INSET, INNER_RADIUS, MICRO_INSET, MICRO_RADIUS, compact_optical_inset,
+};
 pub use mouse::{MouseInteraction, on_hitbox_press};
 pub use shortcut::Shortcut;
 pub use surface::{CanvasSurface, Surface};

@@ -16,7 +16,7 @@ pub use button::Button;
 pub use checkbox::Checkbox;
 pub use clickable::{ButtonSize, ButtonStyle, Clickable};
 pub use icon::{IconFrame, SvgIcon};
-pub use input_shell::{InputShell, search_box};
+pub use input_shell::InputShell;
 pub use progress_indicator::{ProgressIndicator, ProgressMode};
 pub use segmented_control::SegmentedControl;
 pub use stepper::Stepper;

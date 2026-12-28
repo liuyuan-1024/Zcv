@@ -2,7 +2,7 @@ use gpui::{Context, Render, TestAppContext, Window, div, prelude::*, px};
 use zcv_theme::{fixed, scale, typography};
 
 use super::InputShell;
-use crate::{Button, ButtonSize, bar_height};
+use crate::{Button, ButtonSize, SvgIcon, bar_height};
 
 struct InputShellLayoutHost;
 
@@ -19,6 +19,9 @@ impl Render for InputShellLayoutHost {
                 )),
         );
         let without_internal = InputShell::new(div().w_full().h(ui_line).into_any_element());
+        let on_shell_with_leading = InputShell::new(div().w_full().h(ui_line).into_any_element())
+            .on_shell()
+            .leading(SvgIcon::new("icons/magnifying_glass.svg").size(window.rem_size()));
 
         div()
             .w(px(320.0))
@@ -37,6 +40,12 @@ impl Render for InputShellLayoutHost {
                     .debug_selector(|| "shell-without-internal".into())
                     .child(without_internal),
             )
+            .child(
+                div()
+                    .w_full()
+                    .debug_selector(|| "shell-on-shell-leading".into())
+                    .child(on_shell_with_leading),
+            )
     }
 }
 
@@ -50,6 +59,9 @@ fn internal_slot_buttons_keep_equal_inset_and_fit_within_bar_height(cx: &mut Tes
     let without_internal = visual
         .debug_bounds("shell-without-internal")
         .expect("无内部插槽的 InputShell 应参与布局");
+    let on_shell_leading = visual
+        .debug_bounds("shell-on-shell-leading")
+        .expect("带前置图标的 L0 InputShell 应参与布局");
     let button = visual
         .debug_bounds("internal-button")
         .expect("内部插槽按钮应参与布局");
@@ -83,6 +95,10 @@ fn internal_slot_buttons_keep_equal_inset_and_fit_within_bar_height(cx: &mut Tes
     assert_eq!(
         with_internal.size.height, without_internal.size.height,
         "有/无内部插槽的单行 InputShell 高度应一致"
+    );
+    assert_eq!(
+        with_internal.size.height, on_shell_leading.size.height,
+        "带前置图标的 L0 InputShell 高度应与标准单行一致"
     );
     let available = bar_h - fixed::HAIRLINE;
     let vertical_breathing = f32::from(available - with_internal.size.height);

@@ -136,16 +136,36 @@ fn tree_depth_disclosure_matches_flat_header_spacing_and_center(cx: &mut TestApp
                         ))
                         .render(window, cx),
                 )
+                .child(
+                    TreeRowFrame::default()
+                        .tree_depth(0)
+                        .leading_icon(
+                            div()
+                                .flex_none()
+                                .debug_selector(|| "icon-leading".into())
+                                .child(SvgIcon::new("icons/file.svg")),
+                        )
+                        .content(tree_row_label(
+                            div().debug_selector(|| "icon-label".into()).child("文件"),
+                        ))
+                        .render(window, cx),
+                )
         }
     }
 
     let (_, cx) = cx.add_window_view(|_, _| HeaderAlignmentHost);
-    let (ui_size, expected_gap) = cx.update(|window, _| {
-        (
-            window.rem_size(),
-            window.pixel_snap(scale::to_pixels(scale::S6, window)),
-        )
-    });
+    let (ui_size, expected_control_gap, expected_icon_gap, expected_label_delta) =
+        cx.update(|window, cx| {
+            let ui_size = window.rem_size();
+            let target = scale::to_pixels(scale::S4, window);
+            let optical = (ButtonSize::Compact.square_size(window, cx) - ui_size) / 2.0;
+            (
+                ui_size,
+                window.pixel_snap((target - optical).max(Pixels::ZERO)),
+                window.pixel_snap(target),
+                (optical - target).max(Pixels::ZERO),
+            )
+        });
 
     let flat_d = cx.debug_bounds("flat-disclosure").unwrap();
     let flat_l = cx.debug_bounds("flat-label").unwrap();
@@ -153,14 +173,28 @@ fn tree_depth_disclosure_matches_flat_header_spacing_and_center(cx: &mut TestApp
     let d0_l = cx.debug_bounds("d0-label").unwrap();
     let d1_d = cx.debug_bounds("d1-disclosure").unwrap();
     let d1_l = cx.debug_bounds("d1-label").unwrap();
+    let icon_d = cx.debug_bounds("icon-leading").unwrap();
+    let icon_l = cx.debug_bounds("icon-label").unwrap();
 
     let flat_gap = flat_l.left() - flat_d.right();
     let d0_gap = d0_l.left() - d0_d.right();
     let d1_gap = d1_l.left() - d1_d.right();
+    let icon_gap = icon_l.left() - icon_d.right();
 
-    assert_eq!(flat_gap, expected_gap, "顶层分组行箭头到文字间距应为 S6");
+    assert_eq!(
+        flat_gap, expected_control_gap,
+        "顶层分组行折叠控件到文字间距应抵消热区右侧光学留白"
+    );
     assert_eq!(d0_gap, flat_gap, "depth=0 箭头到文字间距应与顶层分组行一致");
     assert_eq!(d1_gap, flat_gap, "depth=1 箭头到文字间距应与顶层分组行一致");
+    assert_eq!(icon_gap, expected_icon_gap, "图标行图形到文字间距应保持 S4");
+    assert!(
+        (f32::from(d0_l.left() - icon_l.left()) - f32::from(expected_label_delta)).abs() <= 1.0,
+        "同层级折叠按钮行 ({:?}) 与图标行 ({:?}) 的文字左缘差应仅来自热区防重叠下限 ({:?})",
+        d0_l.left(),
+        icon_l.left(),
+        expected_label_delta
+    );
     assert_eq!(
         d0_d.center().x,
         flat_d.center().x,

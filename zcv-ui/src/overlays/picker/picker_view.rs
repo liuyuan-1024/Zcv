@@ -15,8 +15,8 @@ use zcv_theme::{color, scale};
 
 use super::PICKER_MAX_HEIGHT;
 use crate::{
-    Divider, EditorFactory, ErasedEditor, ErasedEditorEvent, INNER_INSET, MouseInteraction,
-    OUTER_INSET, Scrollbar, search_box,
+    Divider, DividerTone, EditorFactory, ErasedEditor, ErasedEditorEvent, INNER_INSET,
+    MouseInteraction, OUTER_INSET, Scrollbar, content_inset,
 };
 
 /// 键盘导航当前所在的区域：候选列表或固定底栏。
@@ -497,7 +497,18 @@ impl<D: PickerDelegate> EventEmitter<DismissEvent> for Picker<D> {}
 
 impl<D: PickerDelegate> Render for Picker<D> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let header = search_box(self.search_input.render(), window, cx).into_any_element();
+        let header = div()
+            .w_full()
+            .flex()
+            .flex_none()
+            .items_center()
+            .overflow_hidden()
+            .px(content_inset(window, cx))
+            .py(scale::S6)
+            .border_b_1()
+            .border_color(DividerTone::Structural.color(cx))
+            .child(self.search_input.render())
+            .into_any_element();
         let controls = self.controls(cx);
         self.render_panel(controls, self.width, Some(header), window, cx)
     }

@@ -8,8 +8,8 @@ use gpui::{
 use zcv_theme::{FileIcons, color, fixed, scale, typography};
 
 use crate::{
-    ButtonSize, Clickable, INNER_RADIUS, OUTER_INSET, SvgIcon, TooltipSpec, content_inset,
-    control_inset, row_height,
+    ButtonSize, Clickable, INNER_RADIUS, OUTER_INSET, SvgIcon, TooltipSpec, compact_optical_inset,
+    content_inset, control_inset, row_height,
 };
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +114,15 @@ impl TreeRowFrame {
         } else {
             control_inset(window, cx)
         };
+        let target_leading_gap = scale::to_pixels(scale::S4, window);
+        // 折叠按钮紧凑热区右侧自带 compact_optical_inset 透明留白，与左侧 control_inset 对称抵消，避免和图标行出现双重间距；
+        // trailing 槽另行使用 S6，不与行首间距耦合。
+        let leading_gap = match (self.depth, self.leading_kind) {
+            (_, LeadingKind::Control) | (Some(_), LeadingKind::None) => {
+                (target_leading_gap - compact_optical_inset(window, cx)).max(Pixels::ZERO)
+            }
+            (_, LeadingKind::Icon) | (None, LeadingKind::None) => target_leading_gap,
+        };
         let mut row = div()
             .w_full()
             .h(row_height(window, cx))
@@ -130,11 +139,7 @@ impl TreeRowFrame {
             } else {
                 colors.text_muted
             })
-            .flex_row()
-            .gap(match (self.depth, self.leading_kind) {
-                (Some(_), LeadingKind::Icon) => scale::S4,
-                _ => scale::S6,
-            });
+            .flex_row();
 
         if let Some(depth) = self.depth {
             let first_guide = content_left - row_inset + (ui_size - fixed::HAIRLINE) / 2.0;
@@ -156,6 +161,7 @@ impl TreeRowFrame {
                 .child(
                     div()
                         .w(slot_width)
+                        .mr(leading_gap)
                         .flex_shrink_0()
                         .flex()
                         .items_center()
@@ -163,7 +169,14 @@ impl TreeRowFrame {
                         .when_some(self.leading, |slot, leading| slot.child(leading)),
                 );
         } else if let Some(leading) = self.leading {
-            row = row.child(div().flex_shrink_0().flex().items_center().child(leading));
+            row = row.child(
+                div()
+                    .mr(leading_gap)
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .child(leading),
+            );
         }
 
         row = row.child(
@@ -181,6 +194,7 @@ impl TreeRowFrame {
         if !self.trailing.is_empty() {
             row = row.child(
                 div()
+                    .ml(scale::S6)
                     .flex_shrink_0()
                     .flex()
                     .items_center()

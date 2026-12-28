@@ -115,7 +115,7 @@ fn flat_symbol_rows(entries: &[Arc<OutlineEntry>]) -> Vec<OutlineRow> {
 pub(crate) fn visible_rows(
     rows: &[OutlineRow],
     collapsed: &HashSet<OutlineRowKey>,
-) -> Vec<(OutlineRow, bool, bool)> {
+) -> Vec<(OutlineRow, bool)> {
     let mut visible = Vec::new();
     let mut collapsed_depth = None;
     for row in rows {
@@ -124,7 +124,7 @@ pub(crate) fn visible_rows(
         }
         collapsed_depth = None;
         let is_collapsed = row.has_children && collapsed.contains(&row.key());
-        visible.push((row.clone(), row.has_children, is_collapsed));
+        visible.push((row.clone(), is_collapsed));
         if is_collapsed {
             collapsed_depth = Some(row.depth);
         }

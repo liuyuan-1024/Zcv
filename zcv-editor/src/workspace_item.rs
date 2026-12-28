@@ -37,6 +37,7 @@ impl Item for Editor {
                 emit(ItemEvent::UpdateTab);
                 emit(ItemEvent::UpdateBreadcrumbs);
             }
+            EditorEvent::FileDeleted => emit(ItemEvent::Close),
             EditorEvent::DirtyChanged => emit(ItemEvent::UpdateTab),
             EditorEvent::Edited { .. } => emit(ItemEvent::Edit),
             EditorEvent::Scrolled => emit(ItemEvent::ScrollChanged),

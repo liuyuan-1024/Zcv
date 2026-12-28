@@ -323,14 +323,23 @@ impl Pane {
                 self.transient_items.insert(item_id);
             }
         }
-        // 订阅 Item 事件：编辑提升临时标签、标题刷新。
+        // 订阅 Item 事件：编辑提升临时标签、标题刷新、资源删除关闭标签。
         let pane = cx.entity().downgrade();
+        let window_handle = window.window_handle();
         let subscription = item.subscribe_to_item_events(
             cx,
             Box::new(move |event, cx| {
                 let Some(pane) = pane.upgrade() else {
                     return;
                 };
+                if matches!(event, ItemEvent::Close) {
+                    cx.defer(move |cx| {
+                        let _ = window_handle.update(cx, |_, window, cx| {
+                            pane.update(cx, |pane, cx| pane.remove_tab(item_id, window, cx));
+                        });
+                    });
+                    return;
+                }
                 pane.update(cx, |pane, cx| match event {
                     ItemEvent::Edit => pane.promote_transient_tab(item_id, cx),
                     ItemEvent::Error(message) => cx.emit(PaneEvent::ItemError { message }),
@@ -346,7 +355,7 @@ impl Pane {
                         cx.notify();
                     }
                     ItemEvent::PathChanged | ItemEvent::UpdateBreadcrumbs => cx.notify(),
-                    ItemEvent::ScrollChanged => {}
+                    ItemEvent::ScrollChanged | ItemEvent::Close => {}
                 });
             }),
         );
@@ -472,21 +481,6 @@ impl Pane {
     /// 顶部工具区；装配层通过它注册工具项。
     pub fn toolbar(&self) -> &Entity<PaneToolbar> {
         &self.pane_toolbar
-    }
-
-    /// 关闭已删除条目对应的标签页；目录删除时连同其中打开的文件一起关闭。
-    pub(crate) fn remove_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let closed: Vec<EntityId> = self
-            .tabs
-            .iter()
-            .filter_map(|item| {
-                let open_path = item.item_path(cx)?;
-                open_path.strip_prefix(path).is_ok().then(|| item.item_id())
-            })
-            .collect();
-        for item_id in closed {
-            self.remove_tab(item_id, window, cx);
-        }
     }
 
     /// 激活指定 tab，并滚入视图。

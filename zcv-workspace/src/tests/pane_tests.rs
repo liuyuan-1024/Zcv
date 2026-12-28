@@ -218,6 +218,7 @@ struct TestSourceItem {
 enum TestEvent {
     Edited,
     Failed,
+    Close,
 }
 
 impl TestSourceItem {
@@ -267,6 +268,7 @@ impl Item for TestSourceItem {
         match event {
             TestEvent::Edited => emit(ItemEvent::Edit),
             TestEvent::Failed => emit(ItemEvent::Error("标签订阅诊断".into())),
+            TestEvent::Close => emit(ItemEvent::Close),
         }
     }
 
@@ -1016,21 +1018,52 @@ async fn every_close_path_emits_removed(cx: &mut TestAppContext) {
         .expect("已挂载 Pane 的关闭任务应成功");
     assert_eq!(removed.borrow().len(), 1, "close_tab 应发射 Removed");
 
-    // 路径 2：删除文件触发 remove_path 关闭 → Removed。
+    // 路径 2：底层资源删除触发 ItemEvent::Close 关闭 → Removed。
     let buffer = test_buffer(cx, "内容");
-    open_file_in_test(cx, &pane, PathBuf::from("b.txt"), buffer);
-    cx.add_window_view(|window, cx| {
+    let item = cx.new(|cx| TestSourceItem::new(buffer, PathBuf::from("b.txt"), cx));
+    let (_view, _window) = cx.add_window_view(|window, cx| {
         pane.update(cx, |pane, cx| {
-            pane.remove_path(Path::new("b.txt"), window, cx);
+            pane.add_item_at(Box::new(item.clone()), None, false, window, cx);
         });
         TestView
     });
+    item.update(cx, |_, cx| cx.emit(TestEvent::Close));
+    cx.run_until_parked();
     assert_eq!(
         removed.borrow().len(),
         2,
-        "remove_path 关闭 tab 应发射 Removed"
+        "ItemEvent::Close 关闭 tab 应发射 Removed"
     );
     cx.read_entity(&pane, |pane, _| assert!(pane.tabs.is_empty()));
+}
+
+#[gpui::test]
+fn item_close_event_closes_tab_and_keeps_other_tabs(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let pane = cx.new(test_pane);
+    let first_buffer = test_buffer(cx, "文件一");
+    let second_buffer = test_buffer(cx, "文件二");
+    let first_item =
+        cx.new(|cx| TestSourceItem::new(first_buffer, PathBuf::from("dir/first.txt"), cx));
+    let second_item =
+        cx.new(|cx| TestSourceItem::new(second_buffer, PathBuf::from("dir/second.txt"), cx));
+    let second_id = second_item.entity_id();
+
+    let (_view, _window) = cx.add_window_view(|window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.add_item_at(Box::new(first_item.clone()), None, false, window, cx);
+            pane.add_item_at(Box::new(second_item.clone()), None, false, window, cx);
+        });
+        TestView
+    });
+
+    first_item.update(cx, |_, cx| cx.emit(TestEvent::Close));
+    cx.run_until_parked();
+
+    cx.read_entity(&pane, |pane, _| {
+        assert_eq!(pane.tabs.len(), 1, "发射 ItemEvent::Close 的标签应自动关闭");
+        assert_eq!(pane.tabs[0].item_id(), second_id);
+    });
 }
 
 #[gpui::test]

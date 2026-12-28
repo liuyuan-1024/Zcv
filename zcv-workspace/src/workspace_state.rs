@@ -336,16 +336,6 @@ impl Workspace {
                 this.schedule_layout_save(window, cx);
                 this.schedule_window_bounds_save(window, cx);
             }
-
-            if let ProjectEvent::PathsDeleted { paths } = event {
-                for pane in this.center.panes() {
-                    pane.update(cx, |pane, cx| {
-                        for path in paths {
-                            pane.remove_path(path, window, cx);
-                        }
-                    });
-                }
-            }
         })
         .detach();
         let autosave_failures = cx.subscribe(&project, |this, _, event, cx| {

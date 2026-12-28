@@ -31,6 +31,8 @@ pub enum LanguageBufferEvent {
     Reparsed,
     MetadataChanged,
     FileChanged,
+    /// 关联的磁盘文件已被删除。
+    FileDeleted,
     /// 文件边界需要在当前文档仍存活时从磁盘重载。
     ReloadNeeded,
 }
@@ -426,6 +428,11 @@ impl LanguageBuffer {
         } else {
             cx.emit(LanguageBufferEvent::ReloadNeeded);
         }
+    }
+
+    /// 通知文档其关联的磁盘文件已被删除（应用内主动删除，或外部删除经宽限核对确认缺失）。
+    pub fn mark_deleted(&mut self, cx: &mut Context<Self>) {
+        cx.emit(LanguageBufferEvent::FileDeleted);
     }
 
     /// 在只读基线上派生文本与语法快照：文本在主线程规划，语法在后台插值并解析。

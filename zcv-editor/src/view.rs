@@ -103,6 +103,8 @@ pub enum EditorEvent {
     SelectionsChanged,
     /// 编辑器关联的文件路径发生变化。
     PathChanged,
+    /// 单文件编辑器关联的磁盘文件已被删除。
+    FileDeleted,
     /// 文档内容被编辑；只在真实事务提交时发布。
     Edited { transaction_id: TransactionId },
     /// 文档内容、组合投影或源语法元数据推进；由组合文档事件翻译而来。
@@ -1465,6 +1467,9 @@ impl Editor {
                     MultiBufferEvent::FileChanged => {
                         cx.emit(EditorEvent::PathChanged);
                         cx.emit(EditorEvent::DocumentChanged);
+                    }
+                    MultiBufferEvent::FileDeleted => {
+                        cx.emit(EditorEvent::FileDeleted);
                     }
                     MultiBufferEvent::DiffChanged => {}
                 }

@@ -329,7 +329,7 @@ pub(crate) fn local_file_handle(path: PathBuf) -> io::Result<FileHandle> {
             modified: metadata.modified().ok(),
             size: metadata.len(),
         },
-        Err(error) if error.kind() == io::ErrorKind::NotFound => FileDiskState::Deleted,
+        Err(error) if crate::project_store::is_missing_io_error(&error) => FileDiskState::Deleted,
         Err(error) => return Err(error),
     };
     Ok(FileHandle::new(path, state))

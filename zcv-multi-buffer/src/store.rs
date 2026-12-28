@@ -1220,6 +1220,8 @@ pub enum MultiBufferEvent {
     Reparsed(EntityId),
     MetadataChanged,
     FileChanged,
+    /// 单文件源文档关联的磁盘文件已被删除。
+    FileDeleted,
     /// 差异状态或显示输入变化；组合文本可能保持不变。
     DiffChanged,
     /// diff 展开/折叠状态变化；输出变换已同步，逻辑窗口保持不变。

@@ -190,6 +190,14 @@ impl MultiBuffer {
                 });
                 cx.notify();
             }
+            LanguageBufferEvent::FileDeleted => {
+                if this
+                    .singleton_source()
+                    .is_some_and(|singleton| singleton.entity_id() == source_id)
+                {
+                    cx.emit(MultiBufferEvent::FileDeleted);
+                }
+            }
             LanguageBufferEvent::ReloadNeeded => {}
         });
         let text = track_text.then(|| source.read(cx).subscribe());

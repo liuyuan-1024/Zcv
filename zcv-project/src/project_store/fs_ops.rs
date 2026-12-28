@@ -206,7 +206,7 @@ impl Project {
     /// 将文件或目录移入系统回收站并登记可恢复的 `TrashId`。
     ///
     /// 同步完成路径校验后返回驱动任务：回收站调用在后台线程执行，避免阻塞 UI 线程；
-    /// 成功后登记句柄并由 Worktree 核对受影响目录、发出 `PathsDeleted`。
+    /// 成功后登记句柄并由 Worktree 核对受影响目录、通知受影响的已打开文档。
     pub fn trash_path(
         &mut self,
         path: &Path,
@@ -225,9 +225,7 @@ impl Project {
                     project.update(&mut cx, |project, cx| {
                         let trash_id = project.trash_registry.insert(entry);
                         project.notify_worktree_mutation(&[(&path, true)], cx);
-                        cx.emit(ProjectEvent::PathsDeleted {
-                            paths: vec![path.clone()],
-                        });
+                        project.notify_path_deleted(&path, cx);
                         trash_id
                     })
                 }

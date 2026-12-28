@@ -172,6 +172,7 @@ fn distinguishes_text_parse_and_metadata_events(cx: &mut TestAppContext) {
                 LanguageBufferEvent::Reparsed => "reparsed",
                 LanguageBufferEvent::MetadataChanged => "metadata",
                 LanguageBufferEvent::FileChanged => "file",
+                LanguageBufferEvent::FileDeleted => "deleted",
                 LanguageBufferEvent::ReloadNeeded => "reload",
             });
         })
@@ -277,6 +278,7 @@ fn rapid_edits_install_only_the_latest_parse(cx: &mut TestAppContext) {
                 LanguageBufferEvent::Reparsed => "reparsed",
                 LanguageBufferEvent::MetadataChanged => "metadata",
                 LanguageBufferEvent::FileChanged => "file",
+                LanguageBufferEvent::FileDeleted => "deleted",
                 LanguageBufferEvent::ReloadNeeded => "reload",
             });
         })

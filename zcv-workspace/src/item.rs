@@ -43,6 +43,8 @@ pub enum ItemEvent {
     ScrollChanged,
     /// 用户主动操作失败，需要由工作区向用户展示。
     Error(String),
+    /// Item 关联的底层资源已不存在，请求所在 Pane 关闭该标签页。
+    Close,
 }
 
 pub trait Item: Focusable + EventEmitter<Self::Event> + Render + Sized + 'static {

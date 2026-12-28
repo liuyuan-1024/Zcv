@@ -769,3 +769,149 @@ fn external_text_and_image_release_the_shared_watch_after_both_close(cx: &mut Te
         assert!(project.worktrees.external_watch_counts.is_empty())
     });
 }
+
+#[gpui::test]
+fn external_removal_emits_document_deleted_after_grace_and_ignores_atomic_replace(
+    cx: &mut TestAppContext,
+) {
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let directory = tempfile::tempdir().expect("应创建临时目录");
+    let root = directory.path().to_path_buf();
+    let subdir = root.join("nested");
+    fs::create_dir(&subdir).expect("应创建子目录");
+
+    let text_file = root.join("open.txt");
+    let nested_file = subdir.join("inside.txt");
+    let image_file = root.join("icon.svg");
+    let replaced_file = root.join("replaced.txt");
+    let dirty_file = root.join("dirty.txt");
+    fs::write(&text_file, "正文").expect("应创建文本文件");
+    fs::write(&nested_file, "目录内正文").expect("应创建目录内文件");
+    fs::write(
+        &image_file,
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#,
+    )
+    .expect("应创建图片文件");
+    fs::write(&replaced_file, "旧内容").expect("应创建待替换文件");
+    fs::write(&dirty_file, "原文").expect("应创建脏文件");
+
+    let project = test_project(root.clone(), cx);
+    let text_buf = project
+        .update(cx, |project, cx| project.open_buffer(&text_file, cx))
+        .expect("应打开文本文件");
+    let nested_buf = project
+        .update(cx, |project, cx| project.open_buffer(&nested_file, cx))
+        .expect("应打开目录内文件");
+    let image_doc = project
+        .update(cx, |project, cx| project.open_image(&image_file, cx))
+        .expect("应打开图片文件");
+    let replaced_buf = project
+        .update(cx, |project, cx| project.open_buffer(&replaced_file, cx))
+        .expect("应打开待替换文件");
+    let dirty_buf = project
+        .update(cx, |project, cx| project.open_buffer(&dirty_file, cx))
+        .expect("应打开脏文件");
+    dirty_buf.update(cx, |buffer, cx| {
+        buffer
+            .edit(
+                [zcv_text::Edit::insert(ByteOffset::ZERO, "未保存").unwrap()],
+                zcv_text::TransactionMetadata::default(),
+                cx,
+            )
+            .expect("应编辑脏文件");
+    });
+
+    let deleted_buffers = Rc::new(RefCell::new(Vec::new()));
+    let image_deleted = Rc::new(Cell::new(false));
+    let mut subscriptions = Vec::new();
+    for (name, buf) in [
+        ("text", &text_buf),
+        ("nested", &nested_buf),
+        ("replaced", &replaced_buf),
+        ("dirty", &dirty_buf),
+    ] {
+        let log = Rc::clone(&deleted_buffers);
+        subscriptions.push(cx.update(|cx| {
+            cx.subscribe(buf, move |_, event: &LanguageBufferEvent, _| {
+                if *event == LanguageBufferEvent::FileDeleted {
+                    log.borrow_mut().push(name);
+                }
+            })
+        }));
+    }
+    let image_flag = Rc::clone(&image_deleted);
+    subscriptions.push(cx.update(|cx| {
+        cx.subscribe(
+            &image_doc,
+            move |_, event: &crate::ImageDocumentEvent, _| {
+                if *event == crate::ImageDocumentEvent::Deleted {
+                    image_flag.set(true);
+                }
+            },
+        )
+    }));
+    let _subscriptions = subscriptions;
+
+    // 1. 原子替换：收到 Removed 事件时文件仍在磁盘上，不得发射 FileDeleted。
+    fs::write(&replaced_file, "新内容").expect("应写入替换内容");
+    project.update(cx, |project, cx| {
+        project.process_fs_events(
+            vec![PathEvent::new(replaced_file.clone(), Some(PathEventKind::Removed)).unwrap()],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(RELOAD_RETRY_INITIAL);
+    cx.run_until_parked();
+    assert!(
+        deleted_buffers.borrow().is_empty(),
+        "原子替换后文件仍存在，不应发射 FileDeleted"
+    );
+
+    // 2. 外部删除干净文本、脏文本与图片文件：宽限期前尚未宣判删除，宽限期后干净文本与图片发射删除事件，脏文本保留。
+    fs::remove_file(&text_file).expect("应删除文本文件");
+    fs::remove_file(&dirty_file).expect("应删除脏文件");
+    fs::remove_file(&image_file).expect("应删除图片文件");
+    project.update(cx, |project, cx| {
+        project.process_fs_events(
+            vec![
+                PathEvent::new(text_file.clone(), Some(PathEventKind::Removed)).unwrap(),
+                PathEvent::new(dirty_file.clone(), Some(PathEventKind::Removed)).unwrap(),
+                PathEvent::new(image_file.clone(), Some(PathEventKind::Removed)).unwrap(),
+            ],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(
+        deleted_buffers.borrow().is_empty() && !image_deleted.get(),
+        "宽限期内不应立即宣判文件已删除"
+    );
+
+    cx.executor().advance_clock(RELOAD_RETRY_INITIAL);
+    cx.run_until_parked();
+    assert_eq!(*deleted_buffers.borrow(), vec!["text"]);
+    assert!(image_deleted.get(), "图片文档确认缺失后应发射 Deleted");
+    assert!(
+        dirty_buf.read_with(cx, |buffer, _| buffer.has_disk_conflict()),
+        "脏文档被外部删除后应保留并标记磁盘冲突"
+    );
+
+    // 3. 外部删除整个目录（仅报告目录 Removed）：覆盖其下已打开文件并在宽限期后发射 FileDeleted。
+    fs::remove_dir_all(&subdir).expect("应删除子目录");
+    project.update(cx, |project, cx| {
+        project.process_fs_events(
+            vec![PathEvent::new(subdir.clone(), Some(PathEventKind::Removed)).unwrap()],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(RELOAD_RETRY_INITIAL);
+    cx.run_until_parked();
+    assert_eq!(*deleted_buffers.borrow(), vec!["text", "nested"]);
+}

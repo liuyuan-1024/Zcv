@@ -7,7 +7,7 @@ use std::{
     cell::RefCell,
     collections::HashSet,
     fs::File,
-    io::{BufWriter, Seek},
+    io::{self, BufWriter, Seek},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -56,12 +56,13 @@ use worktrees::WorktreeSet;
 /// 项目文件监听的合并窗口；对齐 worktree 的 FS_WATCH_LATENCY。
 const FS_WATCH_LATENCY: Duration = Duration::from_millis(100);
 /// 外部写入期间文件暂时不可读时，重载任务保持存活并逐步退避。
-const RELOAD_RETRY_INITIAL: Duration = Duration::from_millis(100);
+pub(crate) const RELOAD_RETRY_INITIAL: Duration = Duration::from_millis(100);
 const RELOAD_RETRY_MAX: Duration = Duration::from_secs(2);
 
 enum ReloadStep {
     Done,
     ReadAgain,
+    RetryMissing,
     WaitForFile,
 }
 
@@ -115,9 +116,6 @@ pub enum ProjectEvent {
     PathChanged {
         from: PathBuf,
         to: PathBuf,
-    },
-    PathsDeleted {
-        paths: Vec<PathBuf>,
     },
     EntriesChanged,
     /// 已请求目录的扫描结束，供等待首次加载的面板完成显示投影。
@@ -405,6 +403,16 @@ impl Project {
         cx.emit(ProjectEvent::FileSystemChanged);
     }
 
+    /// 项目内主动删除文件或目录后，通知受影响路径下的已打开文档。
+    pub(super) fn notify_path_deleted(&mut self, path: &Path, cx: &mut Context<Self>) {
+        for buffer in self.buffer_store.buffers_under_path(path) {
+            buffer.update(cx, |buffer, cx| buffer.mark_deleted(cx));
+        }
+        for image in self.image_store.images_under_path(path) {
+            image.update(cx, |image, cx| image.mark_deleted(cx));
+        }
+    }
+
     /// 项目内主动修改磁盘条目后的统一失效入口：同步失效 Worktree、在途文档加载与 Git 状态。
     fn notify_worktree_mutation(&mut self, paths: &[(&Path, bool)], cx: &mut Context<Self>) {
         if paths.is_empty() {
@@ -642,6 +650,7 @@ impl Project {
             let mut cx = asynccx.clone();
             async move {
                 let mut retry_delay = RELOAD_RETRY_INITIAL;
+                let mut retried_missing = false;
                 loop {
                     let Ok(Some(version)) = project.update(&mut cx, |project, cx| {
                         let buffer = weak_buffer.upgrade()?;
@@ -692,6 +701,14 @@ impl Project {
                                     }
                                     ReloadStep::Done
                                 }
+                                Err(BufferLoadError::Io(error)) if is_missing_io_error(&error) => {
+                                    if retried_missing {
+                                        buffer.mark_deleted(cx);
+                                        ReloadStep::Done
+                                    } else {
+                                        ReloadStep::RetryMissing
+                                    }
+                                }
                                 Err(BufferLoadError::Io(_)) => ReloadStep::WaitForFile,
                                 Err(_) => ReloadStep::Done,
                             }
@@ -706,6 +723,10 @@ impl Project {
                     match step {
                         ReloadStep::Done => break,
                         ReloadStep::ReadAgain => continue,
+                        ReloadStep::RetryMissing => {
+                            retried_missing = true;
+                            cx.background_executor().timer(RELOAD_RETRY_INITIAL).await;
+                        }
                         ReloadStep::WaitForFile => {
                             cx.background_executor().timer(retry_delay).await;
                             retry_delay = (retry_delay * 2).min(RELOAD_RETRY_MAX);
@@ -1125,6 +1146,14 @@ impl Project {
             self.invalidate_worktree_paths(&paths, cx);
         }
     }
+}
+
+/// I/O 错误是否表示目标路径在磁盘上已不存在（权限不足或文件占用等不视为删除）。
+pub(crate) fn is_missing_io_error(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
 }
 
 /// 路径是否位于 .git 内部：这些事件只更新 Git 状态，不影响项目树的可见行结构。

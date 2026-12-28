@@ -427,7 +427,7 @@ pub fn subscribe_to_preview_source<T: PreviewItem<Event = ItemEvent>>(
                     cx.notify();
                 });
             }
-            ItemEvent::UpdateTab | ItemEvent::Edit => {
+            ItemEvent::UpdateTab | ItemEvent::Edit | ItemEvent::Close => {
                 let _ = preview.update(cx, |view, cx| {
                     update(view, &event, cx);
                     cx.emit(event);

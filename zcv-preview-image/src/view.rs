@@ -24,6 +24,7 @@ pub(crate) struct ImagePreviewView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ImagePreviewEvent {
     PathChanged,
+    Deleted,
 }
 
 impl ImagePreviewView {
@@ -33,8 +34,10 @@ impl ImagePreviewView {
 
     pub(crate) fn new(image: Entity<ImageDocument>, cx: &mut Context<Self>) -> Self {
         let subscription = cx.subscribe(&image, |_, _, event: &ImageDocumentEvent, cx| {
-            if matches!(event, ImageDocumentEvent::FileChanged) {
-                cx.emit(ImagePreviewEvent::PathChanged);
+            match event {
+                ImageDocumentEvent::FileChanged => cx.emit(ImagePreviewEvent::PathChanged),
+                ImageDocumentEvent::Deleted => cx.emit(ImagePreviewEvent::Deleted),
+                ImageDocumentEvent::Reloaded => {}
             }
             cx.notify();
         });
@@ -132,6 +135,7 @@ impl Item for ImagePreviewView {
                 emit(ItemEvent::UpdateTab);
                 emit(ItemEvent::UpdateBreadcrumbs);
             }
+            ImagePreviewEvent::Deleted => emit(ItemEvent::Close),
         }
     }
 }

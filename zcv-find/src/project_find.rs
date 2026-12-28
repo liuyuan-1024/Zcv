@@ -128,6 +128,7 @@ impl ProjectFindView {
                         cx.emit(ProjectFindEvent::OpenExcerptsRequested(locations.clone()));
                     }
                     EditorEvent::PathChanged
+                    | EditorEvent::FileDeleted
                     | EditorEvent::DocumentChanged
                     | EditorEvent::SelectionsChanged
                     | EditorEvent::Scrolled => {}

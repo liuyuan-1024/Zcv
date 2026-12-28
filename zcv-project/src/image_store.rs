@@ -3,9 +3,9 @@
 //! 图片和文本一样是文件文档：`Project` 的文件监听按路径把磁盘变化交给这里，文档持有解码后的 `Arc<RenderImage>`，预览只消费文档句柄，不自行读盘或缓存字节。
 
 use std::{collections::HashMap, fs, path::Path, sync::Arc};
-use zcv_language::FileHandle;
+use zcv_language::{FileDiskState, FileHandle};
 
-use crate::document_index::DocumentIndex;
+use crate::{document_index::DocumentIndex, project_store::RELOAD_RETRY_INITIAL};
 use gpui::{
     App, AppContext, Context, Entity, EntityId, EventEmitter, Image, ImageFormat, RenderImage,
     Subscription, Task,
@@ -17,6 +17,8 @@ pub enum ImageDocumentEvent {
     /// 图片内容已从磁盘重新加载：初次加载完成或文件变化后重载。
     Reloaded,
     FileChanged,
+    /// 图片关联的磁盘文件已被删除。
+    Deleted,
 }
 
 /// 一张已打开的图片文档。
@@ -27,6 +29,8 @@ pub struct ImageDocument {
     load_generation: u64,
     /// 持有进行中的加载任务；替换或释放文档时随字段一并取消。
     load_task: Option<Task<()>>,
+    /// 持有进行中的磁盘变更核对任务；新事件或替换时覆盖取消。
+    check_task: Option<Task<()>>,
 }
 
 impl EventEmitter<ImageDocumentEvent> for ImageDocument {}
@@ -39,6 +43,7 @@ impl ImageDocument {
             error: None,
             load_generation: 0,
             load_task: None,
+            check_task: None,
         };
         document.start_load(cx);
         document
@@ -55,6 +60,7 @@ impl ImageDocument {
     pub(crate) fn file_updated(&mut self, file: FileHandle, cx: &mut Context<Self>) {
         let path_changed = self.file.path() != file.path();
         self.file = file;
+        self.check_task = None;
         self.start_load(cx);
         if path_changed {
             cx.emit(ImageDocumentEvent::FileChanged);
@@ -110,17 +116,68 @@ impl ImageDocument {
         cx.notify();
     }
 
-    /// 文件监听通知：只有磁盘状态变化才重载。
+    pub(crate) fn mark_deleted(&mut self, cx: &mut Context<Self>) {
+        self.check_task = None;
+        self.file = FileHandle::new(self.file.path().to_path_buf(), FileDiskState::Deleted);
+        cx.emit(ImageDocumentEvent::Deleted);
+    }
+
+    /// 文件监听通知：后台核对磁盘状态；短暂消失宽限重试一次，确认删除后发射 `Deleted`。
     pub(crate) fn file_changed_on_disk(&mut self, cx: &mut Context<Self>) {
-        match crate::text_file::local_file_handle(self.file.path().to_path_buf()) {
-            Ok(file) if file != self.file => self.file_updated(file, cx),
-            Ok(_) => {}
-            Err(error) => {
-                self.error = Some(format!("读取图片元数据失败：{error}"));
-                cx.emit(ImageDocumentEvent::Reloaded);
-                cx.notify();
+        let expected_path = self.file.path().to_path_buf();
+        self.check_task = Some(cx.spawn(async move |this, cx| {
+            let mut retried_missing = false;
+            loop {
+                let probe_path = expected_path.clone();
+                let probed = cx
+                    .background_executor()
+                    .spawn(async move { crate::text_file::local_file_handle(probe_path) })
+                    .await;
+                let retry_missing = match probed {
+                    Ok(file) if file.disk_state() == FileDiskState::Deleted && !retried_missing => {
+                        true
+                    }
+                    Ok(file) if file.disk_state() == FileDiskState::Deleted => {
+                        let _ = this.update(cx, |document, cx| {
+                            if document.file.path() != expected_path.as_path() {
+                                return;
+                            }
+                            document.mark_deleted(cx);
+                        });
+                        false
+                    }
+                    Ok(file) => {
+                        let _ = this.update(cx, |document, cx| {
+                            if document.file.path() != expected_path.as_path() {
+                                return;
+                            }
+                            document.check_task = None;
+                            if file != document.file {
+                                document.file_updated(file, cx);
+                            }
+                        });
+                        false
+                    }
+                    Err(error) => {
+                        let _ = this.update(cx, |document, cx| {
+                            if document.file.path() != expected_path.as_path() {
+                                return;
+                            }
+                            document.check_task = None;
+                            document.error = Some(format!("读取图片元数据失败：{error}"));
+                            cx.emit(ImageDocumentEvent::Reloaded);
+                            cx.notify();
+                        });
+                        false
+                    }
+                };
+                if !retry_missing {
+                    break;
+                }
+                retried_missing = true;
+                cx.background_executor().timer(RELOAD_RETRY_INITIAL).await;
             }
-        }
+        }));
     }
 }
 

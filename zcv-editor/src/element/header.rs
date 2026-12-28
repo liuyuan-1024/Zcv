@@ -9,7 +9,7 @@ use gpui::{
 
 use zcv_actions::OpenExcerpts;
 use zcv_theme::scale;
-use zcv_ui::{Button, ButtonSize, ButtonStyle, Divider, MouseInteraction};
+use zcv_ui::{Button, ButtonSize, Divider, MouseInteraction};
 
 use super::{EditorLayout, file_header::FileHeader};
 use crate::{
@@ -120,7 +120,6 @@ fn buffer_header_element(
         "打开文件",
         ButtonSize::Compact,
     )
-    .style(ButtonStyle::Solid)
     .on_action_click(OpenExcerpts, move |_, _, cx| {
         open_editor.update(cx, |_, cx| open(cx))
     });

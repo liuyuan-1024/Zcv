@@ -27,7 +27,8 @@ use zcv_project::{
     ProjectDiffSource, ProjectEvent,
 };
 use zcv_text::{Line, Snapshot};
-use zcv_ui::{Button, ButtonSize, bar_actions};
+use zcv_theme::scale;
+use zcv_ui::{Button, ButtonSize, Surface, bar_actions};
 use zcv_workspace::{
     DefaultPage, Item, ItemEvent, ItemHandle, PaneToolbarItemLocation, SearchableItemHandle,
     SerializedItemProvider, SerializedPaneItem, Workspace,
@@ -133,14 +134,18 @@ impl FindToolbarHost for DiffView {
         if self.kind == ProjectDiffKind::Conflict {
             return Some(("project-diff-file-tools", folding));
         }
-        let controls = bar_actions()
+        // 与标注导航控件一致，用 L1 轻底槽将上下差异跳转收拢为独立导航单元。
+        let hunk_nav = Surface::inline(cx)
+            .control_box()
             .flex_none()
-            .child(folding)
+            .flex()
+            .items_center()
+            .gap(scale::S2)
             .child(
                 Button::icon(
                     "project-diff-prev-hunk",
                     "icons/chevron_up.svg",
-                    ButtonSize::Compact,
+                    ButtonSize::Inline,
                 )
                 .on_action_in(&self.empty_focus, PrevHunk),
             )
@@ -148,10 +153,14 @@ impl FindToolbarHost for DiffView {
                 Button::icon(
                     "project-diff-next-hunk",
                     "icons/chevron_down.svg",
-                    ButtonSize::Compact,
+                    ButtonSize::Inline,
                 )
                 .on_action_in(&self.empty_focus, NextHunk),
-            )
+            );
+        let controls = bar_actions()
+            .flex_none()
+            .child(folding)
+            .child(hunk_nav)
             .into_any_element();
         Some(("project-diff-file-tools", controls))
     }

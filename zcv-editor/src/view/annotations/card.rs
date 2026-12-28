@@ -162,7 +162,7 @@ impl Editor {
                 .flex()
                 .items_center()
                 .justify_end()
-                .gap(scale::S4)
+                .gap(scale::S6)
                 .child(
                     Button::text("cancel-annotation", "取消", ButtonSize::Compact)
                         .label("取消")

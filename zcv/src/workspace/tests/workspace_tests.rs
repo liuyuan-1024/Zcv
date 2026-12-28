@@ -263,11 +263,9 @@ fn background_activity_stays_visible_until_all_tasks_finish(cx: &mut TestAppCont
 #[gpui::test]
 fn latex_preview_precedes_search_on_the_document_toolbar(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().expect("应创建临时目录");
-    let root = AbsolutePathBuf::canonicalize(directory.path())
-        .expect("应获得临时目录路径")
-        .into_path_buf();
-    let latex = root.join("paper.tex");
-    let text = root.join("notes.txt");
+    let root = AbsolutePathBuf::canonicalize(directory.path()).expect("应获得临时目录路径");
+    let latex = root.as_path().join("paper.tex");
+    let text = root.as_path().join("notes.txt");
     fs::write(&latex, r"\documentclass{article}").expect("应写入 LaTeX 文件");
     fs::write(&text, "笔记").expect("应写入文本文件");
     let languages = test_languages();
@@ -279,7 +277,7 @@ fn latex_preview_precedes_search_on_the_document_toolbar(cx: &mut TestAppContext
     });
     let (workspace, visual) = cx.add_window_view(|window, cx| {
         build_workspace(
-            &[],
+            std::slice::from_ref(&root),
             languages,
             quiet_watcher_factory(),
             WindowZoom::default(),
@@ -290,7 +288,7 @@ fn latex_preview_precedes_search_on_the_document_toolbar(cx: &mut TestAppContext
 
     workspace.update_in(visual, |workspace, window, cx| {
         workspace.open_path(
-            latex,
+            latex.clone(),
             OpenOptions {
                 focus: true,
                 transient: false,
@@ -300,17 +298,35 @@ fn latex_preview_precedes_search_on_the_document_toolbar(cx: &mut TestAppContext
         );
     });
     visual.run_until_parked();
+    workspace.update(visual, |workspace, cx| {
+        use zcv_text::{ByteOffset, TextRange};
+        workspace.project().update(cx, |project, cx| {
+            project.create_annotation(
+                &latex,
+                TextRange::new(ByteOffset::new(0), ByteOffset::new(14))
+                    .expect("应构造有效标注范围"),
+                "检查文档类".into(),
+                cx,
+            );
+        });
+    });
+    visual.run_until_parked();
     let breadcrumbs = visual
         .debug_bounds("breadcrumbs-button")
         .expect("应显示面包屑");
+    let annotations = visual
+        .debug_bounds("editor-annotation-controls")
+        .expect("应显示标注导航控件");
     let preview = visual
         .debug_bounds("document-preview")
         .expect("应显示编译按钮");
     let search = visual
         .debug_bounds("toolbar-document-find")
         .expect("应显示搜索按钮");
+    assert_eq!(annotations.center().y, preview.center().y);
     assert_eq!(preview.center().y, search.center().y);
     assert!(preview.contains(&gpui::point(preview.center().x, breadcrumbs.center().y)));
+    assert!(annotations.right() <= preview.origin.x);
     assert!(preview.right() <= search.origin.x);
 
     workspace.update_in(visual, |workspace, window, cx| {

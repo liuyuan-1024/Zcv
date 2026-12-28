@@ -6,15 +6,11 @@ use gpui::{
     App, ClickEvent, Context, ElementId, Empty, Entity, Render, Subscription, WeakEntity, Window,
     prelude::*,
 };
-use zcv_ui::{Button, ButtonSize, Divider, bar_actions};
+use zcv_ui::{Button, ButtonSize, bar_actions};
 
 use zcv_actions::FocusOrHidePanel;
 
-use crate::{
-    ItemHandle, Workspace,
-    dock::{Dock, DockPosition},
-    status_bar::StatusItemView,
-};
+use crate::{ItemHandle, Workspace, dock::Dock, status_bar::StatusItemView};
 
 /// 底栏按钮组：绑定一个 Dock Entity，渲染其所有面板。
 pub struct PanelButtons {
@@ -89,24 +85,9 @@ impl Render for PanelButtons {
             })
             .collect();
 
-        // 分隔线由按钮组自己绘制，跟随自身可见性，不存在悬空线：
-        // 左侧面板按钮组的分隔线画在按钮组之后；
-        // 右侧面板按钮组的分隔线画在按钮组之前，承担与底栏按钮组之间的分隔；
-        // 底栏按钮组不画线——它在右侧区域中部，画前导线时一旦左侧状态项隐藏（如未打开文件）就会悬空。
-        let divider = Divider::vertical_subtle(cx);
-        let content = bar_actions().flex_none().children(buttons);
-        match area {
-            DockPosition::Left => bar_actions()
-                .flex_none()
-                .child(content)
-                .child(divider)
-                .into_any_element(),
-            DockPosition::Right => bar_actions()
-                .flex_none()
-                .child(divider)
-                .child(content)
-                .into_any_element(),
-            DockPosition::Bottom => content.into_any_element(),
-        }
+        bar_actions()
+            .flex_none()
+            .children(buttons)
+            .into_any_element()
     }
 }

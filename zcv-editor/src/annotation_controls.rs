@@ -8,6 +8,7 @@ use zcv_actions::{NextAnnotation, PrevAnnotation};
 use zcv_theme::{color, scale};
 use zcv_ui::{
     Button, ButtonSize, ButtonStyle, ContextMenu, ContextMenuEntry, ContextMenuHost, OverlayAnchor,
+    Surface,
 };
 use zcv_workspace::{
     ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView, Workspace,
@@ -261,18 +262,14 @@ impl Render for AnnotationControls {
             ),
             AnnotationNavigationScope::All => (colors.text_muted, "上一条标注", "下一条标注"),
         };
-        let trigger = Button::text(
-            "editor-annotation-scope",
-            progress_text,
-            ButtonSize::Compact,
-        )
-        .style(ButtonStyle::Ghost)
-        .color(text_color)
-        .label("切换标注筛选类型")
-        .selected(self.menu.is_open())
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.toggle_scope_menu(window, cx);
-        }));
+        let trigger = Button::text("editor-annotation-scope", progress_text, ButtonSize::Inline)
+            .style(ButtonStyle::Ghost)
+            .color(text_color)
+            .label("切换标注筛选类型")
+            .selected(self.menu.is_open())
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.toggle_scope_menu(window, cx);
+            }));
         let scope_selector = div()
             .relative()
             .debug_selector(|| "editor-annotation-scope-trigger".into())
@@ -281,7 +278,7 @@ impl Render for AnnotationControls {
         let nav_button =
             |id: &'static str, icon: &'static str, tooltip: &'static str, forward: bool| {
                 let nav_editor = editor.downgrade();
-                let button = Button::icon(id, icon, ButtonSize::Compact).label(tooltip);
+                let button = Button::icon(id, icon, ButtonSize::Inline).label(tooltip);
                 let on_click = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                     if let Some(editor) = nav_editor.upgrade() {
                         editor.update(cx, |editor, cx| {
@@ -296,7 +293,9 @@ impl Render for AnnotationControls {
                     button.on_action_click(PrevAnnotation, on_click)
                 }
             };
-        div()
+        // 与 Stepper / SegmentedControl 一致，使用 L1 复合控件底槽将“筛选 + 上下跳转”收拢为独立视觉单元。
+        Surface::inline(cx)
+            .control_box()
             .debug_selector(|| "editor-annotation-controls".into())
             .flex_none()
             .flex()

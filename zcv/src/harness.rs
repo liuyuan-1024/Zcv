@@ -2,10 +2,9 @@
 //!
 //! 当前仅维护开关状态并高亮显示，具体功能后续接入。
 
-use gpui::{Context, ElementId, Render, Window, div, prelude::*};
+use gpui::{Context, ElementId, Render, Window, prelude::*};
 use zcv_actions::ToggleHarnessMode;
-use zcv_theme::scale;
-use zcv_ui::{Button, ButtonSize, Divider};
+use zcv_ui::{Button, ButtonSize};
 use zcv_workspace::{ItemHandle, StatusItemView};
 
 pub(crate) struct HarnessButton {
@@ -32,26 +31,18 @@ impl StatusItemView for HarnessButton {
 
 impl Render for HarnessButton {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
-        // 与右侧面板按钮组同款的前导分隔线，承担与底栏其他状态项的视觉分隔。
-        div()
-            .flex()
-            .items_center()
-            .gap(scale::S6)
-            .child(Divider::vertical_subtle(cx))
-            .child(
-                Button::icon(
-                    ElementId::Name("harness".into()),
-                    "icons/zed_assistant.svg",
-                    ButtonSize::Compact,
-                )
-                .label("Harness 模式")
-                .selected(self.harness_on)
-                .on_action_click(
-                    ToggleHarnessMode,
-                    cx.listener(|button, _, _window, cx| button.toggle(cx)),
-                ),
-            )
-            .into_any_element()
+        Button::icon(
+            ElementId::Name("harness".into()),
+            "icons/zed_assistant.svg",
+            ButtonSize::Compact,
+        )
+        .label("Harness 模式")
+        .selected(self.harness_on)
+        .on_action_click(
+            ToggleHarnessMode,
+            cx.listener(|button, _, _window, cx| button.toggle(cx)),
+        )
+        .into_any_element()
     }
 }
 

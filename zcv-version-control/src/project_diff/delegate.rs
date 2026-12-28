@@ -11,8 +11,8 @@ use zcv_editor::{DiffHunkDelegate, Editor, EditorHunk, ExcerptGap, HunkControlTa
 use zcv_git::{ConflictChoice, GitHunkOperation};
 use zcv_multi_buffer::{DiffHunkSource, ExcerptSnapshot, MultiBufferSnapshot};
 use zcv_project::ProjectDiffKind;
-use zcv_theme::{color, scale, typography};
-use zcv_ui::{Button, ButtonSize, ButtonStyle, Checkbox, Surface, SvgIcon};
+use zcv_theme::{color, scale};
+use zcv_ui::{Button, ButtonSize, ButtonStyle, Checkbox, Surface, SvgIcon, Text};
 
 use super::DiffView;
 
@@ -239,16 +239,13 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
         _sticky: bool,
         _row: usize,
         _editor: &Entity<Editor>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
         let view = self.view.upgrade()?;
-        let colors = *color::current(cx);
         let reason = view.read(cx).document.auto_fold_reason(path)?;
         Some(
-            div()
-                .text_size(typography::ui_sm(typography::ui_size(cx)))
-                .text_color(colors.text_muted)
+            Text::sm_muted(window, cx)
                 .whitespace_nowrap()
                 .child(format!("{reason} · 已自动折叠"))
                 .into_any_element(),

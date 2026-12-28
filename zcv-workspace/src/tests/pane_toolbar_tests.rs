@@ -171,7 +171,7 @@ fn single_row_pane_toolbar_uses_row_height_with_bottom_inset(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn primary_right_inserts_divider_only_between_multiple_visible_groups(cx: &mut TestAppContext) {
+fn primary_right_uses_uniform_bar_action_gap_between_visible_items(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
 
     struct FixedLocationItem {
@@ -221,10 +221,7 @@ fn primary_right_inserts_divider_only_between_multiple_visible_groups(cx: &mut T
         });
         PaneToolbarHost { pane_toolbar }
     });
-    assert!(
-        visual.debug_bounds("pane-toolbar-group-divider").is_none(),
-        "只有一个可见右侧工具项时不应渲染分隔线"
-    );
+    assert!(visual.debug_bounds("right-second").is_none());
 
     second.update(visual, |item, cx| {
         item.location = PaneToolbarItemLocation::PrimaryRight;
@@ -237,11 +234,10 @@ fn primary_right_inserts_divider_only_between_multiple_visible_groups(cx: &mut T
 
     let first = visual.debug_bounds("right-first").unwrap();
     let second = visual.debug_bounds("right-second").unwrap();
-    let divider = visual
-        .debug_bounds("pane-toolbar-group-divider")
-        .expect("存在两个可见右侧工具项时应渲染组间分隔线");
+    let expected_gap = visual.update(|window, _| scale::to_pixels(zcv_ui::BAR_ACTION_GAP, window));
+    let actual_gap = second.left() - first.right();
     assert!(
-        divider.left() >= first.right() && divider.right() <= second.left(),
-        "分隔线应位于两个右侧工具组之间：first={first:?}, divider={divider:?}, second={second:?}"
+        (f32::from(actual_gap) - f32::from(expected_gap)).abs() <= 1.0,
+        "右侧工具项之间应使用统一的 BAR_ACTION_GAP：期望 {expected_gap:?}，实际 {actual_gap:?}"
     );
 }

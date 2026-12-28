@@ -114,17 +114,26 @@ pub(super) fn assemble_workspace(
         move |pane, window, cx| {
             let pane_toolbar = pane.read(cx).toolbar().clone();
             let breadcrumbs = cx.new(|cx| Breadcrumbs::new(project_for_breadcrumbs.clone(), cx));
-            let preview_controls = cx.new(|_| PreviewControls::new(workspace_entity.clone()));
             pane_toolbar.update(cx, |pane_toolbar, cx| {
                 pane_toolbar.add_item(breadcrumbs, window, cx);
+            });
+        },
+        window,
+        cx,
+    );
+    // 右侧工具栏按“动态标注导航 → 预览 → 查找”排列，让常驻图标按钮聚拢并锚定在最右侧。
+    zcv_editor::install_toolbar_items(workspace, window, cx);
+    workspace.on_pane_added(
+        move |pane, window, cx| {
+            let pane_toolbar = pane.read(cx).toolbar().clone();
+            let preview_controls = cx.new(|_| PreviewControls::new(workspace_entity.clone()));
+            pane_toolbar.update(cx, |pane_toolbar, cx| {
                 pane_toolbar.add_item(preview_controls, window, cx);
             });
         },
         window,
         cx,
     );
-    // 预览类工具项排在标注与文件搜索按钮之前。
-    zcv_editor::install_toolbar_items(workspace, window, cx);
     zcv_find::install(workspace, window, cx);
     let project = workspace.project().clone();
     let version_control = zcv_version_control::install(workspace, window, cx);

@@ -8,7 +8,7 @@ use gpui::{
     AnyView, App, Context, Entity, EntityId, EventEmitter, Render, Window, div, prelude::*,
 };
 use zcv_theme::scale;
-use zcv_ui::{Divider, OUTER_INSET, bar_actions, row_height};
+use zcv_ui::{OUTER_INSET, bar_actions, row_height};
 
 use crate::ItemHandle;
 
@@ -191,19 +191,13 @@ impl Render for PaneToolbar {
                 );
             }
             if has_right {
-                let mut actions = bar_actions()
+                // 右侧工具项统一使用 BAR_ACTION_GAP（4px）等距排布，不插入竖线；
+                // 复合导航控件自身以 Surface::inline 轻底槽区分层次，单图标按钮自然齐整。
+                let actions = bar_actions()
                     .justify_end()
                     .when(has_left, |this| this.flex_none())
-                    .when(!has_left, |this| this.flex_1());
-                for (index, item) in right.enumerate() {
-                    if index > 0 {
-                        actions = actions.child(
-                            Divider::vertical_subtle(cx)
-                                .debug_selector(|| "pane-toolbar-group-divider".into()),
-                        );
-                    }
-                    actions = actions.child(item);
-                }
+                    .when(!has_left, |this| this.flex_1())
+                    .children(right);
                 row = row.child(actions);
             }
             container = container.child(row);

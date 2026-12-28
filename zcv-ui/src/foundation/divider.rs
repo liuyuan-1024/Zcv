@@ -14,7 +14,7 @@ use crate::CANVAS_RADIUS;
 pub enum DividerTone {
     /// 结构骨架分隔线（`colors.border`）：窗口、面板、标签栏与停靠容器边界。
     Structural,
-    /// 面板内弱分隔线（`colors.border_variant`）：区块间、工具栏底线与按钮组间。
+    /// 面板内弱分隔线（`colors.border_variant`）：表格/提交图列线、面板次级行与区块分组。
     Subtle,
 }
 
@@ -74,15 +74,6 @@ impl Divider {
         div()
             .w_full()
             .h(fixed::HAIRLINE)
-            .flex_shrink_0()
-            .bg(DividerTone::Subtle.color(cx))
-    }
-
-    /// 垂直弱分隔线（`1px` × 交叉轴自适应高度，`colors.border_variant`）：用于按钮组间与行内弱分隔。
-    pub fn vertical_subtle(cx: &App) -> Div {
-        div()
-            .w(fixed::HAIRLINE)
-            .self_stretch()
             .flex_shrink_0()
             .bg(DividerTone::Subtle.color(cx))
     }

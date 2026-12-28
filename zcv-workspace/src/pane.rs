@@ -16,7 +16,7 @@ use std::{
 use anyhow::Context as _;
 
 use gpui::{
-    AnyElement, AnyView, App, Bounds, Context, DragMoveEvent, Entity, EntityId, EventEmitter, Fill,
+    AnyElement, AnyView, App, Bounds, Context, DragMoveEvent, Entity, EntityId, EventEmitter,
     FocusHandle, IntoElement, Pixels, Point, Render, ScrollHandle, StyleRefinement, Subscription,
     Task, Window, div, prelude::*, px,
 };
@@ -25,8 +25,8 @@ use zcv_project::Project;
 use zcv_settings::{AutosaveSetting, SettingsStore};
 use zcv_theme::{FileIcons, color};
 use zcv_ui::{
-    Button, ButtonSize, ContextMenu, ContextMenuEntry, ContextMenuHost, MouseInteraction, SvgIcon,
-    Tab, TabBar, bar_actions,
+    Button, ButtonSize, ContextMenu, ContextMenuEntry, ContextMenuHost, MouseInteraction, Surface,
+    SvgIcon, Tab, TabBar, bar_actions,
 };
 
 use crate::{
@@ -113,20 +113,25 @@ impl Render for DraggedTab {
             .map(|item| (item.tab_content_text(cx), Some(item.boxed_clone())))
             .unwrap_or_default();
         let is_transient = self.pane.read(cx).is_transient_item(self.item_id);
-        Tab::new("")
-            .selected(self.is_active)
-            .italic(is_transient)
-            .start_slot(item_icon(item.as_deref(), cx))
-            .end_slot(tab_end_button(
-                &self.pane,
-                self.item_id,
-                item.as_deref().is_some_and(|item| item.is_dirty(cx)),
-                item.as_deref()
-                    .is_some_and(|item| is_preview_item(item, cx)),
-                window,
-                cx,
-            ))
-            .child(title)
+        Surface::floating(cx)
+            .border_color(color::current(cx).accent.opacity(0.6))
+            .control_shell()
+            .child(
+                Tab::new("")
+                    .selected(self.is_active)
+                    .italic(is_transient)
+                    .start_slot(item_icon(item.as_deref(), cx))
+                    .end_slot(tab_end_button(
+                        &self.pane,
+                        self.item_id,
+                        item.as_deref().is_some_and(|item| item.is_dirty(cx)),
+                        item.as_deref()
+                            .is_some_and(|item| is_preview_item(item, cx)),
+                        window,
+                        cx,
+                    ))
+                    .child(title),
+            )
     }
 }
 
@@ -1134,6 +1139,7 @@ impl Render for Pane {
         let pane_focus = self.focus.clone();
 
         div()
+            .relative()
             .track_focus(&self.focus)
             .key_context("Pane")
             .tab_index(0)
@@ -1188,9 +1194,10 @@ impl Render for Pane {
                     )
                     .on_drop(cx.listener(|pane, dragged: &DraggedTab, _, cx| {
                         pane.handle_content_drop(dragged, cx);
-                    }))
-                    .children(drag_split_direction.map(|dir| render_split_drop_overlay(dir, cx))),
+                    })),
             )
+            // 分屏落点预览挂载在 Pane 画布顶层，使圆角与主画布 CANVAS_RADIUS 严格贴合。
+            .children(drag_split_direction.map(|dir| render_split_drop_overlay(dir, cx)))
             .children(self.context_menu.render_right_click(window))
     }
 }
@@ -1343,11 +1350,12 @@ fn render_tab(
         )
         .drag_over::<DraggedTab>({
             let pane = pane_entity.clone();
-            move |mut tab: StyleRefinement, dragged: &DraggedTab, _, cx| {
+            move |tab: StyleRefinement, dragged: &DraggedTab, _, cx| {
                 if dragged.pane != pane || ix != dragged.ix {
-                    tab.background = Some(Fill::from(color::current(cx).element_hover));
+                    apply_tab_drop_style(tab, cx)
+                } else {
+                    tab
                 }
-                tab
             }
         })
         .on_drop({
@@ -1360,6 +1368,15 @@ fn render_tab(
         })
 }
 
+/// 标签栏落点高亮：主题强调色底纹 + 左侧 2px 插入指示线，明确标示松手后的插入位置。
+fn apply_tab_drop_style(style: StyleRefinement, cx: &App) -> StyleRefinement {
+    let accent = color::current(cx).accent;
+    style
+        .bg(accent.opacity(0.16))
+        .border_l_2()
+        .border_color(accent)
+}
+
 /// 标签栏末尾的放置目标：将标签拖到所有标签末尾时接受放置。
 fn render_tab_bar_drop_target(
     pane_entity: &Entity<Pane>,
@@ -1370,9 +1387,8 @@ fn render_tab_bar_drop_target(
     div()
         .id("tab-bar-drop-target")
         .flex_grow(1.0)
-        .drag_over::<DraggedTab>(|mut tab: StyleRefinement, _dragged: &DraggedTab, _, cx| {
-            tab.background = Some(Fill::from(color::current(cx).element_hover));
-            tab
+        .drag_over::<DraggedTab>(|tab: StyleRefinement, _dragged: &DraggedTab, _, cx| {
+            apply_tab_drop_style(tab, cx)
         })
         .on_drop(move |dragged: &DraggedTab, window, cx| {
             pane.update(cx, |this, cx| {
@@ -1506,14 +1522,15 @@ fn tab_end_button(
         .into_any_element()
 }
 
-/// 拖拽标签到内容区四边热区时的半透明分屏落点预览。
+/// 拖拽标签到内容区四边热区时的半透明分屏落点预览：沿用 L0 画布圆角（`panel_shell`）与 1.5px 强调色描边，与主画布外角贴合。
 fn render_split_drop_overlay(direction: SplitDirection, cx: &App) -> AnyElement {
     let accent = color::current(cx).accent;
-    let overlay = div()
-        .absolute()
-        .bg(accent.opacity(0.14))
-        .border_1()
-        .border_color(accent.opacity(0.65));
+    let overlay = Surface::inline(cx)
+        .bg(accent.opacity(0.16))
+        .border_color(accent.opacity(0.85))
+        .panel_shell()
+        .border(px(1.5))
+        .absolute();
     match direction {
         SplitDirection::Left => overlay.top_0().bottom_0().left_0().w(gpui::relative(0.5)),
         SplitDirection::Right => overlay.top_0().bottom_0().right_0().w(gpui::relative(0.5)),

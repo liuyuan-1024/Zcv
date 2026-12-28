@@ -3,7 +3,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, Entity, ExternalPaths, Fill, FocusHandle, ListSizingBehavior,
+    App, ClickEvent, Div, ElementId, Entity, ExternalPaths, FocusHandle, ListSizingBehavior,
     StyleRefinement, WeakEntity, Window, div, prelude::*, uniform_list,
 };
 use zcv_editor::Editor;
@@ -161,24 +161,25 @@ pub(super) fn render_blank_area(
                 }
             }
         })
-        // 落点高亮（主题悬停色）：仅对存在可移动项时提示，与行落点一致。
+        // 落点高亮（主题强调色轻底纹 + 边框）：仅对存在可移动项时提示，与行落点一致。
         .drag_over::<TreeDrag>({
             let root = root.clone();
             let roots = Rc::clone(&roots);
-            move |mut style: StyleRefinement, dragged: &TreeDrag, _, cx| {
-                let droppable = resolve_internal_drop(dragged, &root, true, &roots).is_some();
-                if droppable {
-                    style.background = Some(Fill::from(color::current(cx).element_hover));
+            move |style: StyleRefinement, dragged: &TreeDrag, _, cx| {
+                if resolve_internal_drop(dragged, &root, true, &roots).is_some() {
+                    apply_drop_target_style(style, false, cx)
+                } else {
+                    style
                 }
-                style
             }
         })
         .drag_over::<ExternalPaths>(
-            move |mut style: StyleRefinement, dragged: &ExternalPaths, _, cx| {
+            move |style: StyleRefinement, dragged: &ExternalPaths, _, cx| {
                 if !dragged.paths().is_empty() {
-                    style.background = Some(Fill::from(color::current(cx).element_hover));
+                    apply_drop_target_style(style, false, cx)
+                } else {
+                    style
                 }
-                style
             },
         )
         // 拖拽悬停经过空白：空白视为已展开的根，清掉行上遗留的悬停展开计时。
@@ -338,25 +339,26 @@ pub(super) fn render_row(
                 cx.new(|_| DraggedEntryView::new(drag))
             })
         })
-        // 落点候选行高亮（主题悬停色）：仅对存在可移动项的落点提示，移入自身子树、落回原目录等非法落点不亮。
+        // 落点候选行高亮（主题强调色底纹 + 边框）：仅对存在可移动项的落点提示，移入自身子树、落回原目录等非法落点不亮。
         .drag_over::<TreeDrag>({
             let path = path.clone();
             let roots = Rc::clone(&render_context.roots);
-            move |mut style: StyleRefinement, dragged: &TreeDrag, _, cx| {
-                let droppable = resolve_internal_drop(dragged, &path, is_dir, &roots).is_some();
-                if droppable {
-                    style.background = Some(Fill::from(color::current(cx).element_hover));
+            move |style: StyleRefinement, dragged: &TreeDrag, _, cx| {
+                if resolve_internal_drop(dragged, &path, is_dir, &roots).is_some() {
+                    apply_drop_target_style(style, true, cx)
+                } else {
+                    style
                 }
-                style
             }
         })
         .drag_over::<ExternalPaths>({
             let path = path.clone();
-            move |mut style: StyleRefinement, dragged: &ExternalPaths, _, cx| {
+            move |style: StyleRefinement, dragged: &ExternalPaths, _, cx| {
                 if !dragged.paths().is_empty() && drop_target_dir(&path, is_dir).is_some() {
-                    style.background = Some(Fill::from(color::current(cx).element_hover));
+                    apply_drop_target_style(style, true, cx)
+                } else {
+                    style
                 }
-                style
             }
         })
         // 拖拽悬停自动展开：悬停有效的折叠目录约 500ms 后加入会话的临时展开投影。
@@ -481,6 +483,16 @@ pub(super) fn render_row(
                 }
             })
         })
+}
+
+/// 拖拽落点高亮：行目标用较强底纹与边框标示落入位置，根目录空白区用较轻底纹与边框避免喧宾夺主。
+fn apply_drop_target_style(style: StyleRefinement, strong: bool, cx: &App) -> StyleRefinement {
+    let accent = color::current(cx).accent;
+    let (bg_alpha, border_alpha) = if strong { (0.18, 0.75) } else { (0.08, 0.55) };
+    style
+        .bg(accent.opacity(bg_alpha))
+        .border_1()
+        .border_color(accent.opacity(border_alpha))
 }
 
 /// 行渲染上下文：渲染期冻结的面板状态快照，行闭包借引用读取。

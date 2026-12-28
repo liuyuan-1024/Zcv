@@ -8,7 +8,7 @@ use std::{collections::HashSet, path::Path, rc::Rc, time::Duration};
 use gpui::{App, Context, Div, DragMoveEvent, FontWeight, Task, Window, div, prelude::*, px};
 use zcv_path::AbsolutePathBuf;
 use zcv_theme::{FileIcons, color, radius, scale, typography};
-use zcv_ui::{Surface, SvgIcon, TextSize};
+use zcv_ui::{Surface, SvgIcon, TextSize, row_height};
 
 use super::{
     ProjectTreePanel,
@@ -157,7 +157,6 @@ impl DraggedEntryView {
 
 impl Render for DraggedEntryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = *color::current(cx);
         let count = self.count;
         if count == 1 {
             // 单项拖影：单行图标 + 名称，无徽标，保持简洁。
@@ -165,6 +164,7 @@ impl Render for DraggedEntryView {
                 .child(SvgIcon::new(self.icon.clone()))
                 .child(self.name.clone());
         }
+        let theme = *color::current(cx);
         // 多选堆叠卡片：后景层绝对定位逐层右下偏移、先挂载（越远越先），顶层卡片常流最后挂载；
         // gpui 子元素按序绘制，保证顶层在最上且撑起容器尺寸；
         // 后景层越界溢出容器是预期效果（拖拽幽灵不裁剪）。
@@ -177,7 +177,6 @@ impl Render for DraggedEntryView {
                     .absolute()
                     .top(px(LAYER_OFFSET_Y * depth))
                     .left(px(LAYER_OFFSET_X * depth))
-                    .text_color(theme.text_muted)
                     .child(SvgIcon::new(icon.clone()))
                     .child(name.clone()),
             );
@@ -197,8 +196,8 @@ impl Render for DraggedEntryView {
                         .min_w(scale::S16)
                         .px(scale::S4)
                         .rounded(radius::FULL)
-                        .bg(theme.text)
-                        .text_color(theme.shell)
+                        .bg(theme.accent)
+                        .text_color(theme.text_on_accent)
                         .text_size(badge_size)
                         .line_height(badge_line)
                         .font_weight(FontWeight::BOLD)
@@ -208,14 +207,20 @@ impl Render for DraggedEntryView {
     }
 }
 
-/// 幽灵卡片基调：经 `Surface` 绘制统一浮层外壳（单行高、图标 + 名称）。
+/// 幽灵卡片基调：经 `Surface` 绘制统一浮层外壳（与树行等高，顶层带强调色微边框与浮层阴影）。
 fn entry_card(elevated: bool, window: &Window, cx: &App) -> Div {
     let ui_size = window.rem_size();
     let line_height = typography::ui_line_at(ui_size, cx);
+    let colors = *color::current(cx);
     let surface = if elevated {
-        Surface::tooltip(cx)
+        Surface::floating(cx).border_color(colors.accent.opacity(0.6))
     } else {
-        Surface::inline(cx).bg(color::current(cx).elevated)
+        Surface::inline(cx).bg(colors.elevated)
+    };
+    let text_color = if elevated {
+        colors.text
+    } else {
+        colors.text_muted
     };
     surface
         .control_shell()
@@ -226,7 +231,8 @@ fn entry_card(elevated: bool, window: &Window, cx: &App) -> Div {
         .px(scale::S6)
         .text_size(ui_size)
         .line_height(line_height)
-        .h(line_height)
+        .text_color(text_color)
+        .h(row_height(window, cx))
 }
 
 /// 选中条目的图标：目录/文件按本地 metadata 实时判断（后景层每帧至多 2 次，开销可忽略）。

@@ -31,7 +31,10 @@ use zcv_multi_buffer::DiffRowStatus;
 use zcv_settings::{CursorShape, IndentGuideSettings, SettingsStore};
 use zcv_text::Line;
 use zcv_theme::color;
-use zcv_ui::selection::{Corner, paint_selection_segment, selection_corner_radius};
+use zcv_ui::{
+    Divider,
+    selection::{Corner, paint_selection_segment, selection_corner_radius},
+};
 
 use super::{
     display_map::{
@@ -560,6 +563,7 @@ pub(super) struct PrepaintState {
     block_elements: Vec<AnyElement>,
     sticky_scope: Option<StickyScopeLayout>,
     sticky_buffer_header: Option<AnyElement>,
+    scrolled_from_top: bool,
     /// 字符宽：行增量滚动的水平换算基准。
     em_advance: Pixels,
 }
@@ -1149,6 +1153,8 @@ impl Element for EditorElement {
             block_elements,
             sticky_scope,
             sticky_buffer_header,
+            scrolled_from_top: mode == EditorMode::Full
+                && (start_row > DisplayRow::ZERO || scroll_offset.y > px(0.5)),
             em_advance,
         }
     }
@@ -1320,6 +1326,15 @@ impl Element for EditorElement {
                 }
             },
         );
+        // 仅在滚离顶部时绘制视口顶缘背景色渐隐，停在第 1 行时避免遮挡首行光标与当前行高亮；
+        // 绘制在正文之上、粘性作用域与悬浮文件头之下，使其与粘性头部自然衔接。
+        if prepaint.scrolled_from_top {
+            Divider::paint_top_fade(
+                prepaint.layout.block_clip_bounds,
+                color::current(cx).canvas,
+                window,
+            );
+        }
         // 粘性作用域绘制在正文与 diff 操作栏之上、粘性文件头之下，按自身裁剪框裁切，避免被下一个文件头顶出时越过文件头顶部。
         if let Some(scope) = &mut prepaint.sticky_scope {
             window.with_content_mask(

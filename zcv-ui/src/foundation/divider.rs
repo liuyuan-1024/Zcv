@@ -2,10 +2,10 @@
 
 use gpui::{
     AbsoluteLength, App, Axis, BorderStyle, Bounds, Corners, Deferred, Div, Edges, ElementId,
-    Pixels, Rgba, SharedString, Stateful, Window, deferred, div, linear_color_stop,
-    linear_gradient, point, prelude::*, px, quad, size, transparent_black,
+    IntoElement, Pixels, Rgba, ScrollHandle, SharedString, Stateful, Window, canvas, deferred, div,
+    linear_color_stop, linear_gradient, point, prelude::*, px, quad, size, transparent_black,
 };
-use zcv_theme::{color, fixed, shadow};
+use zcv_theme::{color, fixed};
 
 use crate::CANVAS_RADIUS;
 
@@ -54,8 +54,11 @@ impl Divider {
     /// 拖拽边缘高亮的圆角弧边线宽。
     const RESIZE_STROKE: Pixels = px(1.5);
 
-    /// 结构栏与滚动内容区边界的极轻渐变过渡高度。
+    /// 结构栏与滚动内容区边界的柔和背景色渐隐高度。
     const EDGE_FADE_HEIGHT: Pixels = px(6.0);
+
+    /// 滚动溢出检测阈值：屏蔽子像素舍入抖动。
+    const SCROLL_OVERFLOW_EPSILON: Pixels = px(0.5);
 
     /// 水平结构分隔线（全宽 × `1px`，`colors.border`）：用于浮层内部（`elevated_surface` 底色上）与结构边界分隔。
     pub fn horizontal(cx: &App) -> Div {
@@ -84,8 +87,9 @@ impl Divider {
             .bg(DividerTone::Subtle.color(cx))
     }
 
-    /// 贴在容器底边外侧、向下淡出的极轻渐变过渡（用于面包屑工具栏与代码吸顶作用域底部柔和滚动裁切边缘）。
+    /// 贴在容器底边外侧、由画布背景色向下淡出的渐隐遮罩（用于代码吸顶作用域底部柔和滚动裁切边缘）。
     pub fn bottom_fade(cx: &App) -> Deferred {
+        let fade_bg = color::current(cx).canvas;
         deferred(
             div()
                 .absolute()
@@ -95,10 +99,99 @@ impl Divider {
                 .h(Self::EDGE_FADE_HEIGHT)
                 .bg(linear_gradient(
                     180.0,
-                    linear_color_stop(shadow::edge_fade_color(cx), 0.0),
-                    linear_color_stop(transparent_black(), 1.0),
+                    linear_color_stop(fade_bg, 0.0),
+                    linear_color_stop(fade_bg.opacity(0.0), 1.0),
                 )),
         )
+    }
+
+    /// 在竖向滚动视口顶缘绘制由画布背景色向下淡出的渐隐遮罩（仅在滚离顶部时由调用方绘制）。
+    pub fn paint_top_fade(bounds: Bounds<Pixels>, fade_bg: Rgba, window: &mut Window) {
+        let fade_height = Self::EDGE_FADE_HEIGHT.min(bounds.size.height);
+        if fade_height <= px(0.0) {
+            return;
+        }
+        paint_fade_quad(
+            Bounds::new(bounds.origin, size(bounds.size.width, fade_height)),
+            180.0,
+            fade_bg,
+            fade_bg.opacity(0.0),
+            window,
+        );
+    }
+
+    /// 叠加在 `.relative()` 竖向滚动容器顶缘的渐隐遮罩层：仅在滚离顶部时绘制，不拦截鼠标事件。
+    pub fn vertical_scroll_top_fade_overlay(
+        scroll_handle: ScrollHandle,
+        fade_bg: Rgba,
+    ) -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                if -scroll_handle.offset().y > Self::SCROLL_OVERFLOW_EPSILON {
+                    Self::paint_top_fade(bounds, fade_bg, window);
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    /// 在横向滚动视口的左右溢出边缘绘制背景色渐隐遮罩（无溢出时不绘制）。
+    ///
+    /// 用于 `TabBar`、`Breadcrumbs` 等横向滚动区，避免被相邻固定按钮一刀切截断。
+    pub fn paint_horizontal_scroll_fades(
+        bounds: Bounds<Pixels>,
+        scroll_handle: &ScrollHandle,
+        fade_bg: Rgba,
+        window: &mut Window,
+    ) {
+        let (has_left, has_right) =
+            horizontal_scroll_overflow(scroll_handle.offset().x, scroll_handle.max_offset().x);
+        if !has_left && !has_right {
+            return;
+        }
+        let fade_width = (window.rem_size() * 1.5).min(bounds.size.width / 4.0);
+        if fade_width <= px(0.0) {
+            return;
+        }
+        let transparent = fade_bg.opacity(0.0);
+        if has_left {
+            paint_fade_quad(
+                Bounds::new(bounds.origin, size(fade_width, bounds.size.height)),
+                90.0,
+                fade_bg,
+                transparent,
+                window,
+            );
+        }
+        if has_right {
+            paint_fade_quad(
+                Bounds::new(
+                    point(bounds.right() - fade_width, bounds.origin.y),
+                    size(fade_width, bounds.size.height),
+                ),
+                90.0,
+                transparent,
+                fade_bg,
+                window,
+            );
+        }
+    }
+
+    /// 叠加在 `.relative()` 横向滚动容器上的渐隐遮罩层（不拦截鼠标事件）。
+    pub fn horizontal_scroll_fade_overlay(
+        scroll_handle: ScrollHandle,
+        fade_bg: Rgba,
+    ) -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                Self::paint_horizontal_scroll_fades(bounds, &scroll_handle, fade_bg, window);
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     /// 可拖拽边界高亮色：使用主题强调色 `colors.accent`，悬停态适度柔和、拖拽态全饱和。
@@ -324,6 +417,32 @@ impl Divider {
                     .group_hover(group, move |style| style.border_color(hover_color)),
             )
     }
+}
+
+fn paint_fade_quad(bounds: Bounds<Pixels>, angle: f32, from: Rgba, to: Rgba, window: &mut Window) {
+    window.paint_quad(quad(
+        bounds,
+        Corners::default(),
+        linear_gradient(
+            angle,
+            linear_color_stop(from, 0.0),
+            linear_color_stop(to, 1.0),
+        ),
+        Edges::default(),
+        transparent_black(),
+        BorderStyle::Solid,
+    ));
+}
+
+/// 判断横向滚动区左右两侧是否存在未显示的溢出内容。
+///
+/// GPUI 横向滚动偏移 `offset_x <= 0`（向左滚动内容时为负值），`max_offset_x >= 0`。
+pub(crate) fn horizontal_scroll_overflow(offset_x: Pixels, max_offset_x: Pixels) -> (bool, bool) {
+    let scrolled = -offset_x;
+    let has_left = scrolled > Divider::SCROLL_OVERFLOW_EPSILON;
+    let has_right = max_offset_x > Divider::SCROLL_OVERFLOW_EPSILON
+        && scrolled < max_offset_x - Divider::SCROLL_OVERFLOW_EPSILON;
+    (has_left, has_right)
 }
 
 #[cfg(test)]

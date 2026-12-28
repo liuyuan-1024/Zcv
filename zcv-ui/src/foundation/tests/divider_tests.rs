@@ -65,3 +65,20 @@ fn resize_handle_requires_a_complete_double_click(cx: &mut TestAppContext) {
         assert_eq!(host.parent_presses, 1);
     });
 }
+
+#[test]
+fn horizontal_scroll_overflow_tracks_left_and_right_edges() {
+    assert_eq!(horizontal_scroll_overflow(px(0.0), px(0.0)), (false, false));
+    assert_eq!(
+        horizontal_scroll_overflow(px(0.0), px(120.0)),
+        (false, true)
+    );
+    assert_eq!(
+        horizontal_scroll_overflow(px(-40.0), px(120.0)),
+        (true, true)
+    );
+    assert_eq!(
+        horizontal_scroll_overflow(px(-120.0), px(120.0)),
+        (true, false)
+    );
+}

@@ -8,13 +8,13 @@ use std::panic::Location;
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, ContentMask, Corners, Div, Edges, Element, ElementId,
     GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId, ParentElement,
-    Pixels, RenderOnce, ScrollHandle, SpringConfig, SpringState, Stateful,
+    Pixels, RenderOnce, Rgba, ScrollHandle, SpringConfig, SpringState, Stateful,
     StatefulInteractiveElement, Window, div, point, prelude::*, px, quad, rgba, size,
 };
 use zcv_theme::{color, fixed, scale};
 
 use crate::{
-    Button, ButtonSize, INNER_INSET, INNER_RADIUS, MICRO_INSET, OUTER_INSET, bar_height,
+    Button, ButtonSize, Divider, INNER_INSET, INNER_RADIUS, MICRO_INSET, OUTER_INSET, bar_height,
     content_inset,
 };
 
@@ -176,6 +176,7 @@ impl RenderOnce for Tab {
 pub struct TabBar {
     scroll_handle: Option<ScrollHandle>,
     active_tab: Option<(usize, u64)>,
+    fade_bg: Option<Rgba>,
     trailing: Option<AnyElement>,
 }
 
@@ -184,6 +185,7 @@ impl TabBar {
         Self {
             scroll_handle: None,
             active_tab: None,
+            fade_bg: None,
             trailing: None,
         }
     }
@@ -197,6 +199,12 @@ impl TabBar {
     /// 指定当前选中标签在子元素列表中的索引与稳定身份，启用切换时的胶囊滑动过渡动画。
     pub fn active_tab(mut self, active: Option<(usize, u64)>) -> Self {
         self.active_tab = active;
+        self
+    }
+
+    /// 设置标签横向溢出时边缘渐隐遮罩的目标背景色（默认使用 `colors.canvas`）。
+    pub fn fade_bg(mut self, color: Rgba) -> Self {
+        self.fade_bg = Some(color);
         self
     }
 
@@ -215,6 +223,7 @@ impl TabBar {
     ) -> impl gpui::IntoElement {
         let trailing = self.trailing;
         let active_tab = self.active_tab;
+        let fade_bg = self.fade_bg.unwrap_or_else(|| color::current(cx).canvas);
         let scroll_handle = self.scroll_handle.unwrap_or_default();
 
         let scroll_area = div()
@@ -248,6 +257,7 @@ impl TabBar {
                     scroll_area,
                     scroll_handle,
                     active_tab,
+                    fade_bg,
                 }),
         );
         if let Some(trailing) = trailing {
@@ -345,11 +355,12 @@ fn advance_indicator(
 }
 
 /// 包裹 `tab-bar-scroll`：保持标签直接作为滚动区子元素以支持 `scroll_to_item`，
-/// 同时在所有标签下方绘制平滑滑动的选中胶囊并按视口裁剪。
+/// 同时在所有标签下方绘制平滑滑动的选中胶囊、在标签上方按需绘制左右溢出渐隐遮罩。
 struct TabBarScrollHost {
     scroll_area: AnyElement,
     scroll_handle: ScrollHandle,
     active_tab: Option<(usize, u64)>,
+    fade_bg: Rgba,
 }
 
 impl Element for TabBarScrollHost {
@@ -444,6 +455,7 @@ impl Element for TabBarScrollHost {
             });
         }
         self.scroll_area.paint(window, cx);
+        Divider::paint_horizontal_scroll_fades(bounds, &self.scroll_handle, self.fade_bg, window);
     }
 }
 

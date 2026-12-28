@@ -19,7 +19,7 @@ use zcv_multi_buffer::{MultiBuffer, MultiBufferAnchor, MultiBufferEvent};
 use zcv_project::Project;
 use zcv_text::Affinity;
 use zcv_theme::{color, scale};
-use zcv_ui::Scrollbar;
+use zcv_ui::{Divider, Scrollbar};
 use zcv_workspace::{
     Item, ItemEvent, ItemHandle, OpenPathCallback, PreviewDocument, PreviewItem,
     typography_for_window,
@@ -417,6 +417,10 @@ impl Render for MarkdownPreviewView {
                     .gap(scale::S16)
                     .children(content),
             )
+            .child(Divider::vertical_scroll_top_fade_overlay(
+                self.scroll_handle.clone(),
+                color::current(cx).canvas,
+            ))
             .child(self.scrollbar.overlay())
     }
 }

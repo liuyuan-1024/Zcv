@@ -209,10 +209,7 @@ impl Render for PaneToolbar {
             container = container.child(row);
         }
 
-        container
-            .children(secondary)
-            .child(Divider::bottom_fade(cx))
-            .into_any_element()
+        container.children(secondary).into_any_element()
     }
 }
 

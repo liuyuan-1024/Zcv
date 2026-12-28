@@ -2,12 +2,14 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, FontWeight, MouseDownEvent, Pixels, Point, Render,
-    SharedString, Subscription, Task, Window, div, prelude::*,
+    ScrollHandle, SharedString, Subscription, Task, Window, div, prelude::*,
 };
 use zcv_path::DisplayPath;
 use zcv_project::{Project, ProjectEvent};
 use zcv_theme::{color, scale};
-use zcv_ui::{Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, MouseInteraction};
+use zcv_ui::{
+    Clickable, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, MouseInteraction,
+};
 
 use crate::{
     ItemEvent, ItemHandle, OpenOptions, PaneToolbarItemEvent, PaneToolbarItemLocation,
@@ -29,6 +31,7 @@ struct PathSegment {
 pub struct Breadcrumbs {
     project: Entity<Project>,
     item: Option<Box<dyn ItemHandle>>,
+    scroll_handle: ScrollHandle,
     context_menu: ContextMenuHost,
     directory_task: Option<Task<()>>,
     _project_subscription: Subscription,
@@ -50,6 +53,7 @@ impl Breadcrumbs {
         Self {
             project,
             item: None,
+            scroll_handle: ScrollHandle::new(),
             context_menu: ContextMenuHost::new(cx.focus_handle(), cx.entity_id()),
             directory_task: None,
             _project_subscription,
@@ -343,17 +347,30 @@ impl Render for Breadcrumbs {
             .children(children);
 
         div()
-            .id("breadcrumbs-viewport")
+            .relative()
             .flex_1()
             .min_w_0()
             .flex()
             .items_center()
-            .overflow_x_scroll()
             .child(
                 div()
-                    .debug_selector(|| "breadcrumbs-button".into())
-                    .child(content),
+                    .id("breadcrumbs-viewport")
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .overflow_x_scroll()
+                    .track_scroll(&self.scroll_handle)
+                    .child(
+                        div()
+                            .debug_selector(|| "breadcrumbs-button".into())
+                            .child(content),
+                    ),
             )
+            .child(Divider::horizontal_scroll_fade_overlay(
+                self.scroll_handle.clone(),
+                colors.canvas,
+            ))
             .children(self.context_menu.render_right_click(window))
     }
 }

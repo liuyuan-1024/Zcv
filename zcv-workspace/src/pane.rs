@@ -1165,6 +1165,7 @@ impl Render for Pane {
                                 trailing,
                                 reopen_button,
                                 tab_bar_controls: self.tab_bar_controls.clone(),
+                                panel_surface: self.panel_surface,
                             },
                             window,
                             cx,
@@ -1208,6 +1209,7 @@ struct TabBarRenderParams<'a> {
     trailing: Option<TabBarTrailing>,
     reopen_button: Option<gpui::Div>,
     tab_bar_controls: Option<AnyView>,
+    panel_surface: bool,
 }
 
 fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> impl IntoElement {
@@ -1231,9 +1233,16 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
             .position(|item| item.item_id() == active_id)
             .map(|ix| (ix, active_id.as_u64()))
     });
+    let colors = color::current(cx);
+    let fade_bg = if params.panel_surface {
+        colors.canvas_secondary
+    } else {
+        colors.canvas
+    };
     let mut tab_bar = TabBar::new()
         .track_scroll(params.scroll_handle)
-        .active_tab(active_tab);
+        .active_tab(active_tab)
+        .fade_bg(fade_bg);
     if params.trailing.is_some()
         || params.reopen_button.is_some()
         || params.tab_bar_controls.is_some()

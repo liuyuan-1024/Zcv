@@ -18,7 +18,7 @@ use anyhow::Context as _;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Context, DragMoveEvent, Entity, EntityId, EventEmitter,
     FocusHandle, IntoElement, Pixels, Point, Render, ScrollHandle, StyleRefinement, Subscription,
-    Task, Window, div, prelude::*, px,
+    Task, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 use zcv_actions::{CloseTab, NextTab, PrevTab, ReopenClosedTab};
 use zcv_project::Project;
@@ -1196,12 +1196,10 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
         .enumerate()
         .map(|(ix, item)| render_tab(item.as_ref(), ix, &params, window, cx).into_any_element())
         .chain(std::iter::once(
-            render_tab_bar_drop_target(&params.pane_entity, params.tabs.len(), cx)
-                .into_any_element(),
+            render_tab_bar_drop_target(&params.pane_entity, params.tabs.len()).into_any_element(),
         ))
         .collect();
 
-    let handle = params.scroll_handle.clone();
     let pane_id = params.pane_entity.entity_id();
     let active_tab = params.active_item_id.and_then(|active_id| {
         params
@@ -1219,7 +1217,8 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
     let mut tab_bar = TabBar::new()
         .track_scroll(params.scroll_handle)
         .active_tab(active_tab)
-        .fade_bg(fade_bg);
+        .fade_bg(fade_bg)
+        .drag_auto_scroll::<DraggedTab>(move |cx| cx.notify(pane_id));
     if params.trailing.is_some()
         || params.reopen_button.is_some()
         || params.tab_bar_controls.is_some()
@@ -1234,30 +1233,11 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
 
     let tab_bar = tab_bar.render(cx, window, children);
 
-    // 外层包裹 on_drag_move 实现拖拽到边缘自动滚动 event.bounds 就是本 div 的边界，无需 Y 坐标判断
     div()
         .id("tab-bar-area")
         .debug_selector(|| "tab-bar-area".into())
         .flex_shrink_0()
         .child(tab_bar)
-        .on_drag_move::<DraggedTab>(move |event, _, cx| {
-            let margin = px(30.0);
-            let mouse_x = event.event.position.x;
-            let left = event.bounds.left();
-            let right = event.bounds.right();
-
-            let mut offset = handle.offset();
-            if mouse_x < left + margin {
-                offset.x = (offset.x + px(8.0)).min(px(0.0));
-                handle.set_offset(offset);
-                cx.notify(pane_id);
-            } else if mouse_x > right - margin {
-                let max_x = handle.max_offset().x;
-                offset.x = (offset.x - px(8.0)).max(-max_x);
-                handle.set_offset(offset);
-                cx.notify(pane_id);
-            }
-        })
 }
 
 /// 单个标签：文件图标 + 文件名 + 关闭按钮，支持拖拽重排序。
@@ -1347,21 +1327,32 @@ fn apply_tab_drop_style(style: StyleRefinement, cx: &App) -> StyleRefinement {
         .border_color(accent)
 }
 
-/// 标签栏末尾的放置目标：将标签拖到所有标签末尾时接受放置。
-fn render_tab_bar_drop_target(
-    pane_entity: &Entity<Pane>,
-    tab_count: usize,
-    _cx: &App,
-) -> impl IntoElement {
-    let pane = pane_entity.clone();
+/// 标签栏末尾的放置目标：铺满右侧空白区域，悬停时显示与标签等高的左侧插入线与向右淡出的强调色光晕。
+fn render_tab_bar_drop_target(pane_entity: &Entity<Pane>, tab_count: usize) -> impl IntoElement {
+    let pane_for_hover = pane_entity.clone();
+    let pane_for_drop = pane_entity.clone();
     div()
         .id("tab-bar-drop-target")
-        .flex_grow(1.0)
-        .drag_over::<DraggedTab>(|tab: StyleRefinement, _dragged: &DraggedTab, _, cx| {
-            apply_tab_drop_style(tab, cx)
+        .debug_selector(|| "tab-bar-drop-target".into())
+        .flex_1()
+        .h_full()
+        .min_w(zcv_theme::scale::S16)
+        .my(zcv_ui::INNER_INSET)
+        .rounded(zcv_ui::INNER_RADIUS)
+        .drag_over::<DraggedTab>(move |style: StyleRefinement, dragged: &DraggedTab, _, cx| {
+            if dragged.pane != pane_for_hover || dragged.ix + 1 < tab_count {
+                let accent = color::current(cx).accent;
+                style.border_l_2().border_color(accent).bg(linear_gradient(
+                    90.0,
+                    linear_color_stop(accent.opacity(0.18), 0.0),
+                    linear_color_stop(accent.opacity(0.0), 0.35),
+                ))
+            } else {
+                style
+            }
         })
         .on_drop(move |dragged: &DraggedTab, window, cx| {
-            pane.update(cx, |this, cx| {
+            pane_for_drop.update(cx, |this, cx| {
                 this.handle_tab_drop(dragged, tab_count, window, cx);
             });
         })

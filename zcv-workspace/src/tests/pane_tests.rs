@@ -6,8 +6,8 @@ use std::{
 };
 
 use gpui::{
-    AppContext, Context, EventEmitter, FocusHandle, Focusable, Pixels, Point, Render, SharedString,
-    TestAppContext, Window, div,
+    AppContext, Context, EventEmitter, FocusHandle, Focusable, Modifiers, MouseButton, Pixels,
+    Point, Render, SharedString, TestAppContext, Window, div,
 };
 use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{MultiBuffer, MultiBufferAnchor};
@@ -975,4 +975,40 @@ fn tab_right_click_context_menu_supports_path_copy_and_batch_close(cx: &mut Test
 
     run_menu(cx, b_id, 80.0, 4);
     assert_eq!(tab_ids(cx), vec![b_id]);
+}
+
+#[gpui::test]
+fn dragging_first_tab_to_empty_tab_bar_space_moves_it_to_end(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let b1 = test_buffer(cx, "first");
+    let b2 = test_buffer(cx, "second");
+    let first = cx.new(|cx| TestSourceItem::new(b1, PathBuf::from("first.rs"), cx));
+    let second = cx.new(|cx| TestSourceItem::new(b2, PathBuf::from("second.rs"), cx));
+    let first_id = first.entity_id();
+    let second_id = second.entity_id();
+    let (pane, cx) = cx.add_window_view(|window, cx| {
+        let mut pane = Pane::new(empty_project(Arc::new(LanguageRegistry::new()), cx), cx);
+        pane.add_item_at(Box::new(first), None, false, window, cx);
+        pane.add_item_at(Box::new(second), None, false, window, cx);
+        pane
+    });
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+
+    let tab_bar = cx.debug_bounds("tab-bar-area").unwrap();
+    let drop_target = cx.debug_bounds("tab-bar-drop-target").unwrap();
+    assert!(
+        drop_target.size.height > px(0.0) && drop_target.size.width > px(0.0),
+        "标签栏末尾空白落点应具有非零宽高"
+    );
+
+    let first_tab_point = gpui::point(tab_bar.left() + px(24.0), tab_bar.center().y);
+    let drop_point = drop_target.center();
+    cx.simulate_mouse_down(first_tab_point, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(drop_point, Some(MouseButton::Left), Modifiers::default());
+    cx.simulate_mouse_up(drop_point, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+
+    let order: Vec<_> = pane.read_with(cx, |p, _| p.tabs.iter().map(|i| i.item_id()).collect());
+    assert_eq!(order, vec![second_id, first_id]);
 }

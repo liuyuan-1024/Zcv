@@ -488,14 +488,16 @@ pub(super) fn handle_intersection_resize(
             .iter()
             .find(|r| vertical_ids.contains(&r.id))
             .map(|r| &r.resize);
-        let x_targets = collect_snap_targets(&state.dividers, Axis::Horizontal, vertical_ids, first_v);
+        let x_targets =
+            collect_snap_targets(&state.dividers, Axis::Horizontal, vertical_ids, first_v);
 
         let first_h = state
             .dividers
             .iter()
             .find(|r| horizontal_ids.contains(&r.id))
             .map(|r| &r.resize);
-        let y_targets = collect_snap_targets(&state.dividers, Axis::Vertical, horizontal_ids, first_h);
+        let y_targets =
+            collect_snap_targets(&state.dividers, Axis::Vertical, horizontal_ids, first_h);
 
         let (target_x, guide_x) = resolve_snap(
             event.position.x,

@@ -172,12 +172,15 @@ impl RenderOnce for Tab {
     }
 }
 
+type DragAutoScrollHook = Box<dyn FnOnce(Div, ScrollHandle) -> Div>;
+
 /// 标签栏容器，标签渲染由调用方提供子元素。
 pub struct TabBar {
     scroll_handle: Option<ScrollHandle>,
     active_tab: Option<(usize, u64)>,
     fade_bg: Option<Rgba>,
     trailing: Option<AnyElement>,
+    drag_auto_scroll: Option<DragAutoScrollHook>,
 }
 
 impl TabBar {
@@ -187,12 +190,41 @@ impl TabBar {
             active_tab: None,
             fade_bg: None,
             trailing: None,
+            drag_auto_scroll: None,
         }
     }
 
     /// 关联 ScrollHandle，使标签栏可程序化滚动。
     pub fn track_scroll(mut self, handle: &ScrollHandle) -> Self {
         self.scroll_handle = Some(handle.clone());
+        self
+    }
+
+    /// 拖拽指定载荷进入标签滚动视口左右边缘（不含右侧按钮组）时自动横向滚动。
+    pub fn drag_auto_scroll<T: 'static>(mut self, on_scroll: impl Fn(&mut App) + 'static) -> Self {
+        self.drag_auto_scroll = Some(Box::new(move |viewport: Div, handle: ScrollHandle| {
+            viewport.on_drag_move::<T>(move |event, _, cx| {
+                if !event.bounds.contains(&event.event.position) {
+                    return;
+                }
+                let margin = px(30.0);
+                let mouse_x = event.event.position.x;
+                let mut offset = handle.offset();
+                let next_x = if mouse_x < event.bounds.left() + margin {
+                    (offset.x + px(8.0)).min(px(0.0))
+                } else if mouse_x > event.bounds.right() - margin {
+                    let max_x = handle.max_offset().x;
+                    (offset.x - px(8.0)).max(-max_x)
+                } else {
+                    return;
+                };
+                if next_x != offset.x {
+                    offset.x = next_x;
+                    handle.set_offset(offset);
+                    on_scroll(cx);
+                }
+            })
+        }));
         self
     }
 
@@ -256,19 +288,22 @@ impl TabBar {
             .relative()
             .h(bar_height(window, cx));
 
-        let mut bar = outer.child(
-            div()
-                .relative()
-                .flex_1()
-                .h_full()
-                .overflow_x_hidden()
-                .child(TabBarScrollHost {
-                    scroll_area,
-                    scroll_handle,
-                    active_tab,
-                    fade_bg,
-                }),
-        );
+        let mut viewport = div()
+            .relative()
+            .flex_1()
+            .h_full()
+            .overflow_x_hidden()
+            .child(TabBarScrollHost {
+                scroll_area,
+                scroll_handle: scroll_handle.clone(),
+                active_tab,
+                fade_bg,
+            });
+        if let Some(hook) = self.drag_auto_scroll {
+            viewport = hook(viewport, scroll_handle);
+        }
+
+        let mut bar = outer.child(viewport);
         if let Some(trailing) = trailing {
             bar = bar.child(
                 div()

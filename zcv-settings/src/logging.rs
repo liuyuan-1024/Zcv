@@ -6,67 +6,24 @@ use std::collections::BTreeMap;
 use zcv_log::Policy;
 
 use super::{
-    merge::merge_logging, migrate::load_user_settings_text, schema::deserialize_non_null_option,
+    merge::merge_logging,
+    migrate::load_user_settings_text,
+    schema::{deserialize_non_null_option, optional_settings_content},
 };
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct LoggingSettingsContent {
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub repeat_interval_ms: Option<u64>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub level: Option<LevelFilter>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub modules: Option<BTreeMap<String, LevelFilter>>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub file_bytes: Option<u64>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub event_bytes: Option<usize>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub log_budget_bytes: Option<u64>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub log_days: Option<u32>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub crash_budget_bytes: Option<u64>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub crash_days: Option<u32>,
-}
+optional_settings_content!(
+    LoggingSettingsContent {
+        repeat_interval_ms: u64,
+        level: LevelFilter,
+        modules: BTreeMap<String, LevelFilter>,
+        file_bytes: u64,
+        event_bytes: usize,
+        log_budget_bytes: u64,
+        log_days: u32,
+        crash_budget_bytes: u64,
+        crash_days: u32,
+    }
+);
 impl LoggingSettingsContent {
     pub(crate) fn merge(&self, defaults: &Policy) -> Policy {
         Policy {

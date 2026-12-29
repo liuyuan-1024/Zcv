@@ -1044,42 +1044,25 @@ fn update_theme(
     }
 }
 
+macro_rules! override_count {
+    ($content:expr, [$($field:ident)*]) => {
+        [$($content.$field.is_some()),*].into_iter().filter(|present| *present).count()
+    };
+}
+
 fn explicit_override_count(content: &UserSettingsContent) -> usize {
-    [
-        content.theme.is_some(),
-        content.content_font_size.is_some(),
-        content.ui_font_size.is_some(),
-        content.content_line_height.is_some(),
-        content.tab_size.is_some(),
-        content.insert_spaces.is_some(),
-        content.indent_guides.is_some(),
-        content.soft_wrap.is_some(),
-        content.minimum_contrast_for_highlights.is_some(),
-        content.cursor_shape.is_some(),
-        content.cursor_blink.is_some(),
-        content.cursor_animation.is_some(),
-        content.preferred_line_length.is_some(),
-        content.file_scan_exclusions.is_some(),
-        content.use_autoclose.is_some(),
-        content.use_auto_surround.is_some(),
-        content.auto_indent.is_some(),
-        content.autosave.is_some(),
-        content.extend_comment_on_newline.is_some(),
-        content.extend_list_on_newline.is_some(),
-        content.remove_trailing_whitespace_on_save.is_some(),
-        content.ensure_final_newline_on_save.is_some(),
-        content.terminal_font_size.is_some(),
-        content.terminal_line_height.is_some(),
-        content.terminal_max_scroll_history_lines.is_some(),
-        content.terminal_cursor_shape.is_some(),
-        content.terminal_alternate_scroll.is_some(),
-        content.terminal_option_as_meta.is_some(),
-        content.terminal_shell.is_some(),
-        content.languages.is_some(),
-    ]
-    .into_iter()
-    .filter(|present| *present)
-    .count()
+    override_count!(
+        content,
+        [
+            theme content_font_size ui_font_size content_line_height tab_size insert_spaces
+            indent_guides soft_wrap minimum_contrast_for_highlights cursor_shape cursor_blink
+            cursor_animation preferred_line_length file_scan_exclusions use_autoclose
+            use_auto_surround auto_indent autosave extend_comment_on_newline extend_list_on_newline
+            remove_trailing_whitespace_on_save ensure_final_newline_on_save terminal_font_size
+            terminal_line_height terminal_max_scroll_history_lines terminal_cursor_shape
+            terminal_alternate_scroll terminal_option_as_meta terminal_shell languages
+        ]
+    )
 }
 
 fn stepped(value: f32, step: f32, min: f32, max: f32) -> f32 {

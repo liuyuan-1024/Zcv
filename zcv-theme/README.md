@@ -14,14 +14,14 @@
 
 ## 所有权
 
-- `theme_data` 是主题数据的唯一解析与持有者；配置层的 `ThemeSettings` 由 `zcv-settings` 基于 `zcv_assets::builtin_themes` 校验。
+- `theme_data` 是主题文件的唯一解析入口与主题注册表；语义色结构及 `[colors]` 解析由 `color` 承载，配置层的 `ThemeSettings` 由 `zcv-settings` 基于 `zcv_assets::builtin_themes` 校验。
 - 当前语义色、语法表与基础排版分别存放在 **App 级 global** 中，随主题/设置整体替换；不保留任何进程级可变主题静态。
 - `color::current(cx)`、`syntax::style_table(names, cx)`、`typography::current(cx)` 是各自的读取入口。
 - 窗口根 `zcv-workspace::Workspace` 持有 `WindowZoom` 的界面与内容缩放比例；生效排版按基础字号乘比例派生，不回写设置或基础 global。渲染经窗口级入口读取同一快照。
 
 ## 不变量
 
-- 同一项视觉事实只有一个权威来源：主题色/语法表来自 `theme_data`，排版基准来自内置设置文件。
+- 同一项视觉事实只有一个权威来源：主题色与语法表来自主题文件，排版基准来自内置设置文件。
 - 普通界面控件的悬停、按下和选中共用各主题的固定背景色 `element.highlight`。
 - 每套主题在 `[colors]` 内用 `status.green`、`status.yellow`、`status.red` 定义共用状态基色。成功与 Git 新增共用绿，警告与 Git 修改、冲突共用黄，错误与 Git 删除共用红。
 - 编辑器 Git 差异块的实心背景、空心背景、边框及词级背景由共用红绿基色按透明度派生。语法高亮和终端 ANSI 调色板各自定义。

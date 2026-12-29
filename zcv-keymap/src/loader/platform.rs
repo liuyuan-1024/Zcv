@@ -35,17 +35,15 @@ fn display_keystroke(modifiers: &Modifiers, key: &str) -> String {
     }
 
     let mut out = String::new();
-    if modifiers.control {
-        out.push('⌃');
-    }
-    if modifiers.alt {
-        out.push('⌥');
-    }
-    if modifiers.platform {
-        out.push('⌘');
-    }
-    if modifiers.shift {
-        out.push('⇧');
+    for (pressed, symbol) in [
+        (modifiers.control, '⌃'),
+        (modifiers.alt, '⌥'),
+        (modifiers.platform, '⌘'),
+        (modifiers.shift, '⇧'),
+    ] {
+        if pressed {
+            out.push(symbol);
+        }
     }
     if let Some(symbol) = key_symbol(key) {
         out.push_str(symbol);
@@ -60,17 +58,15 @@ fn display_keystroke(modifiers: &Modifiers, key: &str) -> String {
 #[cfg(target_os = "windows")]
 fn display_keystroke(modifiers: &Modifiers, key: &str) -> String {
     let mut parts: Vec<Cow<'_, str>> = Vec::new();
-    if modifiers.control {
-        parts.push(Cow::Borrowed("Ctrl"));
-    }
-    if modifiers.alt {
-        parts.push(Cow::Borrowed("Alt"));
-    }
-    if modifiers.platform {
-        parts.push(Cow::Borrowed("Win"));
-    }
-    if modifiers.shift {
-        parts.push(Cow::Borrowed("Shift"));
+    for (pressed, label) in [
+        (modifiers.control, "Ctrl"),
+        (modifiers.alt, "Alt"),
+        (modifiers.platform, "Win"),
+        (modifiers.shift, "Shift"),
+    ] {
+        if pressed {
+            parts.push(Cow::Borrowed(label));
+        }
     }
     if key.len() == 1 {
         parts.push(Cow::Owned(key.to_uppercase()));

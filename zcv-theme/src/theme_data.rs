@@ -1,6 +1,6 @@
-//! 主题数据：单一解析器与主题注册表。
+//! 主题数据：解析入口与主题注册表。
 //!
-//! 每个内置主题统一解析为语义色与语法高亮表，color / syntax 各模块只消费解析结果。
+//! 每个内置主题统一解析为语法高亮表；语义色结构与 `[colors]` 解析在 color 模块内完成。
 //!
 //! 新增内置主题只需提供主题描述符并登记到 `THEMES`，其余模块无需改动。
 
@@ -66,7 +66,7 @@ fn parse_theme_table(
     Some(ThemeData {
         id,
         appearance,
-        colors: parse_colors(root.get("colors")?.as_table()?, appearance)?,
+        colors: ThemeColors::parse_colors(root.get("colors")?.as_table()?, appearance)?,
         syntax_table: Arc::new(parse_syntax_table(root)?),
     })
 }
@@ -81,115 +81,20 @@ fn parse_appearance(root: &toml::Table) -> Option<WindowAppearance> {
     }
 }
 
-/// 解析 `[colors]` 语义色。
-/// 全量必填：任一 key 缺失或色值非法即解析失败。
-fn parse_colors(colors: &toml::Table, appearance: WindowAppearance) -> Option<ThemeColors> {
-    let parse = |key: &str| -> Option<Rgba> {
-        let hex = colors.get(key)?.as_str()?;
-        parse_hex(hex)
-    };
-    let status_info = parse("status.info")?;
-    let status_green = parse("status.green")?;
-    let status_yellow = parse("status.yellow")?;
-    let status_red = parse("status.red")?;
-    let status_conflict = parse("status.conflict")?;
-    // 差异块的背景和边框复用状态基色，透明度随主题明暗变化。
-    let (filled_opacity, hollow_opacity, border_opacity, word_diff_opacity) =
-        if appearance == WindowAppearance::Light {
-            (0.16, 0.08, 0.48, 0.32)
-        } else {
-            (0.12, 0.06, 0.36, 0.24)
-        };
-    Some(ThemeColors {
-        shell: parse("shell.background")?,
-        canvas: parse("canvas.background")?,
-        canvas_secondary: parse("canvas.secondary_background")?,
-        elevated: parse("elevated.background")?,
-        element_background: parse("element.background")?,
-        backdrop_background: parse("backdrop.background")?,
-        element_hover: parse("element.hover")?,
-        element_active: parse("element.active")?,
-        element_selected: parse("element.selected")?,
-        border: parse("border")?,
-        border_variant: parse("border.variant")?,
-        border_focused: parse("border.focused")?,
-        text: parse("text")?,
-        text_muted: parse("text.muted")?,
-        text_disabled: parse("text.disabled")?,
-        text_placeholder: parse("text.placeholder")?,
-        icon: parse("icon")?,
-        icon_muted: parse("icon.muted")?,
-        accent: parse("accent")?,
-        accent_hover: parse("accent.hover")?,
-        text_on_accent: parse("text.on_accent")?,
-        icon_accent: parse("icon.accent")?,
-        status_info,
-        status_success: status_green,
-        status_warning: status_yellow,
-        status_error: status_red,
-        version_control_added: status_green,
-        version_control_modified: status_yellow,
-        version_control_deleted: status_red,
-        version_control_word_added: status_green.opacity(word_diff_opacity),
-        version_control_word_deleted: status_red.opacity(word_diff_opacity),
-        status_conflict,
-        editor_active_line_background: parse("editor.active_line.background")?,
-        editor_indent_guide: parse("editor.indent_guide")?,
-        editor_indent_guide_active: parse("editor.indent_guide.active")?,
-        editor_line_number: parse("editor.line_number")?,
-        editor_active_line_number: parse("editor.active_line_number")?,
-        editor_selection_background: parse("editor.selection.background")?,
-        editor_invisible: parse("editor.invisible")?,
-        editor_document_highlight_bracket_background: parse(
-            "editor.document_highlight.bracket_background",
-        )?,
-        search_match_background: parse("search.match_background")?,
-        search_active_match_background: parse("search.active_match_background")?,
-        editor_cursor: parse("editor.cursor")?,
-        editor_diff_added_background: status_green.opacity(filled_opacity),
-        editor_diff_added_hollow_background: status_green.opacity(hollow_opacity),
-        editor_diff_deleted_background: status_red.opacity(filled_opacity),
-        editor_diff_deleted_hollow_background: status_red.opacity(hollow_opacity),
-        editor_diff_added_hollow_border: status_green.opacity(border_opacity),
-        editor_diff_deleted_hollow_border: status_red.opacity(border_opacity),
-        scrollbar_track_background: parse("scrollbar.track.background")?,
-        scrollbar_thumb_background: parse("scrollbar.thumb.background")?,
-        scrollbar_thumb_hover_background: parse("scrollbar.thumb.hover_background")?,
-        scrollbar_thumb_active_background: parse("scrollbar.thumb.active_background")?,
-        // 主色 8 个。
-        terminal_ansi_black: parse("terminal.ansi.black")?,
-        terminal_ansi_red: parse("terminal.ansi.red")?,
-        terminal_ansi_green: parse("terminal.ansi.green")?,
-        terminal_ansi_yellow: parse("terminal.ansi.yellow")?,
-        terminal_ansi_blue: parse("terminal.ansi.blue")?,
-        terminal_ansi_magenta: parse("terminal.ansi.magenta")?,
-        terminal_ansi_cyan: parse("terminal.ansi.cyan")?,
-        terminal_ansi_white: parse("terminal.ansi.white")?,
-        // 亮色变体 8 个。
-        terminal_ansi_bright_black: parse("terminal.ansi.bright_black")?,
-        terminal_ansi_bright_red: parse("terminal.ansi.bright_red")?,
-        terminal_ansi_bright_green: parse("terminal.ansi.bright_green")?,
-        terminal_ansi_bright_yellow: parse("terminal.ansi.bright_yellow")?,
-        terminal_ansi_bright_blue: parse("terminal.ansi.bright_blue")?,
-        terminal_ansi_bright_magenta: parse("terminal.ansi.bright_magenta")?,
-        terminal_ansi_bright_cyan: parse("terminal.ansi.bright_cyan")?,
-        terminal_ansi_bright_white: parse("terminal.ansi.bright_white")?,
-        // 暗化变体 8 个。
-        terminal_ansi_dim_black: parse("terminal.ansi.dim_black")?,
-        terminal_ansi_dim_red: parse("terminal.ansi.dim_red")?,
-        terminal_ansi_dim_green: parse("terminal.ansi.dim_green")?,
-        terminal_ansi_dim_yellow: parse("terminal.ansi.dim_yellow")?,
-        terminal_ansi_dim_blue: parse("terminal.ansi.dim_blue")?,
-        terminal_ansi_dim_magenta: parse("terminal.ansi.dim_magenta")?,
-        terminal_ansi_dim_cyan: parse("terminal.ansi.dim_cyan")?,
-        terminal_ansi_dim_white: parse("terminal.ansi.dim_white")?,
-    })
-}
-
 /// 解析 `[palette]` 颜色名引用与各高亮规则段（Helix 风格主题）。
 ///
 /// 支持 `"name" = "color"` 和 `"name" = { fg = "color", modifiers = [...] }` 两种格式；
 /// 不含 `fg` 的条目跳过，颜色名引用解析自 `[palette]` 段。
+pub(crate) fn parse_hex(s: &str) -> Option<Rgba> {
+    let body = s.strip_prefix('#')?;
+    let value = u32::from_str_radix(body, 16).ok()?;
+    Some(match body.len() {
+        6 => rgb(value),
+        8 => rgba(value),
+        _ => return None,
+    })
+}
+
 fn parse_syntax_table(root: &toml::Table) -> Option<BTreeMap<&'static str, HighlightStyle>> {
     let palette: BTreeMap<String, Rgba> = root
         .get("palette")
@@ -256,16 +161,6 @@ fn parse_syntax_table(root: &toml::Table) -> Option<BTreeMap<&'static str, Highl
         out.insert(static_key, style);
     }
     Some(out)
-}
-
-fn parse_hex(s: &str) -> Option<Rgba> {
-    let body = s.strip_prefix('#')?;
-    let value = u32::from_str_radix(body, 16).ok()?;
-    Some(match body.len() {
-        6 => rgb(value),
-        8 => rgba(value),
-        _ => return None,
-    })
 }
 
 #[cfg(test)]

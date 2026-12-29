@@ -222,6 +222,84 @@ pub enum TerminalCursorShape {
     Hollow,
 }
 
+macro_rules! optional_settings_content {
+    (
+        $(#[$struct_meta:meta])*
+        $name:ident {
+            $($fields:tt)*
+        }
+    ) => {
+        optional_settings_content!(@fields
+            [$(#[$struct_meta])*]
+            [$name]
+            []
+            $($fields)*
+        );
+    };
+    (@fields
+        [$(#[$struct_meta:meta])*]
+        [$name:ident]
+        [$($emitted:tt)*]
+        $(#[$field_meta:meta])*
+        $field:ident: $ty:ty => $deserialize_with:literal,
+        $($rest:tt)*
+    ) => {
+        optional_settings_content!(@fields
+            [$(#[$struct_meta])*]
+            [$name]
+            [
+                $($emitted)*
+                $(#[$field_meta])*
+                #[serde(
+                    default,
+                    deserialize_with = $deserialize_with,
+                    skip_serializing_if = "Option::is_none"
+                )]
+                pub $field: Option<$ty>,
+            ]
+            $($rest)*
+        );
+    };
+    (@fields
+        [$(#[$struct_meta:meta])*]
+        [$name:ident]
+        [$($emitted:tt)*]
+        $(#[$field_meta:meta])*
+        $field:ident: $ty:ty,
+        $($rest:tt)*
+    ) => {
+        optional_settings_content!(@fields
+            [$(#[$struct_meta])*]
+            [$name]
+            [
+                $($emitted)*
+                $(#[$field_meta])*
+                #[serde(
+                    default,
+                    deserialize_with = "deserialize_non_null_option",
+                    skip_serializing_if = "Option::is_none"
+                )]
+                pub $field: Option<$ty>,
+            ]
+            $($rest)*
+        );
+    };
+    (@fields
+        [$(#[$struct_meta:meta])*]
+        [$name:ident]
+        [$($emitted:tt)*]
+    ) => {
+        $(#[$struct_meta])*
+        #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+        #[serde(default, deny_unknown_fields)]
+        pub struct $name {
+            $($emitted)*
+        }
+    };
+}
+
+pub(crate) use optional_settings_content;
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct CursorAnimationSettingsContent {
@@ -316,41 +394,16 @@ impl TabConfig {
     }
 }
 
-/// 按语言覆盖的 Tab / 缩进策略；字段为 `None` 时沿用全局默认。
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct LanguageOverrideContent {
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub tab_size: Option<NonZeroUsize>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub insert_spaces: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub indent_guides: Option<IndentGuideSettingsContent>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub remove_trailing_whitespace_on_save: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub ensure_final_newline_on_save: Option<bool>,
-}
+optional_settings_content!(
+    /// 按语言覆盖的 Tab / 缩进策略；字段为 `None` 时沿用全局默认。
+    LanguageOverrideContent {
+        tab_size: NonZeroUsize,
+        insert_spaces: bool,
+        indent_guides: IndentGuideSettingsContent,
+        remove_trailing_whitespace_on_save: bool,
+        ensure_final_newline_on_save: bool,
+    }
+);
 
 /// 一门语言的 Tab / 缩进覆盖值。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -397,199 +450,44 @@ impl IndentGuideSettingsContent {
     }
 }
 
-/// 可编辑的类型化覆盖值。原文与未通过校验的字段由设置文档持有。
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct UserSettingsContent {
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub logging: Option<LoggingSettingsContent>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub theme: Option<ThemeSettingsContent>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub content_font_size: Option<f32>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub ui_font_size: Option<f32>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub content_line_height: Option<f32>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub tab_size: Option<NonZeroUsize>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub insert_spaces: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub indent_guides: Option<IndentGuideSettingsContent>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub soft_wrap: Option<SoftWrapMode>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub minimum_contrast_for_highlights: Option<f32>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub cursor_shape: Option<CursorShape>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub cursor_blink: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub cursor_animation: Option<CursorAnimationSettingsContent>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub preferred_line_length: Option<usize>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub file_scan_exclusions: Option<Vec<String>>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub use_autoclose: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub use_auto_surround: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub auto_indent: Option<AutoIndentMode>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub autosave: Option<AutosaveSetting>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub extend_comment_on_newline: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub extend_list_on_newline: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub remove_trailing_whitespace_on_save: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub ensure_final_newline_on_save: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub terminal_font_size: Option<f32>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub terminal_line_height: Option<f32>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub terminal_max_scroll_history_lines: Option<usize>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub terminal_cursor_shape: Option<TerminalCursorShape>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub terminal_alternate_scroll: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub terminal_option_as_meta: Option<bool>,
-    /// 缺失与显式 null 分别表示“不覆盖内置值”和“使用系统 shell”。
-    #[serde(
-        default,
-        deserialize_with = "deserialize_terminal_shell",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub terminal_shell: Option<TerminalShellSetting>,
-    /// 按语言覆盖的 Tab / 缩进策略；键为语言展示名。
-    #[serde(
-        default,
-        deserialize_with = "deserialize_non_null_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub languages: Option<HashMap<String, LanguageOverrideContent>>,
-}
+optional_settings_content!(
+    /// 可编辑的类型化覆盖值。原文与未通过校验的字段由设置文档持有。
+    UserSettingsContent {
+        logging: LoggingSettingsContent,
+        theme: ThemeSettingsContent,
+        content_font_size: f32,
+        ui_font_size: f32,
+        content_line_height: f32,
+        tab_size: NonZeroUsize,
+        insert_spaces: bool,
+        indent_guides: IndentGuideSettingsContent,
+        soft_wrap: SoftWrapMode,
+        minimum_contrast_for_highlights: f32,
+        cursor_shape: CursorShape,
+        cursor_blink: bool,
+        cursor_animation: CursorAnimationSettingsContent,
+        preferred_line_length: usize,
+        file_scan_exclusions: Vec<String>,
+        use_autoclose: bool,
+        use_auto_surround: bool,
+        auto_indent: AutoIndentMode,
+        autosave: AutosaveSetting,
+        extend_comment_on_newline: bool,
+        extend_list_on_newline: bool,
+        remove_trailing_whitespace_on_save: bool,
+        ensure_final_newline_on_save: bool,
+        terminal_font_size: f32,
+        terminal_line_height: f32,
+        terminal_max_scroll_history_lines: usize,
+        terminal_cursor_shape: TerminalCursorShape,
+        terminal_alternate_scroll: bool,
+        terminal_option_as_meta: bool,
+        /// 缺失与显式 null 分别表示“不覆盖内置值”和“使用系统 shell”。
+        terminal_shell: TerminalShellSetting => "deserialize_terminal_shell",
+        /// 按语言覆盖的 Tab / 缩进策略；键为语言展示名。
+        languages: HashMap<String, LanguageOverrideContent>,
+    }
+);
 
 /// 缺失字段由 `#[serde(default)]` 处理；字段一旦出现，显式 null 必须报错而不是被当作未填写。
 pub(crate) fn deserialize_non_null_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>

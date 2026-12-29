@@ -150,23 +150,23 @@ pub fn ui_line(cx: &App) -> Pixels {
 
 /// 极小 UI 字号（默认 14px 基准下为 11px），随基准字号整像素缩放。
 pub fn ui_xs(base: Pixels) -> Pixels {
-    px((f32::from(base) * (11.0 / DEFAULT_UI_SIZE))
-        .round()
-        .max(8.0))
+    scaled_ui_size(base, 11.0, 8.0)
 }
 
 /// 次级 UI 字号（默认 14px 基准下为 12px），随基准字号整像素缩放。
 pub fn ui_sm(base: Pixels) -> Pixels {
-    px((f32::from(base) * (12.0 / DEFAULT_UI_SIZE))
-        .round()
-        .max(9.0))
+    scaled_ui_size(base, 12.0, 9.0)
 }
 
 /// 标题 UI 字号（默认 14px 基准下为 16px），用于弹窗主标题与大分区标题，随基准字号整像素缩放。
 pub fn ui_lg(base: Pixels) -> Pixels {
-    px((f32::from(base) * (16.0 / DEFAULT_UI_SIZE))
+    scaled_ui_size(base, 16.0, 12.0)
+}
+
+fn scaled_ui_size(base: Pixels, size: f32, min: f32) -> Pixels {
+    px((f32::from(base) * (size / DEFAULT_UI_SIZE))
         .round()
-        .max(12.0))
+        .max(min))
 }
 
 /// 按当前基础字体的墨迹比例计算指定 UI 字号的行高。

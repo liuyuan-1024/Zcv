@@ -32,6 +32,15 @@ macro_rules! described_actions {
     };
 }
 
+macro_rules! actions_module {
+    ($(#[$meta:meta])* $name:ident, [$($(#[$am:meta])* $action:ident),* $(,)?]) => {
+        $(#[$meta])*
+        pub mod $name {
+            gpui::actions!($name, [$($(#[$am])* $action),*]);
+        }
+    };
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 // 一、核心工作区、编辑器与审查命令
 // ═══════════════════════════════════════════════════════════════════════
@@ -233,79 +242,67 @@ described_actions!(
 // 二、组件内部键盘导航（按独立子模块隔离，避免与工作区命令命名冲突）
 // ═══════════════════════════════════════════════════════════════════════
 
-/// 菜单面板的键盘导航语义；keymap 绑定在 "menu" 上下文。
-///
-/// 独立模块避免与 version_control 等命名空间的同名类型冲突；
-/// action 名称仍为 `menu::Confirm` 等，与 keymap JSON 保持一致。
-pub mod menu {
-    use gpui::actions;
+actions_module!(
+    /// 菜单面板的键盘导航语义；keymap 绑定在 "menu" 上下文。
+    ///
+    /// 独立模块避免与 version_control 等命名空间的同名类型冲突；
+    /// action 名称仍为 `menu::Confirm` 等，与 keymap JSON 保持一致。
+    menu,
+    [
+        /// 确认当前选中的菜单项。
+        Confirm,
+        /// 展开当前分类。
+        OpenSubmenu,
+        /// 返回上一级菜单。
+        CloseSubmenu,
+        /// 关闭菜单。
+        Cancel,
+        /// 选中下一项。
+        SelectNext,
+        /// 选中上一项。
+        SelectPrevious,
+        /// 选中第一项。
+        SelectFirst,
+        /// 选中最后一项。
+        SelectLast
+    ]
+);
 
-    actions!(
-        menu,
-        [
-            /// 确认当前选中的菜单项。
-            Confirm,
-            /// 展开当前分类。
-            OpenSubmenu,
-            /// 返回上一级菜单。
-            CloseSubmenu,
-            /// 关闭菜单。
-            Cancel,
-            /// 选中下一项。
-            SelectNext,
-            /// 选中上一项。
-            SelectPrevious,
-            /// 选中第一项。
-            SelectFirst,
-            /// 选中最后一项。
-            SelectLast
-        ]
-    );
-}
+actions_module!(
+    /// 选择器（Picker）的键盘导航语义；keymap 绑定在 "Picker > Editor" 上下文。
+    picker,
+    [
+        SelectNext,
+        SelectPrev,
+        Confirm,
+        SecondaryConfirm,
+        CycleSection,
+        Cancel
+    ]
+);
 
-/// 选择器（Picker）的键盘导航语义；keymap 绑定在 "Picker > Editor" 上下文。
-pub mod picker {
-    use gpui::actions;
-
-    actions!(
-        picker,
-        [
-            SelectNext,
-            SelectPrev,
-            Confirm,
-            SecondaryConfirm,
-            CycleSection,
-            Cancel
-        ]
-    );
-}
-
-/// 项目树的键盘导航与操作语义；keymap 绑定在 "ProjectTree" 相关上下文。
-pub mod project_tree {
-    use gpui::actions;
-
-    actions!(
-        project_tree,
-        [
-            SelectPrev,
-            SelectNext,
-            SelectPrevExtend,
-            SelectNextExtend,
-            Collapse,
-            Expand,
-            Activate,
-            Rename,
-            NewEntry,
-            Trash,
-            ConfirmEdit,
-            CancelEdit,
-            Copy,
-            Cut,
-            Paste,
-            CancelConflict
-        ]
-    );
-}
+actions_module!(
+    /// 项目树的键盘导航与操作语义；keymap 绑定在 "ProjectTree" 相关上下文。
+    project_tree,
+    [
+        SelectPrev,
+        SelectNext,
+        SelectPrevExtend,
+        SelectNextExtend,
+        Collapse,
+        Expand,
+        Activate,
+        Rename,
+        NewEntry,
+        Trash,
+        ConfirmEdit,
+        CancelEdit,
+        Copy,
+        Cut,
+        Paste,
+        CancelConflict
+    ]
+);
 
 /// 返回声明为用户可执行命令的 action 元数据。
 pub fn commands() -> impl Iterator<Item = &'static CommandMetadata> {

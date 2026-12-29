@@ -265,66 +265,54 @@ impl SettingsWindow {
                     .chain(
                         LightThemeId::available().map(|id| (ThemeOption::Light(id), id.label())),
                     );
-                let mut rows = vec![render_setting_row(
-                    "theme",
-                    "主题",
-                    "跟随系统外观自动切换，或固定使用指定内置主题。",
-                    render_setting_dropdown(
+                let mut rows = vec![self.render_dropdown_row(
+                    (
                         "theme",
                         "主题",
-                        selected_theme,
-                        theme_options,
-                        |content, value| match value {
-                            ThemeOption::System => {
-                                update_theme(content, Some(ThemeMode::System), None, None)
-                            }
-                            ThemeOption::Light(id) => {
-                                update_theme(content, Some(ThemeMode::Light), Some(id), None)
-                            }
-                            ThemeOption::Dark(id) => {
-                                update_theme(content, Some(ThemeMode::Dark), None, Some(id))
-                            }
-                        },
-                        &self.popovers,
-                        cx,
+                        "跟随系统外观自动切换，或固定使用指定内置主题。",
                     ),
+                    selected_theme,
+                    theme_options,
+                    |content, value| match value {
+                        ThemeOption::System => {
+                            update_theme(content, Some(ThemeMode::System), None, None)
+                        }
+                        ThemeOption::Light(id) => {
+                            update_theme(content, Some(ThemeMode::Light), Some(id), None)
+                        }
+                        ThemeOption::Dark(id) => {
+                            update_theme(content, Some(ThemeMode::Dark), None, Some(id))
+                        }
+                    },
                     ui_size,
                     cx,
                 )];
                 if theme.mode == ThemeMode::System {
                     rows.push(render_dependent_row(
-                        render_setting_row(
-                            "theme-light",
-                            "浅色主题",
-                            "系统处于浅色外观时使用的内置主题。",
-                            render_setting_dropdown(
+                        self.render_dropdown_row(
+                            (
                                 "theme-light",
                                 "浅色主题",
-                                theme.light,
-                                LightThemeId::available().map(|id| (id, id.label())),
-                                |content, value| update_theme(content, None, Some(value), None),
-                                &self.popovers,
-                                cx,
+                                "系统处于浅色外观时使用的内置主题。",
                             ),
+                            theme.light,
+                            LightThemeId::available().map(|id| (id, id.label())),
+                            |content, value| update_theme(content, None, Some(value), None),
                             ui_size,
                             cx,
                         ),
                         cx,
                     ));
                     rows.push(render_dependent_row(
-                        render_setting_row(
-                            "theme-dark",
-                            "深色主题",
-                            "系统处于深色外观时使用的内置主题。",
-                            render_setting_dropdown(
+                        self.render_dropdown_row(
+                            (
                                 "theme-dark",
                                 "深色主题",
-                                theme.dark,
-                                DarkThemeId::available().map(|id| (id, id.label())),
-                                |content, value| update_theme(content, None, None, Some(value)),
-                                &self.popovers,
-                                cx,
+                                "系统处于深色外观时使用的内置主题。",
                             ),
+                            theme.dark,
+                            DarkThemeId::available().map(|id| (id, id.label())),
+                            |content, value| update_theme(content, None, None, Some(value)),
                             ui_size,
                             cx,
                         ),
@@ -408,17 +396,12 @@ impl SettingsWindow {
                         ui_size,
                         cx,
                     ),
-                    render_setting_row(
+                    render_switch_row(
                         "insert-spaces",
                         "空格缩进",
                         "使用空格代替真实的 Tab 字符进行缩进。",
-                        render_switch(
-                            "insert-spaces",
-                            "空格缩进",
-                            insert_spaces,
-                            |content, enabled| content.insert_spaces = Some(enabled),
-                            cx,
-                        ),
+                        insert_spaces,
+                        |content, enabled| content.insert_spaces = Some(enabled),
                         ui_size,
                         cx,
                     ),
@@ -430,38 +413,25 @@ impl SettingsWindow {
                     cx,
                 ))
                 .chain([
-                    render_setting_row(
-                        "cursor-shape",
-                        "光标形状",
-                        "编辑器中文本光标的形状。",
-                        render_setting_dropdown(
-                            "cursor-shape",
-                            "光标形状",
-                            cursor_shape,
-                            [
-                                (CursorShape::Bar, "竖线"),
-                                (CursorShape::Block, "实心方块"),
-                                (CursorShape::Underline, "下划线"),
-                                (CursorShape::Hollow, "空心方块"),
-                            ],
-                            |content, value| content.cursor_shape = Some(value),
-                            &self.popovers,
-                            cx,
-                        ),
+                    self.render_dropdown_row(
+                        ("cursor-shape", "光标形状", "编辑器中文本光标的形状。"),
+                        cursor_shape,
+                        [
+                            (CursorShape::Bar, "竖线"),
+                            (CursorShape::Block, "实心方块"),
+                            (CursorShape::Underline, "下划线"),
+                            (CursorShape::Hollow, "空心方块"),
+                        ],
+                        |content, value| content.cursor_shape = Some(value),
                         ui_size,
                         cx,
                     ),
-                    render_setting_row(
+                    render_switch_row(
                         "cursor-blink",
                         "光标闪烁",
                         "编辑器聚焦时是否闪烁光标。",
-                        render_switch(
-                            "cursor-blink",
-                            "光标闪烁",
-                            cursor_blink,
-                            |content, enabled| content.cursor_blink = Some(enabled),
-                            cx,
-                        ),
+                        cursor_blink,
+                        |content, enabled| content.cursor_blink = Some(enabled),
                         ui_size,
                         cx,
                     ),
@@ -497,24 +467,20 @@ impl SettingsWindow {
                     ui_size,
                     cx,
                 ),
-                render_setting_row(
-                    "terminal-cursor-shape",
-                    "终端光标形状",
-                    "终端光标使用的形状。",
-                    render_setting_dropdown(
+                self.render_dropdown_row(
+                    (
                         "terminal-cursor-shape",
                         "终端光标形状",
-                        terminal_cursor_shape,
-                        [
-                            (TerminalCursorShape::Bar, "竖线"),
-                            (TerminalCursorShape::Block, "实心方块"),
-                            (TerminalCursorShape::Underline, "下划线"),
-                            (TerminalCursorShape::Hollow, "空心方块"),
-                        ],
-                        |content, value| content.terminal_cursor_shape = Some(value),
-                        &self.popovers,
-                        cx,
+                        "终端光标使用的形状。",
                     ),
+                    terminal_cursor_shape,
+                    [
+                        (TerminalCursorShape::Bar, "竖线"),
+                        (TerminalCursorShape::Block, "实心方块"),
+                        (TerminalCursorShape::Underline, "下划线"),
+                        (TerminalCursorShape::Hollow, "空心方块"),
+                    ],
+                    |content, value| content.terminal_cursor_shape = Some(value),
                     ui_size,
                     cx,
                 ),
@@ -567,35 +533,22 @@ impl SettingsWindow {
             (AutosaveSetting::OnFocusChange, "离开文档时"),
             (AutosaveSetting::OnWindowChange, "离开窗口时"),
         ];
-        let mut rows = vec![render_setting_row(
-            "autosave",
-            "自动保存",
-            "选择何时保存未保存的文件。",
-            render_setting_dropdown(
-                "autosave",
-                "自动保存",
-                autosave,
-                choices,
-                |content, value| content.autosave = Some(value),
-                &self.popovers,
-                cx,
-            ),
+        let mut rows = vec![self.render_dropdown_row(
+            ("autosave", "自动保存", "选择何时保存未保存的文件。"),
+            autosave,
+            choices,
+            |content, value| content.autosave = Some(value),
             ui_size,
             cx,
         )];
 
         if let Some(milliseconds) = delay {
             rows.push(render_dependent_row(
-                render_setting_row(
+                render_number_row(
                     "autosave-delay",
                     "保存延迟",
                     "从停止输入开始计时。",
-                    render_stepper(
-                        "autosave-delay",
-                        "保存延迟",
-                        autosave_delay_stepper(milliseconds),
-                        cx,
-                    ),
+                    autosave_delay_stepper(milliseconds),
                     ui_size,
                     cx,
                 ),
@@ -612,17 +565,12 @@ impl SettingsWindow {
         ui_size: Pixels,
         cx: &mut Context<Self>,
     ) -> Vec<Div> {
-        let mut rows = vec![render_setting_row(
+        let mut rows = vec![render_switch_row(
             "indent-guides",
             "缩进参考线",
             "显示编辑器中的缩进层级参考线。",
-            render_switch(
-                "indent-guides",
-                "缩进参考线",
-                indent_guides_enabled,
-                |content, enabled| update_indent_guides(content, Some(enabled), None),
-                cx,
-            ),
+            indent_guides_enabled,
+            |content, enabled| update_indent_guides(content, Some(enabled), None),
             ui_size,
             cx,
         )];
@@ -661,39 +609,26 @@ impl SettingsWindow {
         ui_size: Pixels,
         cx: &mut Context<Self>,
     ) -> Vec<Div> {
-        let mut rows = vec![render_setting_row(
-            "soft-wrap",
-            "自动换行",
-            "选择长行的显示方式。",
-            render_setting_dropdown(
-                "soft-wrap",
-                "自动换行",
-                soft_wrap,
-                [
-                    (SoftWrapMode::None, "不换行"),
-                    (SoftWrapMode::EditorWidth, "按编辑器宽度"),
-                    (SoftWrapMode::Bounded, "按目标行宽"),
-                ],
-                |content, value| content.soft_wrap = Some(value),
-                &self.popovers,
-                cx,
-            ),
+        let mut rows = vec![self.render_dropdown_row(
+            ("soft-wrap", "自动换行", "选择长行的显示方式。"),
+            soft_wrap,
+            [
+                (SoftWrapMode::None, "不换行"),
+                (SoftWrapMode::EditorWidth, "按编辑器宽度"),
+                (SoftWrapMode::Bounded, "按目标行宽"),
+            ],
+            |content, value| content.soft_wrap = Some(value),
             ui_size,
             cx,
         )];
 
         if soft_wrap == SoftWrapMode::Bounded {
             rows.push(render_dependent_row(
-                render_setting_row(
+                render_number_row(
                     "preferred-line-length",
                     "目标行宽",
                     "在目标行宽与编辑器宽度的较小值处换行。",
-                    render_stepper(
-                        "preferred-line-length",
-                        "目标行宽",
-                        preferred_line_length_stepper(preferred_line_length),
-                        cx,
-                    ),
+                    preferred_line_length_stepper(preferred_line_length),
                     ui_size,
                     cx,
                 ),
@@ -701,6 +636,47 @@ impl SettingsWindow {
             ));
         }
         rows
+    }
+
+    fn render_dropdown_row<T: Copy + PartialEq + 'static>(
+        &self,
+        (key, title, description): (&'static str, &'static str, &'static str),
+        current: T,
+        choices: impl IntoIterator<Item = (T, &'static str)>,
+        write: fn(&mut UserSettingsContent, T),
+        ui_size: Pixels,
+        cx: &Context<SettingsWindow>,
+    ) -> Div {
+        let entity = cx.entity().downgrade();
+        let mut current_label = None;
+        let entries = choices
+            .into_iter()
+            .map(|(value, label)| {
+                let checked = value == current;
+                if checked {
+                    current_label = Some(label);
+                }
+                let entity = entity.clone();
+                ContextMenuEntry::new(label)
+                    .checked(checked)
+                    .handler(move |_, _, cx| {
+                        // 当前显示的是生效值，磁盘上的无效覆盖也可通过重选该值修复。
+                        entity
+                            .update(cx, |settings, cx| {
+                                settings.update_setting(cx, title, |content| write(content, value));
+                            })
+                            .ok();
+                    })
+            })
+            .collect();
+        let control = DropdownMenu::new(
+            key,
+            current_label.expect("下拉选项必须包含当前设置值"),
+            entries,
+            self.popovers.clone(),
+        )
+        .into_any_element();
+        render_setting_row(key, title, description, control, ui_size, cx)
     }
 }
 
@@ -862,26 +838,10 @@ fn render_number_row<T: Copy + 'static>(
     key: &'static str,
     title: &'static str,
     description: &'static str,
-    stepper: NumberAdjustment<T>,
+    adjustment: NumberAdjustment<T>,
     ui_size: Pixels,
     cx: &Context<SettingsWindow>,
 ) -> Div {
-    render_setting_row(
-        key,
-        title,
-        description,
-        render_stepper(key, title, stepper, cx),
-        ui_size,
-        cx,
-    )
-}
-
-fn render_stepper<T: Copy + 'static>(
-    key: &'static str,
-    title: &'static str,
-    adjustment: NumberAdjustment<T>,
-    cx: &Context<SettingsWindow>,
-) -> AnyElement {
     let NumberAdjustment {
         value,
         input,
@@ -908,7 +868,7 @@ fn render_stepper<T: Copy + 'static>(
     });
     let submit = change.clone();
     let decrement = change.clone();
-    Stepper::new(key, title, value)
+    let control = Stepper::new(key, title, value)
         .on_submit(input, move |text, _, cx| submit(text, 0, cx))
         .when(can_decrease, |stepper| {
             stepper.on_decrease(move |text, _, cx| decrement(text, -1, cx))
@@ -916,25 +876,29 @@ fn render_stepper<T: Copy + 'static>(
         .when(can_increase, |stepper| {
             stepper.on_increase(move |text, _, cx| change(text, 1, cx))
         })
-        .into_any_element()
+        .into_any_element();
+    render_setting_row(key, title, description, control, ui_size, cx)
 }
 
-fn render_switch(
+fn render_switch_row(
     key: &'static str,
     title: &'static str,
+    description: &'static str,
     checked: bool,
     write: fn(&mut UserSettingsContent, bool),
+    ui_size: Pixels,
     cx: &Context<SettingsWindow>,
-) -> AnyElement {
+) -> Div {
     let window = cx.entity().downgrade();
-    Switch::new(key, checked, move |enabled, _, cx| {
+    let control = Switch::new(key, checked, move |enabled, _, cx| {
         window
             .update(cx, |settings, cx| {
                 settings.update_setting(cx, title, |content| write(content, enabled));
             })
             .ok();
     })
-    .into_any_element()
+    .into_any_element();
+    render_setting_row(key, title, description, control, ui_size, cx)
 }
 
 fn autosave_delay_stepper(milliseconds: NonZeroU64) -> NumberAdjustment<NonZeroU64> {
@@ -976,46 +940,6 @@ fn preferred_line_length_stepper(length: usize) -> NumberAdjustment<usize> {
         can_increase: length < 300,
         write: |content, value| content.preferred_line_length = Some(value),
     }
-}
-
-fn render_setting_dropdown<T: Copy + PartialEq + 'static>(
-    key: &'static str,
-    title: &'static str,
-    current: T,
-    choices: impl IntoIterator<Item = (T, &'static str)>,
-    write: fn(&mut UserSettingsContent, T),
-    layer: &PopoverLayer,
-    cx: &mut Context<SettingsWindow>,
-) -> AnyElement {
-    let entity = cx.entity().downgrade();
-    let mut current_label = None;
-    let entries = choices
-        .into_iter()
-        .map(|(value, label)| {
-            let checked = value == current;
-            if checked {
-                current_label = Some(label);
-            }
-            let entity = entity.clone();
-            ContextMenuEntry::new(label)
-                .checked(checked)
-                .handler(move |_, _, cx| {
-                    // 当前显示的是生效值，磁盘上的无效覆盖也可通过重选该值修复。
-                    entity
-                        .update(cx, |settings, cx| {
-                            settings.update_setting(cx, title, |content| write(content, value));
-                        })
-                        .ok();
-                })
-        })
-        .collect();
-    DropdownMenu::new(
-        key,
-        current_label.expect("下拉选项必须包含当前设置值"),
-        entries,
-        layer.clone(),
-    )
-    .into_any_element()
 }
 
 /// 设置窗口「主题」主下拉框的视图选项：跟随系统，或直接选择具体深/浅色主题。

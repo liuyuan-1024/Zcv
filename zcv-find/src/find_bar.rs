@@ -8,7 +8,7 @@
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, KeyContext, ParentElement, Styled, Subscription,
-    Window, div, prelude::*,
+    WeakEntity, Window, div, prelude::*,
 };
 use std::sync::Arc;
 use zcv_actions::{
@@ -430,42 +430,21 @@ impl FindBar {
             .search_target()
             .and_then(|target| target.search_error(cx));
 
-        let replace_toggle = weak.clone();
-        let on_toggle_replace = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-            if let Some(bar) = replace_toggle.upgrade() {
-                bar.update(cx, |bar, cx| bar.toggle_replace(window, cx));
-            }
-        };
-        let previous = weak.clone();
-        let on_previous = move |window: &mut Window, cx: &mut App| {
-            if let Some(bar) = previous.upgrade() {
-                bar.update(cx, |bar, cx| bar.move_active(Direction::Prev, window, cx));
-            }
-        };
-        let next = weak.clone();
-        let on_next = move |window: &mut Window, cx: &mut App| {
-            if let Some(bar) = next.upgrade() {
-                bar.update(cx, |bar, cx| bar.move_active(Direction::Next, window, cx));
-            }
-        };
+        let replace_toggle = bar_handler(&weak, |bar, window, cx| bar.toggle_replace(window, cx));
+        let on_previous = bar_handler(&weak, |bar, window, cx| {
+            bar.move_active(Direction::Prev, window, cx)
+        });
+        let on_next = bar_handler(&weak, |bar, window, cx| {
+            bar.move_active(Direction::Next, window, cx)
+        });
         let toggle_option = weak.clone();
         let on_toggle = move |option: MatchOption, window: &mut Window, cx: &mut App| {
             if let Some(bar) = toggle_option.upgrade() {
                 bar.update(cx, |bar, cx| bar.toggle_option(option, window, cx));
             }
         };
-        let replace = weak.clone();
-        let on_replace = move |window: &mut Window, cx: &mut App| {
-            if let Some(bar) = replace.upgrade() {
-                bar.update(cx, |bar, cx| bar.replace_next(window, cx));
-            }
-        };
-        let replace_all = weak.clone();
-        let on_replace_all = move |window: &mut Window, cx: &mut App| {
-            if let Some(bar) = replace_all.upgrade() {
-                bar.update(cx, |bar, cx| bar.replace_all(window, cx));
-            }
-        };
+        let on_replace = bar_handler(&weak, |bar, window, cx| bar.replace_next(window, cx));
+        let on_replace_all = bar_handler(&weak, |bar, window, cx| bar.replace_all(window, cx));
 
         let mut search_input = SearchInput::new(
             self.config.id_prefix,
@@ -486,7 +465,9 @@ impl FindBar {
                 )
                 .label("替换")
                 .selected(self.show_replace)
-                .on_action_click(DeployDocumentReplace, on_toggle_replace),
+                .on_action_click(DeployDocumentReplace, move |_, window, cx| {
+                    replace_toggle(window, cx)
+                }),
             );
         }
         let row = div()
@@ -543,6 +524,19 @@ impl FindBar {
 }
 
 // ═══ FindBar actions（keymap 搜索上下文绑定）═══
+
+/// 把查找栏方法包装为按钮回调；查找栏已释放时忽略。
+fn bar_handler(
+    weak: &WeakEntity<FindBar>,
+    handler: impl Fn(&mut FindBar, &mut Window, &mut Context<FindBar>) + 'static,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let weak = weak.clone();
+    move |window: &mut Window, cx: &mut App| {
+        if let Some(bar) = weak.upgrade() {
+            bar.update(cx, |bar, cx| handler(bar, window, cx));
+        }
+    }
+}
 
 impl FindBar {
     fn handle_deploy(

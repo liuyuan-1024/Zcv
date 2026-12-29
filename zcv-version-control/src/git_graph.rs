@@ -9,9 +9,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gpui::{
     App, Axis, Bounds, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
     Focusable, Font, InteractiveElement, IntoElement, IsZero, MouseButton, PathBuilder, Pixels,
-    Point, Render, Rgba, ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement,
-    Styled, Subscription, Task, TextRun, WeakEntity, Window, canvas, div, point, prelude::*, px,
-    uniform_list,
+    Point, Render, Rgba, ScrollHandle, ScrollStrategy, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Subscription, Task, TextRun, WeakEntity, Window, canvas,
+    div, point, prelude::*, px, uniform_list,
 };
 use zcv_actions::{Backtab, DeployDocumentFind, FindNext, FindPrevious, Tab};
 use zcv_git::GraphCommit;
@@ -26,7 +26,7 @@ use zcv_theme::{
 };
 use zcv_ui::{
     Badge, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, DividerTone, ListItem,
-    MouseInteraction, ResizeEdge, Scrollbar, TooltipSpec, UniformListScroll,
+    MouseInteraction, ResizeEdge, Scrollbar, TooltipSpec, UniformListScroll, centered_empty_state,
 };
 use zcv_workspace::{
     Direction, Item, ItemHandle, SearchEvent, SearchableItem, SearchableItemHandle,
@@ -431,16 +431,7 @@ impl Render for GitGraphView {
             } else {
                 "暂无提交历史"
             };
-            return root.child(
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .text_color(colors.text_placeholder)
-                    .child(message),
-            );
+            return root.child(centered_empty_state(cx).child(message));
         }
 
         let has_query = !self.find_bar.read(cx).query_text(cx).is_empty();
@@ -1255,22 +1246,37 @@ fn render_commit_column(
     }
 
     column.child(
-        div()
-            .id(ElementId::Name(
-                format!("git-graph-subject-{}", commit.oid).into(),
-            ))
-            .flex_1()
-            .min_w_0()
-            .p(scale::S2)
-            .overflow_hidden()
-            .truncate()
-            .text_color(colors.text)
-            .when_some(
-                TooltipSpec::from_lines([&commit.subject]).build(cx),
-                |el, build| el.tooltip(build),
-            )
-            .child(commit.subject.clone()),
+        truncated_cell(
+            format!("git-graph-subject-{}", commit.oid),
+            commit.subject.clone(),
+            &commit.subject,
+            colors.text,
+            cx,
+        )
+        .flex_1(),
     )
+}
+
+/// 列内单行截断文本：tooltip 展示完整值。
+fn truncated_cell(
+    id: String,
+    text: String,
+    full_text: &str,
+    text_color: Rgba,
+    cx: &App,
+) -> Stateful<Div> {
+    div()
+        .id(ElementId::Name(id.into()))
+        .min_w_0()
+        .p(scale::S2)
+        .overflow_hidden()
+        .truncate()
+        .text_color(text_color)
+        .when_some(
+            TooltipSpec::from_lines([full_text]).build(cx),
+            |el, build| el.tooltip(build),
+        )
+        .child(text)
 }
 
 /// 文本列（作者 / 相对时间）：独立列宽，内容截断时通过 tooltip 查看完整值。
@@ -1284,19 +1290,13 @@ fn render_muted_column(
     graph_column(width, colors, true)
         .min_w_0()
         .overflow_hidden()
-        .child(
-            div()
-                .id(ElementId::Name(id.into()))
-                .min_w_0()
-                .p(scale::S2)
-                .overflow_hidden()
-                .truncate()
-                .text_color(colors.text_muted)
-                .when_some(TooltipSpec::from_lines([&text]).build(cx), |el, build| {
-                    el.tooltip(build)
-                })
-                .child(text),
-        )
+        .child(truncated_cell(
+            id,
+            text.clone(),
+            &text,
+            colors.text_muted,
+            cx,
+        ))
 }
 
 /// 短哈希列：展示短值，tooltip 保留完整 OID。
@@ -1306,18 +1306,14 @@ fn render_sha_column(oid: &str, colors: &ThemeColors, width: Pixels, cx: &App) -
         .min_w_0()
         .overflow_hidden()
         .child(
-            div()
-                .id(ElementId::Name(format!("git-graph-sha-{oid}").into()))
-                .min_w_0()
-                .p(scale::S2)
-                .overflow_hidden()
-                .truncate()
-                .text_color(colors.text_muted)
-                .font(typography::content_font())
-                .when_some(TooltipSpec::from_lines([oid]).build(cx), |el, build| {
-                    el.tooltip(build)
-                })
-                .child(short_sha),
+            truncated_cell(
+                format!("git-graph-sha-{oid}"),
+                short_sha,
+                oid,
+                colors.text_muted,
+                cx,
+            )
+            .font(typography::content_font()),
         )
 }
 

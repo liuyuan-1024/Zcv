@@ -223,16 +223,7 @@ fn render_repository_header(
                 .child(repository_picker),
         )
         .when_some(branch, |header, branch| {
-            header.child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .max_w_full()
-                    .items_center()
-                    .gap(scale::S6)
-                    .child(div().flex_none().text_color(colors.text_muted).child("/"))
-                    .child(div().min_w_0().child(branch)),
-            )
+            header.child(div().flex_none().max_w_full().min_w_0().child(branch))
         })
         .children(actions)
 }
@@ -245,62 +236,51 @@ fn render_remote_operations(
     let mut buttons = bar_actions();
     let busy = state.operation.is_some();
     let operation_label = remote_operation_label(&state);
-    if state.behind > 0 {
+    // 远程操作进行中时三个按钮共用同一条进度提示并一起禁用。
+    let operation_button = |button: Button, idle_label, kind| {
         let weak = weak.clone();
-        buttons = buttons.child(
+        button
+            .label(operation_label.unwrap_or(idle_label))
+            .disabled(busy)
+            .on_click(move |_, window, cx| {
+                if let Some(panel) = weak.upgrade() {
+                    panel.update(cx, |panel, cx| panel.run_git_operation(kind, window, cx));
+                }
+            })
+    };
+    if state.behind > 0 {
+        buttons = buttons.child(operation_button(
             Button::icon_text(
                 "version-control-git-pull",
                 "icons/arrow_down.svg",
                 state.behind.to_string(),
                 ButtonSize::Compact,
-            )
-            .label(operation_label.unwrap_or("拉取"))
-            .disabled(busy)
-            .on_click(move |_, window, cx| {
-                if let Some(panel) = weak.upgrade() {
-                    panel.update(cx, |panel, cx| {
-                        panel.run_git_operation(GitOperationKind::Pull, window, cx);
-                    });
-                }
-            }),
-        );
+            ),
+            "拉取",
+            GitOperationKind::Pull,
+        ));
     }
     if state.ahead > 0 {
-        let weak = weak.clone();
-        buttons = buttons.child(
+        buttons = buttons.child(operation_button(
             Button::icon_text(
                 "version-control-git-push",
                 "icons/arrow_up.svg",
                 state.ahead.to_string(),
                 ButtonSize::Compact,
-            )
-            .label(operation_label.unwrap_or("推送"))
-            .disabled(busy)
-            .on_click(move |_, window, cx| {
-                if let Some(panel) = weak.upgrade() {
-                    panel.update(cx, |panel, cx| {
-                        panel.run_git_operation(GitOperationKind::Push, window, cx);
-                    });
-                }
-            }),
-        );
+            ),
+            "推送",
+            GitOperationKind::Push,
+        ));
     }
-    buttons.child(
+    buttons.child(operation_button(
         Button::icon(
             "version-control-git-fetch",
             "icons/arrow_circle.svg",
             ButtonSize::Compact,
-        )
-        .label(operation_label.unwrap_or("获取远程更新"))
-        .disabled(busy)
-        .on_click(move |_, window, cx| {
-            if let Some(panel) = weak.upgrade() {
-                panel.update(cx, |panel, cx| {
-                    panel.run_git_operation(GitOperationKind::Fetch, window, cx);
-                });
-            }
-        }),
-    )
+        ),
+        "获取远程更新",
+        GitOperationKind::Fetch,
+    ))
 }
 
 fn remote_operation_label(state: &RemoteOperationState) -> Option<&'static str> {

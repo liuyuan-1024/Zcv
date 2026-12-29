@@ -331,7 +331,7 @@ impl MultiBuffer {
             &self.state.excerpts,
             &self.state.diff_transforms,
             &self.state.path_keys,
-            self.state.sources.as_slice(),
+            Sources::Workspace(self.state.sources.as_slice()),
             &self.state.source_indices,
             anchor,
         )
@@ -347,7 +347,7 @@ impl MultiBuffer {
             &self.state.excerpts,
             &self.state.diff_transforms,
             &self.state.path_keys,
-            self.state.sources.as_slice(),
+            Sources::Workspace(self.state.sources.as_slice()),
             &self.state.source_indices,
             anchor,
         )

@@ -286,7 +286,16 @@ impl Divider {
         on_reset: impl Fn(&mut App) + 'static,
         cx: &App,
     ) -> Stateful<Div> {
-        let id = id.into();
+        Self::resize_handle_inner(id.into(), edge, active, Box::new(on_reset), cx)
+    }
+
+    fn resize_handle_inner(
+        id: ElementId,
+        edge: ResizeEdge,
+        active: bool,
+        on_reset: Box<dyn Fn(&mut App)>,
+        cx: &App,
+    ) -> Stateful<Div> {
         let group = SharedString::from(format!("resize-handle-{id:?}"));
         let hover_color = Self::resize_color(false, cx);
         let active_color = Self::resize_color(true, cx);

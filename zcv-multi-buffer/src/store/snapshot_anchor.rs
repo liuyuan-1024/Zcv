@@ -68,7 +68,7 @@ impl MultiBufferSnapshot {
         };
         anchor_source_path(
             &self.path_keys,
-            &self.excerpt_sources,
+            Sources::Snapshot(&self.excerpt_sources),
             &self.source_indices,
             anchor,
         )
@@ -85,7 +85,7 @@ impl MultiBufferSnapshot {
             &self.excerpts,
             &self.diff_transforms,
             &self.path_keys,
-            &self.excerpt_sources,
+            Sources::Snapshot(&self.excerpt_sources),
             &self.source_indices,
             anchor,
         )
@@ -103,7 +103,7 @@ impl MultiBufferSnapshot {
             &self.excerpts,
             &self.diff_transforms,
             &self.path_keys,
-            &self.excerpt_sources,
+            Sources::Snapshot(&self.excerpt_sources),
             &self.source_indices,
             anchor,
         )

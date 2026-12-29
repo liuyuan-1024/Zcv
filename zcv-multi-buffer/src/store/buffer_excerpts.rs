@@ -111,7 +111,14 @@ impl MultiBuffer {
         excerpts: impl IntoIterator<Item = (PathKey, ExcerptRange)>,
         has_suffix: bool,
     ) -> Vec<Excerpt> {
-        let excerpts = excerpts.into_iter();
+        self.build_entries_for_excerpts_inner(&mut excerpts.into_iter(), has_suffix)
+    }
+
+    fn build_entries_for_excerpts_inner(
+        &mut self,
+        excerpts: &mut dyn Iterator<Item = (PathKey, ExcerptRange)>,
+        has_suffix: bool,
+    ) -> Vec<Excerpt> {
         let mut entries = Vec::with_capacity(excerpts.size_hint().0);
         for (path, excerpt) in excerpts {
             let source_id = excerpt.source.entity_id();

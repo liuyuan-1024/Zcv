@@ -221,6 +221,15 @@ impl TabBar {
         window: &Window,
         children: impl IntoIterator<Item = AnyElement>,
     ) -> impl gpui::IntoElement {
+        self.render_inner(cx, window, &mut children.into_iter())
+    }
+
+    fn render_inner(
+        self,
+        cx: &App,
+        window: &Window,
+        children: &mut dyn Iterator<Item = AnyElement>,
+    ) -> Div {
         let trailing = self.trailing;
         let active_tab = self.active_tab;
         let fade_bg = self.fade_bg.unwrap_or_else(|| color::current(cx).canvas);

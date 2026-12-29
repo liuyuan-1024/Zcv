@@ -4,8 +4,8 @@
 //! 这里只负责把内容挂到窗口浮层层。
 
 use gpui::{
-    Anchor, App, AvailableSpace, Bounds, Div, MouseButton, MouseDownEvent, Pixels, Point, Window,
-    anchored, canvas, deferred, div, point, prelude::*, px, size,
+    Anchor, AnyElement, App, AvailableSpace, Bounds, Div, MouseButton, MouseDownEvent, Pixels,
+    Point, Window, anchored, canvas, deferred, div, point, prelude::*, px, size,
 };
 use zcv_theme::scale;
 
@@ -104,6 +104,10 @@ impl Overlay<'_> {
 
     /// 延迟绘制并拦截面板内的点击，宽度收缩在窗口内。
     pub fn child(self, content: impl IntoElement) -> Div {
+        self.child_inner(content.into_any_element())
+    }
+
+    fn child_inner(self, content: AnyElement) -> Div {
         let window = self.window;
         let margin = scale::to_pixels(scale::S6, window);
         let viewport = window.viewport_size();

@@ -1065,8 +1065,12 @@ impl WrapPatch {
     }
 
     fn compose(&self, next: impl IntoIterator<Item = WrapEdit>) -> Self {
+        self.compose_inner(&mut next.into_iter())
+    }
+
+    fn compose_inner(&self, next: &mut dyn Iterator<Item = WrapEdit>) -> Self {
         let mut old = self.edits.iter().cloned().peekable();
-        let mut next = next.into_iter().peekable();
+        let mut next = next.peekable();
         let mut composed = Vec::new();
         let mut old_position = 0usize;
         let mut new_position = 0usize;

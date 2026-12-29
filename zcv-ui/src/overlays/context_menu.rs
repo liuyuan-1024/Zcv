@@ -898,6 +898,17 @@ impl ContextMenu {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
+        self.panel_chrome_inner(state, &mut rows.into_iter(), child, window, cx)
+    }
+
+    fn panel_chrome_inner(
+        &self,
+        state: &PanelState,
+        rows: &mut dyn Iterator<Item = AnyElement>,
+        child: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let viewport = window.viewport_size();
         let outer_padding = scale::to_pixels(scale::S4, window) * 2.0 + px(2.0);
         // 长菜单保留窗口上下文；边框和内边距也计入高度预算。

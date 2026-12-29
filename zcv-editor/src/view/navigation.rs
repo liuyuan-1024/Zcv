@@ -33,7 +33,17 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let motion = motion.into();
+        self.move_selections_inner(direction, motion.into(), extend, window, cx);
+    }
+
+    fn move_selections_inner(
+        &mut self,
+        direction: MovementDirection,
+        motion: Motion,
+        extend: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let selections = self.resolved_selections(cx);
         let display_snapshot = self.display_snapshot(cx);
         let text_style = window.text_style();

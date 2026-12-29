@@ -1851,22 +1851,15 @@ fn source_content_neighbor(
 /// 组合锚点保存源 `zcv_text::Anchor`，解析时必须用当前源快照把锚点版本推进到当前坐标。
 trait SourceTexts {
     fn source_text(&self, source_index: usize) -> Option<&Snapshot>;
-    fn source_path(&self, source_index: usize) -> Option<&PathKey>;
 }
 
 impl SourceTexts for [ExcerptSource] {
-    fn source_path(&self, source_index: usize) -> Option<&PathKey> {
-        self.get(source_index).map(|source| &source.path)
-    }
     fn source_text(&self, source_index: usize) -> Option<&Snapshot> {
         self.get(source_index).map(|source| &source.text)
     }
 }
 
 impl SourceTexts for TreeMap<usize, ExcerptSourceSnapshot> {
-    fn source_path(&self, source_index: usize) -> Option<&PathKey> {
-        self.get(&source_index).map(|source| &source.path)
-    }
     fn source_text(&self, source_index: usize) -> Option<&Snapshot> {
         self.get(&source_index).map(|source| &source.text)
     }
@@ -1883,6 +1876,13 @@ enum Sources<'a> {
 }
 
 impl<'a> Sources<'a> {
+    fn source_path(self, source_index: usize) -> Option<&'a PathKey> {
+        match self {
+            Self::Workspace(sources) => sources.get(source_index).map(|source| &source.path),
+            Self::Snapshot(sources) => sources.get(&source_index).map(|source| &source.path),
+        }
+    }
+
     fn source_text(self, source_index: usize) -> Option<&'a Snapshot> {
         match self {
             Self::Workspace(sources) => sources.get(source_index).map(|source| &source.text),
@@ -1892,12 +1892,6 @@ impl<'a> Sources<'a> {
 }
 
 impl SourceTexts for Sources<'_> {
-    fn source_path(&self, source_index: usize) -> Option<&PathKey> {
-        match self {
-            Self::Workspace(sources) => sources.source_path(source_index),
-            Self::Snapshot(sources) => sources.source_path(source_index),
-        }
-    }
     fn source_text(&self, source_index: usize) -> Option<&Snapshot> {
         (*self).source_text(source_index)
     }
@@ -2032,9 +2026,9 @@ impl SeekTarget<'_, ExcerptSummary, ExcerptSummary> for AnchorSeekTarget<'_> {
     }
 }
 
-fn anchor_source_path<'a, S: SourceTexts + ?Sized>(
+fn anchor_source_path<'a>(
     path_keys: &'a [PathKey],
-    sources: &'a S,
+    sources: Sources<'a>,
     source_indices: &HashMap<EntityId, usize>,
     anchor: &ExcerptAnchor,
 ) -> Option<&'a PathKey> {
@@ -2045,8 +2039,8 @@ fn anchor_source_path<'a, S: SourceTexts + ?Sized>(
         .or_else(|| path_keys.get(anchor.path.get() as usize))
 }
 
-fn source_for_id<'a, S: SourceTexts + ?Sized>(
-    sources: &'a S,
+fn source_for_id<'a>(
+    sources: Sources<'a>,
     indices: &HashMap<EntityId, usize>,
     id: Option<EntityId>,
 ) -> Option<&'a Snapshot> {
@@ -2062,11 +2056,8 @@ fn stable_excerpt_text_cmp(
     left: &ExcerptAnchor,
     right: &ExcerptAnchor,
 ) -> Ordering {
-    let Some(source) = source_for_id(
-        &snapshot.excerpt_sources,
-        &snapshot.source_indices,
-        left.source_id,
-    ) else {
+    let sources = Sources::Snapshot(&snapshot.excerpt_sources);
+    let Some(source) = source_for_id(sources, &snapshot.source_indices, left.source_id) else {
         return Ordering::Equal;
     };
     let cmp = source.stable_anchor_cmp(&left.text_anchor, &right.text_anchor);
@@ -2075,14 +2066,10 @@ fn stable_excerpt_text_cmp(
     }
     match (left.diff_base_anchor, right.diff_base_anchor) {
         (Some(left), Some(right)) => left.source_id.cmp(&right.source_id).then_with(|| {
-            source_for_id(
-                &snapshot.excerpt_sources,
-                &snapshot.source_indices,
-                Some(left.source_id),
-            )
-            .map_or(Ordering::Equal, |source| {
-                source.stable_anchor_cmp(&left.text_anchor, &right.text_anchor)
-            })
+            source_for_id(sources, &snapshot.source_indices, Some(left.source_id))
+                .map_or(Ordering::Equal, |source| {
+                    source.stable_anchor_cmp(&left.text_anchor, &right.text_anchor)
+                })
         }),
         (Some(_), None) => {
             if right.text_anchor.affinity() == Affinity::Before {
@@ -2104,11 +2091,11 @@ fn stable_excerpt_text_cmp(
 
 /// 先沿输入树解析工作区 Anchor，再在对应输入位置定位输出变换。
 /// 删除侧只额外携带基线 Anchor，不改变逻辑窗口的身份或索引。
-fn resolve_anchor_in_mappings<S: SourceTexts + ?Sized>(
+fn resolve_anchor_in_mappings(
     excerpts: &SumTree<Excerpt>,
     tree: &SumTree<DiffTransform>,
     path_keys: &[PathKey],
-    sources: &S,
+    sources: Sources<'_>,
     source_indices: &HashMap<EntityId, usize>,
     anchor: &MultiBufferAnchor,
 ) -> TextResult<AnchorResolution> {

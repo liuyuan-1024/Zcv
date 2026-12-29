@@ -39,7 +39,7 @@ members = [
 ]
 resolver = "3"
 [workspace.package]
-version = "0.13.77"
+version = "0.13.78"
 edition = "2024"
 
 [workspace.lints.rust]
@@ -225,7 +225,7 @@ serde_json = { opt-level = 3 }
 
 [profile.release]
 opt-level = "z"
-lto = "fat"
+lto = "thin"
 codegen-units = 1
 panic = "abort"
 debug = "full"

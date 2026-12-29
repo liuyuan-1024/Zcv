@@ -58,7 +58,7 @@ pub use pane_group::{PaneAxis, PaneGroup, PaneGroupNode, PaneSurface, SplitDirec
 pub use pane_toolbar::{
     PaneToolbar, PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView,
 };
-pub use panel::{Panel, PanelEvent, PanelHandle, PanelMaximization};
+pub use panel::{Panel, PanelEvent, PanelHandle};
 pub use panel_buttons::PanelButtons;
 pub use persistence::WorkspaceStorage;
 pub use preview::{

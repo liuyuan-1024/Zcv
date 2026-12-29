@@ -21,8 +21,8 @@ use zcv_theme::scale;
 use zcv_ui::{Button, ButtonSize, OUTER_INSET, ToastKind};
 use zcv_workspace::{
     DockPosition, ItemHandle, Pane, PaneAxis, PaneEvent, PaneGroup, PaneGroupNode, PaneSplitState,
-    PaneSurface, Panel, PanelEvent, PanelMaximization, SerializedItemProvider, SplitDirection,
-    Workspace, register_serialized_item_provider,
+    PaneSurface, Panel, PanelEvent, SerializedItemProvider, SplitDirection, Workspace,
+    register_serialized_item_provider,
 };
 
 use crate::{TerminalBuilder, TerminalView};
@@ -114,7 +114,6 @@ type ContentHeight = dyn Fn(&mut Window, &mut App) -> Pixels;
 
 struct TerminalPanel {
     default_content_height: Box<ContentHeight>,
-    maximization: Entity<PanelMaximization>,
     project: Entity<Project>,
     workspace: WeakEntity<Workspace>,
     pane_group: PaneGroup,
@@ -159,7 +158,6 @@ impl TerminalPanel {
         let initial_pane = cx.new(|cx| Pane::new(project.clone(), cx));
         let mut panel = TerminalPanel {
             default_content_height: Box::new(default_content_height),
-            maximization: cx.new(|_| PanelMaximization::default()),
             project,
             workspace,
             pane_group: PaneGroup::new(initial_pane.clone()),
@@ -676,10 +674,6 @@ impl Panel for TerminalPanel {
         let card_height = (self.default_content_height)(window, cx);
         let gap = window.pixel_snap(scale::to_pixels(OUTER_INSET, window));
         window.pixel_snap(card_height) + gap
-    }
-
-    fn maximization(&self, _cx: &App) -> Option<Entity<PanelMaximization>> {
-        Some(self.maximization.clone())
     }
 
     fn renders_own_surface(&self) -> bool {

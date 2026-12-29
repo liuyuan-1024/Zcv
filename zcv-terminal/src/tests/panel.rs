@@ -154,7 +154,9 @@ fn terminal_creation_failure_keeps_panel_empty_and_controls_available(cx: &mut T
     cx.simulate_click(restore.center(), Modifiers::default());
     cx.run_until_parked();
     cx.refresh().unwrap();
-    assert!(!cx.read_entity(&panel, |p, cx| p.maximization.read(cx).is_maximized()));
+    assert!(!cx.read_entity(&workspace, |w, cx| {
+        w.dock(DockPosition::Bottom).read(cx).is_maximized()
+    }));
 }
 
 #[gpui::test]
@@ -225,8 +227,8 @@ fn closing_terminal_tabs_activates_the_remaining_tab_then_hides_the_panel(cx: &m
     cx.run_until_parked();
     assert!(cx.read_entity(&pane, |p, _| p.is_empty()));
     assert!(cx.read_entity(&workspace, |w, cx| {
-        !w.dock(DockPosition::Bottom).read(cx).is_open()
-            && panel.read(cx).maximization.read(cx).is_maximized()
+        let dock = w.dock(DockPosition::Bottom).read(cx);
+        !dock.is_open() && dock.is_maximized()
     }));
 }
 
@@ -253,7 +255,9 @@ fn terminal_maximize_button_preserves_session_and_side_dock_omits_it(cx: &mut Te
     vcx.simulate_click(maximize.center(), Modifiers::default());
     vcx.run_until_parked();
     vcx.refresh().unwrap();
-    assert!(vcx.read_entity(&panel, |p, cx| p.maximization.read(cx).is_maximized()));
+    assert!(vcx.read_entity(&workspace, |w, cx| {
+        w.dock(DockPosition::Bottom).read(cx).is_maximized()
+    }));
 
     let restore = vcx
         .debug_bounds("panel-restore-terminal")
@@ -263,7 +267,9 @@ fn terminal_maximize_button_preserves_session_and_side_dock_omits_it(cx: &mut Te
     vcx.refresh().unwrap();
     assert_eq!(vcx.debug_bounds("workspace-dock-Bottom").unwrap(), normal);
     assert!(vcx.debug_bounds("panel-maximize-terminal").is_some());
-    assert!(!vcx.read_entity(&panel, |p, cx| p.maximization.read(cx).is_maximized()));
+    assert!(!vcx.read_entity(&workspace, |w, cx| {
+        w.dock(DockPosition::Bottom).read(cx).is_maximized()
+    }));
     vcx.read_entity(&pane, |pane, cx| {
         assert_eq!(pane.tabs().len(), 1);
         let active = pane.active_item().unwrap();

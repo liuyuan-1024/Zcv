@@ -271,7 +271,7 @@ impl Workspace {
             )
         });
 
-        // dock 开合变化时节流保存布局（覆盖所有打开/折叠路径）。
+        // dock 开合与缩放事件（节流保存布局）。
         let dock_layout_subscriptions: Vec<Subscription> = [&left_dock, &right_dock, &bottom_dock]
             .iter()
             .map(|dock| {
@@ -1188,7 +1188,7 @@ impl Workspace {
 
     /// 注册面板：类型擦除后加入对应 Dock，并接线面板生命周期事件。
     ///
-    /// `Close` 隐藏所属 Dock，`StateChanged` 保存布局；宿主为面板组合布局控件。
+    /// `Close` 隐藏所属 Dock，`StateChanged` 保存布局；底部 Dock 自动注入最大化/还原控件。
     /// 接线随注册一起完成，任何注册路径都不会遗漏事件处理。
     pub fn register_panel<P: Panel>(
         &mut self,
@@ -1222,13 +1222,10 @@ impl Workspace {
             },
         );
         self._subscriptions.push(panel_focus);
-        if position == DockPosition::Bottom
-            && let Some(maximization) = entity.read(cx).maximization(cx)
-        {
-            let presentation = cx.observe(&maximization, |_, _, cx| cx.notify());
-            self._subscriptions.push(presentation);
+        if position == DockPosition::Bottom {
             let owner = cx.weak_entity();
-            let controls = cx.new(|cx| PanelControls::new(owner, &entity, maximization, cx));
+            let controls =
+                cx.new(|cx| PanelControls::new(owner, dock.clone(), P::persistent_name(), cx));
             entity.update(cx, |panel, cx| {
                 panel.set_panel_controls(controls.into(), cx);
             });
@@ -1353,29 +1350,20 @@ impl Workspace {
     }
 
     fn maximized_panel(&self, cx: &App) -> Option<Arc<dyn PanelHandle>> {
-        let panel = self.bottom_dock.read(cx).visible_panel()?;
-        let maximization = panel.maximization(cx)?;
-        maximization.read(cx).is_maximized().then(|| panel.clone())
+        let dock = self.bottom_dock.read(cx);
+        dock.is_maximized()
+            .then(|| dock.visible_panel().cloned())
+            .flatten()
     }
 
-    pub(crate) fn toggle_panel_maximized(
-        &mut self,
-        panel_id: EntityId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn toggle_bottom_maximized(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dock = self.bottom_dock.clone();
-        let index = dock
-            .read(cx)
-            .panels()
-            .iter()
-            .position(|panel| panel.panel_id() == panel_id)
-            .expect("放大目标必须是已注册的底部面板");
-        let maximization = dock.read(cx).panels()[index]
-            .maximization(cx)
-            .expect("目标面板必须提供放大能力");
-        maximization.update(cx, |state, cx| state.toggle(cx));
+        let Some(index) = dock.read(cx).active_panel_index() else {
+            return;
+        };
+        dock.update(cx, |dock, cx| dock.toggle_maximized(cx));
         self.show_panel(dock, index, window, cx);
+        cx.notify();
     }
 
     pub(crate) fn focus_center_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {

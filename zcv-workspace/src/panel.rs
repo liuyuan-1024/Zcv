@@ -11,23 +11,6 @@ use gpui::{
 mod controls;
 pub(crate) use controls::PanelControls;
 
-/// 面板按需提供的放大能力；状态随面板存活，不随 Dock 显隐而重置。
-#[derive(Default)]
-pub struct PanelMaximization {
-    maximized: bool,
-}
-
-impl PanelMaximization {
-    pub fn is_maximized(&self) -> bool {
-        self.maximized
-    }
-
-    pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        self.maximized = !self.maximized;
-        cx.notify();
-    }
-}
-
 // ═══ 面板事件 ═════════════════════════════════════════════════════
 
 /// 面板对外发出的事件；宿主在注册面板时订阅并统一处理。
@@ -41,7 +24,7 @@ pub enum PanelEvent {
 
 // ═══ Panel trait ═══════════════════════════════════════════════════
 
-/// 面板核心接口。每个面板是一个独立 Entity<T: Panel>。
+/// 面板核心接口。每个面板是一个独立 `Entity<T: Panel>`。
 pub trait Panel: Render + Sized + EventEmitter<PanelEvent> {
     /// 普通侧栏共享默认宽度，具有内容尺寸要求的面板在布局阶段测量。
     fn default_size(&self, _window: &mut Window, _cx: &mut App) -> Pixels {
@@ -65,12 +48,7 @@ pub trait Panel: Render + Sized + EventEmitter<PanelEvent> {
         self.focus_handle(cx)
     }
 
-    /// 放大是显式可选能力；当前仅由底部面板消费，普通侧边面板不提供。
-    fn maximization(&self, _cx: &App) -> Option<Entity<PanelMaximization>> {
-        None
-    }
-
-    /// 面板是否自行渲染卡片表面（如内嵌 `PaneGroup` 的底部面板）；
+    /// 面板是否自行渲染卡片表面（如内嵌 `PaneGroup` 的底部终端面板）；
     /// 返回 `true` 时 Dock 与最大化容器不再在外层包裹统一表面，避免遮盖分屏卡片间距。
     fn renders_own_surface(&self) -> bool {
         false
@@ -81,13 +59,13 @@ pub trait Panel: Render + Sized + EventEmitter<PanelEvent> {
         Vec::new()
     }
 
-    /// 接收宿主提供的面板级布局控件（如底栏最大化/还原按钮），由面板自行锚定到当前活跃标签栏。
+    /// 接收宿主提供的底部面板布局控件（如最大化/还原按钮），由面板自行锚定到当前活跃标签栏。
     fn set_panel_controls(&mut self, _controls: AnyView, _cx: &mut Context<Self>) {}
 
     /// 激活/停用回调。
     fn set_active(&mut self, _active: bool, _window: &mut Window, _cx: &mut Context<Self>) {}
 
-    /// 面板自持状态的序列化（如终端的会话列表）；None 表示无状态可持久化。
+    /// 面板自持状态的序列化（如终端的会话列表）；`None` 表示无状态可持久化。
     fn serialized_state(&self, _cx: &App) -> Option<serde_json::Value> {
         None
     }
@@ -109,7 +87,6 @@ pub trait Panel: Render + Sized + EventEmitter<PanelEvent> {
 pub trait PanelHandle: Send + Sync {
     fn panel_id(&self) -> EntityId;
     fn default_size(&self, window: &mut Window, cx: &mut App) -> Pixels;
-    fn maximization(&self, cx: &App) -> Option<Entity<PanelMaximization>>;
     fn renders_own_surface(&self, cx: &App) -> bool;
     fn leaf_bounds(&self, cx: &App) -> Vec<Bounds<Pixels>>;
     fn icon(&self) -> &'static str;
@@ -118,7 +95,7 @@ pub trait PanelHandle: Send + Sync {
     fn focus_handle(&self, cx: &App) -> FocusHandle;
     fn activation_focus_handle(&self, cx: &App) -> FocusHandle;
     fn set_active(&self, active: bool, window: &mut Window, cx: &mut App);
-    /// 面板自持状态的序列化；None 表示无状态可持久化。
+    /// 面板自持状态的序列化；`None` 表示无状态可持久化。
     fn serialized_state(&self, cx: &App) -> Option<serde_json::Value>;
     /// 恢复面板自持状态。
     fn restore_state(
@@ -139,10 +116,6 @@ impl<T: Panel + 'static> PanelHandle for Entity<T> {
 
     fn panel_id(&self) -> EntityId {
         self.entity_id()
-    }
-
-    fn maximization(&self, cx: &App) -> Option<Entity<PanelMaximization>> {
-        self.read(cx).maximization(cx)
     }
 
     fn renders_own_surface(&self, cx: &App) -> bool {

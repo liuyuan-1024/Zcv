@@ -1,39 +1,36 @@
-//! 宿主提供的面板布局控件，不依赖具体面板或停靠位置。
+//! 宿主提供的底部 Dock 最大化/还原控件，直接观察 `Dock` 自身状态。
 
-use gpui::{Context, Entity, EntityId, Render, Subscription, WeakEntity, Window, div, prelude::*};
+use gpui::{Context, Entity, Render, Subscription, WeakEntity, Window, div, prelude::*};
 use zcv_ui::{Button, ButtonSize};
 
-use super::{Panel, PanelMaximization};
-use crate::Workspace;
+use crate::{Dock, Workspace};
 
 pub(crate) struct PanelControls {
     workspace: WeakEntity<Workspace>,
-    panel_id: EntityId,
+    dock: Entity<Dock>,
     name: &'static str,
-    maximization: Entity<PanelMaximization>,
     _subscription: Subscription,
 }
 
 impl PanelControls {
-    pub(crate) fn new<P: Panel>(
+    pub(crate) fn new(
         workspace: WeakEntity<Workspace>,
-        panel: &Entity<P>,
-        maximization: Entity<PanelMaximization>,
+        dock: Entity<Dock>,
+        name: &'static str,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
             workspace,
-            panel_id: panel.entity_id(),
-            name: P::persistent_name(),
-            _subscription: cx.observe(&maximization, |_, _, cx| cx.notify()),
-            maximization,
+            _subscription: cx.observe(&dock, |_, _, cx| cx.notify()),
+            dock,
+            name,
         }
     }
 }
 
 impl Render for PanelControls {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let maximized = self.maximization.read(cx).is_maximized();
+        let maximized = self.dock.read(cx).is_maximized();
         let name = self.name;
         div()
             .debug_selector(move || {
@@ -56,7 +53,7 @@ impl Render for PanelControls {
                 .on_click(cx.listener(|controls, _, window, cx| {
                     if let Some(workspace) = controls.workspace.upgrade() {
                         workspace.update(cx, |workspace, cx| {
-                            workspace.toggle_panel_maximized(controls.panel_id, window, cx);
+                            workspace.toggle_bottom_maximized(window, cx);
                         });
                     }
                 })),

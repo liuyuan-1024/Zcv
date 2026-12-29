@@ -107,7 +107,6 @@ impl Item for ConflictItem {
 }
 
 struct TestPanel {
-    maximization: Entity<crate::PanelMaximization>,
     activations: Vec<bool>,
     focus: FocusHandle,
     activation_focus: FocusHandle,
@@ -115,14 +114,10 @@ struct TestPanel {
 impl TestPanel {
     fn new(cx: &mut Context<Self>) -> Self {
         Self {
-            maximization: cx.new(|_| crate::PanelMaximization::default()),
             activations: Vec::new(),
             focus: cx.focus_handle(),
             activation_focus: cx.focus_handle(),
         }
-    }
-    fn is_maximized(&self, cx: &App) -> bool {
-        self.maximization.read(cx).is_maximized()
     }
 }
 impl EventEmitter<PanelEvent> for TestPanel {}
@@ -132,9 +127,6 @@ impl Panel for TestPanel {
     }
     fn set_active(&mut self, active: bool, _: &mut Window, _: &mut Context<Self>) {
         self.activations.push(active);
-    }
-    fn maximization(&self, _: &App) -> Option<Entity<crate::PanelMaximization>> {
-        Some(self.maximization.clone())
     }
     fn icon() -> &'static str {
         "icons/list_tree.svg"
@@ -754,7 +746,6 @@ fn maximized_panel_geometry_hiding_independence_and_deferred_activation(cx: &mut
 
     // 1. 最大化底栏保持左右侧栏和还原后的普通高度
     let panels: [Entity<TestPanel>; 3] = std::array::from_fn(|_| cx.new(TestPanel::new));
-    let bottom = panels[2].clone();
     let (workspace, cx) = cx.add_window_view(move |w, cx| {
         let mut ws = empty_workspace(test_languages(), w, cx);
         for (p, pos) in panels.into_iter().zip([
@@ -782,9 +773,7 @@ fn maximized_panel_geometry_hiding_independence_and_deferred_activation(cx: &mut
             > px(0.)
     );
 
-    workspace.update_in(cx, |ws, w, cx| {
-        ws.toggle_panel_maximized(bottom.entity_id(), w, cx)
-    });
+    workspace.update_in(cx, |ws, w, cx| ws.toggle_bottom_maximized(w, cx));
     cx.run_until_parked();
     cx.refresh().unwrap();
     let expanded = cx.debug_bounds("workspace-maximized-panel").unwrap();
@@ -812,9 +801,7 @@ fn maximized_panel_geometry_hiding_independence_and_deferred_activation(cx: &mut
         None
     );
 
-    workspace.update_in(cx, |ws, w, cx| {
-        ws.toggle_panel_maximized(bottom.entity_id(), w, cx)
-    });
+    workspace.update_in(cx, |ws, w, cx| ws.toggle_bottom_maximized(w, cx));
     cx.run_until_parked();
     cx.refresh().unwrap();
     assert_eq!(cx.debug_bounds("workspace-dock-Bottom").unwrap(), normal);
@@ -844,9 +831,7 @@ fn maximized_panel_geometry_hiding_independence_and_deferred_activation(cx: &mut
     });
     cx.update(|w, _| w.activate_window());
     cx.run_until_parked();
-    workspace.update_in(cx, |ws, w, cx| {
-        ws.toggle_panel_maximized(panel.entity_id(), w, cx)
-    });
+    workspace.update_in(cx, |ws, w, cx| ws.toggle_bottom_maximized(w, cx));
     cx.run_until_parked();
     cx.refresh().unwrap();
     let center_focus = cx.read_entity(&workspace, |ws, cx| ws.active_pane.read(cx).focus_handle());
@@ -855,11 +840,7 @@ fn maximized_panel_geometry_hiding_independence_and_deferred_activation(cx: &mut
     cx.run_until_parked();
     cx.read_entity(&workspace, |ws, cx| {
         let dock = ws.bottom_dock.read(cx);
-        assert!(
-            !dock.is_open()
-                && panel.read(cx).is_maximized(cx)
-                && dock.capture_state().size == Some(180.)
-        );
+        assert!(!dock.is_open() && dock.is_maximized() && dock.capture_state().size == Some(180.));
     });
     workspace.update_in(cx, |ws, w, cx| ws.open_panel("test-panel", w, cx));
     cx.refresh().unwrap();
@@ -883,7 +864,7 @@ fn maximized_panel_geometry_hiding_independence_and_deferred_activation(cx: &mut
 
     workspace.update_in(cx, |ws, w, cx| {
         ws.open_panel("test-panel", w, cx);
-        ws.toggle_panel_maximized(panel.entity_id(), w, cx);
+        ws.toggle_bottom_maximized(w, cx);
     });
     cx.run_until_parked();
     cx.refresh().unwrap();
@@ -895,7 +876,7 @@ fn maximized_panel_geometry_hiding_independence_and_deferred_activation(cx: &mut
         px(180.)
     );
 
-    // 3. 同 Dock 多面板独立最大化偏好 & 隐藏期间切换延迟激活
+    // 3. 底部 Dock 放大偏好归属 Dock 自身，隐藏期间切换延迟激活
     let panels: [Entity<TestPanel>; 2] = std::array::from_fn(|_| cx.new(TestPanel::new));
     let [first, second] = panels.clone();
     let (workspace, cx) = cx.add_window_view(move |w, cx| {
@@ -923,26 +904,10 @@ fn maximized_panel_geometry_hiding_independence_and_deferred_activation(cx: &mut
         [true, false]
     );
 
-    workspace.update_in(cx, |ws, w, cx| {
-        ws.toggle_panel_maximized(first.entity_id(), w, cx)
-    });
+    workspace.update_in(cx, |ws, w, cx| ws.toggle_bottom_maximized(w, cx));
     cx.refresh().unwrap();
     assert!(cx.debug_bounds("workspace-maximized-panel").is_some());
-    workspace.update_in(cx, |ws, w, cx| {
-        ws.toggle_panel_visibility_from_button(DockPosition::Bottom, 1, w, cx)
-    });
-    cx.refresh().unwrap();
-    assert!(cx.debug_bounds("workspace-maximized-panel").is_none());
-    assert!(
-        cx.read_entity(&first, |p, cx| p.is_maximized(cx))
-            && !cx.read_entity(&second, |p, cx| p.is_maximized(cx))
-    );
-
-    workspace.update_in(cx, |ws, w, cx| {
-        ws.toggle_panel_maximized(second.entity_id(), w, cx)
-    });
-    second.update(cx, |_, cx| cx.emit(PanelEvent::Close));
-    cx.run_until_parked();
+    assert!(cx.read_entity(&workspace, |ws, cx| ws.bottom_dock.read(cx).is_maximized()));
     workspace.update_in(cx, |ws, w, cx| {
         ws.toggle_panel_visibility_from_button(DockPosition::Bottom, 0, w, cx)
     });
@@ -954,5 +919,4 @@ fn maximized_panel_geometry_hiding_independence_and_deferred_activation(cx: &mut
             .panel_id()),
         first.entity_id()
     );
-    assert!(cx.read_entity(&second, |p, cx| p.is_maximized(cx)));
 }

@@ -1,6 +1,6 @@
-//! 停靠容器：拥有面板集合、活动关系、开合与普通尺寸。
+//! 停靠容器：拥有面板集合、活动关系、开合、最大化偏好与普通尺寸。
 //!
-//! 放大偏好由具体 Panel 持有；工作区负责区域组合与跨 Dock 尺寸约束。
+//! 放大偏好由底部 `Dock` 自身持有，不写入布局文件；工作区负责区域组合与跨 Dock 尺寸约束。
 
 use std::sync::Arc;
 
@@ -94,6 +94,8 @@ pub(crate) fn min_size(window: &Window) -> Pixels {
 pub struct Dock {
     position: DockPosition,
     is_open: bool,
+    /// 仅底部 Dock 消费的会话级放大偏好，不随折叠重置，不写入布局文件。
+    maximized: bool,
     size_override: Option<Pixels>,
     active_panel_index: Option<usize>,
     panels: Vec<Arc<dyn PanelHandle>>,
@@ -131,6 +133,7 @@ impl Dock {
         Self {
             position,
             is_open: false,
+            maximized: false,
             size_override,
             active_panel_index,
             panels,
@@ -202,6 +205,15 @@ impl Dock {
 
     pub fn is_open(&self) -> bool {
         self.is_open && self.active_panel_index.is_some()
+    }
+
+    pub fn is_maximized(&self) -> bool {
+        self.maximized
+    }
+
+    pub(crate) fn toggle_maximized(&mut self, cx: &mut Context<Self>) {
+        self.maximized = !self.maximized;
+        cx.notify();
     }
 
     /// 当前可见面板。
@@ -352,11 +364,7 @@ impl Dock {
 
 impl Render for Dock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let expanded = self.position == DockPosition::Bottom
-            && self
-                .visible_panel()
-                .and_then(|panel| panel.maximization(cx))
-                .is_some_and(|state| state.read(cx).is_maximized());
+        let expanded = self.position == DockPosition::Bottom && self.maximized;
         let is_open = self.is_open() && !expanded;
         let panel_view: gpui::AnyElement = match self.visible_panel().filter(|_| is_open) {
             Some(handle) => handle.to_any().into_any_element(),
@@ -365,6 +373,17 @@ impl Render for Dock {
 
         let colors = *color::current(cx);
         let position = self.position;
+        let size = if is_open {
+            self.size(window, cx)
+        } else {
+            Pixels::ZERO
+        };
+        self.rendered_size = size;
+        let bottom_gap = window.pixel_snap(scale::to_pixels(OUTER_INSET, window));
+        let panel_renders_own_surface = self
+            .visible_panel()
+            .filter(|_| is_open)
+            .is_some_and(|panel| panel.renders_own_surface(cx));
         let frame = div()
             .debug_selector(move || format!("workspace-dock-{position:?}"))
             .relative()
@@ -378,19 +397,7 @@ impl Render for Dock {
             .when_some(self.active_panel(), |this, panel| {
                 this.key_context(panel.persistent_name())
             });
-
-        let size = if is_open {
-            self.size(window, cx)
-        } else {
-            Pixels::ZERO
-        };
-        self.rendered_size = size;
-        let bottom_gap = window.pixel_snap(scale::to_pixels(OUTER_INSET, window));
-        let panel_renders_own_surface = self
-            .visible_panel()
-            .filter(|_| is_open)
-            .is_some_and(|panel| panel.renders_own_surface(cx));
-        let frame = match self.position {
+        let frame = match position {
             DockPosition::Left | DockPosition::Right => frame
                 .w(size)
                 .h_full()
@@ -409,13 +416,12 @@ impl Render for Dock {
                 }),
         };
 
-        // 拖拽调整大小的热区：高亮弧边由 Workspace 覆盖层按中心区实际叶画布分段绘制，
+        // 拖拽调整大小的热区：高亮弧边由 Workspace 覆盖层按实际叶画布分段绘制，
         // 避免横穿多分屏卡片之间的空白通道；deferred 提升层级确保探出边界的热区不被裁剪。
         let resize_entity = cx.entity().clone();
         let hover_entity = cx.entity().clone();
         let reset_entity = cx.entity().clone();
-        let area = self.position;
-        let axis = match area {
+        let axis = match position {
             DockPosition::Left | DockPosition::Right => Axis::Horizontal,
             DockPosition::Bottom => Axis::Vertical,
         };
@@ -444,7 +450,7 @@ impl Render for Dock {
         });
 
         let half = Divider::RESIZE_HITBOX * 0.5;
-        let handle = match area {
+        let handle = match position {
             DockPosition::Left => deferred(handle.right(-half)),
             DockPosition::Right => deferred(handle.left(-half)),
             DockPosition::Bottom => deferred(handle.top_0().h(bottom_gap)),

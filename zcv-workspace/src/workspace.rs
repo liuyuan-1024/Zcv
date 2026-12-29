@@ -35,7 +35,7 @@ mod window_zoom;
 mod workspace_state;
 
 #[cfg(test)]
-pub(crate) use workspace_state::test_support;
+pub use workspace_state::test_support;
 
 pub use activity_indicator::ActivityIndicator;
 pub use breadcrumbs::Breadcrumbs;

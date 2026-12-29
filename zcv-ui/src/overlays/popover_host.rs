@@ -173,7 +173,9 @@ impl PopoverHost {
     }
 
     /// 供无需更新内容状态的浮层在点击外部时关闭当前会话。
-    pub fn dismiss_on_mouse_down(&self) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
+    pub(crate) fn dismiss_on_mouse_down(
+        &self,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
         let id = self.id;
         let layer = self.layer.clone();
         move |_, window, cx| layer.dismiss_and_restore(id, window, cx)

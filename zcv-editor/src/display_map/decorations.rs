@@ -32,7 +32,7 @@ use super::{DisplayRange, DisplaySnapshot};
 pub struct EditorHunk {
     pub id: SharedString,
     pub range: Range<MultiBufferAnchor>,
-    pub(crate) parts: Arc<[EditorHunkPart]>,
+    pub parts: Arc<[EditorHunkPart]>,
 }
 
 impl EditorHunk {
@@ -78,8 +78,8 @@ impl EditorHunk {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct EditorHunkPart {
-    pub(crate) range: Range<MultiBufferAnchor>,
+pub struct EditorHunkPart {
+    pub range: Range<MultiBufferAnchor>,
     pub(crate) content_kind: DiffHunkKind,
     pub(crate) marker_kind: EditorHunkMarkerKind,
 }
@@ -108,7 +108,7 @@ pub enum HunkControlTarget {
 /// 这里只承载供显示链投影的范围输入，不构成第二份搜索权威。
 #[derive(Clone, Debug)]
 pub(crate) struct SearchDecorationInput {
-    pub(crate) ranges: Arc<[MultiBufferRange]>,
+    pub ranges: Arc<[MultiBufferRange]>,
     pub(crate) active_index: usize,
 }
 
@@ -762,7 +762,7 @@ impl SearchDecorationSnapshot {
 /// 行内标注的显示装饰输入：源锚点范围与视觉语义已由 Editor 解析到组合坐标。
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AnnotationDecoration {
-    pub(crate) range: MultiBufferRange,
+    pub range: MultiBufferRange,
     pub(crate) start_line: Line,
     pub(crate) end_line: Line,
     pub(crate) color: gpui::Rgba,

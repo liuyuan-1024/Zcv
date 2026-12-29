@@ -78,7 +78,7 @@ impl Text {
     }
 
     /// 标题字号主文本（`Lg` + `Primary`）：用于弹窗主标题与大分区标题。
-    pub fn lg(window: &Window, cx: &App) -> Div {
+    pub(crate) fn lg(window: &Window, cx: &App) -> Div {
         Self::styled(TextSize::Lg, TextTone::Primary, window, cx)
     }
 

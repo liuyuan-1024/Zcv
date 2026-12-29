@@ -1219,10 +1219,6 @@ impl QuickAccess {
         self.open_with_query(":", window, cx);
     }
 
-    pub(crate) fn focus_symbols(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_with_query("@", window, cx);
-    }
-
     fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.host.dismiss(window, cx);
         self.expand_started_at = None;

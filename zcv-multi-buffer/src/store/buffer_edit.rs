@@ -402,7 +402,6 @@ impl MultiBuffer {
                 .singleton_source
                 .clone()
                 .expect("共享源历史必须有工作区源");
-            let old_version = self.snapshot(cx).version();
             let outcome = source.update(cx, |source, cx| {
                 if redo {
                     source.redo(cx)
@@ -413,24 +412,16 @@ impl MultiBuffer {
             let Some(outcome) = outcome else {
                 return Ok(None);
             };
-            let source_change = self
-                .synchronize_source_change(source.entity_id(), None, false, cx)
+            self.synchronize_source_change(source.entity_id(), None, false, cx)
                 .ok_or_else(|| TextError::InvariantViolation {
                     location: "MultiBuffer::replay_history",
                     detail: "源 Buffer 已回放历史但 MultiBuffer 订阅未收到变化".to_string(),
                 })?;
-            let source_map = source_change.position_map();
             return Ok(Some(MultiBufferHistoryOutcome {
                 transaction_id: outcome.transaction_id(),
-                // 回放结果必须携带源事务的坐标映射：
-                // 调用方用它推进锚定在投影坐标上的派生状态（自动闭合区域等）。
-                // 空映射会让这些锚点停留在旧偏移。
-                position_map: source_map.clone(),
-                old_version,
-                new_version: self.snapshot(cx).version(),
             }));
         }
-        let (entry, old_version) = {
+        let entry = {
             let ExcerptState {
                 undo_stack,
                 redo_stack,
@@ -444,7 +435,7 @@ impl MultiBuffer {
             let Some(entry) = entry else {
                 return Ok(None);
             };
-            (entry, self.snapshot(cx).version())
+            entry
         };
 
         let mut replayed_source_ids = Vec::new();
@@ -507,19 +498,12 @@ impl MultiBuffer {
                     detail: "源 Buffer 已回放历史但 MultiBuffer 订阅未收到变化".to_string(),
                 })?;
         }
-        let position_map = PositionMap::default();
-        let new_version = self.snapshot(cx).version();
         let transaction_id = entry.id;
         if redo {
             self.state.undo_stack.push(entry);
         } else {
             self.state.redo_stack.push(entry);
         }
-        Ok(Some(MultiBufferHistoryOutcome {
-            transaction_id,
-            position_map,
-            old_version,
-            new_version,
-        }))
+        Ok(Some(MultiBufferHistoryOutcome { transaction_id }))
     }
 }

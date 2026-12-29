@@ -258,10 +258,6 @@ impl Default for DiffDisplaySnapshot {
 }
 
 impl DiffDisplaySnapshot {
-    pub fn version(&self) -> u64 {
-        self.version
-    }
-
     fn from_segments(version: u64, segments: Vec<PathDiffDisplay>) -> Self {
         Self {
             version,
@@ -291,12 +287,8 @@ impl DiffDisplaySnapshot {
             .map(|index| prefix.0 + index)
     }
 
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.segments.summary().hunk_count
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
     }
 
     /// 按扁平显示 hunk 序号取源定位。

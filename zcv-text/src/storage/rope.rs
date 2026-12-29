@@ -455,7 +455,7 @@ impl RopeStorage {
 
 /// 基于 `SumTree<Chunk>` 的 O(1) 不可变文本快照。
 #[derive(Debug, Clone)]
-pub(crate) struct RopeSnapshot {
+pub struct RopeSnapshot {
     chunks: SumTree<Chunk>,
 }
 

@@ -46,11 +46,6 @@ pub struct Position {
 }
 
 impl Position {
-    pub const ZERO: Self = Self {
-        line: Line::ZERO,
-        column: LogicalColumn::ZERO,
-    };
-
     pub const fn new(line: Line, column: LogicalColumn) -> Self {
         Self { line, column }
     }

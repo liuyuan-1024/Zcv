@@ -10,6 +10,19 @@ use tempfile::TempDir;
 use super::*;
 use crate::{FileStatus, status::StatusCode};
 
+fn is_created(status: FileStatus) -> bool {
+    matches!(
+        status,
+        FileStatus::Tracked {
+            index_status: StatusCode::Added,
+            ..
+        } | FileStatus::Tracked {
+            worktree_status: StatusCode::Added,
+            ..
+        } | FileStatus::Untracked
+    )
+}
+
 fn run_in(dir: &Path, args: &[&str]) -> Output {
     let output = Command::new(args[0])
         .args(&args[1..])
@@ -517,7 +530,7 @@ fn stage_unstage_commit_uncommit_and_init_branch() {
     );
     assert!(r.head_commit().unwrap().0.is_none() && r.branches().unwrap().is_empty());
     let entry = status_by_str(&r, &[])["tracked.txt"];
-    assert!(entry.is_created() && !matches!(entry, FileStatus::Untracked));
+    assert!(is_created(entry) && !matches!(entry, FileStatus::Untracked));
     assert_eq!(
         git_stdout(root_dir.path(), &["git", "symbolic-ref", "--short", "HEAD"]),
         "main"

@@ -194,7 +194,7 @@ pub fn verify_downloaded_asset(path: &Path, asset: &ReleaseAsset) -> Result<()> 
 /// 校验已计算的大小与 SHA-256 是否与清单产物一致。
 ///
 /// 流式下载与落盘校验共用这一份不变量；`sha256` 必须是十六进制小写表示。
-pub fn verify_downloaded(size: u64, sha256: &str, asset: &ReleaseAsset) -> Result<()> {
+pub(crate) fn verify_downloaded(size: u64, sha256: &str, asset: &ReleaseAsset) -> Result<()> {
     ensure!(
         size == asset.size,
         "更新下载大小不匹配：预期 {} 字节，实际 {} 字节",
@@ -266,11 +266,11 @@ fn validate_archive_entry_path(name: &str) -> Result<()> {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct UpdateTransaction {
-    pub schema_version: u32,
+    pub(crate) schema_version: u32,
     pub id: String,
     pub from_version: Version,
     pub to_version: Version,
-    pub install_path: PathBuf,
+    pub(crate) install_path: PathBuf,
     pub staged_app_path: PathBuf,
     pub result_path: PathBuf,
 }

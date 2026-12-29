@@ -49,7 +49,7 @@ impl ImageDocument {
         document
     }
 
-    pub(crate) fn file(&self) -> &FileHandle {
+    pub fn file(&self) -> &FileHandle {
         &self.file
     }
 

@@ -41,11 +41,6 @@ pub struct OutlineSource {
 }
 
 impl OutlineSource {
-    /// 该输入对应的失效键。
-    pub fn version(&self) -> OutlineVersion {
-        OutlineVersion::of(&self.snapshot)
-    }
-
     /// 在当前版本上计算带文件身份的大纲条目；不访问界面状态，可在后台线程调用。
     pub fn entries(&self) -> Vec<OutlineEntry> {
         self.snapshot.outline_entries()
@@ -82,7 +77,7 @@ impl Editor {
     }
 
     /// 将组合快照中的稳定锚点范围解析后定位并选中。
-    pub fn navigate_to_anchor_range(
+    pub(crate) fn navigate_to_anchor_range(
         &mut self,
         range: Range<MultiBufferAnchor>,
         cx: &mut Context<Self>,

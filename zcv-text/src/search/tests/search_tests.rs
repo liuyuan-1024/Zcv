@@ -37,6 +37,8 @@ fn unified_search_query_dispatches_literal_regex_whole_word_and_empty_error() {
     let snap = buffer("Cat catalog cat c42").snapshot();
 
     let literal = query("cat", false, true, false)
+        .prepare()
+        .unwrap()
         .search(&snap, policy)
         .unwrap();
     assert!(matches!(literal, SearchQueryResult::Literal(_)));
@@ -54,6 +56,8 @@ fn unified_search_query_dispatches_literal_regex_whole_word_and_empty_error() {
     assert_eq!(regex.ranges().collect::<Vec<_>>(), vec![range(16, 19)]);
 
     let whole = query("foo", false, true, false)
+        .prepare()
+        .unwrap()
         .search(&buffer("foo food foo_bar foo").snapshot(), policy)
         .unwrap();
     assert_eq!(
@@ -61,10 +65,10 @@ fn unified_search_query_dispatches_literal_regex_whole_word_and_empty_error() {
         vec![range(0, 3), range(17, 20)]
     );
 
-    let err = SearchQuery::default()
-        .search(&buffer("abc").snapshot(), policy)
-        .unwrap_err();
-    assert!(matches!(err, SearchError::EmptyQuery));
+    assert!(matches!(
+        SearchQuery::default().prepare(),
+        Err(SearchError::EmptyQuery)
+    ));
 }
 
 #[test]
@@ -77,9 +81,11 @@ fn literal_search_versioning_options_and_stale_refresh() {
         snap.version(),
         policy,
         "alpha",
-        SearchOptions::new()
-            .case_insensitive()
-            .with_range(range(0, 11)),
+        SearchOptions {
+            range: Some(range(0, 11)),
+            case_sensitive: false,
+            whole_word: false,
+        },
     )
     .unwrap();
     assert_eq!((result.version(), result.query()), (buf.version(), "alpha"));
@@ -87,7 +93,7 @@ fn literal_search_versioning_options_and_stale_refresh() {
         result.ranges().collect::<Vec<_>>(),
         vec![range(0, 5), range(6, 11)]
     );
-    assert_eq!(result.match_at(1).unwrap().ordinal(), 1);
+    assert_eq!(result.match_at(1).unwrap().ordinal, 1);
     assert!(!result.is_stale(buf.version()));
 
     // 编辑后旧结果过期，重新搜索得到新版本坐标。
@@ -117,7 +123,7 @@ fn regex_search_options_invalid_pattern_and_capture_replacement() {
         ..RegexSearchOptions::new()
     };
     let result = search_regex(&snap, r"(?m)^[a-z]\d+", opts).unwrap();
-    assert_eq!(result.len(), 3);
+    assert_eq!(result.ranges().count(), 3);
     assert_eq!(
         result.ranges().collect::<Vec<_>>(),
         vec![range(0, 2), range(3, 6), range(7, 11)]
@@ -156,7 +162,7 @@ fn regex_search_should_not_reject_haystacks_beyond_the_old_8mib_cap() {
     let snap = buffer(&text).snapshot();
     let result = search_regex(&snap, "bravo", RegexSearchOptions::new()).unwrap();
     let expected_hits = text.matches("bravo").count();
-    assert_eq!(result.len(), expected_hits);
+    assert_eq!(result.ranges().count(), expected_hits);
     assert!(expected_hits > (8 * 1024 * 1024) / chunk.len());
 }
 

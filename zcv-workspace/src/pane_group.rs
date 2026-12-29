@@ -33,7 +33,7 @@ pub enum SplitDirection {
 }
 
 impl SplitDirection {
-    pub fn axis(self) -> Axis {
+    pub(crate) fn axis(self) -> Axis {
         match self {
             Self::Up | Self::Down => Axis::Vertical,
             Self::Left | Self::Right => Axis::Horizontal,
@@ -41,19 +41,10 @@ impl SplitDirection {
     }
 
     /// 新分屏是否插在当前 Pane 之后（右/下为 true，左/上为 false）。
-    pub fn increasing(self) -> bool {
+    pub(crate) fn increasing(self) -> bool {
         match self {
             Self::Left | Self::Up => false,
             Self::Right | Self::Down => true,
-        }
-    }
-
-    pub fn opposite(self) -> Self {
-        match self {
-            Self::Up => Self::Down,
-            Self::Down => Self::Up,
-            Self::Left => Self::Right,
-            Self::Right => Self::Left,
         }
     }
 }
@@ -61,7 +52,7 @@ impl SplitDirection {
 /// 中心编辑区的分屏布局树；单分屏时退化为单个 `PaneGroupNode::Pane`。
 #[derive(Clone)]
 pub struct PaneGroup {
-    pub(crate) root: PaneGroupNode,
+    pub root: PaneGroupNode,
 }
 
 impl PaneGroup {
@@ -71,7 +62,7 @@ impl PaneGroup {
         }
     }
 
-    pub fn with_root(root: PaneGroupNode) -> Self {
+    pub(crate) fn with_root(root: PaneGroupNode) -> Self {
         Self { root }
     }
 
@@ -124,38 +115,28 @@ impl PaneGroup {
         }
     }
 
-    pub fn reset_pane_sizes(&mut self) {
-        if let PaneGroupNode::Axis(axis) = &mut self.root {
-            axis.reset_pane_sizes();
-        }
-    }
-
-    pub fn panes(&self) -> Vec<Entity<Pane>> {
+    pub(crate) fn panes(&self) -> Vec<Entity<Pane>> {
         let mut panes = Vec::new();
         self.root.collect_panes(&mut panes);
         panes
     }
 
-    pub fn pane_count(&self) -> usize {
+    pub(crate) fn pane_count(&self) -> usize {
         self.root.pane_count()
-    }
-
-    pub fn first_pane(&self) -> Entity<Pane> {
-        self.root.first_pane()
     }
 
     pub fn contains(&self, pane: &Entity<Pane>) -> bool {
         self.root.contains(pane)
     }
 
-    pub fn bounding_box_for_pane(&self, pane: &Entity<Pane>) -> Option<Bounds<Pixels>> {
+    pub(crate) fn bounding_box_for_pane(&self, pane: &Entity<Pane>) -> Option<Bounds<Pixels>> {
         match &self.root {
             PaneGroupNode::Pane(_) => None,
             PaneGroupNode::Axis(axis) => axis.bounding_box_for_pane(pane),
         }
     }
 
-    pub fn pane_at_pixel_position(&self, coordinate: Point<Pixels>) -> Option<Entity<Pane>> {
+    pub(crate) fn pane_at_pixel_position(&self, coordinate: Point<Pixels>) -> Option<Entity<Pane>> {
         match &self.root {
             PaneGroupNode::Pane(pane) => Some(pane.clone()),
             PaneGroupNode::Axis(axis) => axis.pane_at_pixel_position(coordinate),
@@ -163,7 +144,7 @@ impl PaneGroup {
     }
 
     /// 根据上一帧记录的 Pane 几何边界，查找指定方向上相邻的 Pane。
-    pub fn find_pane_in_direction(
+    pub(crate) fn find_pane_in_direction(
         &self,
         active_pane: &Entity<Pane>,
         direction: SplitDirection,
@@ -296,10 +277,6 @@ impl PaneAxis {
         }
     }
 
-    pub fn flexes(&self) -> Vec<f32> {
-        self.flexes.lock().expect("PaneAxis flexes 锁中毒").clone()
-    }
-
     fn split(
         &mut self,
         old_pane: &Entity<Pane>,
@@ -369,18 +346,6 @@ impl PaneAxis {
         let mut flexes = self.flexes.lock().expect("PaneAxis flexes 锁中毒");
         *flexes = vec![1.0; self.members.len()];
         RemoveResult::Removed
-    }
-
-    fn reset_pane_sizes(&mut self) {
-        {
-            let mut flexes = self.flexes.lock().expect("PaneAxis flexes 锁中毒");
-            *flexes = vec![1.0; self.members.len()];
-        }
-        for member in &mut self.members {
-            if let PaneGroupNode::Axis(axis) = member {
-                axis.reset_pane_sizes();
-            }
-        }
     }
 
     fn bounding_box_for_pane(&self, target: &Entity<Pane>) -> Option<Bounds<Pixels>> {

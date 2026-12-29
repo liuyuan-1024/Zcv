@@ -25,13 +25,13 @@ pub struct SyntaxNode {
     /// 产生结果的语法层名称。
     pub language: &'static str,
     /// 产生结果的注入层深度，主语言层为 0。
-    pub language_depth: u32,
+    pub(crate) language_depth: u32,
     /// 是否为命名节点；匿名标点和操作符节点为 false。
-    pub is_named: bool,
+    pub(crate) is_named: bool,
     /// 是否为语法错误节点。
-    pub is_error: bool,
+    pub(crate) is_error: bool,
     /// 是否为缺失节点。
-    pub is_missing: bool,
+    pub(crate) is_missing: bool,
 }
 
 impl SyntaxNode {

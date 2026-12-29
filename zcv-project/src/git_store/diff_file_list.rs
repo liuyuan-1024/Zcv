@@ -13,14 +13,14 @@ pub enum ProjectDiffKind {
 }
 
 impl ProjectDiffKind {
-    pub fn revisions(self) -> &'static [GitRevision] {
+    pub(crate) fn revisions(self) -> &'static [GitRevision] {
         match self {
             Self::Staged => &[GitRevision::Head, GitRevision::Index],
             Self::Unstaged => &[GitRevision::Index],
             Self::Conflict => &[],
         }
     }
-    pub fn includes(self, status: FileStatus) -> bool {
+    pub(crate) fn includes(self, status: FileStatus) -> bool {
         match self {
             Self::Staged => status.has_staged(),
             Self::Unstaged => status.has_unstaged(),
@@ -33,7 +33,7 @@ impl ProjectDiffKind {
             Self::Unstaged | Self::Conflict => GitRevision::Index,
         }
     }
-    pub fn is_deleted(self, status: FileStatus) -> bool {
+    pub(crate) fn is_deleted(self, status: FileStatus) -> bool {
         matches!(
             (self, status),
             (

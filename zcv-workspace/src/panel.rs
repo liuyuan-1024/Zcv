@@ -23,7 +23,7 @@ impl PanelMaximization {
         self.maximized
     }
 
-    pub(crate) fn toggle(&mut self, cx: &mut Context<Self>) {
+    pub fn toggle(&mut self, cx: &mut Context<Self>) {
         self.maximized = !self.maximized;
         cx.notify();
     }

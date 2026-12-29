@@ -44,7 +44,7 @@ impl HighlightCache {
         }
     }
 
-    pub(crate) fn get(&self, chunk_start: usize) -> Option<Arc<[HighlightSpan]>> {
+    pub fn get(&self, chunk_start: usize) -> Option<Arc<[HighlightSpan]>> {
         let mut inner = self.inner.lock().expect("高亮缓存锁不应中毒");
         Some(Arc::clone(&inner.entries.get(&chunk_start)?.spans))
     }

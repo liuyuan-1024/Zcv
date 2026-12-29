@@ -22,8 +22,8 @@ use backend::{ApplyBackend, StartedProcess};
 
 /// helper 的命令行参数。
 pub(crate) struct HelperArgs {
-    pub transaction_path: PathBuf,
-    pub parent_pid: u32,
+    pub(crate) transaction_path: PathBuf,
+    pub(crate) parent_pid: u32,
 }
 
 /// helper 的公共入口：解析参数并在应用退出后应用更新事务。

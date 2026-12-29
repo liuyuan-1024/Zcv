@@ -268,7 +268,7 @@ impl Surface {
     /// L0/浮层标准内容盒：应用 `CANVAS_RADIUS`（默认 `10px`）与 `INNER_INSET`（默认 `4px`）统一内边距。
     ///
     /// 适用于内部直接容纳 L1 控件（`INNER_RADIUS = 6px`）的浮层，如 `ContextMenu`、`Toast`。
-    pub fn panel_box(self) -> Div {
+    pub(crate) fn panel_box(self) -> Div {
         self.finish().p(INNER_INSET).rounded(CANVAS_RADIUS)
     }
 

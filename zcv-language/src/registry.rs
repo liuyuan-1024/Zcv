@@ -7,7 +7,7 @@ use std::{
 };
 
 use tree_sitter::Query;
-use zcv_text::{BufferVersion, WordBoundaryPolicy};
+use zcv_text::WordBoundaryPolicy;
 
 use crate::{
     AutoClosePair, BlockCommentConfig, JsxTagAutoCloseConfig, LanguageInputConfig,
@@ -34,14 +34,14 @@ pub(crate) enum LanguageSupport {
 
 /// 一门已登记语言的完整规格。
 pub(crate) struct LanguageSpec {
-    pub(crate) name: &'static str,
+    pub name: &'static str,
     pub(crate) matcher: LanguageMatcher,
-    pub(crate) support: LanguageSupport,
+    pub support: LanguageSupport,
     /// 注入查询使用的别名；只参与注入查找，不参与文件识别。
     pub(crate) injection_alias: Option<&'static str>,
     pub(crate) auto_close_pairs: &'static [AutoClosePair],
     pub(crate) autoclose_before: &'static str,
-    pub(crate) input: LanguageInputConfig,
+    pub input: LanguageInputConfig,
     /// 除字母数字与 `_` 外，本语言额外视为词字符的字符集合（对齐 word_characters）。
     pub(crate) word_characters: &'static str,
     /// `overrides.scm` 捕获名到额外词字符的完整覆盖值。
@@ -201,10 +201,8 @@ pub enum CommentTogglePolicy {
 /// 同一文本／语法快照在输入位置解析出的只读政策。
 #[derive(Clone, Copy, Debug)]
 pub struct InputScope<'a> {
-    pub(crate) language: &'a Language,
+    pub language: &'a Language,
     pub(crate) override_name: Option<&'a str>,
-    pub(crate) version: BufferVersion,
-    pub(crate) parsed_version: BufferVersion,
 }
 
 impl InputScope<'_> {
@@ -214,15 +212,6 @@ impl InputScope<'_> {
 
     pub fn override_name(&self) -> Option<&str> {
         self.override_name
-    }
-
-    pub fn version(&self) -> BufferVersion {
-        self.version
-    }
-
-    /// 插值树的节点类别仍可能属于更早的真正解析版本。
-    pub fn parsed_version(&self) -> BufferVersion {
-        self.parsed_version
     }
 
     pub fn pairs(&self) -> impl Iterator<Item = &'static AutoClosePair> {
@@ -359,7 +348,7 @@ impl Language {
         }
     }
 
-    pub(crate) fn highlights(&self) -> Option<&Arc<Query>> {
+    pub fn highlights(&self) -> Option<&Arc<Query>> {
         match &self.syntax {
             LanguageSyntax::NoGrammar => None,
             LanguageSyntax::TreeSitter { queries, .. } => Some(&queries.highlights),
@@ -394,14 +383,14 @@ impl Language {
         }
     }
 
-    pub(crate) fn outline(&self) -> Option<&Arc<Query>> {
+    pub fn outline(&self) -> Option<&Arc<Query>> {
         match &self.syntax {
             LanguageSyntax::NoGrammar => None,
             LanguageSyntax::TreeSitter { queries, .. } => queries.outline.as_ref(),
         }
     }
 
-    pub(crate) fn overrides(&self) -> Option<&Arc<Query>> {
+    pub fn overrides(&self) -> Option<&Arc<Query>> {
         match &self.syntax {
             LanguageSyntax::NoGrammar => None,
             LanguageSyntax::TreeSitter { queries, .. } => queries.overrides.as_ref(),
@@ -409,14 +398,14 @@ impl Language {
     }
 
     /// 本语言的词边界分类策略（对齐 `LanguageConfig::word_characters`）。
-    pub fn word_boundary(&self) -> WordBoundaryPolicy {
+    pub(crate) fn word_boundary(&self) -> WordBoundaryPolicy {
         WordBoundaryPolicy {
             word_characters: self.word_characters,
         }
     }
 
     /// 本语言的 JSX/TSX 标签自动闭合结构配置；没有该语法结构时为 `None`。
-    pub fn jsx_tag_auto_close(&self) -> Option<JsxTagAutoCloseConfig> {
+    pub(crate) fn jsx_tag_auto_close(&self) -> Option<JsxTagAutoCloseConfig> {
         self.jsx_tag_auto_close
     }
 

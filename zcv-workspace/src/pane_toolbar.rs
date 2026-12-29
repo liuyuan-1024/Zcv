@@ -98,7 +98,7 @@ impl PaneToolbar {
     }
 
     /// 活动 Item 变化：刷新整体显隐，并让每个工具项重新选择位置。
-    pub fn set_active_item(
+    pub(crate) fn set_active_item(
         &mut self,
         item: Option<&dyn ItemHandle>,
         window: &mut Window,

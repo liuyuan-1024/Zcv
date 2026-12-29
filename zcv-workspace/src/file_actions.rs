@@ -26,7 +26,7 @@ impl ResolvedFilePath {
     /// 单根项目的根本身没有有效相对路径（`relative` 为 `None`）；
     /// 多根项目前置消歧后的根标签（根本身返回根标签）；
     /// 项目外的绝对路径返回 `relative: None`。
-    pub fn from_project(path: &Path, project: &Project) -> Option<Self> {
+    pub(crate) fn from_project(path: &Path, project: &Project) -> Option<Self> {
         if let Some(display_path) = project.display_path_for_path(path) {
             return Some(Self {
                 absolute: display_path.full_path(),

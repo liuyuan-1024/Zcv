@@ -19,11 +19,7 @@ pub struct EditOperation {
 }
 
 impl EditOperation {
-    pub(crate) fn new(
-        old_version: BufferVersion,
-        new_version: BufferVersion,
-        edits: EditList,
-    ) -> Self {
+    pub fn new(old_version: BufferVersion, new_version: BufferVersion, edits: EditList) -> Self {
         Self {
             old_version,
             new_version,
@@ -31,15 +27,15 @@ impl EditOperation {
         }
     }
 
-    pub fn old_version(&self) -> BufferVersion {
+    pub(crate) fn old_version(&self) -> BufferVersion {
         self.old_version
     }
 
-    pub fn new_version(&self) -> BufferVersion {
+    pub(crate) fn new_version(&self) -> BufferVersion {
         self.new_version
     }
 
-    pub fn edits(&self) -> &[crate::Edit] {
+    pub(crate) fn edits(&self) -> &[crate::Edit] {
         self.edits.as_slice()
     }
 }

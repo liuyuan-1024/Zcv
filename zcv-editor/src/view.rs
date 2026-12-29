@@ -208,7 +208,7 @@ enum CursorState {
 /// 渲染层从同一份快照读取，不在布局过程中分别读取 `Editor` 字段。
 /// 可丢弃、可重建，不是新的文档模型；由 [`Editor::snapshot`] 按当前帧派生。
 #[derive(Clone)]
-pub(crate) struct EditorSnapshot {
+pub struct EditorSnapshot {
     display_snapshot: DisplaySnapshot,
     placeholder_display_snapshot: Option<DisplaySnapshot>,
     mode: EditorMode,
@@ -229,7 +229,7 @@ impl EditorSnapshot {
         self.placeholder_display_snapshot.as_ref()
     }
 
-    pub(crate) fn mode(&self) -> &EditorMode {
+    pub fn mode(&self) -> &EditorMode {
         &self.mode
     }
 
@@ -237,11 +237,11 @@ impl EditorSnapshot {
         self.shows_gutter
     }
 
-    pub(crate) fn soft_wrap(&self) -> SoftWrap {
+    pub fn soft_wrap(&self) -> SoftWrap {
         self.soft_wrap
     }
 
-    pub(crate) fn preferred_line_length(&self) -> usize {
+    pub fn preferred_line_length(&self) -> usize {
         self.preferred_line_length
     }
 
@@ -336,7 +336,7 @@ struct UndoGroupState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum EditorMode {
+pub enum EditorMode {
     SingleLine,
     AutoHeight {
         min_lines: usize,
@@ -370,7 +370,7 @@ impl ScrollableHandle for EditorScrollHandle {
 
 /// 软换行模式；仅编辑器内部与测试使用，外部宿主通过设置决定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum SoftWrap {
+pub enum SoftWrap {
     /// 不换行（超长行横向滚动）。
     #[default]
     None,
@@ -520,7 +520,7 @@ impl Editor {
         self.multi_buffer.clone()
     }
 
-    pub fn is_read_only(&self, cx: &App) -> bool {
+    pub(crate) fn is_read_only(&self, cx: &App) -> bool {
         !self.has_active_text_target(cx) || self.multi_buffer.read(cx).is_read_only()
     }
 
@@ -611,7 +611,7 @@ impl Editor {
     }
 
     /// 有展开文件时全部折叠，否则全部展开。
-    pub fn toggle_all_buffers_folded(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_all_buffers_folded(&mut self, cx: &mut Context<Self>) {
         self.advance_snapshots(cx);
         let folded = self.has_expanded_buffers(cx);
         self.set_all_buffers_folded(folded, cx);
@@ -647,7 +647,7 @@ impl Editor {
 
     /// 生效的换行模式：SingleLine 恒为不换行——单行输入只有一行视口，换行会把文本切到可见范围外（光标跟随的是换行后的显示行，前段文字整体不可见）；
     /// 其余模式覆盖优先，否则跟随全局设置。
-    pub(crate) fn soft_wrap(&self, cx: &App) -> SoftWrap {
+    pub fn soft_wrap(&self, cx: &App) -> SoftWrap {
         if self.mode == EditorMode::SingleLine {
             return SoftWrap::None;
         }
@@ -655,7 +655,7 @@ impl Editor {
             .unwrap_or_else(|| SettingsStore::soft_wrap(cx).into())
     }
 
-    pub(crate) fn cursor_shape(&self) -> CursorShape {
+    pub fn cursor_shape(&self) -> CursorShape {
         self.cursor_shape
     }
 
@@ -677,11 +677,11 @@ impl Editor {
         self.cursor_animation.clear();
     }
 
-    pub(crate) fn preferred_line_length(&self) -> usize {
+    pub fn preferred_line_length(&self) -> usize {
         self.preferred_line_length
     }
 
-    pub(crate) fn mode(&self) -> &EditorMode {
+    pub fn mode(&self) -> &EditorMode {
         &self.mode
     }
 
@@ -742,7 +742,7 @@ impl Editor {
         changed
     }
 
-    pub fn file_path(&self, cx: &App) -> Option<PathBuf> {
+    pub(crate) fn file_path(&self, cx: &App) -> Option<PathBuf> {
         if self.is_single_default_page(cx) {
             return Some(
                 self.display_map.read(cx).file_blocks()[0]
@@ -759,7 +759,7 @@ impl Editor {
         self.multi_buffer.read(cx).buffer_at(offset)
     }
 
-    pub fn language_name(&self, cx: &App) -> Option<&'static str> {
+    pub(crate) fn language_name(&self, cx: &App) -> Option<&'static str> {
         // 组合文档按光标所在 excerpt 的源语言显示。
         let offset = self.resolved_selections(cx).primary().head();
         self.multi_buffer.read(cx).language_at(offset, cx)
@@ -845,7 +845,7 @@ impl Editor {
     }
 
     /// 当前已挂接 diff 的源路径集合（按组合文档顺序）。
-    pub fn diff_paths(&self, cx: &App) -> Vec<PathBuf> {
+    pub(crate) fn diff_paths(&self, cx: &App) -> Vec<PathBuf> {
         self.multi_buffer.read(cx).diff_paths(cx)
     }
 
@@ -1069,7 +1069,7 @@ impl Editor {
 
     /// 跳转到 0-indexed 逻辑行列，超出范围时钳制到末行或行末。
     /// 列按 Unicode scalar value 计数，与 zcv-text Position 坐标一致。
-    pub fn navigate_to_line_column(
+    pub(crate) fn navigate_to_line_column(
         &mut self,
         line: usize,
         column: usize,
@@ -1144,7 +1144,7 @@ impl Editor {
         self.input_layout = None;
     }
 
-    pub(crate) fn text_snapshot(&self, cx: &App) -> MultiBufferSnapshot {
+    pub fn text_snapshot(&self, cx: &App) -> MultiBufferSnapshot {
         self.display_snapshot(cx).buffer_snapshot().clone()
     }
 
@@ -1154,7 +1154,7 @@ impl Editor {
     }
 
     /// 构造一帧渲染使用的只读快照；渲染层从它读取显示状态、光标可见性与滚动/显示选项。
-    pub(crate) fn snapshot(&self, window: &Window, cx: &App) -> EditorSnapshot {
+    pub fn snapshot(&self, window: &Window, cx: &App) -> EditorSnapshot {
         // 只读 Editor 保留稳定可见的光标；可编辑 Editor 由 BlinkManager 控制闪烁。
         let cursor_state = if !self.has_active_text_target(cx) {
             CursorState::NoTextTarget

@@ -8,7 +8,7 @@ mod queries;
 pub use queries::query;
 
 /// 单个内置静态 grammar 构造器。
-pub type GrammarLoader = fn() -> tree_sitter::Language;
+pub(crate) type GrammarLoader = fn() -> tree_sitter::Language;
 
 /// 返回当前构建启用的全部内置静态 grammar 构造器 `(grammar_name, loader)`。
 pub fn builtin_grammars() -> Vec<(&'static str, GrammarLoader)> {

@@ -157,7 +157,7 @@ impl<D: PickerDelegate> Picker<D> {
         &self.search_input
     }
 
-    pub(crate) fn focus_handle(&self) -> FocusHandle {
+    pub fn focus_handle(&self) -> FocusHandle {
         self.focus_handle.clone()
     }
 

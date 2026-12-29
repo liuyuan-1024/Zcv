@@ -99,11 +99,7 @@ struct CommitState {
 impl EventEmitter<VersionControlEvent> for VersionControlPanel {}
 
 impl VersionControlPanel {
-    pub(crate) fn new(
-        project: Entity<Project>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(project: Entity<Project>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         let changes_tree_focus = cx.focus_handle();
         cx.on_focus(&changes_tree_focus, window, |_, _, cx| cx.notify())

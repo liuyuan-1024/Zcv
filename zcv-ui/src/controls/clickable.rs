@@ -70,7 +70,7 @@ pub enum ButtonSize {
 
 impl ButtonSize {
     /// 内边距（纵向基准）：框内 0px，紧凑 scale::S2，中等 scale::S4，宽松 scale::S6。
-    pub(crate) fn padding(self) -> DefiniteLength {
+    pub fn padding(self) -> DefiniteLength {
         match self {
             ButtonSize::Inline => scale::structural(0.0),
             ButtonSize::Compact => scale::S2,
@@ -99,7 +99,7 @@ impl ButtonSize {
     }
 
     /// 按钮档位对应的圆角半径（严格绑定三阶同心常量）。
-    pub const fn corner_radius(self) -> AbsoluteLength {
+    pub(crate) const fn corner_radius(self) -> AbsoluteLength {
         match self {
             ButtonSize::Inline => MICRO_RADIUS,
             ButtonSize::Compact | ButtonSize::Medium | ButtonSize::Loose => INNER_RADIUS,
@@ -148,7 +148,7 @@ impl Clickable {
     }
 
     /// 仅作为透明交互热区使用，不绘制外层悬停/按下背景块（用于 Checkbox、Switch 等自带实体图形的控件）。
-    pub fn without_hover_fill(mut self) -> Self {
+    pub(crate) fn without_hover_fill(mut self) -> Self {
         self.hover_fill = false;
         self
     }
@@ -203,7 +203,7 @@ impl Clickable {
         self.style
     }
 
-    pub(crate) fn disabled(mut self, disabled: bool) -> Self {
+    pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
@@ -223,7 +223,11 @@ impl Clickable {
     }
 
     /// 绑定关联动作并在点击时精准派发给指定焦点目标（不改变当前焦点）；同时自动挂载默认标题与实时快捷键提示。
-    pub fn on_action_in(mut self, focus: &FocusHandle, action: impl Action + 'static) -> Self {
+    pub(crate) fn on_action_in(
+        mut self,
+        focus: &FocusHandle,
+        action: impl Action + 'static,
+    ) -> Self {
         let action: Rc<dyn Action> = Rc::new(action);
         let focus = focus.clone();
         self.tooltip = self.tooltip.with_action(action.clone());
@@ -263,7 +267,7 @@ impl ParentElement for Clickable {
 
 impl Clickable {
     /// 底层元素标识，供键盘焦点状态持久化复用。
-    pub(crate) fn id(&self) -> ElementId {
+    pub fn id(&self) -> ElementId {
         self.id.clone()
     }
 

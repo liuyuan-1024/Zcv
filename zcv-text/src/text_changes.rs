@@ -23,7 +23,7 @@ pub struct PatchEdit {
 }
 
 impl PatchEdit {
-    pub(crate) fn new(old: Range<usize>, new: Range<usize>) -> Self {
+    pub fn new(old: Range<usize>, new: Range<usize>) -> Self {
         Self {
             old: text_range(old),
             new: text_range(new),

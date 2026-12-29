@@ -19,7 +19,7 @@ use crate::WorkspaceStorage;
 /// 一条最近项目记录：一个工作区的有序根集合。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ProjectEntry {
-    pub(crate) paths: Vec<String>,
+    pub paths: Vec<String>,
 }
 
 impl ProjectEntry {

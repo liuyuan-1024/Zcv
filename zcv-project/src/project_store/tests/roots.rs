@@ -21,7 +21,6 @@ fn project_root_construction_edge_cases(cx: &mut TestAppContext) {
     cx.read_entity(&empty, |p, _| {
         assert!(!p.has_worktrees());
         assert!(p.main_root().is_none());
-        assert!(p.try_git_store().is_none());
     });
 
     // 2. 校验后被移除的目录仍可构造工作区。

@@ -24,7 +24,7 @@ fn line_heights_cover_shaped_ink(cx: &mut TestAppContext) {
     cx.update(|cx| {
         set_base_typography(cx, Some(16.), Some(13.), Some(1.1));
         for (label, line, size, font) in [
-            ("ui", ui_line(cx), ui_size(cx), ui_font()),
+            ("ui", current(cx).ui_line(), ui_size(cx), ui_font()),
             (
                 "content",
                 content_line(cx),

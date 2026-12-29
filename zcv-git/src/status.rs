@@ -127,20 +127,6 @@ impl FileStatus {
         }
     }
 
-    pub fn is_created(self) -> bool {
-        match self {
-            FileStatus::Tracked {
-                index_status,
-                worktree_status,
-            } => {
-                matches!(index_status, StatusCode::Added)
-                    || matches!(worktree_status, StatusCode::Added)
-            }
-            FileStatus::Untracked => true,
-            _ => false,
-        }
-    }
-
     pub fn is_deleted(self) -> bool {
         match self {
             FileStatus::Tracked {

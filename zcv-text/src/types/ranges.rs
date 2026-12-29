@@ -78,14 +78,6 @@ impl LineRange {
     pub const fn end(self) -> Line {
         self.end
     }
-
-    pub fn len(self) -> usize {
-        self.end.get() - self.start.get()
-    }
-
-    pub fn is_empty(self) -> bool {
-        self.start == self.end
-    }
 }
 
 #[cfg(test)]

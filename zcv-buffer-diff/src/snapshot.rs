@@ -71,11 +71,11 @@ pub enum PendingSense {
 /// 尚未完成后台操作的 optimistic hunk。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingHunk {
-    pub buffer_range: Range<Anchor>,
+    pub(crate) buffer_range: Range<Anchor>,
     /// 发起操作时的 working buffer 版本；
     /// 仅当该范围内没有后续文本编辑时，pending 才作用于当前 hunk。
-    pub buffer_version: BufferVersion,
-    pub sense: PendingSense,
+    pub(crate) buffer_version: BufferVersion,
+    pub(crate) sense: PendingSense,
 }
 
 /// hunk 相对 index 参照的暂存语义；所有视图共用同一套（包括普通编辑器 gutter）。

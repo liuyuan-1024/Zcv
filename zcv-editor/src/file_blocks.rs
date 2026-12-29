@@ -10,16 +10,16 @@ pub(crate) struct FileBlockId(pub(crate) u64);
 /// 文件块挂在真实文本的边界锚点上；同一边界的块遵循宿主给出的顺序。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FileBlockProperties {
-    pub path: PathBuf,
+    pub(crate) path: PathBuf,
     pub display_path: PathBuf,
-    pub anchor: MultiBufferAnchor,
-    pub body_rows: usize,
+    pub(crate) anchor: MultiBufferAnchor,
+    pub(crate) body_rows: usize,
     pub header: bool,
     pub page: DefaultPage,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FileBlock {
-    pub(crate) id: FileBlockId,
+    pub id: FileBlockId,
     pub(crate) properties: FileBlockProperties,
 }

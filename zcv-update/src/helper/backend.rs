@@ -10,9 +10,9 @@ use std::{
 /// 一次事务中平台后端暂存的新版本与旧版本备份。
 pub(crate) struct StagedUpdate {
     /// 切换前的新版本候选目录。
-    pub candidate_path: PathBuf,
+    pub(crate) candidate_path: PathBuf,
     /// 切换后旧版本所在路径；用于清理或回滚。
-    pub previous_path: PathBuf,
+    pub(crate) previous_path: PathBuf,
 }
 
 /// helper 启动新版本后持有的进程句柄。

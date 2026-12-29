@@ -462,7 +462,7 @@ impl GitStore {
     /// 更新扫描基准根集合（worktree 增删/重命名时由 Project 调用）并重新发现仓库。
     ///
     /// 根集合的权威所有者是 Project；本字段是扫描任务的基准快照，只经此入口更新。
-    pub fn set_roots(&mut self, roots: Vec<AbsolutePathBuf>, cx: &mut Context<Self>) {
+    pub(crate) fn set_roots(&mut self, roots: Vec<AbsolutePathBuf>, cx: &mut Context<Self>) {
         self.roots = roots;
         if self.repository_discovery != GitScanState::Pending {
             self.repository_discovery = GitScanState::Pending;
@@ -526,7 +526,7 @@ impl GitStore {
     }
 
     /// 文件级放弃操作与其他 Git 写入共享单 worker；结果由发起方反馈。
-    pub fn discard_paths(
+    pub(crate) fn discard_paths(
         &mut self,
         paths: Vec<AbsolutePathBuf>,
         cx: &mut Context<Self>,
@@ -833,7 +833,7 @@ impl GitStore {
     }
 
     /// 指定仓库自身（排除嵌套仓库）的状态条目；调用方决定分组与忽略过滤。
-    pub fn statuses_for_repository<'a>(
+    pub(crate) fn statuses_for_repository<'a>(
         &'a self,
         workdir: &'a Path,
     ) -> impl Iterator<Item = (&'a RelativePathBuf, &'a StatusEntry)> + 'a {

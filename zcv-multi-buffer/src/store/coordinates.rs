@@ -110,7 +110,7 @@ impl SeekTarget<'_, ExcerptSummary, ExcerptSummary> for PathKey {
 /// 与源文档的 ByteOffset 是不同坐标空间：
 /// 源偏移由各源快照解释，组合偏移由 MultiBufferSnapshot 解释，二者不得互相直接传递。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct MultiBufferOffset(pub usize);
+pub struct MultiBufferOffset(pub(crate) usize);
 
 impl MultiBufferOffset {
     pub const ZERO: Self = Self(0);
@@ -125,18 +125,6 @@ impl MultiBufferOffset {
 
     pub fn checked_add(self, rhs: usize) -> Option<Self> {
         self.0.checked_add(rhs).map(Self)
-    }
-
-    pub fn checked_sub(self, rhs: usize) -> Option<Self> {
-        self.0.checked_sub(rhs).map(Self)
-    }
-
-    pub fn saturating_add(self, rhs: usize) -> Self {
-        Self(self.0.saturating_add(rhs))
-    }
-
-    pub fn saturating_sub(self, rhs: usize) -> Self {
-        Self(self.0.saturating_sub(rhs))
     }
 }
 
@@ -213,10 +201,6 @@ impl MultiBufferRange {
 
     pub fn is_empty(self) -> bool {
         self.start == self.end
-    }
-
-    pub fn contains(self, point: MultiBufferOffset) -> bool {
-        self.start <= point && point < self.end
     }
 }
 

@@ -32,6 +32,24 @@ use crate::{
     test_support::{empty_project_default, empty_workspace, init_test_storage, workspace_in_dir},
 };
 
+fn activate_next_pane(
+    ws: &mut Workspace,
+    delta: isize,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let panes = ws.center.panes();
+    if panes.len() <= 1 {
+        return;
+    }
+    let current = panes
+        .iter()
+        .position(|pane| *pane == ws.active_pane)
+        .unwrap_or(0);
+    let next = (current as isize + delta).rem_euclid(panes.len() as isize) as usize;
+    ws.activate_pane(panes[next].clone(), window, cx);
+}
+
 struct SplitTestItem {
     title: SharedString,
     path: Option<PathBuf>,
@@ -487,7 +505,7 @@ fn move_item_across_panes_drop_to_split_and_status_bar_follows_active_pane(
         assert_eq!(left.read(cx).tabs().count(), 1);
         assert_eq!(bottom.read(cx).active_item().unwrap().item_id(), b_id);
 
-        ws.activate_next_pane(1, window, cx);
+        activate_next_pane(ws, 1, window, cx);
         assert!(ws.is_active_pane(&left));
         assert_eq!(
             recorded_titles

@@ -33,7 +33,7 @@ impl SettingsErrorReporter {
         self.pending.take()
     }
 
-    pub(crate) fn report(&mut self, message: String, cx: &mut Context<Self>) {
+    pub fn report(&mut self, message: String, cx: &mut Context<Self>) {
         self.pending = Some(message.clone());
         cx.emit(SettingsError(message));
     }

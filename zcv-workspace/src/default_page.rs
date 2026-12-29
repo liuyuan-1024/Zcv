@@ -48,14 +48,6 @@ impl DefaultPage {
         }
     }
 
-    /// 文件身份变化时只重绑资源，默认页面的情况和文案保持原义。
-    pub fn with_file_path(&self, path: PathBuf) -> Self {
-        match &self.kind {
-            DefaultPageKind::UnsupportedFile(_) => Self::unsupported_file(path),
-            DefaultPageKind::Empty | DefaultPageKind::Message(_) => self.clone(),
-        }
-    }
-
     pub fn message(message: impl Into<SharedString>) -> Self {
         Self {
             kind: DefaultPageKind::Message(message.into()),

@@ -28,13 +28,13 @@ pub struct ConflictRegion {
     /// 从当前侧起始标记到传入侧结束标记的完整范围。
     pub outer: Range<usize>,
     /// 当前侧正文范围。
-    pub ours: Range<usize>,
+    pub(crate) ours: Range<usize>,
     /// 传入侧正文范围。
     pub theirs: Range<usize>,
     /// 当前侧起始标记中的分支名称。
-    pub ours_branch: String,
+    pub(crate) ours_branch: String,
     /// 传入侧结束标记中的分支名称。
-    pub theirs_branch: String,
+    pub(crate) theirs_branch: String,
 }
 
 /// 解析文本中的 Git 冲突块。

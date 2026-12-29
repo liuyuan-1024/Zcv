@@ -62,7 +62,7 @@ impl TransactionMetadata {
         self.source
     }
 
-    pub fn merge_policy(&self) -> TransactionMergePolicy {
+    pub(crate) fn merge_policy(&self) -> TransactionMergePolicy {
         self.merge_policy
     }
 

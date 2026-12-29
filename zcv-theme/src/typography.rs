@@ -101,11 +101,6 @@ impl Typography {
         ink_or_golden(self.ui_ink, self.ui_size)
     }
 
-    /// 次级 UI 字号对应的安全行高。
-    pub fn ui_sm_line(self) -> Pixels {
-        scale_line_height(self.ui_sm(), self.ui_size(), self.ui_line())
-    }
-
     pub fn content_line(self) -> Pixels {
         px((self.content_size * self.content_line_multiplier).round())
             .max(ink_or_golden(self.content_ink, self.content_size))
@@ -140,12 +135,6 @@ pub fn ui_size(cx: &App) -> Pixels {
 /// 内容字号（em）；未注入设置时回退内置默认。
 pub fn content_size(cx: &App) -> Pixels {
     current(cx).content_size()
-}
-
-/// UI 行高 = UI 墨迹高度：完全容纳 UI 字体（含 CJK 回退）墨迹的最小行盒，设置基础快照时实测。
-/// 全项目默认行高以此为准；测量前（无文本系统上下文）保守回退黄金比例：1.618 倍恒大于常见字体的墨迹比。
-pub fn ui_line(cx: &App) -> Pixels {
-    current(cx).ui_line()
 }
 
 /// 极小 UI 字号（默认 14px 基准下为 11px），随基准字号整像素缩放。

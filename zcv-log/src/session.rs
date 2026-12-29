@@ -144,7 +144,7 @@ fn remove_session(directory: &Path) -> Result<()> {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
-    pub process_id: u32,
+    pub(crate) process_id: u32,
     pub id: String,
     pub version: String,
     pub commit: String,

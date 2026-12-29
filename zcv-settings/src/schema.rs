@@ -153,9 +153,9 @@ impl ThemeSettingsContent {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BuiltinThemeSettings {
-    pub(crate) mode: ThemeMode,
-    pub(crate) light: LightThemeId,
-    pub(crate) dark: DarkThemeId,
+    pub mode: ThemeMode,
+    pub light: LightThemeId,
+    pub dark: DarkThemeId,
 }
 
 impl BuiltinThemeSettings {
@@ -308,7 +308,7 @@ pub struct CursorAnimationSettingsContent {
         deserialize_with = "deserialize_non_null_option",
         skip_serializing_if = "Option::is_none"
     )]
-    pub(crate) enabled: Option<bool>,
+    pub enabled: Option<bool>,
 }
 
 /// 内置默认层由项目维护，缺少任一配置项都属于开发错误。
@@ -316,50 +316,50 @@ pub struct CursorAnimationSettingsContent {
 #[serde(deny_unknown_fields)]
 pub(crate) struct BuiltinSettingsContent {
     pub(crate) logging: zcv_log::Policy,
-    pub(crate) theme: BuiltinThemeSettings,
-    pub(crate) content_font_size: f32,
-    pub(crate) ui_font_size: f32,
-    pub(crate) content_line_height: f32,
-    pub(crate) tab_size: NonZeroUsize,
-    pub(crate) insert_spaces: bool,
+    pub theme: BuiltinThemeSettings,
+    pub content_font_size: f32,
+    pub ui_font_size: f32,
+    pub content_line_height: f32,
+    pub tab_size: NonZeroUsize,
+    pub insert_spaces: bool,
     /// 按语言的内置默认缩进策略；键为语言展示名，字段缺省沿用全局值。
-    pub(crate) languages: HashMap<String, LanguageOverrideContent>,
-    pub(crate) indent_guides: BuiltinIndentGuideSettings,
-    pub(crate) soft_wrap: SoftWrapMode,
-    pub(crate) minimum_contrast_for_highlights: f32,
-    pub(crate) cursor_shape: CursorShape,
-    pub(crate) cursor_blink: bool,
-    pub(crate) cursor_animation: BuiltinCursorAnimationSettings,
-    pub(crate) preferred_line_length: usize,
-    pub(crate) file_scan_exclusions: Vec<String>,
-    pub(crate) use_autoclose: bool,
-    pub(crate) use_auto_surround: bool,
-    pub(crate) auto_indent: AutoIndentMode,
-    pub(crate) autosave: AutosaveSetting,
-    pub(crate) extend_comment_on_newline: bool,
-    pub(crate) extend_list_on_newline: bool,
-    pub(crate) remove_trailing_whitespace_on_save: bool,
-    pub(crate) ensure_final_newline_on_save: bool,
-    pub(crate) terminal_font_size: f32,
-    pub(crate) terminal_line_height: f32,
-    pub(crate) terminal_max_scroll_history_lines: usize,
-    pub(crate) terminal_cursor_shape: TerminalCursorShape,
-    pub(crate) terminal_alternate_scroll: bool,
-    pub(crate) terminal_option_as_meta: bool,
-    pub(crate) terminal_shell: TerminalShellSetting,
+    pub languages: HashMap<String, LanguageOverrideContent>,
+    pub indent_guides: BuiltinIndentGuideSettings,
+    pub soft_wrap: SoftWrapMode,
+    pub minimum_contrast_for_highlights: f32,
+    pub cursor_shape: CursorShape,
+    pub cursor_blink: bool,
+    pub cursor_animation: BuiltinCursorAnimationSettings,
+    pub preferred_line_length: usize,
+    pub file_scan_exclusions: Vec<String>,
+    pub use_autoclose: bool,
+    pub use_auto_surround: bool,
+    pub auto_indent: AutoIndentMode,
+    pub autosave: AutosaveSetting,
+    pub extend_comment_on_newline: bool,
+    pub extend_list_on_newline: bool,
+    pub remove_trailing_whitespace_on_save: bool,
+    pub ensure_final_newline_on_save: bool,
+    pub terminal_font_size: f32,
+    pub terminal_line_height: f32,
+    pub terminal_max_scroll_history_lines: usize,
+    pub terminal_cursor_shape: TerminalCursorShape,
+    pub terminal_alternate_scroll: bool,
+    pub terminal_option_as_meta: bool,
+    pub terminal_shell: TerminalShellSetting,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BuiltinIndentGuideSettings {
-    pub(crate) enabled: bool,
-    pub(crate) line_width: NonZeroU32,
+    pub enabled: bool,
+    pub line_width: NonZeroU32,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BuiltinCursorAnimationSettings {
-    pub(crate) enabled: bool,
+    pub enabled: bool,
 }
 
 /// `null` 明确表示使用系统默认 shell；缺少用户配置键则表示不覆盖内置值。
@@ -410,7 +410,7 @@ optional_settings_content!(
 pub struct LanguageOverride {
     pub tab_size: Option<NonZeroUsize>,
     pub insert_spaces: Option<bool>,
-    pub(crate) indent_guides: Option<IndentGuideSettingsContent>,
+    pub indent_guides: Option<IndentGuideSettingsContent>,
     pub remove_trailing_whitespace_on_save: Option<bool>,
     pub ensure_final_newline_on_save: Option<bool>,
 }

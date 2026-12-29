@@ -1026,7 +1026,7 @@ fn file_location_and_symbol_prefix_navigation(cx: &mut TestAppContext) {
         );
     });
     visual.run_until_parked();
-    search.update_in(visual, |s, w, cx| s.focus_symbols(w, cx));
+    search.update_in(visual, |s, w, cx| s.open_with_query("@", w, cx));
     visual.run_until_parked();
     visual.read_entity(&search, |s, cx| {
         let p = s.picker.read(cx);

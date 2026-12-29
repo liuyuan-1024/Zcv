@@ -71,10 +71,6 @@ impl CharOffset {
         self.0
     }
 
-    pub fn checked_add(self, rhs: usize) -> Option<Self> {
-        self.0.checked_add(rhs).map(Self)
-    }
-
     pub fn checked_sub(self, rhs: usize) -> Option<Self> {
         self.0.checked_sub(rhs).map(Self)
     }
@@ -94,8 +90,6 @@ impl Display for CharOffset {
 pub struct Utf16Offset(usize);
 
 impl Utf16Offset {
-    pub const ZERO: Self = Self(0);
-
     pub const fn new(value: usize) -> Self {
         Self(value)
     }

@@ -61,7 +61,6 @@ pub struct LanguageBufferSnapshot {
     pub text: Snapshot,
     pub syntax: SyntaxSnapshot,
     pub settings: Arc<LanguageSettings>,
-    pub file_path: Option<PathBuf>,
     pub highlight_cache: Arc<HighlightCache>,
     pub is_dirty: bool,
 }
@@ -177,7 +176,6 @@ impl LanguageBuffer {
             text,
             syntax: state.syntax_map.snapshot(),
             settings: Arc::clone(&state.settings),
-            file_path: state.file.as_ref().map(|file| file.path().to_path_buf()),
             highlight_cache: Arc::clone(&state.highlight_cache),
             is_dirty: self.is_dirty(),
         }
@@ -438,7 +436,7 @@ impl LanguageBuffer {
     /// 在只读基线上派生文本与语法快照：文本在主线程规划，语法在后台插值并解析。
     ///
     /// 规划不推进主文档；安装由 [`LanguageBuffer::fast_forward`] 在版本校验后完成。
-    pub fn snapshot_with_edits<I>(
+    pub(crate) fn snapshot_with_edits<I>(
         &self,
         edits: I,
         cx: &mut Context<Self>,
@@ -493,7 +491,7 @@ impl LanguageBuffer {
     }
 
     /// 基于已解码的文本与编码在后台派生快照，用于外部磁盘重载或按指定编码重新打开。
-    pub fn snapshot_with_decoded_text(
+    pub(crate) fn snapshot_with_decoded_text(
         &self,
         text: String,
         encoding: TextEncoding,

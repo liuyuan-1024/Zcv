@@ -20,7 +20,7 @@ use gpui::{
     App, AppContext, AsyncApp, Context, Entity, EntityId, EventEmitter, Subscription, Task,
     WeakEntity,
 };
-use zcv_fs_watch::{FsWatcher, PathEvent, PathEventKind, Watcher};
+use zcv_fs_watch::{PathEvent, PathEventKind, Watcher};
 use zcv_git::{ConflictChoice, parse_conflict_regions, resolve_conflict};
 use zcv_language::{FileHandle, LanguageBuffer, LanguageBufferEvent, LanguageRegistry};
 use zcv_path::{AbsolutePathBuf, DisplayPath, ProjectRootId, normalize_for_comparison};
@@ -154,14 +154,6 @@ impl Project {
     ///
     /// 语言注册表由应用装配层创建并显式注入，项目只持有同一份 Arc，不在内部新建。
     /// 调用前必须注册 SettingsStore；项目在构造时读取有效设置并订阅后续变化。
-    pub fn new(
-        roots: Vec<AbsolutePathBuf>,
-        languages: Arc<LanguageRegistry>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self::new_with_normalized_roots(roots, Arc::new(FsWatcher::new()), languages, cx)
-    }
-
     /// 使用指定的文件监听后端创建项目。
     ///
     /// 项目负责监听器的生命周期和事件消费；调用方负责选择符合当前运行环境的后端。
@@ -437,11 +429,6 @@ impl Project {
         self.git_store.clone()
     }
 
-    /// 仅在有工作区根时返回 git store（空工作区不做 git 操作）。
-    pub fn try_git_store(&self) -> Option<Entity<GitStore>> {
-        self.has_worktrees().then_some(self.git_store.clone())
-    }
-
     pub fn open_buffer(
         &mut self,
         path: &Path,
@@ -536,7 +523,7 @@ impl Project {
     ///
     /// 该入口只负责文件 Buffer 生命周期；
     /// HEAD 文本和 hunk 仍由 GitStore 持有。
-    pub fn open_deleted_buffer(
+    pub(crate) fn open_deleted_buffer(
         &mut self,
         path: &Path,
         cx: &mut Context<Self>,

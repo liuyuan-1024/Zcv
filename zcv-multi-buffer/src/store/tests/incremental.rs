@@ -10,6 +10,16 @@ use zcv_buffer_diff::{DiffHunkKind, DiffHunkStaging};
 use zcv_text::{ByteOffset, CharOffset, Edit, Utf16Offset};
 
 use super::{super::*, support::*};
+
+trait MultiBufferMatchRanges {
+    fn match_ranges_from_tree(&self) -> Vec<MultiBufferRange>;
+}
+
+impl MultiBufferMatchRanges for MultiBuffer {
+    fn match_ranges_from_tree(&self) -> Vec<MultiBufferRange> {
+        self.project_match_ranges(None)
+    }
+}
 use crate::{DiffFile, DisplayHunk};
 
 fn char_boundaries(text: &str) -> Vec<usize> {
@@ -490,7 +500,7 @@ fn excerpt_topology_changes_and_match_mapping(cx: &mut TestAppContext) {
             (loc2.path, loc2.source_range.start()),
             (PathBuf::from("src/b.rs"), ByteOffset::new(6))
         );
-        let matches = buffer.match_ranges();
+        let matches = buffer.match_ranges_from_tree();
         assert_eq!(matches.len(), 2);
         assert_eq!(
             (matches[0].start().get(), matches[1].start().get()),

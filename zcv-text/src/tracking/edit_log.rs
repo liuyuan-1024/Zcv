@@ -79,7 +79,7 @@ impl<'a> Dimension<'a, EditSummary> for EntryCount {
 /// 每次提交只追加新条目并共享旧树节点，旧 Snapshot 继续看到自己的版本区间；
 /// 超出编辑历史预算的条目从最老端裁剪，不影响独立的长期锚点坐标索引。
 #[derive(Debug, Clone, Default)]
-pub(crate) struct EditLog {
+pub struct EditLog {
     entries: SumTree<VersionedEdit>,
 }
 

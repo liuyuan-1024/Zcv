@@ -40,8 +40,8 @@ pub enum DockPosition {
 /// 可持久化的单个 Dock 状态。panel 使用稳定名称，不依赖注册顺序。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SerializedDockState {
-    pub visible: bool,
-    pub active_panel: Option<String>,
+    pub(crate) visible: bool,
+    pub(crate) active_panel: Option<String>,
     /// 仅保存显式尺寸，空值表示按窗口布局计算。
     pub size: Option<f32>,
 }
@@ -266,7 +266,7 @@ impl Dock {
     }
 
     /// 根据当前已注册 panel 尝试恢复状态。
-    pub fn restore_state(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn restore_state(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(state) = self.serialized_dock.clone() else {
             return false;
         };
@@ -295,7 +295,7 @@ impl Dock {
         }
     }
 
-    pub(crate) fn size(&self, window: &mut Window, cx: &mut App) -> Pixels {
+    pub fn size(&self, window: &mut Window, cx: &mut App) -> Pixels {
         let requested = match (self.size_override, self.active_panel()) {
             (Some(size), _) => size,
             (None, Some(panel)) => panel.default_size(window, cx),

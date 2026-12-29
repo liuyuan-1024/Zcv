@@ -5,16 +5,19 @@ use gpui::{AppContext as _, Entity, TestAppContext};
 use zcv_buffer_diff::DiffHunkStaging;
 
 use super::{super::*, support::*};
-use crate::DiffFile;
+use crate::{DiffDisplaySnapshot, DiffFile};
 
-fn versions(buffer: &Entity<MultiBuffer>, cx: &mut TestAppContext) -> (u64, u64) {
+fn versions(
+    buffer: &Entity<MultiBuffer>,
+    cx: &mut TestAppContext,
+) -> (u64, Arc<DiffDisplaySnapshot>) {
     let snapshot = snapshot_of(buffer, cx);
     (
         snapshot.metadata_version(),
         snapshot
             .diff_display()
             .expect("已注入 diff 必须携带显示输入")
-            .version(),
+            .clone(),
     )
 }
 
@@ -111,16 +114,20 @@ fn diff_display_version_isolation(cx: &mut TestAppContext) {
 
     let before = versions(&combined, cx);
     combined.update(cx, |buffer, cx| buffer.refresh_diff_display(cx));
-    assert_eq!(
-        versions(&combined, cx),
-        before,
-        "几何不变的 diff 刷新不能推进元数据或显示版本"
+    let after = versions(&combined, cx);
+    assert_eq!(after.0, before.0, "几何不变的 diff 刷新不能推进元数据版本");
+    assert!(
+        Arc::ptr_eq(&after.1, &before.1),
+        "几何不变的 diff 刷新不能替换显示快照"
     );
 
     combined.update(cx, |buffer, cx| buffer.toggle_diff_hunk_at(0, cx));
     let after = versions(&combined, cx);
     assert_eq!(after.0, before.0, "diff 显示变化不能推进语言元数据版本");
-    assert!(after.1 > before.1, "展开状态变化必须推进 diff 显示版本");
+    assert!(
+        !Arc::ptr_eq(&after.1, &before.1),
+        "展开状态变化必须推进 diff 显示版本"
+    );
 }
 
 /// 即使差异更新没有改变组合文本，消费者也必须收到差异状态事件。

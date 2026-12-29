@@ -20,7 +20,7 @@ impl WorkspaceStorage {
         Self { directory }
     }
 
-    pub(crate) fn directory(cx: &App) -> &Path {
+    pub fn directory(cx: &App) -> &Path {
         &cx.global::<Self>().directory
     }
 }

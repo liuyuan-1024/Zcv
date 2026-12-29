@@ -26,9 +26,9 @@ pub enum OverlaySide {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OverlayPlacement {
     pub bounds: Bounds<Pixels>,
-    pub trigger_bounds: Bounds<Pixels>,
-    pub side: OverlaySide,
-    pub trigger_visible: bool,
+    pub(crate) trigger_bounds: Bounds<Pixels>,
+    pub(crate) side: OverlaySide,
+    pub(crate) trigger_visible: bool,
 }
 
 /// 浮层锚定方式。
@@ -79,7 +79,7 @@ impl Overlay<'_> {
     }
 
     /// 延迟绘制层级优先级（默认为 1；子菜单等嵌套浮层可设为 2）。
-    pub fn priority(mut self, priority: usize) -> Self {
+    pub(crate) fn priority(mut self, priority: usize) -> Self {
         self.priority = priority;
         self
     }
@@ -94,7 +94,7 @@ impl Overlay<'_> {
     }
 
     /// 侧向浮层完成预绘制布局后回调实际位置与可见状态。
-    pub fn on_layout(
+    pub(crate) fn on_layout(
         mut self,
         handler: impl Fn(OverlayPlacement, &mut Window, &mut App) + 'static,
     ) -> Self {

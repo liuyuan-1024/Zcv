@@ -3,6 +3,19 @@ use std::path::Path;
 use super::*;
 use FileStatus::*;
 
+fn is_created(status: FileStatus) -> bool {
+    matches!(
+        status,
+        Tracked {
+            index_status: StatusCode::Added,
+            ..
+        } | Tracked {
+            worktree_status: StatusCode::Added,
+            ..
+        } | Untracked
+    )
+}
+
 fn tracked(index_status: StatusCode, worktree_status: StatusCode) -> FileStatus {
     Tracked {
         index_status,
@@ -120,7 +133,7 @@ fn parses_status_codes_directories_sorting_and_unicode() {
         by_path["both.rs"],
         tracked(StatusCode::Modified, StatusCode::Modified)
     );
-    assert!(by_path["added.txt"].is_created());
+    assert!(is_created(by_path["added.txt"]));
     assert!(by_path["deleted.txt"].is_deleted());
     assert!(by_path["index_deleted.txt"].is_deleted());
     assert_eq!(by_path["untracked.txt"], Untracked);
@@ -161,7 +174,7 @@ fn index_deletion_and_untracked_path_form_one_two_sided_status() {
         assert_eq!(status, tracked(StatusCode::Deleted, StatusCode::Added));
         assert!(status.has_staged());
         assert!(status.has_unstaged());
-        assert!(status.is_created());
+        assert!(is_created(status));
         assert!(!status.is_deleted(), "磁盘文件仍存在，不能归类为整体删除");
         assert_eq!(status.priority(), 2, "目录按工作区仍存在的新增文件聚合");
     }

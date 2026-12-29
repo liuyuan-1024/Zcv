@@ -49,14 +49,9 @@ fn jsx_tag_close_does_not_guess_without_a_current_parse() {
     let snapshot = buffer.snapshot();
     syntax.interpolate(&snapshot);
     let syntax_snapshot = syntax.snapshot();
-    let scope = syntax_snapshot
+    syntax_snapshot
         .input_scope_at(ByteOffset::new(4), &snapshot)
         .expect("插值树仍应返回当前语言政策");
-    assert_ne!(
-        scope.version(),
-        scope.parsed_version(),
-        "插值树仍应记录尚未重新解析"
-    );
     assert_eq!(
         syntax_snapshot.jsx_tag_close_at(ByteOffset::new(5), &snapshot),
         JsxTagCloseQuery::PendingParse,

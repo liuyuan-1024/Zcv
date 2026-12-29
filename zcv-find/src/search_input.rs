@@ -21,7 +21,7 @@ pub struct MatchOptions {
 
 impl MatchOptions {
     /// 翻转指定选项，返回新状态（不可变，便于与组件/回调组合）。
-    pub fn toggled(self, option: MatchOption) -> Self {
+    pub(crate) fn toggled(self, option: MatchOption) -> Self {
         match option {
             MatchOption::CaseSensitive => Self {
                 case_sensitive: !self.case_sensitive,

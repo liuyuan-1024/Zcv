@@ -131,7 +131,7 @@ impl Divider {
     /// 在横向滚动视口的左右溢出边缘绘制背景色渐隐遮罩（无溢出时不绘制）。
     ///
     /// 用于 `TabBar`、`Breadcrumbs` 等横向滚动区，避免被相邻固定按钮一刀切截断。
-    pub fn paint_horizontal_scroll_fades(
+    pub(crate) fn paint_horizontal_scroll_fades(
         bounds: Bounds<Pixels>,
         scroll_handle: &ScrollHandle,
         fade_bg: Rgba,

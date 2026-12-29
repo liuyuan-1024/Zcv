@@ -1,3 +1,5 @@
+use crate::errors::invariant;
+
 use super::*;
 
 fn b(value: usize) -> ByteOffset {
@@ -66,5 +68,68 @@ fn new_position_reverse_mapping_across_replace_insert_and_delete() {
             delete_map.map_new_position_with_affinity(b(new), Affinity::After),
             MappingResult::Mapped(b(old))
         );
+    }
+}
+
+trait PositionMapTestExt {
+    fn map_new_position_with_affinity(
+        &self,
+        pos: ByteOffset,
+        affinity: Affinity,
+    ) -> MappingResult<ByteOffset>;
+}
+
+impl PositionMapTestExt for PositionMap {
+    fn map_new_position_with_affinity(
+        &self,
+        pos: ByteOffset,
+        affinity: Affinity,
+    ) -> MappingResult<ByteOffset> {
+        let mut shift = OffsetShift::ZERO;
+        for edit in &self.edits {
+            let old_start = edit.old.start();
+            let old_end = edit.old.end();
+            let old_len = edit.old.len();
+            let new_len = edit.new_len;
+            let new_start = invariant!(
+                shift.apply_old_to_new(old_start),
+                "new start 反向映射不会发生字节偏移溢出"
+            );
+            let new_end = invariant!(
+                new_start.checked_add(new_len),
+                "new end 计算不会发生字节偏移溢出"
+            );
+            if pos < new_start {
+                break;
+            }
+            if new_len == 0 {
+                if pos == new_start {
+                    return MappingResult::Mapped(match affinity {
+                        Affinity::Before => old_start,
+                        Affinity::After => old_end,
+                    });
+                }
+            } else if pos < new_end {
+                if old_start == old_end {
+                    return MappingResult::Ambiguous(old_start);
+                }
+                let overshoot = pos.get() - new_start.get();
+                let mapped = invariant!(
+                    old_start.checked_add(overshoot),
+                    "反向映射的旧坐标不会发生字节偏移溢出"
+                );
+                return MappingResult::Mapped(mapped.min(old_end));
+            }
+            shift = invariant!(shift.after_edit(old_len, new_len), "累计编辑位移不会溢出");
+        }
+        let mapped = pos
+            .get()
+            .checked_add(shift.removed_bytes)
+            .and_then(|value| value.checked_sub(shift.inserted_bytes))
+            .map(ByteOffset::new);
+        MappingResult::Mapped(invariant!(
+            mapped,
+            "new position 反向映射不会发生字节偏移溢出"
+        ))
     }
 }

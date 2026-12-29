@@ -142,7 +142,7 @@ impl ContextMenuEntry {
     }
 
     /// 执行已类型擦除的 action 条目；自动显示当前快捷键，确认时先归还焦点上下文再派发。
-    pub fn boxed_action(label: impl Into<SharedString>, action: Box<dyn Action>) -> Self {
+    pub(crate) fn boxed_action(label: impl Into<SharedString>, action: Box<dyn Action>) -> Self {
         let action: Rc<dyn Action> = Rc::from(action);
         let dispatch_action = action.clone();
         let mut entry = Self::new(label).handler(
@@ -343,7 +343,7 @@ impl FluentBuilder for ContextMenu {}
 
 impl ContextMenu {
     /// 菜单建议宽度：内容不足时保持体面宽度；由浮层挂载方消费（窗口收缩在浮层原语）。
-    pub const SUGGESTED_WIDTH: Pixels = px(200.0);
+    pub(crate) const SUGGESTED_WIDTH: Pixels = px(200.0);
 
     /// 构建菜单面板实体。
     pub fn build(

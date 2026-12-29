@@ -247,16 +247,6 @@ impl RelativePathBuf {
                 && self.0.starts_with(&prefix.0)
                 && self.0.as_bytes()[prefix.0.len()] == b'/')
     }
-
-    pub fn join(&self, other: &Self) -> Self {
-        if self.is_empty() {
-            other.clone()
-        } else if other.is_empty() {
-            self.clone()
-        } else {
-            Self(format!("{}/{}", self.0, other.0))
-        }
-    }
 }
 
 impl fmt::Display for RelativePathBuf {
@@ -274,10 +264,6 @@ pub struct ProjectRootId(u64);
 impl ProjectRootId {
     pub const fn new(id: u64) -> Self {
         Self(id)
-    }
-
-    pub const fn get(self) -> u64 {
-        self.0
     }
 }
 

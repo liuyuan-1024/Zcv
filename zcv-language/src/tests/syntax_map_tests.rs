@@ -117,8 +117,6 @@ fn input_scope_rules_across_languages_markdown_and_unparsed_trees() {
     assert!(comment.block_comment().is_some());
     assert!(comment.pairs().any(|pair| pair.start == "("));
     assert!(!comment.pairs().any(|pair| pair.start == "r#\""));
-    assert_eq!(comment.version(), text.version());
-    assert_eq!(comment.parsed_version(), text.version());
     let comment_end = source.find("comment").unwrap() + "comment".len();
     assert_eq!(
         tree.input_scope_at(ByteOffset::new(comment_end), &text)
@@ -183,12 +181,6 @@ fn input_scope_rules_across_languages_markdown_and_unparsed_trees() {
         .reparse(&t, &syn.registry(), &ParseCancellation::default())
         .unwrap();
     assert!(syn.did_parse(parsed));
-    let err_snap = syn.snapshot();
-    let err_scope = err_snap
-        .input_scope_at(ByteOffset::new(t.len_bytes().get() - 1), &t)
-        .unwrap();
-    assert_eq!(err_scope.version(), t.version());
-
     // Markdown 列表位置使用宿主作用域
     let (buf, syn) = parsed_syntax("README.md", "- ");
     let (t, s) = (buf.snapshot(), syn.snapshot());
@@ -283,7 +275,6 @@ fn word_policy_and_interpolated_scopes_track_versions_and_injections() {
 
     // 插值阶段保留旧 parsed_version，重解析后切换为新作用域与词边界
     let (mut buf, mut syn) = parsed_syntax("main.js", "const x = ;\n");
-    let old_ver = buf.snapshot().version();
     let at = "const x = ".len();
     buf.edit(
         vec![replace_edit(at, at, "\"foo.bar\"")],
@@ -296,10 +287,6 @@ fn word_policy_and_interpolated_scopes_track_versions_and_injections() {
     let interp = interp_snap
         .input_scope_at(ByteOffset::new(at + 4), &text)
         .unwrap();
-    assert_eq!(
-        (interp.version(), interp.parsed_version()),
-        (text.version(), old_ver)
-    );
     assert!(!interp.word_boundary().is_identifier_continue('.'));
     assert_eq!(
         buf.movement_boundary(
@@ -320,7 +307,6 @@ fn word_policy_and_interpolated_scopes_track_versions_and_injections() {
     let reparsed = final_snap
         .input_scope_at(ByteOffset::new(at + 4), &text)
         .unwrap();
-    assert_eq!(reparsed.parsed_version(), text.version());
     assert!(reparsed.word_boundary().is_identifier_continue('.'));
     assert_eq!(
         buf.movement_boundary(
@@ -335,7 +321,6 @@ fn word_policy_and_interpolated_scopes_track_versions_and_injections() {
 
     // Rust 插值树标记未重解析，重解析后识别 string 覆盖
     let (mut buf, mut syn) = parsed_syntax("main.rs", "let x = ;\n");
-    let old_ver = buf.snapshot().version();
     let at = "let x = ".len();
     buf.edit(
         vec![replace_edit(at, at, "\"ab\"")],
@@ -345,13 +330,9 @@ fn word_policy_and_interpolated_scopes_track_versions_and_injections() {
     let text = buf.snapshot();
     syn.interpolate(&text);
     let interp_snap = syn.snapshot();
-    let scope = interp_snap
+    let _scope = interp_snap
         .input_scope_at(ByteOffset::new(at + 2), &text)
         .unwrap();
-    assert_eq!(
-        (scope.version(), scope.parsed_version()),
-        (text.version(), old_ver)
-    );
     let parsed = syn
         .snapshot()
         .reparse(&text, &syn.registry(), &ParseCancellation::default())
@@ -361,10 +342,7 @@ fn word_policy_and_interpolated_scopes_track_versions_and_injections() {
     let parsed_scope = final_snap
         .input_scope_at(ByteOffset::new(at + 2), &text)
         .unwrap();
-    assert_eq!(
-        (parsed_scope.override_name(), parsed_scope.parsed_version()),
-        (Some("string"), text.version())
-    );
+    assert_eq!(parsed_scope.override_name(), Some("string"));
 }
 
 #[test]

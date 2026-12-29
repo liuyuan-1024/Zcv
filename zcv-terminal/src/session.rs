@@ -118,8 +118,8 @@ impl Default for TerminalBounds {
 /// 网格坐标，行号为绝对坐标：滚动回看顶行为负行号。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Point {
-    pub line: i32,
-    pub column: usize,
+    pub(crate) line: i32,
+    pub(crate) column: usize,
 }
 
 // ─── 渲染快照 ─────────────────────────────────────────────────────
@@ -128,22 +128,22 @@ pub(crate) struct Point {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Content {
     /// 全部显示行（含滚动回看）的单元格，绝对坐标。
-    pub cells: Vec<IndexedCell>,
+    pub(crate) cells: Vec<IndexedCell>,
     pub mode: Modes,
-    pub total_lines: usize,
-    pub display_offset: usize,
-    pub columns: usize,
-    pub screen_lines: usize,
-    pub selection_text: Option<String>,
+    pub(crate) total_lines: usize,
+    pub(crate) display_offset: usize,
+    pub(crate) columns: usize,
+    pub(crate) screen_lines: usize,
+    pub(crate) selection_text: Option<String>,
     pub selection: Option<SelectionRange>,
     pub cursor: Cursor,
     /// 光标格（含宽字符标志：光标块宽度按网格判定，不重复查 unicode 宽度表）。
-    pub cursor_cell: Cell,
-    pub terminal_bounds: TerminalBounds,
-    pub scrolled_to_top: bool,
-    pub scrolled_to_bottom: bool,
+    pub(crate) cursor_cell: Cell,
+    pub(crate) terminal_bounds: TerminalBounds,
+    pub(crate) scrolled_to_top: bool,
+    pub(crate) scrolled_to_bottom: bool,
     /// 底部行是否有非空内容（底部锚定用）。
-    pub bottom_row_occupied: bool,
+    pub(crate) bottom_row_occupied: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -290,7 +290,7 @@ pub(crate) enum SelectionSide {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SelectionPoint {
     pub point: Point,
-    pub side: SelectionSide,
+    pub(crate) side: SelectionSide,
 }
 
 /// 终端元素提供的像素布局，用于把窗口级鼠标事件转换为终端网格坐标。
@@ -299,9 +299,9 @@ pub(crate) struct SelectionPoint {
 #[derive(Clone, Copy)]
 pub(crate) struct SelectionGeometry {
     pub origin: gpui::Point<Pixels>,
-    pub cell_width: Pixels,
+    pub(crate) cell_width: Pixels,
     pub line_height: Pixels,
-    pub screen_lines: usize,
+    pub(crate) screen_lines: usize,
 }
 
 impl SelectionGeometry {
@@ -326,7 +326,7 @@ impl SelectionGeometry {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Selection {
-    pub ty: SelectionType,
+    pub(crate) ty: SelectionType,
     pub start: SelectionPoint,
     pub end: SelectionPoint,
 }
@@ -336,7 +336,7 @@ pub(crate) struct Selection {
 pub(crate) struct SelectionRange {
     pub start: Point,
     pub end: Point,
-    pub is_block: bool,
+    pub(crate) is_block: bool,
 }
 
 impl SelectionRange {
@@ -441,12 +441,12 @@ impl EventEmitter<Event> for Terminal {}
 #[derive(Clone, Debug)]
 pub(crate) struct TerminalSettings {
     /// 终端字号：设置值或会话缩放值。
-    pub font_size: f32,
+    pub(crate) font_size: f32,
     pub line_height: f32,
-    pub max_scroll_history_lines: usize,
+    pub(crate) max_scroll_history_lines: usize,
     pub cursor_shape: CursorShape,
-    pub alternate_scroll: bool,
-    pub option_as_meta: bool,
+    pub(crate) alternate_scroll: bool,
+    pub(crate) option_as_meta: bool,
     pub shell: Option<String>,
 }
 

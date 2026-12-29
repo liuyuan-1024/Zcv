@@ -83,7 +83,7 @@ impl BlinkManager {
     }
 
     /// 确保光标可见。
-    pub fn show_cursor(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn show_cursor(&mut self, cx: &mut Context<Self>) {
         if !self.visible {
             self.visible = true;
             cx.notify();

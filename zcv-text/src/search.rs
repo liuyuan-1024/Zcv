@@ -53,15 +53,6 @@ impl SearchQuery {
         })
     }
 
-    /// 在一个不可变文本快照上执行查询。
-    pub fn search(
-        &self,
-        snapshot: &Snapshot,
-        word_boundary: WordBoundaryPolicy,
-    ) -> SearchTextResult<SearchQueryResult> {
-        self.prepare()?.search(snapshot, word_boundary)
-    }
-
     /// 在任意连续文本视图上执行搜索。
     ///
     /// 组合文档通过实现 [`zcv_text::TextRead`] 直接参与流式搜索，不能为了复用搜索算法先复制成临时 `Buffer`。
@@ -92,7 +83,7 @@ impl PreparedSearchQuery {
     }
 
     /// 在任意文本视图上执行已编译查询。
-    pub fn search_in<T: TextRead>(
+    pub(crate) fn search_in<T: TextRead>(
         &self,
         text: &T,
         version: BufferVersion,
@@ -188,21 +179,12 @@ impl SearchOptions {
         }
     }
 
-    pub const fn with_range(mut self, range: TextRange) -> Self {
-        self.range = Some(range);
-        self
-    }
-
-    pub const fn with_case_sensitive(mut self, case_sensitive: bool) -> Self {
+    pub(crate) const fn with_case_sensitive(mut self, case_sensitive: bool) -> Self {
         self.case_sensitive = case_sensitive;
         self
     }
 
-    pub const fn case_insensitive(self) -> Self {
-        self.with_case_sensitive(false)
-    }
-
-    pub const fn with_whole_word(mut self, whole_word: bool) -> Self {
+    pub(crate) const fn with_whole_word(mut self, whole_word: bool) -> Self {
         self.whole_word = whole_word;
         self
     }
@@ -211,11 +193,11 @@ impl SearchOptions {
         self.range
     }
 
-    pub const fn is_case_sensitive(self) -> bool {
+    pub(crate) const fn is_case_sensitive(self) -> bool {
         self.case_sensitive
     }
 
-    pub const fn is_whole_word(self) -> bool {
+    pub(crate) const fn is_whole_word(self) -> bool {
         self.whole_word
     }
 }
@@ -252,41 +234,32 @@ impl RegexSearchOptions {
         }
     }
 
-    pub const fn with_range(mut self, range: TextRange) -> Self {
-        self.range = Some(range);
-        self
-    }
-
-    pub const fn with_case_sensitive(mut self, case_sensitive: bool) -> Self {
+    pub(crate) const fn with_case_sensitive(mut self, case_sensitive: bool) -> Self {
         self.case_sensitive = case_sensitive;
         self
-    }
-
-    pub const fn case_insensitive(self) -> Self {
-        self.with_case_sensitive(false)
     }
 
     pub const fn range(self) -> Option<TextRange> {
         self.range
     }
 
-    pub const fn is_case_sensitive(self) -> bool {
+    pub(crate) const fn is_case_sensitive(self) -> bool {
         self.case_sensitive
     }
 
-    pub const fn is_multi_line(self) -> bool {
+    pub(crate) const fn is_multi_line(self) -> bool {
         self.multi_line
     }
 
-    pub const fn dot_matches_new_line(self) -> bool {
+    pub(crate) const fn dot_matches_new_line(self) -> bool {
         self.dot_matches_new_line
     }
 
-    pub const fn size_limit(self) -> usize {
+    pub(crate) const fn size_limit(self) -> usize {
         self.size_limit
     }
 
-    pub const fn dfa_size_limit(self) -> usize {
+    pub(crate) const fn dfa_size_limit(self) -> usize {
         self.dfa_size_limit
     }
 }
@@ -307,10 +280,6 @@ pub struct SearchMatch {
 impl SearchMatch {
     pub const fn new(ordinal: usize, range: TextRange) -> Self {
         Self { ordinal, range }
-    }
-
-    pub const fn ordinal(self) -> usize {
-        self.ordinal
     }
 
     pub const fn range(self) -> TextRange {
@@ -376,15 +345,7 @@ impl<O: Copy> SearchResultSet<O> {
             .map(|search_match| search_match.range())
     }
 
-    pub fn len(&self) -> usize {
-        self.matches.value().len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.matches.value().is_empty()
-    }
-
-    pub fn is_stale(&self, current_version: BufferVersion) -> bool {
+    pub(crate) fn is_stale(&self, current_version: BufferVersion) -> bool {
         self.matches.is_stale(current_version)
     }
 }

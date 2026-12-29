@@ -46,7 +46,7 @@ impl WindowZoom {
         f32::from(self.percent(target)) / f32::from(DEFAULT_PERCENT)
     }
 
-    pub(crate) fn change(&mut self, target: ZoomTarget, change: ZoomChange) {
+    pub fn change(&mut self, target: ZoomTarget, change: ZoomChange) {
         let percent = match target {
             ZoomTarget::Ui => &mut self.ui_percent,
             ZoomTarget::Content => &mut self.content_percent,

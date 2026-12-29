@@ -306,13 +306,6 @@ impl MultiBuffer {
         )
     }
 
-    /// 从当前映射树派生组合坐标下的搜索匹配范围。
-    ///
-    /// excerpt 的 match_ranges 是权威数据；文档级列表按需派生，不另存可写副本。
-    pub(super) fn match_ranges_from_tree(&self) -> Vec<MultiBufferRange> {
-        self.project_match_ranges(None)
-    }
-
     fn match_ranges_for_path(&self, path: &PathKey) -> Vec<TextRange> {
         self.project_match_ranges(Some(path))
             .into_iter()
@@ -322,7 +315,7 @@ impl MultiBuffer {
             .collect()
     }
 
-    fn project_match_ranges(&self, path: Option<&PathKey>) -> Vec<MultiBufferRange> {
+    pub(super) fn project_match_ranges(&self, path: Option<&PathKey>) -> Vec<MultiBufferRange> {
         let mut ranges = Vec::new();
         let mut cursor = MultiBufferCursor::new(
             &self.state.excerpts,

@@ -20,7 +20,7 @@ pub struct FileDisplayEntry {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FileDisplayLayout {
+pub enum FileDisplayLayout {
     Single,
     Multiple,
 }
@@ -28,12 +28,12 @@ pub(crate) enum FileDisplayLayout {
 /// 只拥有当前显示输入；真实文本和 Git 状态继续由各自领域持有。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileDisplay {
-    pub(crate) layout: FileDisplayLayout,
-    pub(crate) files: Vec<FileDisplayEntry>,
+    pub layout: FileDisplayLayout,
+    pub files: Vec<FileDisplayEntry>,
 }
 
 impl FileDisplay {
-    pub fn single(file: FileDisplayEntry) -> Self {
+    pub(crate) fn single(file: FileDisplayEntry) -> Self {
         Self {
             layout: FileDisplayLayout::Single,
             files: vec![file],

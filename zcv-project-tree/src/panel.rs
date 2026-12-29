@@ -81,7 +81,7 @@ enum RevealTarget {
 }
 
 struct ProjectTreePanel {
-    pub focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
     /// 当前项目根目录路径；无 worktree 的空工作区为 None（面板显示空态）。
     roots: Vec<AbsolutePathBuf>,
     /// 行模型与 git 状态查询（worktree 快照层由 Project 持有）。

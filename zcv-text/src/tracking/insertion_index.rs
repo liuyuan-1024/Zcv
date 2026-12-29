@@ -143,7 +143,7 @@ pub(crate) struct InsertionPosition {
 
 /// 单棵 `SumTree<Fragment>` 驱动的稳定插入身份与版本可见性索引。
 #[derive(Clone, Debug, Default)]
-pub(crate) struct InsertionIndex {
+pub struct InsertionIndex {
     fragments: SumTree<Fragment>,
     /// `(InsertionId, base) -> (len, Locator)`：用于 O(log F) 将 Anchor 映射到树内定位键。
     piece_locators: TreeMap<PieceKey, (u32, Locator)>,

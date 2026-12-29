@@ -40,7 +40,7 @@ pub(crate) struct Worktree {
 #[derive(Clone)]
 pub(crate) struct WorktreeSearchPlan {
     pub(crate) root_id: ProjectRootId,
-    pub(crate) root: AbsolutePathBuf,
+    pub root: AbsolutePathBuf,
     pub(crate) root_display: ProjectRootDisplay,
     filter: TreeFilter,
     /// 嵌套在本根内部的其它项目根；外层扫描不得重复产出这些根下的文件。

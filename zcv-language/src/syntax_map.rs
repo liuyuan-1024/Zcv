@@ -71,12 +71,12 @@ impl SyntaxState {
 /// 只有插值或解析真正修改语法状态时才通过 `Arc::make_mut` 复制。
 #[derive(Clone, Debug)]
 pub struct SyntaxSnapshot {
-    pub(crate) language: Option<Arc<Language>>,
+    pub language: Option<Arc<Language>>,
     state: Arc<SyntaxState>,
     /// 语法树真正完成解析的版本；增量解析按它推导编辑区间。
     parsed_version: BufferVersion,
     /// 树坐标已经推进到的文本版本；查询一律以它为有效版本。
-    pub(crate) version: BufferVersion,
+    pub version: BufferVersion,
 }
 
 impl Drop for SyntaxSnapshot {
@@ -402,13 +402,8 @@ impl SyntaxSnapshot {
         self.version
     }
 
-    /// 语法树真正完成解析的文本版本。
-    pub fn parsed_version(&self) -> BufferVersion {
-        self.parsed_version
-    }
-
     /// 当前快照的语法树是否已完成对应文本版本的解析（而非仅插值）。
-    pub fn is_parsed(&self) -> bool {
+    pub(crate) fn is_parsed(&self) -> bool {
         self.parsed_version == self.version
     }
 
@@ -518,8 +513,6 @@ impl SyntaxSnapshot {
         Some(InputScope {
             language,
             override_name,
-            version: self.version,
-            parsed_version: self.parsed_version,
         })
     }
 
@@ -780,7 +773,7 @@ impl SyntaxSnapshot {
 
 #[derive(Clone, Copy)]
 pub(crate) struct SyntaxLayerRef<'a> {
-    pub(crate) language: &'a Language,
+    pub language: &'a Language,
     pub(crate) tree: &'a tree_sitter::Tree,
     pub(crate) depth: u32,
 }

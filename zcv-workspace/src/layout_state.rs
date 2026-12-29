@@ -36,8 +36,8 @@ pub enum SerializedPaneItem {
 /// 中心 Pane 的固定标签快照；临时标签不写入布局。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SerializedPane {
-    pub(crate) items: Vec<SerializedPaneItem>,
-    pub(crate) active_item: Option<usize>,
+    pub items: Vec<SerializedPaneItem>,
+    pub active_item: Option<usize>,
 }
 
 /// 分屏轴方向的可持久化表示。

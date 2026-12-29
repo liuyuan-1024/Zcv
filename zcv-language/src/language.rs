@@ -51,7 +51,7 @@ pub struct AutoClosePair {
     /// 光标处于该对之间时按回车额外补一个空行（闭合符前回退到基准缩进）。
     pub newline: bool,
     /// 当前语法作用域包含其中任一名称时禁用该配对。
-    pub not_in: &'static [&'static str],
+    pub(crate) not_in: &'static [&'static str],
 }
 
 /// JSX/TSX 标签自动闭合的语法节点配置。
@@ -60,15 +60,15 @@ pub struct AutoClosePair {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JsxTagAutoCloseConfig {
     /// 开放标签节点种类，例如 `jsx_opening_element`。
-    pub open_tag_node_name: &'static str,
+    pub(crate) open_tag_node_name: &'static str,
     /// 闭合标签节点种类，例如 `jsx_closing_element`。
-    pub close_tag_node_name: &'static str,
+    pub(crate) close_tag_node_name: &'static str,
     /// 同时包含开闭标签的完整元素节点种类，例如 `jsx_element`。
-    pub jsx_element_node_name: &'static str,
+    pub(crate) jsx_element_node_name: &'static str,
     /// 描述标签名的命名子节点种类，例如 `identifier`。
-    pub tag_name_node_name: &'static str,
+    pub(crate) tag_name_node_name: &'static str,
     /// 标签名节点的替代种类，例如 TSX 的成员表达式 `member_expression`。
-    pub tag_name_node_alternates: &'static [&'static str],
+    pub(crate) tag_name_node_alternates: &'static [&'static str],
 }
 
 /// 语言配置中的块注释续行格式。
@@ -82,8 +82,8 @@ pub struct BlockCommentConfig {
 
 /// 语言配置中的有序列表标记格式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OrderedListConfig {
-    pub pattern: &'static str,
+pub(crate) struct OrderedListConfig {
+    pub(crate) pattern: &'static str,
     pub format: &'static str,
 }
 
@@ -104,18 +104,18 @@ pub struct TaskListConfig {
 
 /// 语言层拥有的换行、注释和列表输入政策。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LanguageInputConfig {
-    pub line_comments: &'static [&'static str],
-    pub block_comment: Option<BlockCommentConfig>,
-    pub element_block_comment: Option<BlockCommentConfig>,
-    pub documentation_comment: Option<BlockCommentConfig>,
-    pub unordered_list: &'static [&'static str],
-    pub ordered_list: &'static [OrderedListConfig],
-    pub task_list: Option<TaskListConfig>,
+pub(crate) struct LanguageInputConfig {
+    pub(crate) line_comments: &'static [&'static str],
+    pub(crate) block_comment: Option<BlockCommentConfig>,
+    pub(crate) element_block_comment: Option<BlockCommentConfig>,
+    pub(crate) documentation_comment: Option<BlockCommentConfig>,
+    pub(crate) unordered_list: &'static [&'static str],
+    pub(crate) ordered_list: &'static [OrderedListConfig],
+    pub(crate) task_list: Option<TaskListConfig>,
 }
 
 impl LanguageInputConfig {
-    pub const fn empty() -> Self {
+    pub(crate) const fn empty() -> Self {
         Self {
             line_comments: &[],
             block_comment: None,

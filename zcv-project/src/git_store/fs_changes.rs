@@ -8,7 +8,7 @@ use zcv_fs_watch::{PathEvent, PathEventKind};
 use zcv_path::RelativePathBuf;
 
 pub(crate) struct GitFsChanges {
-    pub rediscover: bool,
+    pub(crate) rediscover: bool,
     pub paths: Vec<PathBuf>,
 }
 
@@ -57,7 +57,7 @@ impl GitFsChanges {
 
 pub(super) struct RefreshScope {
     pub paths: Vec<RelativePathBuf>,
-    pub metadata: bool,
+    pub(crate) metadata: bool,
 }
 
 impl RefreshScope {

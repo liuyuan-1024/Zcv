@@ -8,7 +8,7 @@ use zcv_settings::{SettingsStore, UserSettings};
 use zcv_workspace::SearchEvent;
 
 use super::support::*;
-use crate::{FindBar, FindBarBinding, FindBarConfig, FindBarPresentation};
+use crate::{FindBar, FindBarBinding, FindBarConfig, FindBarPresentation, MatchOption};
 
 fn search_target(cx: &mut App) -> Entity<TestItem> {
     cx.new(|cx| TestItem {
@@ -66,7 +66,7 @@ fn switching_search_sessions_unbinds_previous_and_preserves_queries(cx: &mut Tes
         assert_eq!(second_target.read(cx).last_query.as_deref(), Some("second"));
         first.update(cx, |bar, cx| {
             bar.restore("inactive", MatchOptions::default(), cx);
-            bar.toggle_case_sensitive(window, cx);
+            bar.toggle_option(MatchOption::CaseSensitive, window, cx);
         });
         assert_eq!(
             first_target.read(cx).last_query.as_deref(),
@@ -156,6 +156,8 @@ fn search_binding_does_not_keep_target_alive(cx: &mut TestAppContext) {
     assert!(weak.upgrade().is_none(), "活动绑定不得延长目标生命周期");
     assert!(!bar.read_with(visual, |bar, _| bar.has_target()));
     visual.update(|window, cx| {
-        bar.update(cx, |bar, cx| bar.toggle_case_sensitive(window, cx));
+        bar.update(cx, |bar, cx| {
+            bar.toggle_option(MatchOption::CaseSensitive, window, cx)
+        });
     });
 }

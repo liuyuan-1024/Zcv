@@ -15,7 +15,7 @@ use crate::{errors::EditError, line_endings::normalized_to_lf};
 /// 内部以 `Arc<[Edit]>` 存储；`Clone` / `apply_edit_list` 拷贝传递只递增引用计数。
 /// 每个 `Edit` 的 replacement 也是 `Arc<str>`；`EditList::new` 会把同一事务内内容相同的 replacement 归一，避免多光标同文本编辑重复持有堆文本。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct EditList {
+pub struct EditList {
     edits: Arc<[Edit]>,
 }
 

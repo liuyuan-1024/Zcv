@@ -26,7 +26,7 @@ pub struct GitJobStatus {
 }
 
 impl GitJobStatus {
-    pub fn progress(&self) -> Option<String> {
+    pub(crate) fn progress(&self) -> Option<String> {
         self.progress_source
             .as_ref()
             .and_then(GitCancellation::progress)
@@ -295,7 +295,7 @@ impl GitStore {
 
     /// 当前可见任务。远程操作（含排队、取消、确认阶段）优先，确保用户点击后立即获得反馈；
     /// 后台自动扫描/刷新静默执行（指示器只展示用户可见操作）。
-    pub fn current_job(&self) -> Option<GitJobStatus> {
+    pub(crate) fn current_job(&self) -> Option<GitJobStatus> {
         let record = self
             .jobs
             .values()
@@ -327,7 +327,7 @@ impl GitStore {
     }
 
     /// 取消当前远程任务。状态保持为取消中，直到进程退出并完成远端确认。
-    pub fn cancel_current_job(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn cancel_current_job(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self
             .jobs
             .values()

@@ -33,7 +33,7 @@ pub use foundation::{
     bar_height, centered_empty_state, content_inset, control_inset, ensure_minimum_contrast,
     on_hitbox_press, row_height,
 };
-pub(crate) use foundation::{
+pub use foundation::{
     CANVAS_RADIUS, INNER_INSET, INNER_RADIUS, MICRO_INSET, MICRO_RADIUS, compact_optical_inset,
     register_focus_stop,
 };

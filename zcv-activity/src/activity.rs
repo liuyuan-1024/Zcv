@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{App, SharedString, Subscription};
 
-pub type CancelActivity = Box<dyn Fn(&mut App)>;
+pub(crate) type CancelActivity = Box<dyn Fn(&mut App)>;
 pub type ActivityChanged = Rc<dyn Fn(&mut App)>;
 
 /// 读取领域模块持有的活动状态，并订阅变化。

@@ -203,10 +203,6 @@ impl ExcerptRange {
         (start..end.max(start), total)
     }
 
-    pub fn match_count(&self) -> usize {
-        self.match_ranges.len()
-    }
-
     pub fn source_range(&self) -> TextRange {
         self.source_range
     }
@@ -339,9 +335,9 @@ pub(crate) fn path_key_for_source(source: &LanguageBuffer, order: &PathOrder) ->
 ///
 /// path 由调用方按片段的项目身份或源文件路径构造；project_path 只用于后续显示重建与导航。
 pub(crate) struct SourceRegistration {
-    pub entity: Entity<LanguageBuffer>,
+    pub(crate) entity: Entity<LanguageBuffer>,
     pub path: PathKey,
-    pub project_path: Option<ProjectPath>,
+    pub(crate) project_path: Option<ProjectPath>,
 }
 
 /// 不可变快照帧中的源状态（不携带实体引用）。
@@ -1064,7 +1060,7 @@ impl<'a> MultiBufferSource<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiBufferChunk<'a> {
     pub text: &'a str,
-    pub output_range: Range<MultiBufferOffset>,
+    pub(crate) output_range: Range<MultiBufferOffset>,
 }
 
 /// 在 excerpt 映射与源快照之间向前推进的组合文本游标。
@@ -1169,26 +1165,11 @@ impl ProjectionChangeTopic {
 #[derive(Clone, Debug)]
 pub struct MultiBufferHistoryOutcome {
     transaction_id: TransactionId,
-    position_map: PositionMap,
-    old_version: BufferVersion,
-    new_version: BufferVersion,
 }
 
 impl MultiBufferHistoryOutcome {
     pub fn transaction_id(&self) -> TransactionId {
         self.transaction_id
-    }
-
-    pub fn position_map(&self) -> &PositionMap {
-        &self.position_map
-    }
-
-    pub fn old_version(&self) -> BufferVersion {
-        self.old_version
-    }
-
-    pub fn new_version(&self) -> BufferVersion {
-        self.new_version
     }
 }
 
@@ -1492,18 +1473,6 @@ fn map_source_offset(
         }
     }
     None
-}
-
-fn project_range(
-    range: Range<usize>,
-    source_range: TextRange,
-    output_range: MultiBufferRange,
-) -> Option<Range<usize>> {
-    let source_start = source_range.start().get();
-    (source_start <= range.start && range.end <= source_range.end().get()).then(|| {
-        let output_start = output_range.start().get();
-        (output_start + range.start - source_start)..(output_start + range.end - source_start)
-    })
 }
 
 /// 纯文本派生快照：把整段文本表示为一个不可编辑的单 excerpt，语法为空表。

@@ -63,12 +63,12 @@ pub enum Attachment {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CodeAnchor {
-    pub start_line: usize,
+    pub(crate) start_line: usize,
     pub end_line: usize,
     pub quote: Option<String>,
-    pub before: Option<String>,
-    pub after: Option<String>,
-    pub quote_hash: Option<String>,
+    pub(crate) before: Option<String>,
+    pub(crate) after: Option<String>,
+    pub(crate) quote_hash: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Annotation {
@@ -81,9 +81,9 @@ pub struct Annotation {
     pub body: String,
     pub anchor: CodeAnchor,
     #[serde(default = "now")]
-    pub created_at: u64,
+    pub(crate) created_at: u64,
     #[serde(default = "now")]
-    pub updated_at: u64,
+    pub(crate) updated_at: u64,
     #[serde(skip)]
     binding: Option<(EntityId, Range<Anchor>)>,
     #[serde(skip)]

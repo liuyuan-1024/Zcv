@@ -124,7 +124,7 @@ impl FindBar {
     }
 
     /// 是否支持替换：由当前目标自身声明；目标已释放时自然禁用。
-    pub fn supports_replace(&self, cx: &App) -> bool {
+    pub(crate) fn supports_replace(&self, cx: &App) -> bool {
         self.search_target()
             .is_some_and(|item| item.supports_replace(cx))
     }
@@ -322,7 +322,12 @@ impl FindBar {
         cx.notify();
     }
 
-    fn toggle_option(&mut self, option: MatchOption, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_option(
+        &mut self,
+        option: MatchOption,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.options = self.options.toggled(option);
         self.run_search(window, cx);
     }
@@ -557,21 +562,6 @@ impl FindBar {
     /// 视图体聚焦时由宿主转发的匹配导航。
     pub fn find_previous(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.move_active(Direction::Prev, window, cx);
-    }
-
-    /// 视图体聚焦时由宿主转发的匹配选项切换。
-    pub fn toggle_case_sensitive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_option(MatchOption::CaseSensitive, window, cx);
-    }
-
-    /// 视图体聚焦时由宿主转发的匹配选项切换。
-    pub fn toggle_whole_word(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_option(MatchOption::WholeWord, window, cx);
-    }
-
-    /// 视图体聚焦时由宿主转发的匹配选项切换。
-    pub fn toggle_regex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_option(MatchOption::Regex, window, cx);
     }
 
     fn handle_find_next(&mut self, _: &FindNext, window: &mut Window, cx: &mut Context<Self>) {

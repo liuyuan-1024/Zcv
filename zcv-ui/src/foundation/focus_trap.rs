@@ -19,7 +19,7 @@ thread_local! {
 }
 
 /// 将控件的 `FocusHandle` 登记到当前最内层的 `FocusTrap`（若存在）。
-pub(crate) fn register_focus_stop(handle: &FocusHandle) {
+pub fn register_focus_stop(handle: &FocusHandle) {
     ACTIVE_TRAP_STOPS.with(|stack| {
         if let Some(stops) = stack.borrow().last() {
             stops.borrow_mut().push(handle.clone());
@@ -59,13 +59,13 @@ impl FocusTrap {
     }
 
     /// 是否同时允许 `Left` / `Right` 方向键在作用域内循环切换焦点（适用于按钮组 / 确认框）。
-    pub fn arrow_navigation(mut self, enabled: bool) -> Self {
+    pub(crate) fn arrow_navigation(mut self, enabled: bool) -> Self {
         self.arrow_navigation = enabled;
         self
     }
 
     /// 当作用域根节点获得焦点时，自动将焦点落到作用域内第一个可聚焦控件上。
-    pub fn auto_focus_first(mut self, enabled: bool) -> Self {
+    pub(crate) fn auto_focus_first(mut self, enabled: bool) -> Self {
         self.auto_focus_first = enabled;
         self
     }

@@ -23,13 +23,13 @@ pub(crate) enum GraphLine {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GraphRowLayout {
     /// 圆点所在 lane。
-    pub dot_lane: usize,
+    pub(crate) dot_lane: usize,
     /// 圆点及其第一父边的配色索引（视图侧对配色板长度取模）。
-    pub dot_color: usize,
+    pub(crate) dot_color: usize,
     /// 本行需绘制的线段。
     pub lines: Vec<GraphLine>,
     /// 截至本行的 lane 总数（含尾部空闲 lane），供视图计算画布宽度。
-    pub max_lanes: usize,
+    pub(crate) max_lanes: usize,
 }
 
 /// 一条 lane 的状态：正在等待出现的父提交 oid 及其配色。

@@ -50,18 +50,6 @@ pub enum MappingResult<T> {
     Ambiguous(T),
 }
 
-impl<T> MappingResult<T> {
-    /// 保持变体语义不变，只变换承载值。
-    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> MappingResult<U> {
-        match self {
-            Self::Mapped(value) => MappingResult::Mapped(f(value)),
-            Self::Deleted(value) => MappingResult::Deleted(f(value)),
-            Self::Collapsed(value) => MappingResult::Collapsed(f(value)),
-            Self::Ambiguous(value) => MappingResult::Ambiguous(f(value)),
-        }
-    }
-}
-
 impl<T: Copy> MappingResult<T> {
     pub fn value(self) -> T {
         match self {
@@ -348,66 +336,6 @@ impl PositionMap {
 
         results
     }
-
-    /// 将新版本字节坐标映射到旧版本。
-    /// 插入产生的新内容没有唯一旧坐标，返回 Ambiguous。
-    /// 纯删除在新版本中缩成一个点，由 Affinity 决定吸附到旧区间的起点或终点。
-    pub fn map_new_position_with_affinity(
-        &self,
-        pos: ByteOffset,
-        affinity: Affinity,
-    ) -> MappingResult<ByteOffset> {
-        let mut shift = OffsetShift::ZERO;
-
-        for edit in &self.edits {
-            let old_start = edit.old.start();
-            let old_end = edit.old.end();
-            let old_len = edit.old.len();
-            let new_len = edit.new_len;
-            let new_start = invariant!(
-                shift.apply_old_to_new(old_start),
-                "new start 反向映射不会发生字节偏移溢出"
-            );
-            let new_end = invariant!(
-                new_start.checked_add(new_len),
-                "new end 计算不会发生字节偏移溢出"
-            );
-
-            if pos < new_start {
-                break;
-            }
-
-            if new_len == 0 {
-                // 纯删除：旧区间在新文本里塌缩成一个点，只能按 affinity 吸附到其一端。
-                if pos == new_start {
-                    return MappingResult::Mapped(match affinity {
-                        Affinity::Before => old_start,
-                        Affinity::After => old_end,
-                    });
-                }
-            } else if pos < new_end {
-                if old_start == old_end {
-                    // 纯插入：新内容没有唯一旧坐标，整体吸附到插入点。
-                    return MappingResult::Ambiguous(old_start);
-                }
-
-                // 替换产生的新内容按 overshoot 映射回旧区间，超出旧长度时收敛到旧终点。
-                let overshoot = pos.get() - new_start.get();
-                let mapped = invariant!(
-                    old_start.checked_add(overshoot),
-                    "反向映射的旧坐标不会发生字节偏移溢出"
-                );
-                return MappingResult::Mapped(mapped.min(old_end));
-            }
-
-            shift = invariant!(shift.after_edit(old_len, new_len), "累计编辑位移不会溢出");
-        }
-
-        MappingResult::Mapped(invariant!(
-            shift.apply_new_to_old(pos),
-            "new position 反向映射不会发生字节偏移溢出"
-        ))
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -437,14 +365,6 @@ impl OffsetShift {
             .get()
             .checked_sub(self.removed_bytes)?
             .checked_add(self.inserted_bytes)
-            .map(ByteOffset::new)
-    }
-
-    pub(crate) fn apply_new_to_old(self, new_offset: ByteOffset) -> Option<ByteOffset> {
-        new_offset
-            .get()
-            .checked_add(self.removed_bytes)?
-            .checked_sub(self.inserted_bytes)
             .map(ByteOffset::new)
     }
 

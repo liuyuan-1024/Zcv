@@ -220,7 +220,7 @@ impl MultiBuffer {
     }
 
     /// 无文件路径、内容也取不到标题时的回落文案。
-    pub const DEFAULT_TITLE: &str = "untitled";
+    pub(crate) const DEFAULT_TITLE: &str = "untitled";
 
     /// 组合文档标题：文件路径文件名 → 单例内容首行 → [`Self::DEFAULT_TITLE`]。
     ///
@@ -391,13 +391,6 @@ impl MultiBuffer {
             path: mapping.file_path.clone(),
             source_range: TextRange::new(source_start, source_end).expect("源范围必须有效"),
         })
-    }
-
-    /// 当前 ordered excerpts 中真实内容匹配在组合坐标中的范围。
-    ///
-    /// 从 excerpt 树的权威 match_ranges 按需派生，不维护文档级扁平副本。
-    pub fn match_ranges(&self) -> Vec<MultiBufferRange> {
-        self.match_ranges_from_tree()
     }
 
     /// `offset` 处所在 excerpt 的源语言名（组合文档按光标所在源文件显示语言）。

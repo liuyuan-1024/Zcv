@@ -1,8 +1,36 @@
+use std::ops::Range;
+
 use gpui::{AppContext as _, TestAppContext};
 
 use zcv_text::{ByteOffset, Edit, Line, TransactionMetadata};
 
 use super::{super::*, support::*};
+
+trait SnapshotExpandSelection {
+    fn expand_selection_range(&self, range: Range<usize>) -> Option<Range<usize>>;
+}
+
+fn project_range(
+    range: Range<usize>,
+    source_range: zcv_text::TextRange,
+    output_range: MultiBufferRange,
+) -> Option<Range<usize>> {
+    let source_start = source_range.start().get();
+    (source_start <= range.start && range.end <= source_range.end().get()).then(|| {
+        let output_start = output_range.start().get();
+        (output_start + range.start - source_start)..(output_start + range.end - source_start)
+    })
+}
+
+impl SnapshotExpandSelection for MultiBufferSnapshot {
+    fn expand_selection_range(&self, range: Range<usize>) -> Option<Range<usize>> {
+        let (mapping, source, source_range) = self.source_range(range.clone())?;
+        let ancestor = source
+            .syntax
+            .expand_selection_range(source_range, &source.text)?;
+        project_range(ancestor, mapping.source_range.range(), mapping.output_range)
+    }
+}
 
 #[gpui::test]
 fn breadcrumb_symbols_use_the_cursor_excerpt_and_project_navigation_targets(

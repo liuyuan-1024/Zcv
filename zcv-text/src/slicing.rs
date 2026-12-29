@@ -16,7 +16,7 @@ pub struct TextSlice<'a> {
 }
 
 impl<'a> TextSlice<'a> {
-    pub(crate) fn new(range: TextRange, text: Cow<'a, str>) -> Self {
+    pub fn new(range: TextRange, text: Cow<'a, str>) -> Self {
         Self { range, text }
     }
 
@@ -28,7 +28,7 @@ impl<'a> TextSlice<'a> {
         self.text.as_ref()
     }
 
-    pub fn len_chars(&self) -> usize {
+    pub(crate) fn len_chars(&self) -> usize {
         self.text.chars().count()
     }
 }
@@ -55,7 +55,7 @@ pub struct LineSlice<'a> {
 }
 
 impl<'a> LineSlice<'a> {
-    pub(crate) fn new(line: Line, text: TextSlice<'a>) -> Self {
+    pub fn new(line: Line, text: TextSlice<'a>) -> Self {
         Self { line, text }
     }
 
@@ -92,7 +92,7 @@ pub struct LineContent<'a> {
 }
 
 impl<'a> LineContent<'a> {
-    pub(crate) fn new(line: Line, full_range: TextRange, text: TextSlice<'a>) -> Self {
+    pub fn new(line: Line, full_range: TextRange, text: TextSlice<'a>) -> Self {
         Self {
             line,
             full_range,

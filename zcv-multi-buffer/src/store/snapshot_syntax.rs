@@ -254,13 +254,4 @@ impl MultiBufferSnapshot {
             .syntax
             .suggested_newline_indent(source_offset, &source.text)
     }
-
-    /// 将选区扩展到当前语法层中严格包围它的下一个节点。
-    pub fn expand_selection_range(&self, range: Range<usize>) -> Option<Range<usize>> {
-        let (mapping, source, source_range) = self.source_range(range.clone())?;
-        let ancestor = source
-            .syntax
-            .expand_selection_range(source_range, &source.text)?;
-        project_range(ancestor, mapping.source_range.range(), mapping.output_range)
-    }
 }

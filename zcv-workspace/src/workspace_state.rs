@@ -618,15 +618,15 @@ impl Workspace {
     }
 
     /// 中心布局树中的所有 Pane（按树遍历顺序）。
-    pub fn panes(&self) -> Vec<Entity<Pane>> {
+    pub(crate) fn panes(&self) -> Vec<Entity<Pane>> {
         self.center.panes()
     }
 
-    pub fn is_active_pane(&self, pane: &Entity<Pane>) -> bool {
+    pub(crate) fn is_active_pane(&self, pane: &Entity<Pane>) -> bool {
         self.active_pane == *pane
     }
 
-    pub fn pane_count(&self) -> usize {
+    pub(crate) fn pane_count(&self) -> usize {
         self.center.pane_count()
     }
 
@@ -789,7 +789,7 @@ impl Workspace {
     }
 
     /// 激活指定 Pane 并将键盘焦点移入该 Pane 的活动标签或根焦点。
-    pub fn activate_pane(
+    pub(crate) fn activate_pane(
         &mut self,
         pane: Entity<Pane>,
         window: &mut Window,
@@ -803,42 +803,8 @@ impl Workspace {
         window.focus(&focus, cx);
     }
 
-    /// 按空间方向切换到相邻 Pane。
-    pub fn activate_pane_in_direction(
-        &mut self,
-        direction: SplitDirection,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(target) = self
-            .center
-            .find_pane_in_direction(&self.active_pane, direction)
-        {
-            self.activate_pane(target, window, cx);
-        }
-    }
-
-    /// 按树序循环切换活跃 Pane（`delta = 1` 下一个，`-1` 上一个）。
-    pub fn activate_next_pane(
-        &mut self,
-        delta: isize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let panes = self.center.panes();
-        if panes.len() <= 1 {
-            return;
-        }
-        let current = panes
-            .iter()
-            .position(|pane| *pane == self.active_pane)
-            .unwrap_or(0);
-        let next = (current as isize + delta).rem_euclid(panes.len() as isize) as usize;
-        self.activate_pane(panes[next].clone(), window, cx);
-    }
-
     /// 向指定方向拆分当前 Pane：优先克隆活动标签（`clone_on_split`），不支持克隆时移动原标签。
-    pub fn split_pane(
+    pub(crate) fn split_pane(
         &mut self,
         pane: Entity<Pane>,
         direction: SplitDirection,
@@ -859,7 +825,7 @@ impl Workspace {
 
     /// 以指定标签页为内容在目标方向拆分 `source_pane`。
     /// `prefer_clone` 为 true 时优先调用 `clone_on_split`，否则直接移动该标签页。
-    pub fn split_pane_with_item(
+    pub(crate) fn split_pane_with_item(
         &mut self,
         source_pane: Entity<Pane>,
         item_id: EntityId,
@@ -903,7 +869,7 @@ impl Workspace {
     }
 
     /// 将任意 Pane 中的标签页拖放到 `target_pane` 的边缘方向创建新分屏。
-    pub fn drop_item_to_split(
+    pub(crate) fn drop_item_to_split(
         &mut self,
         from_pane: Entity<Pane>,
         item_id: EntityId,
@@ -939,7 +905,7 @@ impl Workspace {
     }
 
     /// 跨 Pane 移动标签页到目标 Pane（可选指定插入下标）。
-    pub fn move_item_to_pane(
+    pub(crate) fn move_item_to_pane(
         &mut self,
         from_pane: Entity<Pane>,
         item_id: EntityId,
@@ -1016,12 +982,6 @@ impl Workspace {
             cx.notify();
         }
         self.schedule_layout_save(window, cx);
-    }
-
-    pub fn reset_pane_sizes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.center.reset_pane_sizes();
-        self.schedule_layout_save(window, cx);
-        cx.notify();
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {
@@ -1704,7 +1664,7 @@ fn render_frame(
 
 #[cfg(test)]
 #[path = "workspace_state/tests/support.rs"]
-pub(crate) mod test_support;
+pub mod test_support;
 
 #[cfg(test)]
 #[path = "workspace_state/tests/mod.rs"]

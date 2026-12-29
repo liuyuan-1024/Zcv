@@ -82,7 +82,7 @@ impl GitStore {
     /// 读取 HEAD 或 index 文本；同一路径的调用共享在途加载。
     ///
     /// 刷新替换该路径的加载代次。旧调用等待新任务，只有最新代次可以安装文档与 diff 输入。
-    pub fn load_revision_document(
+    pub(crate) fn load_revision_document(
         &mut self,
         revision: GitRevision,
         path: &Path,
@@ -308,7 +308,7 @@ impl GitStore {
     /// 读取缓存中的实际修订文档；`None` 表示文件在该修订中缺失或尚未加载。
     ///
     /// 与 [`GitStore::revision_document_loaded`] 搭配区分“未加载”和“确实不存在”。
-    pub fn revision_document(
+    pub(crate) fn revision_document(
         &self,
         revision: GitRevision,
         path: &Path,
@@ -322,7 +322,7 @@ impl GitStore {
     /// 修订文档的 diff 新侧；修订缺失时返回 GitStore 拥有的稳定空语言文档。
     ///
     /// 空侧与工作区 Buffer 身份分离，因此 index 缺失时不会误用同路径的磁盘文件。
-    pub fn revision_diff_document(
+    pub(crate) fn revision_diff_document(
         &mut self,
         revision: GitRevision,
         path: &Path,
@@ -355,13 +355,18 @@ impl GitStore {
     }
 
     /// 修订文档的完整文本；修订尚未加载或文件缺失时返回 None。
-    pub fn revision_text(&self, revision: GitRevision, path: &Path, cx: &App) -> Option<String> {
+    pub(crate) fn revision_text(
+        &self,
+        revision: GitRevision,
+        path: &Path,
+        cx: &App,
+    ) -> Option<String> {
         let document = self.revision_document(revision, path)?;
         Some(snapshot_text(&document.read(cx).text_snapshot()))
     }
 
     /// diff 的 index 参照：确认缺失时以空文本参与暂存判定；尚未加载仍为 None。
-    pub fn index_reference_text(&self, path: &Path, cx: &App) -> Option<Arc<str>> {
+    pub(crate) fn index_reference_text(&self, path: &Path, cx: &App) -> Option<Arc<str>> {
         let key = (GitRevision::Index, normalize_for_comparison(path).ok()?);
         match self.revision_documents.get(&key)?.document.as_ref()? {
             RevisionDocument::Present(document) => {
@@ -383,7 +388,7 @@ impl GitStore {
     }
 
     /// 已读取的修订内容不能作为文本组合进编辑器。
-    pub fn revision_unsupported_reason(
+    pub(crate) fn revision_unsupported_reason(
         &self,
         revision: GitRevision,
         path: &Path,

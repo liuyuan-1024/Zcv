@@ -15,19 +15,19 @@ use zcv_theme::{color, fixed, radius, scale, typography};
 pub const OUTER_INSET: DefiniteLength = scale::S6;
 
 /// L0 悬浮画布与浮层外框的统一圆角：由窗口锚点减去 [`OUTER_INSET`] 派生（默认 10px）。
-pub(crate) const CANVAS_RADIUS: AbsoluteLength = radius::inner(radius::WINDOW, OUTER_INSET);
+pub const CANVAS_RADIUS: AbsoluteLength = radius::inner(radius::WINDOW, OUTER_INSET);
 
 /// L1 画布/浮层内一级控件的轨道间距：`TabBar`、`Toast` 与画布内栏边距共用（默认 4px）。
-pub(crate) const INNER_INSET: DefiniteLength = scale::S4;
+pub const INNER_INSET: DefiniteLength = scale::S4;
 
 /// L1 画布/浮层内一级控件的统一圆角（Tab、画布内按钮、输入框、列表项、树行）：由 [`CANVAS_RADIUS`] 减去 [`INNER_INSET`] 派生（默认 6px）。
-pub(crate) const INNER_RADIUS: AbsoluteLength = radius::inner(CANVAS_RADIUS, INNER_INSET);
+pub const INNER_RADIUS: AbsoluteLength = radius::inner(CANVAS_RADIUS, INNER_INSET);
 
 /// L2 框内/行内嵌套微控件的轨道间距（默认 2px）。
-pub(crate) const MICRO_INSET: DefiniteLength = scale::S2;
+pub const MICRO_INSET: DefiniteLength = scale::S2;
 
 /// L2 框内/行内嵌套微控件的统一圆角（输入框内开关、复选框、Tab 关闭钮）：由 [`INNER_RADIUS`] 减去 [`MICRO_INSET`] 派生（默认 4px）。
-pub(crate) const MICRO_RADIUS: AbsoluteLength = radius::inner(INNER_RADIUS, MICRO_INSET);
+pub const MICRO_RADIUS: AbsoluteLength = radius::inner(INNER_RADIUS, MICRO_INSET);
 
 /// 紧凑控件基准高度（`ui_line + MICRO_INSET * 2`，默认约 `22px`）：
 /// `ButtonSize::Compact` 与光学内缩计算共享此唯一数据源。
@@ -58,7 +58,7 @@ pub fn row_height(window: &Window, cx: &App) -> Pixels {
     .round())
 }
 
-pub(crate) fn compact_optical_inset(window: &Window, cx: &App) -> Pixels {
+pub fn compact_optical_inset(window: &Window, cx: &App) -> Pixels {
     (compact_control_height(window, cx) - window.rem_size()) / 2.0
 }
 

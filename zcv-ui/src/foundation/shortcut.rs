@@ -17,7 +17,7 @@ pub struct Shortcut {
 }
 
 impl Shortcut {
-    pub(crate) fn new(text: impl Into<SharedString>) -> Self {
+    pub fn new(text: impl Into<SharedString>) -> Self {
         Self {
             text: text.into(),
             disabled: false,

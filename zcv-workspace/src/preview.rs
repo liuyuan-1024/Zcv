@@ -195,8 +195,8 @@ impl PreviewAction {
 
 /// 单次预览操作的宿主输入，不持有标签集合或派生状态。
 pub(crate) struct PreviewContext {
-    pub(crate) project: Entity<Project>,
-    pub(crate) open_path: Option<OpenPathCallback>,
+    pub project: Entity<Project>,
+    pub open_path: Option<OpenPathCallback>,
 }
 
 impl PreviewContext {

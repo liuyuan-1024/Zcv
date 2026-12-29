@@ -18,10 +18,6 @@ impl BufferId {
         Self(value)
     }
 
-    pub const fn get(self) -> u64 {
-        self.0
-    }
-
     pub(crate) fn next_local() -> Self {
         static NEXT_BUFFER_ID: AtomicU64 = AtomicU64::new(1);
         Self(NEXT_BUFFER_ID.fetch_add(1, Ordering::Relaxed))
@@ -75,10 +71,6 @@ impl TransactionId {
 
     pub const fn new(value: u64) -> Self {
         Self(value)
-    }
-
-    pub const fn get(self) -> u64 {
-        self.0
     }
 
     pub fn next(self) -> Option<Self> {

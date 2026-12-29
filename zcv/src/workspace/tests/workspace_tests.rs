@@ -259,7 +259,7 @@ fn unsupported_files_latex_toolbar_and_quick_access_confirm(cx: &mut TestAppCont
     fs::write(&main_rs, "fn main() {}\n").unwrap();
 
     let languages = init_workspace_app(cx, false);
-    cx.update(zcv_preview_latex::init);
+    cx.update(zcv_preview::init_latex);
     let (workspace, visual) = open_workspace(vec![root], languages, cx);
 
     // 不支持文件作为普通 tab 打开，无 toast，复用已有 tab

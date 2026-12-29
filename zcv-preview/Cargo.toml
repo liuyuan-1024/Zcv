@@ -1,0 +1,49 @@
+[package]
+name = "zcv-preview"
+version.workspace = true
+edition.workspace = true
+description = "文件预览：Markdown、栅格图片、SVG、HTML 与 LaTeX"
+
+[lib]
+path = "src/preview.rs"
+
+[dependencies]
+anyhow.workspace = true
+gpui.workspace = true
+gpui_util.workspace = true
+image = { version = "0.25", default-features = false }
+log.workspace = true
+merman.workspace = true
+pulldown-cmark.workspace = true
+ratex-layout.workspace = true
+ratex-parser.workspace = true
+ratex-svg.workspace = true
+ratex-types.workspace = true
+resvg = { workspace = true, features = ["raster-images"] }
+serde_json.workspace = true
+tempfile.workspace = true
+unicode-segmentation.workspace = true
+zcv-actions.workspace = true
+zcv-activity.workspace = true
+zcv-editor.workspace = true
+zcv-language.workspace = true
+zcv-multi-buffer.workspace = true
+zcv-project.workspace = true
+zcv-text.workspace = true
+zcv-theme.workspace = true
+zcv-ui.workspace = true
+zcv-workspace.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+url.workspace = true
+
+[dev-dependencies]
+futures.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+zcv-fs-watch.workspace = true
+zcv-grammars = { workspace = true, features = ["all-grammars"] }
+zcv-path.workspace = true
+zcv-settings.workspace = true
+
+[lints]
+workspace = true

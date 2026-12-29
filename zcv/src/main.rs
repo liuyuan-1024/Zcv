@@ -181,12 +181,12 @@ fn main() {
         zcv_settings::init(cx);
         appearance::init(cx);
         // 应用级唯一语言注册表：预览 Provider 与工作区内的 Project 共享同一份。
-        zcv_preview_markdown::init(Arc::clone(&languages), cx);
-        zcv_preview_svg::init(cx);
-        zcv_preview_latex::init(cx);
-        zcv_preview_html::init(cx);
+        zcv_preview::init_markdown(Arc::clone(&languages), cx);
+        zcv_preview::init_svg(cx);
+        zcv_preview::init_latex(cx);
+        zcv_preview::init_html(cx);
         zcv_editor::init(cx, Arc::clone(&languages));
-        zcv_preview_image::init(cx);
+        zcv_preview::init_image(cx);
         zcv_find::init(cx);
         zcv_version_control::init(cx);
         zcv_keymap::init(cx).expect("内置快捷键应能注册");

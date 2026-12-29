@@ -152,7 +152,7 @@ pub(super) fn assemble_workspace(
     let git_store = project.read(cx).git_store();
     let mut sources: Vec<Box<dyn ActivitySource>> =
         vec![Box::new(GitStore::activity_source(git_store))];
-    sources.extend(zcv_preview_latex::activity_source(
+    sources.extend(zcv_preview::latex_activity_source(
         cx.entity().entity_id(),
         cx,
     ));

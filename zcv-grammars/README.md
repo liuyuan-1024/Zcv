@@ -12,7 +12,7 @@ zcv-grammars（grammar 解析器 + .scm 查询资产，零内部依赖）
     ↑（仅 dev-dependencies / 应用装配层依赖）
 zcv-language（纯 Rust 语言引擎 + 元信息，零 tree-sitter-*、零 .scm）
     ↑
-zcv-editor / zcv-project / zcv-preview-markdown / ...
+zcv-editor / zcv-project / zcv-preview / ...
     ↑
 zcv（唯一生产装配点：LanguageRegistry::with_grammars(zcv_grammars::builtin_grammars(), zcv_grammars::query)）
 ```

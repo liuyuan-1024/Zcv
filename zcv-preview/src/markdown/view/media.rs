@@ -288,22 +288,22 @@ pub(super) fn render_mermaid(source: &str, renderer: SvgRenderer) -> Result<Math
 }
 
 pub(super) fn render_mermaid_svg(source: &str) -> Result<String, String> {
-    let config = merman::MermaidConfig::from_value(serde_json::json!({
+    let config = merman::SourcePresentationConfig::from_value(serde_json::json!({
         "htmlLabels": false,
         "flowchart": { "htmlLabels": false },
     }));
-    let output = merman::Renderer::new()
-        .with_engine(merman::Engine::new().with_site_config(config))
-        .render(merman::RenderRequest::svg(
+    let output = merman::render::Renderer::new()
+        .with_presentation_engine(merman::MermaidEngine::new().with_site_config(config))
+        .render(merman::render::RenderRequest::svg(
             source,
             merman::OperationControl::new(),
-            merman::SvgRequest {
+            merman::render::SvgRequest {
                 pipeline: Some(merman::svg::SvgPipeline::resvg_safe()),
                 ..Default::default()
             },
         ))
         .map_err(|error| error.to_string())?;
-    let merman::RenderOutput::Svg(Some(svg)) = output else {
+    let merman::render::RenderOutput::Svg(Some(svg)) = output else {
         return Err("Mermaid 未生成图表".to_owned());
     };
     Ok(svg.svg().to_owned())

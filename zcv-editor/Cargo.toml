@@ -30,7 +30,7 @@ zcv-ui.workspace = true
 zcv-workspace.workspace = true
 
 [dev-dependencies]
-futures.workspace = true
+futures = { workspace = true, features = ["executor"] }
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 zcv-fs-watch.workspace = true

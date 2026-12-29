@@ -30,9 +30,7 @@ impl ProcessCwdReader {
     pub(in crate::pty_info) fn new() -> Self {
         Self {
             system: System::new(),
-            refresh_kind: ProcessRefreshKind::nothing()
-                .with_cwd(UpdateKind::Always)
-                .without_tasks(),
+            refresh_kind: ProcessRefreshKind::new().with_cwd(UpdateKind::Always),
             last_pid: None,
         }
     }
@@ -41,11 +39,8 @@ impl ProcessCwdReader {
         if self.last_pid.replace(pid) != Some(pid) {
             self.system = System::new();
         }
-        self.system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[pid]),
-            true,
-            self.refresh_kind,
-        );
+        self.system
+            .refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), self.refresh_kind);
         self.system.process(pid)?.cwd().map(PathBuf::from)
     }
 }

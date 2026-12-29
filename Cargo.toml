@@ -39,7 +39,7 @@ members = [
 ]
 resolver = "3"
 [workspace.package]
-version = "0.13.74"
+version = "0.13.75"
 edition = "2024"
 
 [workspace.lints.rust]
@@ -96,7 +96,7 @@ imara-diff = { version = "0.2.0", default-features = false }
 # ---- 工作区层（zcv-workspace） ----
 anyhow = "1.0"
 dunce = "1.0"
-globset = "0.4"
+globset = { version = "0.4", default-features = false }
 tempfile = "3"
 trash = { git = "https://github.com/zed-industries/trash-rs", rev = "41c6c800d884a89351f3b8856d12894cccee261d", default-features = false, features = ["coinit_apartmentthreaded"] }
 
@@ -127,9 +127,9 @@ tree-sitter-python = "0.25"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.140"
 serde_json_lenient = "0.2.4"
-schemars = "1.0"
+schemars = { version = "1.0", default-features = false, features = ["derive"] }
 toml = { version = "1.1", default-features = false, features = ["parse", "serde"] }
-base64 = "0.23"
+base64 = { version = "0.23", default-features = false, features = ["std"] }
 semver = { version = "1.0.28", features = ["serde"] }
 sha2 = { version = "0.11", default-features = false }
 ed25519-dalek = { version = "3.0", default-features = false, features = ["fast"] }
@@ -137,30 +137,32 @@ getrandom = "0.4"
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 
 # ---- 桌面 UI ----
-futures = "0.3.34"
+futures = { version = "0.3.34", default-features = false, features = ["std", "async-await"] }
 url = "2.5.8"
 gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
 gpui_util = "0.3.0"
-gpui-platform = { package = "gpui_platform", version = "0.3.0", features = ["font-kit"] }
+gpui-platform = { package = "gpui_platform", version = "0.3.0", default-features = false, features = ["font-kit"] }
 rust-embed = { version = "8.11", features = ["include-exclude"] }
 
 # ---- 终端 ----
 alacritty_terminal = { git = "https://github.com/zed-industries/alacritty", rev = "4c129667ce56611becdc82de6e28218c80e2e88f", default-features = false }
-sysinfo = { version = "0.37.0", default-features = false, features = ["system"] }
+sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
 
 # ---- 文件监听 ----
-notify = "7"
+notify = "9"
 async-channel = "2.5"
 
 # ---- Markdown 渲染 ----
 pulldown-cmark = { version = "0.13", default-features = false }
-merman = { version = "=0.8.0", default-features = false, features = [
+merman = { version = "=0.14.0", default-features = false, features = [
     "diagram-flowchart",
     "diagram-sequence",
     "diagram-class",
     "diagram-state",
     "diagram-er",
     "svg",
+    "layout-shoal",
+    "parity-svg",
 ] }
 
 # ---- 数学公式渲染（Markdown preview KaTeX 兼容） ----
@@ -176,7 +178,6 @@ resvg = { version = "0.49", default-features = false, features = ["text", "syste
 libc = "0.2"
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
-    "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Pipes",
     "Win32_System_Registry",

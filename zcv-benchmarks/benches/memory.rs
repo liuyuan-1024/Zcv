@@ -115,8 +115,7 @@ impl RssMeter {
     fn current(&mut self) -> u64 {
         self.process_system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&[self.pid]),
-            true,
-            ProcessRefreshKind::nothing().with_memory(),
+            ProcessRefreshKind::new().with_memory(),
         );
         self.process_system
             .process(self.pid)

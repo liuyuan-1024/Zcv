@@ -24,13 +24,21 @@ impl Workspace {
             )
             .child(center_element);
         let expanded = maximized.map(|panel| {
-            Surface::canvas_secondary(cx)
+            let content = if panel.renders_own_surface(cx) {
+                panel.to_any().into_any_element()
+            } else {
+                Surface::canvas_secondary(cx)
+                    .size_full()
+                    .child(panel.to_any())
+                    .into_any_element()
+            };
+            div()
                 .debug_selector(|| "workspace-maximized-panel".into())
                 .key_context(panel.persistent_name())
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(panel.to_any())
+                .child(content)
         });
         let center_column = div()
             .flex_1()
@@ -120,6 +128,15 @@ impl Workspace {
                 } else {
                     center.leaf_bounds()
                 };
+                let bottom_leaf_panes = if maximized {
+                    Vec::new()
+                } else {
+                    bottom_dock
+                        .read(cx)
+                        .visible_panel()
+                        .map(|panel| panel.leaf_bounds(cx))
+                        .unwrap_or_default()
+                };
                 let bottom_canvas = (bottom_height > outer_inset).then(|| {
                     Bounds::from_corners(
                         point(left_x, center_bottom + outer_inset),
@@ -127,18 +144,24 @@ impl Workspace {
                     )
                 });
 
-                for (position, visual, bottom_edge) in [
-                    (DockPosition::Left, left_visual, CanvasEdge::Left),
-                    (DockPosition::Right, right_visual, CanvasEdge::Right),
-                    (DockPosition::Bottom, bottom_visual, CanvasEdge::Top),
+                for (center_edge, visual, bottom_edge) in [
+                    (CanvasEdge::Left, left_visual, CanvasEdge::Left),
+                    (CanvasEdge::Right, right_visual, CanvasEdge::Right),
+                    (CanvasEdge::Bottom, bottom_visual, CanvasEdge::Top),
                 ] {
                     if visual == DockResizeVisual::Idle {
                         continue;
                     }
                     let color = Divider::resize_color(visual == DockResizeVisual::Dragged, cx);
-                    paint_dock_side_edges(position, center_rect, &leaf_panes, color, window);
+                    paint_edge_on_leaf_panes(center_edge, center_rect, &leaf_panes, color, window);
                     if let Some(bottom_canvas) = bottom_canvas {
-                        Divider::paint_resize_edge(bottom_edge, bottom_canvas, color, window);
+                        paint_edge_on_leaf_panes(
+                            bottom_edge,
+                            bottom_canvas,
+                            &bottom_leaf_panes,
+                            color,
+                            window,
+                        );
                     }
                 }
             },
@@ -205,26 +228,22 @@ impl Workspace {
     }
 }
 
-/// 仅对紧贴指定 Dock 边缘的中心叶画布分别绘制圆角弧边，避免横穿多分屏卡片之间的空白通道。
-fn paint_dock_side_edges(
-    position: DockPosition,
-    center_rect: Bounds<Pixels>,
+/// 仅对紧贴指定边缘的叶画布分别绘制圆角弧边，避免横穿多分屏卡片之间的空白通道。
+fn paint_edge_on_leaf_panes(
+    edge: CanvasEdge,
+    container_rect: Bounds<Pixels>,
     leaf_panes: &[Bounds<Pixels>],
     color: gpui::Rgba,
     window: &mut Window,
 ) {
     let edge_tolerance = px(2.5);
-    let edge = match position {
-        DockPosition::Left => CanvasEdge::Left,
-        DockPosition::Right => CanvasEdge::Right,
-        DockPosition::Bottom => CanvasEdge::Bottom,
-    };
     let mut painted = false;
     for &pane in leaf_panes {
-        let touches = match position {
-            DockPosition::Left => (pane.left() - center_rect.left()).abs() <= edge_tolerance,
-            DockPosition::Right => (pane.right() - center_rect.right()).abs() <= edge_tolerance,
-            DockPosition::Bottom => (pane.bottom() - center_rect.bottom()).abs() <= edge_tolerance,
+        let touches = match edge {
+            CanvasEdge::Left => (pane.left() - container_rect.left()).abs() <= edge_tolerance,
+            CanvasEdge::Right => (pane.right() - container_rect.right()).abs() <= edge_tolerance,
+            CanvasEdge::Top => (pane.top() - container_rect.top()).abs() <= edge_tolerance,
+            CanvasEdge::Bottom => (pane.bottom() - container_rect.bottom()).abs() <= edge_tolerance,
         };
         if touches {
             Divider::paint_resize_edge(edge, pane, color, window);
@@ -232,6 +251,6 @@ fn paint_dock_side_edges(
         }
     }
     if !painted {
-        Divider::paint_resize_edge(edge, center_rect, color, window);
+        Divider::paint_resize_edge(edge, container_rect, color, window);
     }
 }

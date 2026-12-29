@@ -17,6 +17,7 @@ use zcv_text::{Buffer, BufferConfig};
 use super::*;
 use crate::{
     Item, PreviewDocument, PreviewItem, PreviewItemHandle, PreviewProvider, SerializedPaneItem,
+    Workspace,
     pane_toolbar::{PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView},
     preview::{PreviewContext, open_persistent_preview, open_source},
     register,

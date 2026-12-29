@@ -53,8 +53,8 @@ pub use item_provider::{
     register_serialized_item_provider,
 };
 pub use layout_state::SerializedPaneItem;
-pub use pane::{Pane, PaneEvent};
-pub use pane_group::{PaneAxis, PaneGroup, PaneGroupNode, SplitDirection};
+pub use pane::{Pane, PaneEvent, PaneSplitState};
+pub use pane_group::{PaneAxis, PaneGroup, PaneGroupNode, PaneSurface, SplitDirection};
 pub use pane_toolbar::{
     PaneToolbar, PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView,
 };

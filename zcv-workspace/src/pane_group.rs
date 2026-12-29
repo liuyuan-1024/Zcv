@@ -13,8 +13,8 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Axis, Bounds, Entity, IntoElement, Pixels, Point, WeakEntity, Window,
-    prelude::*,
+    AnyElement, App, Axis, Bounds, Entity, IntoElement, Pixels, Point, SharedString, WeakEntity,
+    Window, prelude::*,
 };
 use zcv_theme::fixed;
 use zcv_ui::{Divider, Surface};
@@ -25,6 +25,16 @@ use self::{
     layout::{PaneAxisElement, PaneGroupRootElement},
     resize::SplitOverlayFrame,
 };
+
+/// `PaneGroup` 叶节点使用的卡片表面样式。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PaneSurface {
+    /// 中心编辑区主画布卡片（`Surface::canvas`）。
+    #[default]
+    Canvas,
+    /// 停靠面板次级画布卡片（`Surface::canvas_secondary`）。
+    Panel,
+}
 
 /// 分屏与空间导航方向。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -65,7 +75,7 @@ impl PaneGroup {
         }
     }
 
-    pub(crate) fn with_root(root: PaneGroupNode) -> Self {
+    pub fn with_root(root: PaneGroupNode) -> Self {
         Self { root }
     }
 
@@ -118,13 +128,13 @@ impl PaneGroup {
         }
     }
 
-    pub(crate) fn panes(&self) -> Vec<Entity<Pane>> {
+    pub fn panes(&self) -> Vec<Entity<Pane>> {
         let mut panes = Vec::new();
         self.root.collect_panes(&mut panes);
         panes
     }
 
-    pub(crate) fn pane_count(&self) -> usize {
+    pub fn pane_count(&self) -> usize {
         self.root.pane_count()
     }
 
@@ -140,7 +150,7 @@ impl PaneGroup {
     }
 
     /// 收集当前帧所有多分屏叶节点 `Pane` 的精确窗口边界；单 Pane 未分屏时返回空。
-    pub(crate) fn leaf_bounds(&self) -> Vec<Bounds<Pixels>> {
+    pub fn leaf_bounds(&self) -> Vec<Bounds<Pixels>> {
         let mut out = Vec::new();
         if let PaneGroupNode::Axis(axis) = &self.root {
             axis.collect_leaf_bounds(&mut out);
@@ -180,12 +190,30 @@ impl PaneGroup {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
+        self.render_with(
+            SharedString::from("pane-group-root"),
+            PaneSurface::Canvas,
+            workspace,
+            window,
+            cx,
+        )
+    }
+
+    pub fn render_with(
+        &self,
+        id: impl Into<SharedString>,
+        surface: PaneSurface,
+        workspace: WeakEntity<Workspace>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         match &self.root {
-            PaneGroupNode::Pane(_) => self.root.render(0, &workspace, None, window, cx),
+            PaneGroupNode::Pane(_) => self.root.render(0, surface, &workspace, None, window, cx),
             PaneGroupNode::Axis(axis) => {
                 let overlay = Rc::new(RefCell::new(SplitOverlayFrame::default()));
-                let child = axis.render(0, &workspace, overlay.clone(), window, cx);
+                let child = axis.render(0, surface, &workspace, overlay.clone(), window, cx);
                 PaneGroupRootElement {
+                    id: id.into(),
                     child,
                     overlay,
                     workspace,
@@ -248,18 +276,23 @@ impl PaneGroupNode {
     fn render(
         &self,
         basis: usize,
+        surface: PaneSurface,
         workspace: &WeakEntity<Workspace>,
         overlay: Option<Rc<RefCell<SplitOverlayFrame>>>,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         match self {
-            Self::Pane(pane) => Surface::canvas(cx)
-                .size_full()
-                .child(pane.clone())
-                .into_any_element(),
+            Self::Pane(pane) => {
+                let card = match surface {
+                    PaneSurface::Canvas => Surface::canvas(cx),
+                    PaneSurface::Panel => Surface::canvas_secondary(cx),
+                };
+                card.size_full().child(pane.clone()).into_any_element()
+            }
             Self::Axis(axis) => axis.render(
                 basis,
+                surface,
                 workspace,
                 overlay.expect("PaneGroupNode::Axis 必经 PaneGroupRootElement 渲染"),
                 window,
@@ -306,6 +339,18 @@ impl PaneAxis {
             flexes: Arc::new(Mutex::new(flexes)),
             bounding_boxes: Arc::new(Mutex::new(vec![None; len])),
         }
+    }
+
+    pub fn axis(&self) -> Axis {
+        self.axis
+    }
+
+    pub fn members(&self) -> &[PaneGroupNode] {
+        &self.members
+    }
+
+    pub fn flexes(&self) -> Vec<f32> {
+        self.flexes.lock().expect("PaneAxis flexes 锁中毒").clone()
     }
 
     fn split(
@@ -441,6 +486,7 @@ impl PaneAxis {
     fn render(
         &self,
         basis: usize,
+        surface: PaneSurface,
         workspace: &WeakEntity<Workspace>,
         overlay: Rc<RefCell<SplitOverlayFrame>>,
         window: &mut Window,
@@ -463,6 +509,7 @@ impl PaneAxis {
                 .push(matches!(member, PaneGroupNode::Pane(_)));
             element.children.push(member.render(
                 child_basis,
+                surface,
                 workspace,
                 Some(overlay.clone()),
                 window,

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{WorkspaceStorage, dock::DockStructure, persistence};
 
-pub(crate) const LAYOUT_VERSION: u32 = 7;
+pub(crate) const LAYOUT_VERSION: u32 = 8;
 
 /// 版本信封独立于布局正文，淘汰旧记录时不解析已经废弃的内部类型。
 #[derive(Deserialize)]

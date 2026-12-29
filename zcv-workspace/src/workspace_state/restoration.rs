@@ -86,6 +86,7 @@ impl Workspace {
         let root =
             self.build_restored_member(state, &mut initial_pane, &mut pane_states, window, cx);
         self.center = PaneGroup::with_root(root);
+        self.sync_center_split_states(cx);
 
         let tasks: Vec<Task<Vec<String>>> = pane_states
             .into_iter()

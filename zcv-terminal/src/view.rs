@@ -24,7 +24,7 @@ use zcv_ui::{
     Button, ButtonSize, ButtonStyle, ContextMenu, ContextMenuEntry, ContextMenuHost, Scrollbar,
     Text, content_inset,
 };
-use zcv_workspace::{Item, ItemEvent};
+use zcv_workspace::{Item, ItemEvent, SerializedPaneItem};
 
 pub(crate) struct TerminalView {
     pub(crate) terminal: Entity<Terminal>,
@@ -493,6 +493,22 @@ impl Item for TerminalView {
 
     fn tab_icon(&self, _cx: &App) -> Option<SharedString> {
         Some(SharedString::from("icons/terminal.svg"))
+    }
+
+    fn show_pane_toolbar(&self) -> bool {
+        false
+    }
+
+    fn serialized_pane_item(&self, cx: &App) -> Option<SerializedPaneItem> {
+        let cwd = self
+            .terminal
+            .read(cx)
+            .working_directory()
+            .map(std::path::Path::to_path_buf);
+        Some(SerializedPaneItem::Custom {
+            kind: crate::panel::TERMINAL_ITEM_KIND.to_owned(),
+            state: serde_json::json!({ "cwd": cwd }),
+        })
     }
 
     fn close(&mut self, cx: &mut Context<Self>) -> anyhow::Result<()> {

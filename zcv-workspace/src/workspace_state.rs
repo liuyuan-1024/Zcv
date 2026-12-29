@@ -37,7 +37,7 @@ use crate::{
     ItemHandle, WindowZoom, ZoomChange, ZoomTarget,
     dock::{Dock, DockEvent, DockPosition, DockStructure},
     layout_state::{self, PanelState, SerializedPaneGroup, WorkspaceLayout},
-    pane::{Pane, PaneEvent},
+    pane::{Pane, PaneEvent, PaneSplitState},
     pane_group::{PaneAxis, PaneGroup, PaneGroupNode, SplitDirection},
     panel::{Panel, PanelControls, PanelEvent, PanelHandle},
     recent_projects::{self, ProjectEntry},
@@ -628,11 +628,11 @@ impl Workspace {
         self.center.panes()
     }
 
-    pub(crate) fn is_active_pane(&self, pane: &Entity<Pane>) -> bool {
+    pub fn is_active_pane(&self, pane: &Entity<Pane>) -> bool {
         self.active_pane == *pane
     }
 
-    pub(crate) fn pane_count(&self) -> usize {
+    pub fn pane_count(&self) -> usize {
         self.center.pane_count()
     }
 
@@ -772,17 +772,31 @@ impl Workspace {
         }
     }
 
+    /// 同步中心区所有 Pane 的分屏视觉角色（单屏 / 多屏活跃 / 多屏非活跃）。
+    pub(super) fn sync_center_split_states(&self, cx: &mut Context<Self>) {
+        let panes = self.center.panes();
+        let multi = panes.len() > 1;
+        for pane in panes {
+            let state = if !multi {
+                PaneSplitState::Single
+            } else if pane == self.active_pane {
+                PaneSplitState::Active
+            } else {
+                PaneSplitState::Inactive
+            };
+            pane.update(cx, |pane, cx| pane.set_split_state(state, cx));
+        }
+    }
+
     /// 切换活跃 Pane 权威状态，并同步通知状态栏与订阅方。
     pub(crate) fn set_active_pane(&mut self, pane: Entity<Pane>, cx: &mut Context<Self>) {
         if self.active_pane == pane || !self.center.contains(&pane) {
             return;
         }
-        let previous = mem::replace(&mut self.active_pane, pane.clone());
+        self.active_pane = pane.clone();
         self.status_bar
             .update(cx, |bar, cx| bar.set_active_pane(pane.clone(), cx));
-        // 触发新旧两个 Pane 重绘，更新活跃/非活跃标签视觉层次。
-        previous.update(cx, |_, cx| cx.notify());
-        pane.update(cx, |_, cx| cx.notify());
+        self.sync_center_split_states(cx);
         cx.emit(WorkspaceEvent::ActivePaneChanged { pane: pane.clone() });
         cx.emit(WorkspaceEvent::ActiveItemChanged { pane });
         cx.notify();
@@ -868,7 +882,7 @@ impl Workspace {
         Some(new_pane)
     }
 
-    /// 将任意 Pane 中的标签页拖放到 `target_pane` 的边缘方向创建新分屏。
+    /// 将任意 Pane（含停靠面板内 Pane）中的标签页拖放到 `target_pane` 的边缘方向创建新分屏。
     pub(crate) fn drop_item_to_split(
         &mut self,
         from_pane: Entity<Pane>,
@@ -878,7 +892,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.center.contains(&from_pane) || !self.center.contains(&target_pane) {
+        if !self.center.contains(&target_pane) {
             return;
         }
         // 同 Pane 内只有单个标签页时，拖到自身边缘拆分没有意义。
@@ -895,16 +909,20 @@ impl Workspace {
         let focus = new_pane.update(cx, |pane, cx| {
             pane.open_item(item, is_transient, window, cx)
         });
-        // 如果原 Pane 因移出最后一个标签变空，先安全移除。
-        if from_pane.read(cx).is_empty() && self.center.pane_count() > 1 {
+        // 如果原 Pane 属于中心区且因移出最后一个标签变空，安全移除。
+        if self.center.contains(&from_pane)
+            && from_pane.read(cx).is_empty()
+            && self.center.pane_count() > 1
+        {
             self.remove_pane(&from_pane, window, cx);
         }
         self.set_active_pane(new_pane, cx);
+        self.sync_center_split_states(cx);
         window.focus(&focus, cx);
         self.schedule_layout_save(window, cx);
     }
 
-    /// 跨 Pane 移动标签页到目标 Pane（可选指定插入下标）。
+    /// 跨 Pane 移动标签页到中心区目标 Pane（支持从停靠面板跨区拖入）。
     pub(crate) fn move_item_to_pane(
         &mut self,
         from_pane: Entity<Pane>,
@@ -914,10 +932,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if from_pane == to_pane
-            || !self.center.contains(&from_pane)
-            || !self.center.contains(&to_pane)
-        {
+        if from_pane == to_pane || !self.center.contains(&to_pane) {
             return;
         }
         let Some((item, is_transient)) =
@@ -928,10 +943,14 @@ impl Workspace {
         let focus = to_pane.update(cx, |pane, cx| {
             pane.insert_item(item, target_index, is_transient, window, cx)
         });
-        if from_pane.read(cx).is_empty() && self.center.pane_count() > 1 {
+        if self.center.contains(&from_pane)
+            && from_pane.read(cx).is_empty()
+            && self.center.pane_count() > 1
+        {
             self.remove_pane(&from_pane, window, cx);
         }
         self.set_active_pane(to_pane, cx);
+        self.sync_center_split_states(cx);
         window.focus(&focus, cx);
         self.schedule_layout_save(window, cx);
     }
@@ -949,6 +968,7 @@ impl Workspace {
         }
         let new_pane = self.create_pane(window, cx);
         self.center.split(from_pane, &new_pane, direction);
+        self.sync_center_split_states(cx);
         self.schedule_layout_save(window, cx);
         new_pane
     }
@@ -979,6 +999,7 @@ impl Workspace {
         if was_active {
             self.activate_pane(next, window, cx);
         } else {
+            self.sync_center_split_states(cx);
             cx.notify();
         }
         self.schedule_layout_save(window, cx);
@@ -1206,13 +1227,11 @@ impl Workspace {
         {
             let presentation = cx.observe(&maximization, |_, _, cx| cx.notify());
             self._subscriptions.push(presentation);
-            if let Some(pane) = entity.read(cx).pane(cx) {
-                let owner = cx.weak_entity();
-                let controls = cx.new(|cx| PanelControls::new(owner, &entity, maximization, cx));
-                pane.update(cx, |pane, cx| {
-                    pane.set_tab_bar_controls(controls.into(), cx)
-                });
-            }
+            let owner = cx.weak_entity();
+            let controls = cx.new(|cx| PanelControls::new(owner, &entity, maximization, cx));
+            entity.update(cx, |panel, cx| {
+                panel.set_panel_controls(controls.into(), cx);
+            });
         }
         dock.update(cx, |dock, cx| dock.add_panel(handle, window, cx));
         cx.notify();

@@ -30,11 +30,23 @@ use zcv_ui::{
 };
 
 use crate::{
-    DefaultPage, ItemEvent, ItemHandle, PaneToolbar, ResolvedFilePath, SplitDirection, Workspace,
+    DefaultPage, ItemEvent, ItemHandle, PaneToolbar, ResolvedFilePath, SplitDirection,
     append_path_menu_entries,
     layout_state::{SerializedPane, SerializedPaneItem},
     workspace_state::saving::{SaveIntent, SaveOutcome, save_item},
 };
+
+/// Pane 在所属分屏容器中的视觉角色，用于多屏降噪与焦点感知。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PaneSplitState {
+    /// 单个 Pane 未分屏：Pane 级按钮常显，标签栏不降噪。
+    #[default]
+    Single,
+    /// 多分屏中的当前活跃 Pane：Pane 级按钮常显，标签栏高亮。
+    Active,
+    /// 多分屏中的非活跃 Pane：标签栏降噪，Pane 级按钮默认隐藏、Hover 时淡入；面板级按钮始终常显。
+    Inactive,
+}
 
 // ═══ Pane 事件 ════════════════════════════════════════════════════════
 
@@ -191,6 +203,10 @@ pub struct Pane {
     drag_split_direction: Option<SplitDirection>,
     /// 停靠面板内嵌的 Pane 使用 `panel_background`，使活动标签与面板内容区无缝衔接。
     panel_surface: bool,
+    /// 在所属分屏容器中的活跃角色（由宿主同步）。
+    split_state: PaneSplitState,
+    /// 指针是否悬停在本 Pane 的标签栏上（多屏非活跃时用于淡入 Pane 级按钮）。
+    tab_bar_hovered: bool,
 }
 
 impl Pane {
@@ -211,12 +227,26 @@ impl Pane {
             pane_toolbar: cx.new(|_| PaneToolbar::new()),
             drag_split_direction: None,
             panel_surface: false,
+            split_state: PaneSplitState::Single,
+            tab_bar_hovered: false,
         }
     }
 
     /// 标记此 Pane 承载停靠面板内容，背景与活动标签统一使用 `panel_background`。
     pub fn use_panel_surface(&mut self) {
         self.panel_surface = true;
+    }
+
+    /// 更新当前 Pane 在分屏容器中的视觉角色（单屏 / 多屏活跃 / 多屏非活跃）。
+    pub fn set_split_state(&mut self, state: PaneSplitState, cx: &mut Context<Self>) {
+        if self.split_state != state {
+            self.split_state = state;
+            cx.notify();
+        }
+    }
+
+    pub fn split_state(&self) -> PaneSplitState {
+        self.split_state
     }
 
     pub(crate) fn enable_closed_tabs(&mut self) {
@@ -278,8 +308,9 @@ impl Pane {
         self.tab_bar_trailing = Some(Rc::new(build));
     }
 
-    pub(crate) fn set_tab_bar_controls(&mut self, controls: AnyView, cx: &mut Context<Self>) {
-        self.tab_bar_controls = Some(controls);
+    /// 设置或移除宿主挂载的面板级标签栏控件（如底栏最大化/还原按钮）。
+    pub fn set_tab_bar_controls(&mut self, controls: Option<AnyView>, cx: &mut Context<Self>) {
+        self.tab_bar_controls = controls;
         cx.notify();
     }
 
@@ -844,7 +875,7 @@ impl Pane {
     }
 
     /// 将标签页从本 Pane 移出（不销毁 Item），用于跨 Pane 移动或不支持克隆时的分屏。
-    pub(crate) fn take_item(
+    pub fn take_item(
         &mut self,
         item_id: EntityId,
         window: &mut Window,
@@ -871,7 +902,7 @@ impl Pane {
     }
 
     /// 跨 Pane 接收移入的标签页：若已存在同 ID 标签则直接激活，否则插入指定位置。
-    pub(crate) fn insert_item(
+    pub fn insert_item(
         &mut self,
         item: Box<dyn ItemHandle>,
         target_index: Option<usize>,
@@ -1099,13 +1130,8 @@ impl Render for Pane {
                 })
             })
             .flatten();
-        let is_inactive_split = window
-            .root::<Workspace>()
-            .flatten()
-            .is_some_and(|workspace| {
-                let workspace = workspace.read(cx);
-                workspace.pane_count() > 1 && !workspace.is_active_pane(&pane_entity)
-            });
+        let is_inactive_split = self.split_state == PaneSplitState::Inactive;
+        let pane_actions_dimmed = is_inactive_split && !self.tab_bar_hovered;
         let pane_focus = self.focus.clone();
 
         div()
@@ -1129,8 +1155,14 @@ impl Render for Pane {
             .when(show_tab_bar, |pane| {
                 pane.child(
                     div()
+                        .id(("tab-bar-hover", pane_id))
                         .flex_shrink_0()
-                        .when(is_inactive_split, |bar| bar.opacity(0.75))
+                        .on_hover(cx.listener(|pane, &hovered, _, cx| {
+                            if pane.tab_bar_hovered != hovered {
+                                pane.tab_bar_hovered = hovered;
+                                cx.notify();
+                            }
+                        }))
                         .child(render_tab_bar(
                             TabBarRenderParams {
                                 tabs: &self.tabs,
@@ -1142,6 +1174,8 @@ impl Render for Pane {
                                 reopen_button,
                                 tab_bar_controls: self.tab_bar_controls.clone(),
                                 panel_surface: self.panel_surface,
+                                is_inactive_split,
+                                pane_actions_dimmed,
                             },
                             window,
                             cx,
@@ -1187,6 +1221,8 @@ struct TabBarRenderParams<'a> {
     reopen_button: Option<gpui::Div>,
     tab_bar_controls: Option<AnyView>,
     panel_surface: bool,
+    is_inactive_split: bool,
+    pane_actions_dimmed: bool,
 }
 
 fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> impl IntoElement {
@@ -1219,14 +1255,18 @@ fn render_tab_bar(params: TabBarRenderParams<'_>, window: &Window, cx: &App) -> 
         .active_tab(active_tab)
         .fade_bg(fade_bg)
         .drag_auto_scroll::<DraggedTab>(move |cx| cx.notify(pane_id));
-    if params.trailing.is_some()
-        || params.reopen_button.is_some()
-        || params.tab_bar_controls.is_some()
-    {
-        tab_bar = tab_bar.with_trailing(
+    let has_pane_actions = params.trailing.is_some() || params.reopen_button.is_some();
+    let has_panel_controls = params.tab_bar_controls.is_some();
+    if has_pane_actions || has_panel_controls {
+        let pane_actions = has_pane_actions.then(|| {
             bar_actions()
+                .when(params.pane_actions_dimmed, |actions| actions.opacity(0.0))
                 .children(params.reopen_button)
                 .children(params.trailing.map(|trailing| trailing(cx)))
+        });
+        tab_bar = tab_bar.with_trailing(
+            bar_actions()
+                .children(pane_actions)
                 .children(params.tab_bar_controls),
         );
     }
@@ -1261,7 +1301,8 @@ fn render_tab(
         .managed_indicator()
         .italic(is_transient);
 
-    tab.start_slot(item_icon(Some(item), cx))
+    let tab = tab
+        .start_slot(item_icon(Some(item), cx))
         .end_slot(tab_end_button(
             &close_entity,
             item_id,
@@ -1315,7 +1356,12 @@ fn render_tab(
                     this.handle_tab_drop(dragged, ix, window, cx);
                 });
             }
-        })
+        });
+
+    div()
+        .flex_shrink_0()
+        .when(params.is_inactive_split, |wrapper| wrapper.opacity(0.75))
+        .child(tab)
 }
 
 /// 标签栏落点高亮：主题强调色底纹 + 左侧 2px 插入指示线，明确标示松手后的插入位置。

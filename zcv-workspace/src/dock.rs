@@ -386,6 +386,10 @@ impl Render for Dock {
         };
         self.rendered_size = size;
         let bottom_gap = window.pixel_snap(scale::to_pixels(OUTER_INSET, window));
+        let panel_renders_own_surface = self
+            .visible_panel()
+            .filter(|_| is_open)
+            .is_some_and(|panel| panel.renders_own_surface(cx));
         let frame = match self.position {
             DockPosition::Left | DockPosition::Right => frame
                 .w(size)
@@ -395,7 +399,14 @@ impl Render for Dock {
                 .h(size)
                 .w_full()
                 .when(is_open, |this| this.pt(bottom_gap))
-                .child(Surface::canvas_secondary(cx).size_full().child(panel_view)),
+                .child(if panel_renders_own_surface {
+                    div().size_full().child(panel_view).into_any_element()
+                } else {
+                    Surface::canvas_secondary(cx)
+                        .size_full()
+                        .child(panel_view)
+                        .into_any_element()
+                }),
         };
 
         // 拖拽调整大小的热区：高亮弧边由 Workspace 覆盖层按中心区实际叶画布分段绘制，

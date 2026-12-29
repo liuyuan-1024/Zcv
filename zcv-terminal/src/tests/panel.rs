@@ -1,15 +1,18 @@
 //! 终端面板行为测试：启动、标签与焦点。
 
-use std::{cell::Cell, path::Path, rc::Rc, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
-use zcv_actions::{CloseTab, NewTerminal};
+use zcv_actions::{CloseTab, SplitDown, SplitRight};
 use zcv_fs_watch::{FsEventStream, Watcher};
 use zcv_language::LanguageRegistry;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::Project;
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_workspace::{DockPosition, WindowZoom, Workspace, WorkspaceStorage};
+use zcv_workspace::{
+    DockPosition, PaneEvent, PaneSplitState, Panel as _, SplitDirection, WindowZoom, Workspace,
+    WorkspaceStorage,
+};
 
 use super::{TerminalPanel, project_terminal_cwd};
 use crate::{Terminal, TerminalBuilder, TerminalView, tests::support::display_only_terminal};
@@ -65,8 +68,11 @@ fn setup_workspace_panel<'a>(
             Workspace::new_with_project(project, WindowZoom::default(), window, cx, |_, _, _| {})
         }
     });
-    let panel =
-        cx.new(|cx| TerminalPanel::new(project, workspace.downgrade(), |_, _| gpui::px(200.), cx));
+    let panel = cx.update(|window, cx| {
+        let project = project.clone();
+        let ws = workspace.downgrade();
+        cx.new(|cx| TerminalPanel::new(project, ws, |_, _| gpui::px(200.), window, cx))
+    });
     (workspace, panel, cx)
 }
 
@@ -85,7 +91,7 @@ fn open_panel_with_views(
 ) -> bool {
     workspace.update_in(cx, |workspace, window, cx| {
         panel.update(cx, |panel, cx| {
-            panel.pane.update(cx, |pane, cx| {
+            panel.active_pane.update(cx, |pane, cx| {
                 for view in views {
                     pane.open_item(Box::new(view), false, window, cx);
                 }
@@ -123,7 +129,7 @@ fn terminal_creation_failure_keeps_panel_empty_and_controls_available(cx: &mut T
             w.register_panel(panel.clone(), DockPosition::Bottom, window, cx);
             w.open_panel("terminal", window, cx);
         });
-        assert!(panel.read(cx).pane.read(cx).is_empty());
+        assert!(panel.read(cx).active_pane.read(cx).is_empty());
     });
     cx.run_until_parked();
     cx.refresh().unwrap();
@@ -179,7 +185,7 @@ fn opening_hidden_terminal_panel_focuses_the_active_terminal(cx: &mut TestAppCon
 #[gpui::test]
 fn closing_terminal_tabs_activates_the_remaining_tab_then_hides_the_panel(cx: &mut TestAppContext) {
     let (workspace, panel, cx) = setup_workspace_panel(cx, None);
-    let pane = cx.read_entity(&panel, |p, _| p.pane.clone());
+    let pane = cx.read_entity(&panel, |p, _| p.active_pane.clone());
     let (_, first) = new_terminal_view(cx);
     let (_, second) = new_terminal_view(cx);
     let first_id = first.entity_id();
@@ -228,14 +234,10 @@ fn closing_terminal_tabs_activates_the_remaining_tab_then_hides_the_panel(cx: &m
 #[gpui::test]
 fn terminal_maximize_button_preserves_session_and_side_dock_omits_it(cx: &mut TestAppContext) {
     let (workspace, panel, vcx) = setup_workspace_panel(cx, None);
-    let pane = vcx.read_entity(&panel, |p, _| p.pane.clone());
+    let pane = vcx.read_entity(&panel, |p, _| p.active_pane.clone());
+    let pane_id = pane.entity_id();
     let (terminal, view) = new_terminal_view(vcx);
     let view_id = view.entity_id();
-    let new_commands = Rc::new(Cell::new(0));
-    let count = new_commands.clone();
-    workspace.update_in(vcx, |w, _, _| {
-        w.register_action(move |_, _: &NewTerminal, _, _| count.set(count.get() + 1));
-    });
     open_panel_with_views(vcx, &workspace, &panel, DockPosition::Bottom, vec![view]);
     vcx.run_until_parked();
     vcx.refresh().unwrap();
@@ -244,11 +246,9 @@ fn terminal_maximize_button_preserves_session_and_side_dock_omits_it(cx: &mut Te
     let maximize = vcx
         .debug_bounds("panel-maximize-terminal")
         .expect("新建终端右侧应提供最大化按钮");
-    let new_terminal = vcx.debug_bounds("terminal-new").unwrap();
+    let new_selector = format!("terminal-new-{pane_id}").leak();
+    let new_terminal = vcx.debug_bounds(new_selector).unwrap();
     assert!(new_terminal.right() <= maximize.left());
-    vcx.simulate_click(new_terminal.center(), Modifiers::default());
-    vcx.run_until_parked();
-    assert_eq!(new_commands.get(), 1, "新建按钮应复用已注册命令");
 
     vcx.simulate_click(maximize.center(), Modifiers::default());
     vcx.run_until_parked();
@@ -276,12 +276,232 @@ fn terminal_maximize_button_preserves_session_and_side_dock_omits_it(cx: &mut Te
 
     // 侧边停靠位置不安装底部区域的放大控件。
     let (workspace, panel, vcx) = setup_workspace_panel(cx, None);
+    let side_pane_id = vcx.read_entity(&panel, |p, _| p.active_pane.entity_id());
     let (_, view) = new_terminal_view(vcx);
     open_panel_with_views(vcx, &workspace, &panel, DockPosition::Left, vec![view]);
     vcx.run_until_parked();
     vcx.refresh().unwrap();
-    assert!(vcx.debug_bounds("terminal-new").is_some());
+    let side_selector = format!("terminal-new-{side_pane_id}").leak();
+    assert!(vcx.debug_bounds(side_selector).is_some());
     assert!(vcx.debug_bounds("panel-maximize-terminal").is_none());
     assert!(vcx.debug_bounds("panel-restore-terminal").is_none());
     assert!(vcx.debug_bounds("workspace-maximized-panel").is_none());
+}
+
+#[gpui::test]
+fn terminal_split_anchors_panel_controls_to_active_pane_and_auto_recycles_empty_pane(
+    cx: &mut TestAppContext,
+) {
+    let (workspace, panel, vcx) = setup_workspace_panel(cx, None);
+    let first_pane = vcx.read_entity(&panel, |p, _| p.active_pane.clone());
+    let (_, view1) = new_terminal_view(vcx);
+    let (_, view2) = new_terminal_view(vcx);
+    let (_, view3) = new_terminal_view(vcx);
+    let view2_id = view2.entity_id();
+    let view3_id = view3.entity_id();
+
+    open_panel_with_views(
+        vcx,
+        &workspace,
+        &panel,
+        DockPosition::Bottom,
+        vec![view1, view2, view3],
+    );
+    vcx.run_until_parked();
+    vcx.refresh().unwrap();
+    assert_eq!(
+        vcx.read_entity(&first_pane, |p, _| p.split_state()),
+        PaneSplitState::Single
+    );
+    assert_eq!(
+        vcx.read_entity(&panel, |p, _| p.controls_pane),
+        Some(first_pane.entity_id())
+    );
+
+    // 向右拆分 view2 到新分屏：右侧成为最右上角，面板级最大化按钮随之迁移。
+    let right_pane = panel
+        .update_in(vcx, |panel, window, cx| {
+            panel.split_pane(
+                first_pane.clone(),
+                Some(view2_id),
+                SplitDirection::Right,
+                window,
+                cx,
+            )
+        })
+        .expect("应成功向右拆出分屏");
+    vcx.run_until_parked();
+    vcx.refresh().unwrap();
+
+    assert_eq!(vcx.read_entity(&panel, |p, _| p.pane_group.pane_count()), 2);
+    assert_eq!(
+        vcx.read_entity(&first_pane, |p, _| p.split_state()),
+        PaneSplitState::Inactive
+    );
+    assert_eq!(
+        vcx.read_entity(&right_pane, |p, _| p.split_state()),
+        PaneSplitState::Active
+    );
+    assert_eq!(
+        vcx.read_entity(&panel, |p, _| p.controls_pane),
+        Some(right_pane.entity_id())
+    );
+
+    // 对右侧分屏继续向下拆分：新建的下方分屏成为当前活跃分屏，面板级按钮随之迁移。
+    let bottom_right_pane = panel.update_in(vcx, |panel, window, cx| {
+        panel.drop_item_to_split(
+            first_pane.clone(),
+            view3_id,
+            right_pane.clone(),
+            SplitDirection::Down,
+            window,
+            cx,
+        );
+        panel.active_pane.clone()
+    });
+    assert_ne!(bottom_right_pane, right_pane);
+    assert_eq!(vcx.read_entity(&panel, |p, _| p.pane_group.pane_count()), 3);
+    assert_eq!(
+        vcx.read_entity(&panel, |p, _| p.controls_pane),
+        Some(bottom_right_pane.entity_id()),
+        "面板级按钮应始终锚定在当前活跃分屏"
+    );
+
+    // 序列化分屏树后结构应保持非扁平的 Axis 树。
+    let serialized = vcx.read_entity(&panel, |p, cx| p.serialized_state(cx).unwrap());
+    assert!(
+        serialized.get("Axis").is_some(),
+        "分屏状态应序列化为树形结构"
+    );
+
+    // 关闭当前活跃分屏的唯一终端：空分屏自动销毁，面板级按钮迁移到新的活跃分屏。
+    bottom_right_pane.update_in(vcx, |pane, window, cx| {
+        pane.remove_tab(view3_id, window, cx);
+    });
+    vcx.run_until_parked();
+    assert_eq!(vcx.read_entity(&panel, |p, _| p.pane_group.pane_count()), 2);
+    let next_active = vcx.read_entity(&panel, |p, _| p.active_pane.entity_id());
+    assert_eq!(
+        vcx.read_entity(&panel, |p, _| p.controls_pane),
+        Some(next_active),
+        "当前活跃分屏回收后，面板级按钮应迁移到新的活跃分屏"
+    );
+}
+
+#[gpui::test]
+fn terminal_split_actions_stay_in_terminal_panel_and_do_not_split_center(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("应创建临时目录");
+    let (workspace, panel, vcx) = setup_workspace_panel(cx, Some(temp.path()));
+    let (_, view) = new_terminal_view(vcx);
+    open_panel_with_views(vcx, &workspace, &panel, DockPosition::Bottom, vec![view]);
+    vcx.run_until_parked();
+    vcx.refresh().unwrap();
+
+    vcx.dispatch_action(SplitRight);
+    vcx.run_until_parked();
+    assert_eq!(vcx.read_entity(&panel, |p, _| p.pane_group.pane_count()), 2);
+    assert_eq!(
+        vcx.read_entity(&workspace, |w, _| w.pane_count()),
+        1,
+        "焦点在终端内触发 SplitRight 不应分屏中心编辑区"
+    );
+
+    vcx.dispatch_action(SplitDown);
+    vcx.run_until_parked();
+    assert_eq!(vcx.read_entity(&panel, |p, _| p.pane_group.pane_count()), 3);
+    assert_eq!(vcx.read_entity(&workspace, |w, _| w.pane_count()), 1);
+}
+
+#[gpui::test]
+fn clicking_plus_on_inactive_terminal_pane_creates_tab_in_that_pane(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("应创建临时目录");
+    let (workspace, panel, vcx) = setup_workspace_panel(cx, Some(temp.path()));
+    let left_pane = vcx.read_entity(&panel, |p, _| p.active_pane.clone());
+    let (_, view1) = new_terminal_view(vcx);
+    let (_, view2) = new_terminal_view(vcx);
+    let view2_id = view2.entity_id();
+
+    open_panel_with_views(
+        vcx,
+        &workspace,
+        &panel,
+        DockPosition::Bottom,
+        vec![view1, view2],
+    );
+    let right_pane = panel
+        .update_in(vcx, |panel, window, cx| {
+            panel.split_pane(
+                left_pane.clone(),
+                Some(view2_id),
+                SplitDirection::Right,
+                window,
+                cx,
+            )
+        })
+        .expect("应创建右侧分屏");
+    vcx.run_until_parked();
+    vcx.refresh().unwrap();
+
+    // 当前活跃分屏在右侧；点击左侧非活跃分屏的 `+`，新终端应落在左侧而非右侧。
+    assert_eq!(
+        vcx.read_entity(&panel, |p, _| p.active_pane.clone()),
+        right_pane
+    );
+    let left_selector = format!("terminal-new-{}", left_pane.entity_id()).leak();
+    let left_plus = vcx
+        .debug_bounds(left_selector)
+        .expect("左侧分屏应保留独立的 + 按钮占位");
+    vcx.simulate_click(left_plus.center(), Modifiers::default());
+    vcx.run_until_parked();
+
+    assert_eq!(vcx.read_entity(&left_pane, |p, _| p.tabs().count()), 2);
+    assert_eq!(vcx.read_entity(&right_pane, |p, _| p.tabs().count()), 1);
+    assert_eq!(
+        vcx.read_entity(&panel, |p, _| p.active_pane.clone()),
+        left_pane
+    );
+}
+
+#[gpui::test]
+fn terminal_tab_can_move_between_bottom_panel_and_center_pane(cx: &mut TestAppContext) {
+    let (workspace, panel, vcx) = setup_workspace_panel(cx, None);
+    let bottom_pane = vcx.read_entity(&panel, |p, _| p.active_pane.clone());
+    let center_pane = vcx.read_entity(&workspace, |w, _| w.active_pane().clone());
+    let (_, view) = new_terminal_view(vcx);
+    let view_id = view.entity_id();
+
+    open_panel_with_views(vcx, &workspace, &panel, DockPosition::Bottom, vec![view]);
+    vcx.run_until_parked();
+
+    // 从底部终端 Pane 跨区拖入中心编辑区 Pane。
+    center_pane.update(vcx, |_, cx| {
+        cx.emit(PaneEvent::MoveItemToPane {
+            from_pane: bottom_pane.clone(),
+            item_id: view_id,
+            target_index: None,
+        });
+    });
+    vcx.run_until_parked();
+
+    assert_eq!(vcx.read_entity(&center_pane, |p, _| p.tabs().count()), 1);
+    assert!(vcx.read_entity(&bottom_pane, |p, _| p.is_empty()));
+    assert!(
+        !vcx.read_entity(&workspace, |w, cx| {
+            w.dock(DockPosition::Bottom).read(cx).is_open()
+        }),
+        "底部唯一终端被拖走后应自动收起底栏"
+    );
+
+    // 再从中心区拖回底部终端 Pane。
+    bottom_pane.update(vcx, |_, cx| {
+        cx.emit(PaneEvent::MoveItemToPane {
+            from_pane: center_pane.clone(),
+            item_id: view_id,
+            target_index: None,
+        });
+    });
+    vcx.run_until_parked();
+
+    assert!(vcx.read_entity(&center_pane, |p, _| p.is_empty()));
+    assert_eq!(vcx.read_entity(&bottom_pane, |p, _| p.tabs().count()), 1);
 }

@@ -4,13 +4,12 @@
 //! - `PanelHandle` trait object 抹消具体类型，使 Dock 能统一管理异构面板
 
 use gpui::{
-    AnyView, App, Context, Entity, EntityId, EventEmitter, FocusHandle, Pixels, Render, Window, px,
+    AnyView, App, Bounds, Context, Entity, EntityId, EventEmitter, FocusHandle, Pixels, Render,
+    Window, px,
 };
 
 mod controls;
 pub(crate) use controls::PanelControls;
-
-use crate::Pane;
 
 /// 面板按需提供的放大能力；状态随面板存活，不随 Dock 显隐而重置。
 #[derive(Default)]
@@ -71,10 +70,19 @@ pub trait Panel: Render + Sized + EventEmitter<PanelEvent> {
         None
     }
 
-    /// 面板持有的标签容器，宿主在其标签栏组合布局控件。
-    fn pane(&self, _cx: &App) -> Option<Entity<Pane>> {
-        None
+    /// 面板是否自行渲染卡片表面（如内嵌 `PaneGroup` 的底部面板）；
+    /// 返回 `true` 时 Dock 与最大化容器不再在外层包裹统一表面，避免遮盖分屏卡片间距。
+    fn renders_own_surface(&self) -> bool {
+        false
     }
+
+    /// 面板内分屏叶画布的当前帧窗口边界；未分屏或单画布面板返回空。
+    fn leaf_bounds(&self, _cx: &App) -> Vec<Bounds<Pixels>> {
+        Vec::new()
+    }
+
+    /// 接收宿主提供的面板级布局控件（如底栏最大化/还原按钮），由面板自行锚定到当前活跃标签栏。
+    fn set_panel_controls(&mut self, _controls: AnyView, _cx: &mut Context<Self>) {}
 
     /// 激活/停用回调。
     fn set_active(&mut self, _active: bool, _window: &mut Window, _cx: &mut Context<Self>) {}
@@ -102,6 +110,8 @@ pub trait PanelHandle: Send + Sync {
     fn panel_id(&self) -> EntityId;
     fn default_size(&self, window: &mut Window, cx: &mut App) -> Pixels;
     fn maximization(&self, cx: &App) -> Option<Entity<PanelMaximization>>;
+    fn renders_own_surface(&self, cx: &App) -> bool;
+    fn leaf_bounds(&self, cx: &App) -> Vec<Bounds<Pixels>>;
     fn icon(&self) -> &'static str;
     fn label(&self) -> &'static str;
     fn persistent_name(&self) -> &'static str;
@@ -133,6 +143,14 @@ impl<T: Panel + 'static> PanelHandle for Entity<T> {
 
     fn maximization(&self, cx: &App) -> Option<Entity<PanelMaximization>> {
         self.read(cx).maximization(cx)
+    }
+
+    fn renders_own_surface(&self, cx: &App) -> bool {
+        self.read(cx).renders_own_surface()
+    }
+
+    fn leaf_bounds(&self, cx: &App) -> Vec<Bounds<Pixels>> {
+        self.read(cx).leaf_bounds(cx)
     }
 
     fn icon(&self) -> &'static str {

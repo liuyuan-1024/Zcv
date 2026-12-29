@@ -9,8 +9,8 @@ use std::{
 
 use gpui::{
     Along, AnyElement, App, Axis, BorderStyle, Bounds, Corners, Edges, Element, ElementId,
-    GlobalElementId, IntoElement, Pixels, Style, WeakEntity, Window, point, prelude::*, quad,
-    relative, size, transparent_black,
+    GlobalElementId, IntoElement, Pixels, SharedString, Style, WeakEntity, Window, point,
+    prelude::*, quad, relative, size, transparent_black,
 };
 use zcv_theme::{color, fixed, scale};
 use zcv_ui::{Divider, OUTER_INSET, ResizeHandleKind};
@@ -40,6 +40,7 @@ fn full_flex_layout(window: &mut Window, cx: &mut App) -> (gpui::LayoutId, ()) {
 // ═══ PaneGroupRootElement —— 贯穿参考线与十字交点顶层宿主 ═══════════
 
 pub(super) struct PaneGroupRootElement {
+    pub(super) id: SharedString,
     pub(super) child: AnyElement,
     pub(super) overlay: Rc<RefCell<SplitOverlayFrame>>,
     pub(super) workspace: WeakEntity<Workspace>,
@@ -56,7 +57,7 @@ impl Element for PaneGroupRootElement {
     type PrepaintState = PaneGroupRootLayout;
 
     fn id(&self) -> Option<ElementId> {
-        Some(ElementId::Name("pane-group-root".into()))
+        Some(ElementId::Name(self.id.clone()))
     }
 
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {

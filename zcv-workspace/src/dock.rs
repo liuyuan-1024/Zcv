@@ -5,12 +5,12 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, Context, Div, EventEmitter, FocusHandle, Focusable, Pixels, Render, Subscription, Window,
-    deferred, div, prelude::*, px,
+    App, Axis, Context, Div, EventEmitter, FocusHandle, Focusable, Pixels, Point, Render,
+    Subscription, Window, deferred, div, prelude::*, px,
 };
 use serde::{Deserialize, Serialize};
 use zcv_theme::{color, scale};
-use zcv_ui::{Divider, OUTER_INSET, ResizeEdge, Surface};
+use zcv_ui::{Divider, OUTER_INSET, ResizeDragPhase, ResizeHandleKind, Surface};
 
 use crate::panel::PanelHandle;
 
@@ -19,10 +19,23 @@ use crate::panel::PanelHandle;
 pub(crate) enum DockEvent {
     /// 开合状态实际变化（折叠/展开）。
     OpenChanged,
+    /// 拖拽手柄移动，请求宿主按当前指针坐标更新尺寸并执行跨 Dock 约束。
+    ResizeRequested(Point<Pixels>),
+    /// 拖拽手柄的悬停/拖拽高亮态变化，请求宿主重绘边界高亮覆盖层。
+    ResizeVisualChanged,
     /// 请求宿主按工作区可用空间重置尺寸。
     ResetSizeRequested,
     /// 尺寸被重置/调整（双击手柄重置、程序化调整）。
     SizeChanged,
+}
+
+/// Dock 拖拽手柄的视觉状态（悬停由 GPUI 原生 `on_hover` 驱动，拖拽由 `on_resize` 激活）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DockResizeVisual {
+    #[default]
+    Idle,
+    Hovered,
+    Dragged,
 }
 
 impl EventEmitter<DockEvent> for Dock {}
@@ -75,16 +88,6 @@ pub(crate) fn min_size(window: &Window) -> Pixels {
     scale::to_pixels(scale::S16, window)
 }
 
-/// 拖拽调整尺寸的浮层实体；gpui 拖拽系统经它携带 dock 位置信息，
-/// Workspace 根节点在 `on_drag_move` 中按位置驱动对应 dock 的尺寸。
-pub(crate) struct DraggedDock(pub(crate) DockPosition);
-
-impl Render for DraggedDock {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui::Empty
-    }
-}
-
 // ═══ Dock Entity ═════════════════════════════════════════════════
 
 /// Dock 容器：相邻窗口边缘，可折叠，同一时间只显示一个 panel。
@@ -96,6 +99,9 @@ pub struct Dock {
     panels: Vec<Arc<dyn PanelHandle>>,
     /// 允许布局先于具体 panel 注册载入；每次 add_panel 后重试恢复。
     serialized_dock: Option<SerializedDockState>,
+    rendered_size: Pixels,
+    resize_hovered: bool,
+    resize_dragged: bool,
     focus: FocusHandle,
     _focus_subscription: Subscription,
 }
@@ -129,6 +135,9 @@ impl Dock {
             active_panel_index,
             panels,
             serialized_dock,
+            rendered_size: Pixels::ZERO,
+            resize_hovered: false,
+            resize_dragged: false,
             focus,
             _focus_subscription: focus_subscription,
         }
@@ -230,6 +239,32 @@ impl Dock {
         }
         cx.emit(DockEvent::OpenChanged);
         cx.notify();
+    }
+
+    /// 最近一帧渲染实际占用的主轴尺寸（关闭或最大化时为 0），供宿主覆盖层只读消费。
+    pub(crate) fn rendered_size(&self) -> Pixels {
+        self.rendered_size
+    }
+
+    /// 当前拖拽手柄的视觉高亮态。
+    pub(crate) fn resize_visual(&self) -> DockResizeVisual {
+        if !self.is_open() {
+            return DockResizeVisual::Idle;
+        }
+        if self.resize_dragged {
+            DockResizeVisual::Dragged
+        } else if self.resize_hovered {
+            DockResizeVisual::Hovered
+        } else {
+            DockResizeVisual::Idle
+        }
+    }
+
+    fn set_resize_dragged(&mut self, dragged: bool, cx: &mut Context<Self>) {
+        if self.resize_dragged != dragged {
+            self.resize_dragged = dragged;
+            cx.emit(DockEvent::ResizeVisualChanged);
+        }
     }
 
     /// Dock 自身或其激活面板是否持有焦点（决定折叠时是否归还焦点）。
@@ -349,6 +384,8 @@ impl Render for Dock {
         } else {
             Pixels::ZERO
         };
+        self.rendered_size = size;
+        let bottom_gap = window.pixel_snap(scale::to_pixels(OUTER_INSET, window));
         let frame = match self.position {
             DockPosition::Left | DockPosition::Right => frame
                 .w(size)
@@ -357,40 +394,49 @@ impl Render for Dock {
             DockPosition::Bottom => frame
                 .h(size)
                 .w_full()
-                .when(is_open, |this| {
-                    this.pt(window.pixel_snap(scale::to_pixels(OUTER_INSET, window)))
-                })
+                .when(is_open, |this| this.pt(bottom_gap))
                 .child(Surface::canvas_secondary(cx).size_full().child(panel_view)),
         };
 
-        // 拖拽调整大小的热区：中心精确压在相邻圆角画布的边缘上，高亮弧边顺着画布圆角自然弯曲；
-        // deferred 提升渲染层，确保跨越 Dock 边界的偏移不被父级 overflow_hidden 裁剪。
-        let dock_entity = cx.entity().clone();
+        // 拖拽调整大小的热区：高亮弧边由 Workspace 覆盖层按中心区实际叶画布分段绘制，
+        // 避免横穿多分屏卡片之间的空白通道；deferred 提升层级确保探出边界的热区不被裁剪。
+        let resize_entity = cx.entity().clone();
+        let hover_entity = cx.entity().clone();
+        let reset_entity = cx.entity().clone();
         let area = self.position;
-        let edge = match area {
-            DockPosition::Left => ResizeEdge::CanvasLeft,
-            DockPosition::Right => ResizeEdge::CanvasRight,
-            DockPosition::Bottom => ResizeEdge::CanvasBottom,
+        let axis = match area {
+            DockPosition::Left | DockPosition::Right => Axis::Horizontal,
+            DockPosition::Bottom => Axis::Vertical,
         };
         let handle = Divider::resize_handle(
             "resize-handle",
-            edge,
-            false,
-            move |cx| {
-                dock_entity.update(cx, |_, cx| cx.emit(DockEvent::ResetSizeRequested));
+            ResizeHandleKind::Overlay(axis),
+            move |event, _, cx| {
+                resize_entity.update(cx, |dock, cx| match event.phase {
+                    ResizeDragPhase::Start => dock.set_resize_dragged(true, cx),
+                    ResizeDragPhase::Move => cx.emit(DockEvent::ResizeRequested(event.position)),
+                    ResizeDragPhase::End => dock.set_resize_dragged(false, cx),
+                });
+            },
+            move |_, cx| {
+                reset_entity.update(cx, |_, cx| cx.emit(DockEvent::ResetSizeRequested));
             },
             cx,
         )
-        .on_drag(DraggedDock(area), move |_, _, _, cx| {
-            cx.stop_propagation();
-            cx.new(|_| DraggedDock(area))
+        .on_hover(move |&hovered, _, cx| {
+            hover_entity.update(cx, |dock, cx| {
+                if dock.resize_hovered != hovered {
+                    dock.resize_hovered = hovered;
+                    cx.emit(DockEvent::ResizeVisualChanged);
+                }
+            });
         });
 
         let half = Divider::RESIZE_HITBOX * 0.5;
         let handle = match area {
             DockPosition::Left => deferred(handle.right(-half)),
             DockPosition::Right => deferred(handle.left(-half)),
-            DockPosition::Bottom => deferred(handle.top(-half)),
+            DockPosition::Bottom => deferred(handle.top_0().h(bottom_gap)),
         };
 
         frame.when(is_open, |frame| frame.child(handle))

@@ -19,7 +19,9 @@ mod tooltip;
 pub use autoscroll::{AUTOSCROLL_INTERVAL, DragAutoscroll};
 pub use blink::BlinkManager;
 pub use contrast::ensure_minimum_contrast;
-pub use divider::{Divider, DividerTone, ResizeEdge};
+pub use divider::{
+    CanvasEdge, Divider, DividerTone, ResizeDragEvent, ResizeDragPhase, ResizeHandleKind,
+};
 pub use focus_trap::FocusTrap;
 pub use focus_trap::register_focus_stop;
 pub use input::{EditorFactory, ErasedEditor, ErasedEditorEvent};

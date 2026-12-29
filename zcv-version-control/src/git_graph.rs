@@ -8,10 +8,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
     App, Axis, Bounds, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
-    Focusable, Font, InteractiveElement, IntoElement, IsZero, MouseButton, PathBuilder, Pixels,
-    Point, Render, Rgba, ScrollHandle, ScrollStrategy, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Subscription, Task, TextRun, WeakEntity, Window, canvas,
-    div, point, prelude::*, px, uniform_list,
+    Focusable, Font, InteractiveElement, IntoElement, IsZero, PathBuilder, Pixels, Point, Render,
+    Rgba, ScrollHandle, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Subscription, Task, TextRun, WeakEntity, Window, canvas, div, point, prelude::*, px,
+    uniform_list,
 };
 use zcv_actions::{Backtab, DeployDocumentFind, FindNext, FindPrevious, Tab};
 use zcv_git::GraphCommit;
@@ -26,7 +26,8 @@ use zcv_theme::{
 };
 use zcv_ui::{
     Badge, ContextMenu, ContextMenuEntry, ContextMenuHost, Divider, DividerTone, ListItem,
-    MouseInteraction, ResizeEdge, Scrollbar, TooltipSpec, UniformListScroll, centered_empty_state,
+    MouseInteraction, ResizeDragPhase, ResizeHandleKind, Scrollbar, TooltipSpec, UniformListScroll,
+    centered_empty_state,
 };
 use zcv_workspace::{
     Direction, Item, ItemHandle, SearchEvent, SearchableItem, SearchableItemHandle,
@@ -58,21 +59,6 @@ const GIT_GRAPH_SERIALIZED_KIND: &str = "git-graph";
 struct GraphRow {
     commit: GraphCommit,
     layout: GraphRowLayout,
-}
-
-/// 列边界的拖拽载荷；
-/// 实际宽度由 GitGraphView 持有，避免建立第二份列状态。
-struct DraggedGitGraphColumn(usize);
-
-impl Render for DraggedGitGraphColumn {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui::Empty
-    }
-}
-
-struct ColumnResizeState {
-    boundary: usize,
-    last_x: Pixels,
 }
 
 #[derive(Clone)]
@@ -114,7 +100,6 @@ pub(crate) struct GitGraphView {
     content_fit_font_size: Pixels,
     column_widths_customized: [bool; COLUMN_COUNT],
     pending_column_reset: Option<usize>,
-    column_resize: Option<ColumnResizeState>,
     _git_subscription: Subscription,
     /// 共享搜索栏会话：查询、匹配选项、可见性与按键接线由它唯一持有。
     find_bar: Entity<FindBar>,
@@ -181,7 +166,6 @@ impl GitGraphView {
             content_fit_font_size: px(0.0),
             column_widths_customized: [false; COLUMN_COUNT],
             pending_column_reset: None,
-            column_resize: None,
             _git_subscription: git_subscription,
             find_bar,
             context_menu,
@@ -238,17 +222,6 @@ impl GitGraphView {
         );
     }
 
-    fn begin_column_resize(&mut self, boundary: usize, x: Pixels, cx: &mut Context<Self>) {
-        if boundary + 1 >= COLUMN_COUNT {
-            return;
-        }
-        self.column_resize = Some(ColumnResizeState {
-            boundary,
-            last_x: x,
-        });
-        cx.notify();
-    }
-
     fn resize_column(&mut self, boundary: usize, delta: Pixels, cx: &mut Context<Self>) {
         let allowed_delta = resize_column_widths(&mut self.column_widths, boundary, delta);
         if allowed_delta.is_zero() {
@@ -266,12 +239,6 @@ impl GitGraphView {
         self.column_widths_customized[boundary] = false;
         self.pending_column_reset = Some(boundary);
         cx.notify();
-    }
-
-    fn finish_column_resize(&mut self, cx: &mut Context<Self>) {
-        if self.column_resize.take().is_some() {
-            cx.notify();
-        }
     }
 
     /// 清空旧分支的投影，并从指定仓库的全部 refs 重新加载。
@@ -448,36 +415,6 @@ impl Render for GitGraphView {
             .iter()
             .copied()
             .fold(px(0.0), |total, width| total + width);
-        let resize_weak = weak.clone();
-        let finish_resize =
-            |view: &mut Self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>| {
-                view.finish_column_resize(cx)
-            };
-        let root = root
-            .on_drag_move::<DraggedGitGraphColumn>(move |event, _, cx| {
-                let boundary = event.drag(cx).0;
-                let x = event.event.position.x;
-                if let Some(view) = resize_weak.upgrade() {
-                    view.update(cx, |view, cx| {
-                        let Some(resize) = view.column_resize.as_ref() else {
-                            return;
-                        };
-                        if resize.boundary != boundary {
-                            return;
-                        }
-                        let delta = x - resize.last_x;
-                        view.resize_column(boundary, delta, cx);
-                        if let Some(resize) = view.column_resize.as_mut() {
-                            resize.last_x = x;
-                        }
-                    });
-                    cx.stop_propagation();
-                }
-            })
-            .when(self.column_resize.is_some(), |root| {
-                root.on_mouse_up(MouseButton::Left, cx.listener(finish_resize))
-                    .on_mouse_up_out(MouseButton::Left, cx.listener(finish_resize))
-            });
         let row_context = GitGraphRowRenderContext {
             colors,
             palette,
@@ -535,7 +472,6 @@ impl Render for GitGraphView {
                 colors,
                 &weak,
                 row_height,
-                self.column_resize.as_ref().map(|resize| resize.boundary),
                 cx,
             ))
             .child(list);
@@ -1153,7 +1089,6 @@ fn render_graph_header(
     colors: ThemeColors,
     weak: &WeakEntity<GitGraphView>,
     row_height: Pixels,
-    active_resize_boundary: Option<usize>,
     cx: &App,
 ) -> impl IntoElement {
     let labels = ["图形", "提交信息", "作者", "时间", "哈希"];
@@ -1179,15 +1114,24 @@ fn render_graph_header(
         }
 
         if index + 1 < COLUMN_COUNT {
-            let resize_weak = weak.clone();
-            let is_resizing = active_resize_boundary == Some(index);
             let resize_handle = Divider::resize_handle(
                 ("git-graph-column-resize", index),
-                ResizeEdge::Straight(Axis::Vertical),
-                is_resizing,
+                ResizeHandleKind::Straight(Axis::Vertical),
+                {
+                    let resize_weak = weak.clone();
+                    move |event, _window, cx| {
+                        if event.phase == ResizeDragPhase::Move
+                            && let Some(view) = resize_weak.upgrade()
+                        {
+                            view.update(cx, |view, cx| {
+                                view.resize_column(index, event.delta.x, cx);
+                            });
+                        }
+                    }
+                },
                 {
                     let reset_weak = weak.clone();
-                    move |cx| {
+                    move |_window, cx| {
                         if let Some(view) = reset_weak.upgrade() {
                             view.update(cx, |view, cx| view.reset_column(index, cx));
                         }
@@ -1197,17 +1141,7 @@ fn render_graph_header(
             )
             .debug_selector(move || format!("git-graph-column-resize-{index}"))
             .top_0()
-            .right(Divider::RESIZE_HITBOX * -0.5)
-            .on_primary_press(move |event, _window, cx| {
-                if let Some(view) = resize_weak.upgrade() {
-                    view.update(cx, |view, cx| {
-                        view.begin_column_resize(index, event.position.x, cx);
-                    });
-                }
-            })
-            .on_drag(DraggedGitGraphColumn(index), move |_, _, _, cx| {
-                cx.new(|_| DraggedGitGraphColumn(index))
-            });
+            .right(Divider::RESIZE_HITBOX * -0.5);
             cell = cell.child(resize_handle);
         }
         header = header.child(cell);

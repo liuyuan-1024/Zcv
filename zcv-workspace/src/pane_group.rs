@@ -3,25 +3,28 @@
 //! 单个 Pane 时退化为 `PaneGroupNode::Pane`，无额外布局开销；
 //! 分屏后组织为 `PaneGroupNode::Axis(PaneAxis)` 递归树，支持拖拽分割线调整比例、双击重置等分，以及按空间方向定位相邻 Pane。
 
+mod layout;
+mod resize;
+
 use std::{
     cell::RefCell,
-    iter, mem,
     rc::Rc,
     sync::{Arc, Mutex},
 };
 
 use gpui::{
-    Along, AnyElement, App, Axis, Bounds, CursorStyle, Element, ElementId, Entity, GlobalElementId,
-    Hitbox, HitboxBehavior, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    Size, Style, WeakEntity, Window, prelude::*, px, relative, size,
+    AnyElement, App, Axis, Bounds, Entity, IntoElement, Pixels, Point, WeakEntity, Window,
+    prelude::*,
 };
-use zcv_theme::{fixed, scale};
-use zcv_ui::{Divider, OUTER_INSET, ResizeEdge, Surface, on_hitbox_press};
+use zcv_theme::fixed;
+use zcv_ui::{Divider, Surface};
 
 use crate::{Pane, Workspace};
 
-const HORIZONTAL_MIN_SIZE: f32 = 120.0;
-const VERTICAL_MIN_SIZE: f32 = 100.0;
+use self::{
+    layout::{PaneAxisElement, PaneGroupRootElement},
+    resize::SplitOverlayFrame,
+};
 
 /// 分屏与空间导航方向。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -136,6 +139,15 @@ impl PaneGroup {
         }
     }
 
+    /// 收集当前帧所有多分屏叶节点 `Pane` 的精确窗口边界；单 Pane 未分屏时返回空。
+    pub(crate) fn leaf_bounds(&self) -> Vec<Bounds<Pixels>> {
+        let mut out = Vec::new();
+        if let PaneGroupNode::Axis(axis) = &self.root {
+            axis.collect_leaf_bounds(&mut out);
+        }
+        out
+    }
+
     pub(crate) fn pane_at_pixel_position(&self, coordinate: Point<Pixels>) -> Option<Entity<Pane>> {
         match &self.root {
             PaneGroupNode::Pane(pane) => Some(pane.clone()),
@@ -168,7 +180,19 @@ impl PaneGroup {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        self.root.render(0, &workspace, window, cx)
+        match &self.root {
+            PaneGroupNode::Pane(_) => self.root.render(0, &workspace, None, window, cx),
+            PaneGroupNode::Axis(axis) => {
+                let overlay = Rc::new(RefCell::new(SplitOverlayFrame::default()));
+                let child = axis.render(0, &workspace, overlay.clone(), window, cx);
+                PaneGroupRootElement {
+                    child,
+                    overlay,
+                    workspace,
+                }
+                .into_any_element()
+            }
+        }
     }
 }
 
@@ -225,6 +249,7 @@ impl PaneGroupNode {
         &self,
         basis: usize,
         workspace: &WeakEntity<Workspace>,
+        overlay: Option<Rc<RefCell<SplitOverlayFrame>>>,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -233,7 +258,13 @@ impl PaneGroupNode {
                 .size_full()
                 .child(pane.clone())
                 .into_any_element(),
-            Self::Axis(axis) => axis.render(basis, workspace, window, cx),
+            Self::Axis(axis) => axis.render(
+                basis,
+                workspace,
+                overlay.expect("PaneGroupNode::Axis 必经 PaneGroupRootElement 渲染"),
+                window,
+                cx,
+            ),
         }
     }
 }
@@ -348,6 +379,24 @@ impl PaneAxis {
         RemoveResult::Removed
     }
 
+    fn collect_leaf_bounds(&self, out: &mut Vec<Bounds<Pixels>>) {
+        let boxes = self
+            .bounding_boxes
+            .lock()
+            .expect("PaneAxis bounding_boxes 锁中毒")
+            .clone();
+        for (ix, member) in self.members.iter().enumerate() {
+            match member {
+                PaneGroupNode::Pane(_) => {
+                    if let Some(bounds) = boxes.get(ix).copied().flatten() {
+                        out.push(bounds);
+                    }
+                }
+                PaneGroupNode::Axis(axis) => axis.collect_leaf_bounds(out),
+            }
+        }
+    }
+
     fn bounding_box_for_pane(&self, target: &Entity<Pane>) -> Option<Bounds<Pixels>> {
         let boxes = self
             .bounding_boxes
@@ -393,6 +442,7 @@ impl PaneAxis {
         &self,
         basis: usize,
         workspace: &WeakEntity<Workspace>,
+        overlay: Rc<RefCell<SplitOverlayFrame>>,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -402,13 +452,22 @@ impl PaneAxis {
             flexes: self.flexes.clone(),
             bounding_boxes: self.bounding_boxes.clone(),
             children: Vec::with_capacity(self.members.len()),
+            leaf_flags: Vec::with_capacity(self.members.len()),
             workspace: workspace.clone(),
+            overlay: overlay.clone(),
         };
         for (ix, member) in self.members.iter().enumerate() {
             let child_basis = (basis + ix + 1) * 10;
             element
-                .children
-                .push(member.render(child_basis, workspace, window, cx));
+                .leaf_flags
+                .push(matches!(member, PaneGroupNode::Pane(_)));
+            element.children.push(member.render(
+                child_basis,
+                workspace,
+                Some(overlay.clone()),
+                window,
+                cx,
+            ));
         }
         element.into_any_element()
     }
@@ -423,331 +482,4 @@ fn is_valid_flexes(values: &[f32], expected_len: usize) -> bool {
     }
     let sum: f32 = values.iter().sum();
     (sum - expected_len as f32).abs() < 0.05
-}
-
-// ═══ PaneAxisElement —— 布局、分割线与拖拽调整比例 ══════════════════
-
-struct PaneAxisElement {
-    axis: Axis,
-    basis: usize,
-    flexes: Arc<Mutex<Vec<f32>>>,
-    bounding_boxes: Arc<Mutex<Vec<Option<Bounds<Pixels>>>>>,
-    children: Vec<AnyElement>,
-    workspace: WeakEntity<Workspace>,
-}
-
-struct PaneAxisLayout {
-    dragged_handle: Rc<RefCell<Option<usize>>>,
-    children: Vec<PaneAxisChildLayout>,
-}
-
-struct PaneAxisChildLayout {
-    bounds: Bounds<Pixels>,
-    element: AnyElement,
-    handle: Option<PaneAxisHandleLayout>,
-}
-
-struct PaneAxisHandleLayout {
-    hitbox: Hitbox,
-}
-
-struct ResizeContext {
-    axis: Axis,
-    ix: usize,
-    child_start: Point<Pixels>,
-    container_size: Size<Pixels>,
-    flexes: Arc<Mutex<Vec<f32>>>,
-    workspace: WeakEntity<Workspace>,
-}
-
-impl PaneAxisElement {
-    fn compute_resize(
-        ctx: &ResizeContext,
-        event: &MouseMoveEvent,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let axis = ctx.axis;
-        let ix = ctx.ix;
-        let total_pixels = ctx.container_size.along(axis);
-        if total_pixels <= Pixels::ZERO {
-            return;
-        }
-        let min_size = match axis {
-            Axis::Horizontal => px(HORIZONTAL_MIN_SIZE),
-            Axis::Vertical => px(VERTICAL_MIN_SIZE),
-        };
-        let mut flexes = ctx.flexes.lock().expect("PaneAxis flexes 锁中毒");
-        let len = flexes.len();
-        if ix + 1 >= len {
-            return;
-        }
-
-        let size_of = |index: usize, flexes: &[f32]| total_pixels * (flexes[index] / len as f32);
-        if min_size - px(1.0) > size_of(ix, &flexes) {
-            return;
-        }
-
-        let mut proposed_delta =
-            (event.position - ctx.child_start).along(axis) - size_of(ix, &flexes);
-        let forward = proposed_delta > Pixels::ZERO;
-        let mut successors = iter::from_fn({
-            let mut offset = 0usize;
-            move || {
-                let result = if forward {
-                    (ix + 1 + offset < len).then_some(ix + offset)
-                } else {
-                    (ix as isize - offset as isize >= 0).then(|| ix - offset)
-                };
-                offset += 1;
-                result
-            }
-        });
-
-        while proposed_delta.abs() > px(0.5) {
-            let Some(current_ix) = successors.next() else {
-                break;
-            };
-            if current_ix + 1 >= len {
-                break;
-            }
-            let current_size = size_of(current_ix, &flexes);
-            let next_size = size_of(current_ix + 1, &flexes);
-            let pair_total = current_size + next_size;
-
-            let next_target = (next_size - proposed_delta).max(min_size);
-            let current_target = (pair_total - next_target).max(min_size);
-            let applied_delta = current_target - current_size;
-
-            let flex_delta = (applied_delta / total_pixels) * (len as f32);
-            flexes[current_ix] += flex_delta;
-            flexes[current_ix + 1] -= flex_delta;
-            proposed_delta -= applied_delta;
-
-            if applied_delta.abs() < px(0.01) {
-                break;
-            }
-        }
-
-        let _ = ctx.workspace.update(cx, |workspace, cx| {
-            workspace.schedule_layout_save(window, cx);
-            cx.notify();
-        });
-        cx.stop_propagation();
-    }
-
-    fn layout_handle(
-        axis: Axis,
-        child_bounds: Bounds<Pixels>,
-        gap: Pixels,
-        window: &mut Window,
-    ) -> PaneAxisHandleLayout {
-        let hit_size = gap.max(Divider::RESIZE_HITBOX);
-        let handle_bounds = Bounds {
-            origin: child_bounds.origin.apply_along(axis, |origin| {
-                origin + child_bounds.size.along(axis) + (gap - hit_size) / 2.0
-            }),
-            size: child_bounds.size.apply_along(axis, |_| hit_size),
-        };
-        PaneAxisHandleLayout {
-            hitbox: window.insert_hitbox(handle_bounds, HitboxBehavior::BlockMouse),
-        }
-    }
-}
-
-impl Element for PaneAxisElement {
-    type RequestLayoutState = ();
-    type PrepaintState = PaneAxisLayout;
-
-    fn id(&self) -> Option<ElementId> {
-        Some(ElementId::Integer(self.basis as u64))
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _global_id: Option<&GlobalElementId>,
-        _inspector_id: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (gpui::LayoutId, Self::RequestLayoutState) {
-        let style = Style {
-            flex_grow: 1.0,
-            flex_shrink: 1.0,
-            flex_basis: relative(0.0).into(),
-            size: size(relative(1.0).into(), relative(1.0).into()),
-            ..Style::default()
-        };
-        (window.request_layout(style, None, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        global_id: Option<&GlobalElementId>,
-        _inspector_id: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _state: &mut Self::RequestLayoutState,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> PaneAxisLayout {
-        let dragged_handle = window.with_element_state::<Rc<RefCell<Option<usize>>>, _>(
-            global_id.unwrap(),
-            |state, _| {
-                let state = state.unwrap_or_else(|| Rc::new(RefCell::new(None)));
-                (state.clone(), state)
-            },
-        );
-        let flexes = self.flexes.lock().expect("PaneAxis flexes 锁中毒").clone();
-        let len = self.children.len();
-        let gap = scale::to_pixels(OUTER_INSET, window);
-        let total_gaps = gap * len.saturating_sub(1) as f32;
-        let available_along = (bounds.size.along(self.axis) - total_gaps).max(Pixels::ZERO);
-        let space_per_flex = if len > 0 {
-            available_along / len as f32
-        } else {
-            Pixels::ZERO
-        };
-
-        let mut origin = bounds.origin;
-        let mut bounding_boxes = self
-            .bounding_boxes
-            .lock()
-            .expect("PaneAxis bounding_boxes 锁中毒");
-        bounding_boxes.clear();
-
-        let mut layout = PaneAxisLayout {
-            dragged_handle,
-            children: Vec::with_capacity(len),
-        };
-
-        for (ix, mut child) in mem::take(&mut self.children).into_iter().enumerate() {
-            let child_flex = flexes.get(ix).copied().unwrap_or(1.0);
-            let child_size = bounds
-                .size
-                .apply_along(self.axis, |_| (space_per_flex * child_flex).round());
-            let child_bounds = Bounds {
-                origin,
-                size: child_size,
-            };
-            bounding_boxes.push(Some(child_bounds));
-
-            child.layout_as_root(child_size.into(), window, cx);
-            child.prepaint_at(origin, window, cx);
-
-            let handle = if ix + 1 < len {
-                Some(Self::layout_handle(self.axis, child_bounds, gap, window))
-            } else {
-                None
-            };
-
-            origin = origin.apply_along(self.axis, |pos| pos + child_size.along(self.axis) + gap);
-
-            layout.children.push(PaneAxisChildLayout {
-                bounds: child_bounds,
-                element: child,
-                handle,
-            });
-        }
-
-        layout
-    }
-
-    fn paint(
-        &mut self,
-        _global_id: Option<&GlobalElementId>,
-        _inspector_id: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        layout: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let cursor_style = match self.axis {
-            Axis::Horizontal => CursorStyle::ResizeLeftRight,
-            Axis::Vertical => CursorStyle::ResizeUpDown,
-        };
-
-        for child in &mut layout.children {
-            child.element.paint(window, cx);
-        }
-
-        let (leading_edge, trailing_edge) = match self.axis {
-            Axis::Horizontal => (ResizeEdge::CanvasRight, ResizeEdge::CanvasLeft),
-            Axis::Vertical => (ResizeEdge::CanvasBottom, ResizeEdge::CanvasTop),
-        };
-        let child_bounds: Vec<Bounds<Pixels>> =
-            layout.children.iter().map(|child| child.bounds).collect();
-
-        for (ix, child) in layout.children.iter().enumerate() {
-            let Some(handle) = child.handle.as_ref() else {
-                continue;
-            };
-
-            let is_dragged = *layout.dragged_handle.borrow() == Some(ix);
-            let is_hovered = handle.hitbox.is_hovered(window);
-            if is_dragged || is_hovered {
-                let edge_color = Divider::resize_color(is_dragged, cx);
-                Divider::paint_resize_edge(leading_edge, child_bounds[ix], edge_color, window);
-                if let Some(&next_bounds) = child_bounds.get(ix + 1) {
-                    Divider::paint_resize_edge(trailing_edge, next_bounds, edge_color, window);
-                }
-            }
-            window.set_cursor_style(cursor_style, &handle.hitbox);
-
-            // 左键按下开始拖拽；双击重置当前轴比例为等分。
-            let hitbox = handle.hitbox.clone();
-            let dragged_handle = layout.dragged_handle.clone();
-            let flexes_for_down = self.flexes.clone();
-            let workspace_for_down = self.workspace.clone();
-            on_hitbox_press(hitbox, window, move |event, window, cx| {
-                if event.click_count >= 2 {
-                    let mut flexes = flexes_for_down.lock().expect("PaneAxis flexes 锁中毒");
-                    let len = flexes.len();
-                    *flexes = vec![1.0; len];
-                    drop(flexes);
-                    let _ = workspace_for_down.update(cx, |workspace, cx| {
-                        workspace.schedule_layout_save(window, cx);
-                        cx.notify();
-                    });
-                } else {
-                    *dragged_handle.borrow_mut() = Some(ix);
-                }
-            });
-
-            // 鼠标移动时调整比例。
-            let dragged_handle = layout.dragged_handle.clone();
-            let resize_ctx = ResizeContext {
-                axis: self.axis,
-                ix,
-                child_start: child.bounds.origin,
-                container_size: bounds.size,
-                flexes: self.flexes.clone(),
-                workspace: self.workspace.clone(),
-            };
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if phase != gpui::DispatchPhase::Bubble {
-                    return;
-                }
-                if *dragged_handle.borrow() == Some(ix) {
-                    Self::compute_resize(&resize_ctx, event, window, cx);
-                }
-            });
-
-            // 释放左键结束拖拽。
-            let dragged_handle = layout.dragged_handle.clone();
-            let workspace_id = self.workspace.entity_id();
-            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                if phase == gpui::DispatchPhase::Bubble
-                    && event.button == MouseButton::Left
-                    && *dragged_handle.borrow() == Some(ix)
-                {
-                    *dragged_handle.borrow_mut() = None;
-                    cx.notify(workspace_id);
-                }
-            });
-        }
-    }
 }

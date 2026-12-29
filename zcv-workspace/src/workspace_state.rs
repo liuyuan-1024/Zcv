@@ -16,7 +16,7 @@ use std::{
 use futures::{FutureExt as _, future::Shared};
 
 use gpui::{
-    Action, AnyView, App, Context, Div, DragMoveEvent, Entity, EntityId, EventEmitter, FocusHandle,
+    Action, AnyView, App, Bounds, Context, Div, Entity, EntityId, EventEmitter, FocusHandle,
     Focusable, Render, SharedString, Stateful, Subscription, Task, WeakFocusHandle, Window,
     WindowHandle, div, prelude::*,
 };
@@ -35,7 +35,7 @@ use zcv_ui::{ConfirmAnswer, ConfirmOverlay, ToastAction, ToastId, ToastKind, Toa
 
 use crate::{
     ItemHandle, WindowZoom, ZoomChange, ZoomTarget,
-    dock::{Dock, DockEvent, DockPosition, DockStructure, DraggedDock},
+    dock::{Dock, DockEvent, DockPosition, DockStructure},
     layout_state::{self, PanelState, SerializedPaneGroup, WorkspaceLayout},
     pane::{Pane, PaneEvent},
     pane_group::{PaneAxis, PaneGroup, PaneGroupNode, SplitDirection},
@@ -280,6 +280,18 @@ impl Workspace {
                         DockEvent::OpenChanged | DockEvent::SizeChanged => {
                             this.schedule_layout_save(window, cx)
                         }
+                        DockEvent::ResizeRequested(cursor) => {
+                            let bounds =
+                                Bounds::new(gpui::Point::default(), window.viewport_size());
+                            this.resize_dock_to(
+                                dock.read(cx).position(),
+                                *cursor,
+                                bounds,
+                                window,
+                                cx,
+                            );
+                        }
+                        DockEvent::ResizeVisualChanged => {}
                         DockEvent::ResetSizeRequested => {
                             this.reset_dock_size(dock.read(cx).position(), window, cx)
                         }
@@ -1584,17 +1596,6 @@ impl Render for Workspace {
                 cx.propagate();
             }
         }))
-        .on_drag_move(cx.listener(
-            |workspace, event: &DragMoveEvent<DraggedDock>, window, cx| {
-                workspace.resize_dock_to(
-                    event.drag(cx).0,
-                    event.event.position,
-                    event.bounds,
-                    window,
-                    cx,
-                );
-            },
-        ))
     }
 }
 

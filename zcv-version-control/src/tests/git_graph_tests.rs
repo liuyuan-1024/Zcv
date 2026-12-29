@@ -1,6 +1,6 @@
 use std::{fs, path::PathBuf, process::Command};
 
-use gpui::{Modifiers, TestAppContext};
+use gpui::{Modifiers, MouseButton, TestAppContext};
 use tempfile::TempDir;
 use zcv_actions::DeployDocumentFind;
 use zcv_find::FindToolbar;
@@ -256,15 +256,32 @@ fn column_resize_ends_when_released_outside_graph(cx: &mut TestAppContext) {
     let (view, visual) = cx.add_window_view(|_, cx| GitGraphView::new(project, cx));
     visual.run_until_parked();
     visual.refresh().unwrap();
+    let initial_width = view.read_with(visual, |v, _| v.column_widths[0]);
     let handle = visual.debug_bounds("git-graph-column-resize-0").unwrap();
-    visual.simulate_mouse_down(handle.center(), MouseButton::Left, Modifiers::default());
+    let start = handle.center();
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        point(start.x + px(24.), start.y),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
     visual.run_until_parked();
-    assert!(view.read_with(visual, |v, _| v.column_resize.is_some()));
+    let resized_width = view.read_with(visual, |v, _| v.column_widths[0]);
+    assert_ne!(resized_width, initial_width);
+
     visual.simulate_mouse_up(
         point(px(-10.), px(-10.)),
         MouseButton::Left,
         Modifiers::default(),
     );
+    visual.simulate_mouse_move(
+        point(start.x + px(80.), start.y),
+        None,
+        Modifiers::default(),
+    );
     visual.run_until_parked();
-    assert!(view.read_with(visual, |v, _| v.column_resize.is_none()));
+    assert_eq!(
+        view.read_with(visual, |v, _| v.column_widths[0]),
+        resized_width
+    );
 }

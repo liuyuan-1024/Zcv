@@ -5,113 +5,55 @@ mod char_offset;
 
 use buffer::buffer;
 use char_offset::c;
-use zcv_text::{CoordinateError, MovementDirection, MovementUnit, TextError, WordBoundaryPolicy};
+use zcv_text::{
+    Buffer, CoordinateError, MovementDirection, MovementUnit, TextError, WordBoundaryPolicy,
+};
+
+fn boundary(
+    buf: &Buffer,
+    offset: usize,
+    dir: MovementDirection,
+    unit: MovementUnit,
+) -> Result<zcv_text::CharOffset, TextError> {
+    buf.movement_boundary(WordBoundaryPolicy::default(), c(offset), dir, unit)
+}
 
 #[test]
 fn movement_boundaries_dispatch_by_unit_and_reject_invalid_offsets() {
-    let buffer = buffer("foo_barBaz42 += 世界");
-
-    assert_eq!(
-        buffer
-            .movement_boundary(
-                WordBoundaryPolicy::default(),
-                c(0),
-                MovementDirection::Next,
-                MovementUnit::Word
-            )
-            .unwrap(),
-        c(12)
-    );
-    assert_eq!(
-        buffer
-            .movement_boundary(
-                WordBoundaryPolicy::default(),
-                c(0),
-                MovementDirection::Next,
-                MovementUnit::Identifier
-            )
-            .unwrap(),
-        c(12)
-    );
-    assert_eq!(
-        buffer
-            .movement_boundary(
-                WordBoundaryPolicy::default(),
-                c(0),
-                MovementDirection::Next,
-                MovementUnit::Subword
-            )
-            .unwrap(),
-        c(3)
-    );
-    assert_eq!(
-        buffer
-            .movement_boundary(
-                WordBoundaryPolicy::default(),
-                c(13),
-                MovementDirection::Next,
-                MovementUnit::Symbol
-            )
-            .unwrap(),
-        c(15)
-    );
-    assert!(
-        buffer
-            .movement_boundary(
-                WordBoundaryPolicy::default(),
-                c(99),
-                MovementDirection::Next,
-                MovementUnit::Word
-            )
-            .is_err()
-    );
+    let buf = buffer("foo_barBaz42 += 世界");
+    for (offset, unit, expected) in [
+        (0, MovementUnit::Word, 12),
+        (0, MovementUnit::Identifier, 12),
+        (0, MovementUnit::Subword, 3),
+        (13, MovementUnit::Symbol, 15),
+    ] {
+        assert_eq!(
+            boundary(&buf, offset, MovementDirection::Next, unit).unwrap(),
+            c(expected)
+        );
+    }
+    assert!(boundary(&buf, 99, MovementDirection::Next, MovementUnit::Word).is_err());
 }
 
 #[test]
-fn grapheme_boundaries_reject_the_middle_of_a_cluster() {
-    let buffer = buffer("e\u{301}x");
-
-    assert!(buffer.is_grapheme_boundary(c(0)).unwrap());
-    assert!(!buffer.is_grapheme_boundary(c(1)).unwrap());
+fn grapheme_and_newline_word_boundaries() {
+    let buf = buffer("e\u{301}x");
+    assert!(buf.is_grapheme_boundary(c(0)).unwrap());
+    assert!(!buf.is_grapheme_boundary(c(1)).unwrap());
     assert!(matches!(
-        buffer
-            .movement_boundary(
-                WordBoundaryPolicy::default(),
-                c(1),
-                MovementDirection::Next,
-                MovementUnit::Grapheme
-            )
-            .unwrap_err(),
+        boundary(&buf, 1, MovementDirection::Next, MovementUnit::Grapheme).unwrap_err(),
         TextError::Coordinate(CoordinateError::InvalidGraphemeBoundary(_))
     ));
-    assert_eq!(buffer.next_grapheme_boundary(c(0)).unwrap(), c(2));
-}
+    assert_eq!(buf.next_grapheme_boundary(c(0)).unwrap(), c(2));
 
-#[test]
-fn word_boundaries_keep_newline_as_an_independent_category() {
-    let buffer = buffer("abc\n\n  next");
-    let empty_line_start = c("abc\n".chars().count());
-
+    // 换行作为独立词类别。
+    let buf = buffer("abc\n\n  next");
     assert_eq!(
-        buffer
-            .movement_boundary(
-                WordBoundaryPolicy::default(),
-                empty_line_start,
-                MovementDirection::Next,
-                MovementUnit::Word,
-            )
-            .unwrap(),
-        c("abc\n\n".chars().count())
+        boundary(&buf, 4, MovementDirection::Next, MovementUnit::Word).unwrap(),
+        c(5)
     );
     assert_eq!(
-        buffer
-            .movement_boundary(
-                WordBoundaryPolicy::default(),
-                empty_line_start,
-                MovementDirection::Previous,
-                MovementUnit::Word,
-            )
-            .unwrap(),
-        c("abc".chars().count())
+        boundary(&buf, 4, MovementDirection::Previous, MovementUnit::Word).unwrap(),
+        c(3)
     );
 }

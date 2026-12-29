@@ -3,16 +3,21 @@
 //! 生产命中测试只消费显示坐标的逆向映射；
 //! 源偏移到窗口像素位置的正向映射仅供测试计算点击坐标使用。
 
-use std::sync::{Arc, Mutex};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
-use gpui::AvailableSpace;
-use zcv_multi_buffer::MultiBufferOffset;
+use gpui::{AppContext as _, AvailableSpace, Entity, TestAppContext};
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
+use zcv_multi_buffer::{MultiBufferOffset, MultiBufferSnapshot};
 use zcv_settings::UserSettings;
+use zcv_text::{Affinity, Buffer, BufferConfig};
 
 use super::super::caret::local_byte_for_display_point;
 use super::super::*;
 use crate::{
-    display_map::{DisplaySnapshot, SearchDecorationSnapshot},
+    display_map::{DisplayMap, DisplaySnapshot, FoldPlaceholder, SearchDecorationSnapshot},
     view::EditorPresentation,
 };
 
@@ -44,6 +49,104 @@ impl EditorInputLayout {
     pub(crate) fn line_height(&self) -> Pixels {
         self.layout.line_height
     }
+}
+
+pub(super) fn simple_geometry(origin_x: f32, width: f32, height: f32) -> EditorGeometry {
+    let bounds = Bounds::new(point(px(origin_x), px(0.)), size(px(width), px(height)));
+    EditorGeometry {
+        text_bounds: bounds,
+        text_clip_bounds: bounds,
+        gutter: None,
+    }
+}
+
+pub(super) struct SimpleLayoutViewport {
+    geometry: EditorGeometry,
+    start_row: usize,
+    scroll_offset: Point<Pixels>,
+}
+
+impl SimpleLayoutViewport {
+    pub(super) fn new(
+        geometry: EditorGeometry,
+        start_row: usize,
+        scroll_offset: Point<Pixels>,
+    ) -> Self {
+        Self {
+            geometry,
+            start_row,
+            scroll_offset,
+        }
+    }
+}
+
+pub(super) fn layout_simple(
+    display: DisplaySnapshot,
+    text: &MultiBufferSnapshot,
+    search_decorations: Option<&SearchDecorationSnapshot>,
+    viewport: SimpleLayoutViewport,
+    window: &mut Window,
+    cx: &mut App,
+) -> EditorLayout {
+    let SimpleLayoutViewport {
+        geometry,
+        start_row,
+        scroll_offset,
+    } = viewport;
+    layout_visible_lines(
+        display,
+        None,
+        EditorPresentation::new(text, None),
+        search_decorations,
+        VisibleLineLayoutParams {
+            geometry,
+            active_lines: &BTreeSet::new(),
+            fold_anchor_lines: &BTreeSet::new(),
+            start_row: DisplayRow::new(start_row),
+            scroll_offset,
+            primary_caret_column: None,
+            line_height: px(20.),
+        },
+        window,
+        cx,
+    )
+}
+
+pub(super) fn lang_buffer(
+    path: Option<PathBuf>,
+    text: &str,
+    registry: Arc<LanguageRegistry>,
+    cx: &mut TestAppContext,
+) -> Entity<LanguageBuffer> {
+    let buffer =
+        Buffer::from_text(text.to_owned(), BufferConfig::default()).expect("应创建 Buffer");
+    cx.new(move |cx| {
+        LanguageBuffer::new(
+            buffer,
+            path.map(|p| FileHandle::new(p, FileDiskState::Historic)),
+            registry,
+            cx,
+        )
+    })
+}
+
+pub(super) fn fold_offsets(
+    map: &Entity<DisplayMap>,
+    start: usize,
+    end: usize,
+    placeholder: FoldPlaceholder,
+    cx: &mut impl gpui::AppContext,
+) {
+    cx.update_entity(map, |map, cx| {
+        let range = {
+            let display = map.snapshot(cx);
+            let snapshot = display.buffer_snapshot();
+            snapshot.anchor_at(MultiBufferOffset::new(start), Affinity::Before)
+                ..snapshot.anchor_at(MultiBufferOffset::new(end), Affinity::After)
+        };
+        map.fold_range(range, placeholder, cx)
+    })
+    .expect("折叠应成功");
 }
 
 pub(super) fn layout_visible_lines(

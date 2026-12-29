@@ -1,4 +1,4 @@
-use std::fs;
+use std::{fs, path::Path, time::Instant};
 
 use gpui::{AvailableSpace, TestAppContext, point, px};
 
@@ -6,34 +6,39 @@ use zcv_settings::{SettingsStore, UserSettings};
 
 use super::{super::*, support::*};
 
+fn make_row(path: &Path, name: impl Into<String>, depth: usize, is_dir: bool) -> ProjectTreeRow {
+    ProjectTreeRow {
+        path: abs(path),
+        name: name.into(),
+        depth,
+        is_dir,
+        expanded: is_dir,
+        is_new: false,
+        is_ignored: false,
+        git_status: None,
+    }
+}
+
 #[gpui::test]
 #[ignore]
 fn project_tree_visible_render_cost(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    use std::time::Instant;
-
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let root = abs(directory.path()).into_path_buf();
+    let dir = tempfile::tempdir().unwrap();
+    let root = abs(dir.path()).into_path_buf();
     let project = test_project(root.clone(), cx);
     let (tree, visual) = cx.add_window_view(move |_, cx| test_tree(project, cx));
     visual.run_until_parked();
     tree.update(&mut *visual, |tree, cx| {
         let rows = (0..8_192)
-            .map(|index| ProjectTreeRow {
-                path: abs(root.join(format!("file_{index:05}.rs"))),
-                name: format!("file_{index:05}.rs"),
-                depth: 1,
-                is_dir: false,
-                expanded: false,
-                is_new: false,
-                is_ignored: false,
-                git_status: None,
+            .map(|i| {
+                let name = format!("file_{i:05}.rs");
+                make_row(&root.join(&name), name, 1, false)
             })
-            .collect::<Vec<_>>();
+            .collect();
         let mut state = tree.state.borrow_mut();
         state.replace_rows(rows);
-        for index in (0..8_192).step_by(1_024) {
-            let key = state.rows()[index].path.clone();
+        for i in (0..8_192).step_by(1_024) {
+            let key = state.rows()[i].path.clone();
             state.toggle_selection(&key);
         }
         cx.notify();
@@ -51,12 +56,13 @@ fn project_tree_visible_render_cost(cx: &mut TestAppContext) {
     for _ in 0..5 {
         render();
     }
-    let mut samples = Vec::new();
-    for _ in 0..30 {
-        let start = Instant::now();
-        render();
-        samples.push(start.elapsed().as_secs_f64() * 1_000.);
-    }
+    let mut samples = (0..30)
+        .map(|_| {
+            let start = Instant::now();
+            render();
+            start.elapsed().as_secs_f64() * 1_000.
+        })
+        .collect::<Vec<_>>();
     samples.sort_by(f64::total_cmp);
     println!(
         "项目树 8192 行 / 8 个标记，刷新中位数 {:.3} ms，范围 {:.3}..{:.3} ms",
@@ -66,52 +72,19 @@ fn project_tree_visible_render_cost(cx: &mut TestAppContext) {
 
 #[test]
 fn rows_are_cached_until_rebuild_reinjects_them() {
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let root = abs(directory.path()).into_path_buf();
+    let dir = tempfile::tempdir().unwrap();
+    let root = abs(dir.path()).into_path_buf();
     let file = root.join("cached.txt");
-    fs::write(&file, "content").expect("应创建测试文件");
+    fs::write(&file, "content").unwrap();
     let mut state = TreeState::new(|row: &ProjectTreeRow| Some(row.path.clone()));
-    let rows = vec![
-        ProjectTreeRow {
-            path: abs(root.clone()),
-            name: root
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default(),
-            depth: 0,
-            is_dir: true,
-            expanded: true,
-            is_new: false,
-            is_ignored: false,
-            git_status: None,
-        },
-        ProjectTreeRow {
-            path: abs(file.clone()),
-            name: "cached.txt".to_string(),
-            depth: 1,
-            is_dir: false,
-            expanded: false,
-            is_new: false,
-            is_ignored: false,
-            git_status: None,
-        },
-    ];
-    state.replace_rows(rows);
+    state.replace_rows(vec![
+        make_row(&root, "root", 0, true),
+        make_row(&file, "cached.txt", 1, false),
+    ]);
 
-    // 渲染读取的是注入的缓存：文件系统变化不影响行模型。
-    fs::remove_file(&file).expect("应删除测试文件");
-    assert!(state.rows().iter().any(|row| row.path.as_path() == file));
-
-    // 只有显式重建（由 ProjectTreePanel 调 worktree 遍历）才会反映文件系统。
-    state.replace_rows(vec![ProjectTreeRow {
-        path: abs(root),
-        name: "root".to_string(),
-        depth: 0,
-        is_dir: true,
-        expanded: true,
-        is_new: false,
-        is_ignored: false,
-        git_status: None,
-    }]);
-    assert!(!state.rows().iter().any(|row| row.path.as_path() == file));
+    // 渲染读取缓存：文件系统变化不影响行模型，直到显式重建。
+    fs::remove_file(&file).unwrap();
+    assert!(state.rows().iter().any(|r| r.path.as_path() == file));
+    state.replace_rows(vec![make_row(&root, "root", 0, true)]);
+    assert!(!state.rows().iter().any(|r| r.path.as_path() == file));
 }

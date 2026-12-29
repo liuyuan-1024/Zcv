@@ -2,193 +2,175 @@ use gpui::{Keystroke, Modifiers};
 
 use super::*;
 
-fn keystroke(key: &str, modifiers: Modifiers) -> Keystroke {
+fn keystroke(key: &str, modifiers: Modifiers, key_char: Option<&str>) -> Keystroke {
     Keystroke {
         key: key.into(),
         modifiers,
-        key_char: None,
+        key_char: key_char.map(Into::into),
     }
 }
 
-fn plain(key: &str) -> Keystroke {
-    keystroke(key, Modifiers::none())
-}
+type EscapeCase = (
+    &'static str,
+    Modifiers,
+    Option<&'static str>,
+    Modes,
+    bool,
+    Option<&'static str>,
+);
 
 #[test]
-fn printable_characters_go_to_ime() {
-    // 可打印字符返回 None：交给 IME 输入通道，避免 on_key_down 双写。
-    let ks = Keystroke {
-        key: "a".into(),
-        modifiers: Modifiers::none(),
-        key_char: Some("a".into()),
+fn escape_sequences_for_keys_and_modifiers() {
+    let ctrl = Modifiers {
+        control: true,
+        ..Modifiers::none()
     };
-    assert_eq!(to_esc_str(&ks, &Modes::NONE, false), None);
-    // 空格与字母同属可打印字符：同样走 IME 单写，否则与 on_key_down 双写。
-    assert_eq!(to_esc_str(&plain("space"), &Modes::NONE, false), None);
-}
-
-#[test]
-fn ctrl_space_is_control_code() {
-    assert_eq!(
-        to_esc_str(
-            &keystroke(
-                "space",
-                Modifiers {
-                    control: true,
-                    ..Modifiers::none()
-                }
-            ),
-            &Modes::NONE,
-            false
-        )
-        .as_deref(),
-        Some("\x00")
-    );
-}
-
-#[test]
-fn special_keys() {
-    assert_eq!(
-        to_esc_str(&plain("enter"), &Modes::NONE, false).as_deref(),
-        Some("\r")
-    );
-    assert_eq!(
-        to_esc_str(&plain("tab"), &Modes::NONE, false).as_deref(),
-        Some("\t")
-    );
-    assert_eq!(
-        to_esc_str(&plain("escape"), &Modes::NONE, false).as_deref(),
-        Some("\x1b")
-    );
-    assert_eq!(
-        to_esc_str(&plain("backspace"), &Modes::NONE, false).as_deref(),
-        Some("\x7f")
-    );
-    assert_eq!(
-        to_esc_str(&plain("delete"), &Modes::NONE, false).as_deref(),
-        Some("\x1b[3~")
-    );
-}
-
-#[test]
-fn shift_tab() {
-    let ks = keystroke(
-        "tab",
-        Modifiers {
-            shift: true,
-            ..Modifiers::none()
-        },
-    );
-    assert_eq!(
-        to_esc_str(&ks, &Modes::NONE, false).as_deref(),
-        Some("\x1b[Z")
-    );
-}
-
-#[test]
-fn arrow_keys() {
-    assert_eq!(
-        to_esc_str(&plain("up"), &Modes::NONE, false).as_deref(),
-        Some("\x1b[A")
-    );
-    assert_eq!(
-        to_esc_str(&plain("down"), &Modes::NONE, false).as_deref(),
-        Some("\x1b[B")
-    );
-    assert_eq!(
-        to_esc_str(&plain("left"), &Modes::NONE, false).as_deref(),
-        Some("\x1b[D")
-    );
-}
-
-#[test]
-fn arrow_keys_app_cursor_mode() {
-    assert_eq!(
-        to_esc_str(&plain("up"), &Modes::APP_CURSOR, false).as_deref(),
-        Some("\x1bOA")
-    );
-}
-
-#[test]
-fn ctrl_letters() {
-    let ks = |c: &str| Keystroke {
-        key: c.into(),
-        modifiers: Modifiers {
-            control: true,
-            ..Modifiers::none()
-        },
-        key_char: Some(c.into()),
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::none()
     };
-    assert_eq!(
-        to_esc_str(&ks("a"), &Modes::NONE, false).as_deref(),
-        Some("\x01")
-    );
-    assert_eq!(
-        to_esc_str(&ks("z"), &Modes::NONE, false).as_deref(),
-        Some("\x1a")
-    );
-    assert_eq!(
-        to_esc_str(&ks("c"), &Modes::NONE, false).as_deref(),
-        Some("\x03")
-    );
-}
+    let platform = Modifiers {
+        platform: true,
+        ..Modifiers::none()
+    };
 
-#[test]
-fn ctrl_letters_fall_back_to_physical_key_without_key_char() {
-    let ctrl_c = keystroke(
-        "c",
-        Modifiers {
-            control: true,
-            ..Modifiers::none()
-        },
-    );
-    assert_eq!(
-        to_esc_str(&ctrl_c, &Modes::NONE, false).as_deref(),
-        Some("\x03")
-    );
-}
+    let cases: &[EscapeCase] = &[
+        // 可打印字符与空格走 IME 通道，返回 None 避免双写。
+        ("a", Modifiers::none(), Some("a"), Modes::NONE, false, None),
+        ("space", Modifiers::none(), None, Modes::NONE, false, None),
+        // 控制码与特殊键。
+        ("space", ctrl, None, Modes::NONE, false, Some("\x00")),
+        (
+            "enter",
+            Modifiers::none(),
+            None,
+            Modes::NONE,
+            false,
+            Some("\r"),
+        ),
+        (
+            "tab",
+            Modifiers::none(),
+            None,
+            Modes::NONE,
+            false,
+            Some("\t"),
+        ),
+        ("tab", shift, None, Modes::NONE, false, Some("\x1b[Z")),
+        (
+            "escape",
+            Modifiers::none(),
+            None,
+            Modes::NONE,
+            false,
+            Some("\x1b"),
+        ),
+        (
+            "backspace",
+            Modifiers::none(),
+            None,
+            Modes::NONE,
+            false,
+            Some("\x7f"),
+        ),
+        (
+            "delete",
+            Modifiers::none(),
+            None,
+            Modes::NONE,
+            false,
+            Some("\x1b[3~"),
+        ),
+        // 方向键（常规与应用光标模式）。
+        (
+            "up",
+            Modifiers::none(),
+            None,
+            Modes::NONE,
+            false,
+            Some("\x1b[A"),
+        ),
+        (
+            "down",
+            Modifiers::none(),
+            None,
+            Modes::NONE,
+            false,
+            Some("\x1b[B"),
+        ),
+        (
+            "left",
+            Modifiers::none(),
+            None,
+            Modes::NONE,
+            false,
+            Some("\x1b[D"),
+        ),
+        (
+            "up",
+            Modifiers::none(),
+            None,
+            Modes::APP_CURSOR,
+            false,
+            Some("\x1bOA"),
+        ),
+        // Ctrl+字母（含无 key_char 时回退物理键）。
+        ("a", ctrl, Some("a"), Modes::NONE, false, Some("\x01")),
+        ("z", ctrl, Some("z"), Modes::NONE, false, Some("\x1a")),
+        ("c", ctrl, Some("c"), Modes::NONE, false, Some("\x03")),
+        ("c", ctrl, None, Modes::NONE, false, Some("\x03")),
+        // 平台修饰键不转换。
+        ("c", platform, None, Modes::NONE, false, None),
+        // 功能键。
+        (
+            "f1",
+            Modifiers::none(),
+            None,
+            Modes::NONE,
+            false,
+            Some("\x1bOP"),
+        ),
+        (
+            "f5",
+            Modifiers::none(),
+            None,
+            Modes::NONE,
+            false,
+            Some("\x1b[15~"),
+        ),
+        (
+            "f12",
+            Modifiers::none(),
+            None,
+            Modes::NONE,
+            false,
+            Some("\x1b[24~"),
+        ),
+    ];
 
-#[test]
-fn platform_modifiers_not_converted() {
-    let ks = keystroke(
-        "c",
-        Modifiers {
-            platform: true,
-            ..Modifiers::none()
-        },
-    );
-    assert_eq!(to_esc_str(&ks, &Modes::NONE, false), None);
+    for &(key, modifiers, key_char, mode, option_as_meta, expected) in cases {
+        let ks = keystroke(key, modifiers, key_char);
+        assert_eq!(
+            to_esc_str(&ks, &mode, option_as_meta).as_deref(),
+            expected,
+            "key={key} modifiers={modifiers:?} mode={mode:?}"
+        );
+    }
 }
 
 #[test]
 fn alt_as_meta() {
-    let ks = Keystroke {
-        key: "x".into(),
-        modifiers: Modifiers {
+    let ks = keystroke(
+        "x",
+        Modifiers {
             alt: true,
             ..Modifiers::none()
         },
-        key_char: Some("x".into()),
-    };
+        Some("x"),
+    );
     assert_eq!(
         to_esc_str(&ks, &Modes::NONE, true).as_deref(),
         Some("\x1bx")
     );
     assert_eq!(to_esc_str(&ks, &Modes::NONE, false), None);
-}
-
-#[test]
-fn function_keys() {
-    assert_eq!(
-        to_esc_str(&plain("f1"), &Modes::NONE, false).as_deref(),
-        Some("\x1bOP")
-    );
-    assert_eq!(
-        to_esc_str(&plain("f5"), &Modes::NONE, false).as_deref(),
-        Some("\x1b[15~")
-    );
-    assert_eq!(
-        to_esc_str(&plain("f12"), &Modes::NONE, false).as_deref(),
-        Some("\x1b[24~")
-    );
 }

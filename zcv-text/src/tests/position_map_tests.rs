@@ -9,9 +9,8 @@ fn range(start: usize, end: usize) -> TextRange {
 }
 
 #[test]
-fn position_map_should_expose_affinity_stickiness_and_point_mapping() {
-    let map = PositionMap::from_edits(&[Edit::replace(range(1, 3), "XYZ".to_string())]);
-
+fn old_position_and_range_mapping_with_stickiness() {
+    let map = PositionMap::from_edits(&[Edit::replace(range(1, 3), "XYZ")]);
     assert!(matches!(map.map_old_position(b(2)), MappingResult::Deleted(pos) if pos == b(1)));
     assert_eq!(
         map.map_old_range_with_stickiness(range(1, 3), Stickiness::Expand)
@@ -20,63 +19,51 @@ fn position_map_should_expose_affinity_stickiness_and_point_mapping() {
     );
     assert_eq!(map.map_old_position(b(0)).value(), b(0));
     assert_eq!(map.map_old_position(b(4)).value(), b(5));
-}
 
-#[test]
-fn position_map_should_not_panic_when_mapped_range_endpoints_cross() {
-    let map = PositionMap::from_edits(&[Edit::insert(b(0), "X".to_string()).unwrap()]);
-
+    // 映射端点交叉时不 panic，折叠为空区间。
+    let insert_map = PositionMap::from_edits(&[Edit::insert(b(0), "X").unwrap()]);
     assert_eq!(
-        map.map_old_range_with_stickiness(range(0, 0), Stickiness::Never),
+        insert_map.map_old_range_with_stickiness(range(0, 0), Stickiness::Never),
         MappingResult::Collapsed(range(0, 0))
     );
 }
 
 #[test]
-fn position_map_should_map_new_positions_back_to_the_old_version() {
-    let map = PositionMap::from_edits(&[Edit::replace(range(1, 3), "XYZ".to_string())]);
-
+fn new_position_reverse_mapping_across_replace_insert_and_delete() {
+    let replace_map = PositionMap::from_edits(&[Edit::replace(range(1, 3), "XYZ")]);
     for (new, old) in [(0, 0), (1, 1), (2, 2), (3, 3), (4, 3)] {
         assert_eq!(
-            map.map_new_position_with_affinity(b(new), Affinity::After),
+            replace_map.map_new_position_with_affinity(b(new), Affinity::After),
             MappingResult::Mapped(b(old))
         );
     }
-}
 
-#[test]
-fn position_map_should_attach_new_insertion_positions_to_the_insertion_point() {
-    let map = PositionMap::from_edits(&[Edit::insert(b(1), "XY".to_string()).unwrap()]);
-
-    for (new, old) in [(0, 0), (3, 1), (4, 2)] {
+    let insert_map = PositionMap::from_edits(&[Edit::insert(b(1), "XY").unwrap()]);
+    for (new, expected) in [
+        (0, MappingResult::Mapped(b(0))),
+        (1, MappingResult::Ambiguous(b(1))),
+        (2, MappingResult::Ambiguous(b(1))),
+        (3, MappingResult::Mapped(b(1))),
+        (4, MappingResult::Mapped(b(2))),
+    ] {
         assert_eq!(
-            map.map_new_position_with_affinity(b(new), Affinity::After),
-            MappingResult::Mapped(b(old))
+            insert_map.map_new_position_with_affinity(b(new), Affinity::After),
+            expected
         );
     }
-    for new in [1, 2] {
-        assert_eq!(
-            map.map_new_position_with_affinity(b(new), Affinity::After),
-            MappingResult::Ambiguous(b(1))
-        );
-    }
-}
 
-#[test]
-fn position_map_should_use_affinity_at_a_pure_deletion_point() {
-    let map = PositionMap::from_edits(&[Edit::delete(range(1, 3))]);
-
+    let delete_map = PositionMap::from_edits(&[Edit::delete(range(1, 3))]);
     assert_eq!(
-        map.map_new_position_with_affinity(b(1), Affinity::Before),
+        delete_map.map_new_position_with_affinity(b(1), Affinity::Before),
         MappingResult::Mapped(b(1))
     );
     assert_eq!(
-        map.map_new_position_with_affinity(b(1), Affinity::After),
+        delete_map.map_new_position_with_affinity(b(1), Affinity::After),
         MappingResult::Mapped(b(3))
     );
     for (new, old) in [(0, 0), (2, 4)] {
         assert_eq!(
-            map.map_new_position_with_affinity(b(new), Affinity::After),
+            delete_map.map_new_position_with_affinity(b(new), Affinity::After),
             MappingResult::Mapped(b(old))
         );
     }

@@ -5,9 +5,9 @@ use std::{
 
 use gpui::{AppContext, AvailableSpace, Empty, IntoElement, Styled, TestAppContext, div};
 
-use zcv_multi_buffer::MultiBufferOffset;
+use zcv_multi_buffer::{MultiBufferOffset, MultiBufferSnapshot};
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_text::{Affinity, Buffer, BufferConfig, Line};
+use zcv_text::{Buffer, BufferConfig, Line};
 use zcv_theme::typography;
 
 use super::{super::*, support::*};
@@ -22,7 +22,13 @@ use crate::{
     view::{EditorPresentation, SoftWrap},
 };
 
-/// 从显示行 chunk 流取折叠占位符的渲染描述。
+fn buf_snapshot(text: &str) -> MultiBufferSnapshot {
+    Buffer::from_text(text.to_owned(), BufferConfig::default())
+        .expect("测试 Buffer 应能创建")
+        .snapshot()
+        .into()
+}
+
 fn placeholder_renderer(display: &DisplaySnapshot) -> ChunkRenderer {
     let mut renderer = None;
     let mut chunks = display.chunks(
@@ -49,9 +55,7 @@ fn active_line_background_covers_all_soft_wrapped_rows(cx: &mut TestAppContext) 
     window
         .update(cx, |_, window, cx| {
             let text = "aaaa bbbb cccc dddd eeee ".repeat(3) + "\nshort\n";
-            let snapshot = Buffer::from_text(text, BufferConfig::default())
-                .expect("测试 Buffer 应能创建")
-                .snapshot();
+            let snapshot = buf_snapshot(&text);
             let text_style = window.text_style();
             let font_size = text_style.font_size.to_pixels(window.rem_size());
             let map = new_display_map(cx, snapshot.clone());
@@ -69,21 +73,19 @@ fn active_line_background_covers_all_soft_wrapped_rows(cx: &mut TestAppContext) 
             let gutter_bounds =
                 Bounds::new(point(px(0.), px(0.)), size(dimensions.width, px(200.)));
             let active_lines = BTreeSet::from([Line::ZERO]);
+            let text_bounds = Bounds::new(
+                point(gutter_bounds.right(), px(0.)),
+                size(px(340.), px(200.)),
+            );
             let layout = layout_visible_lines(
                 display,
                 None,
-                EditorPresentation::new(&snapshot.clone().into(), None),
+                EditorPresentation::new(&snapshot, None),
                 None,
                 VisibleLineLayoutParams {
                     geometry: EditorGeometry {
-                        text_bounds: Bounds::new(
-                            point(gutter_bounds.right(), px(0.)),
-                            size(px(340.), px(200.)),
-                        ),
-                        text_clip_bounds: Bounds::new(
-                            point(gutter_bounds.right(), px(0.)),
-                            size(px(340.), px(200.)),
-                        ),
+                        text_bounds,
+                        text_clip_bounds: text_bounds,
                         gutter: Some((gutter_bounds, dimensions)),
                     },
                     active_lines: &active_lines,
@@ -97,11 +99,11 @@ fn active_line_background_covers_all_soft_wrapped_rows(cx: &mut TestAppContext) 
                 cx,
             );
 
-            let wrapped_rows = layout
+            let wrapped_rows: Vec<_> = layout
                 .lines
                 .iter()
                 .filter(|line| line.logical_line == Some(Line::ZERO))
-                .collect::<Vec<_>>();
+                .collect();
             assert!(wrapped_rows.len() > 1, "测试行应拆成多个软换行显示行");
             assert!(wrapped_rows.iter().all(|line| line.active));
             assert!(
@@ -111,18 +113,17 @@ fn active_line_background_covers_all_soft_wrapped_rows(cx: &mut TestAppContext) 
                     .any(|line| line.logical_line == Some(Line::new(1)) && !line.active),
                 "下一逻辑行不应继承活动状态"
             );
-
-            let active_bounds = layout
+            let active_bounds: Vec<_> = layout
                 .active_line_background_bounds(
                     gutter_bounds.left(),
                     gutter_bounds.right() + px(340.),
                 )
-                .collect::<Vec<_>>();
+                .collect();
             assert_eq!(active_bounds.len(), wrapped_rows.len());
             assert!(
                 active_bounds
                     .windows(2)
-                    .all(|bounds| { bounds[1].top() == bounds[0].bottom() })
+                    .all(|b| b[1].top() == b[0].bottom())
             );
         })
         .expect("测试窗口应保持可用");
@@ -146,10 +147,7 @@ fn editor_width_soft_wrap_keeps_mixed_cjk_inside_text_bounds(cx: &mut TestAppCon
                 "补全各语言的括号、缩进、折叠与注入查询文件",
                 "修复 SVG 与 Markdown 公式预览的缩放、居中、清晰度、颜色及边界裁剪问题",
             ] {
-                let snapshot = Buffer::from_text(text.to_owned(), BufferConfig::default())
-                    .expect("测试 Buffer 应能创建")
-                    .snapshot();
-                let map = new_display_map(cx, snapshot);
+                let map = new_display_map(cx, buf_snapshot(text));
                 for quarter_pixels in 720..=2_400 {
                     let text_width = px(quarter_pixels as f32 / 4.);
                     let text_layout_width = (text_width
@@ -161,7 +159,15 @@ fn editor_width_soft_wrap_keeps_mixed_cjk_inside_text_bounds(cx: &mut TestAppCon
                         80,
                         em_advance,
                     );
-                    cx.update_entity(&map, |map, cx| map.set_wrap_width(wrap_width, font.clone(), font_size, window.text_system(), cx));
+                    cx.update_entity(&map, |map, cx| {
+                        map.set_wrap_width(
+                            wrap_width,
+                            font.clone(),
+                            font_size,
+                            window.text_system(),
+                            cx,
+                        )
+                    });
                     let display = cx.update_entity(&map, |map, cx| map.snapshot(cx));
                     let mut cursor = display.rows(DisplayRow::ZERO, display.line_count());
                     let viewport: Vec<_> = iter::from_fn(|| cursor.next()).collect();
@@ -170,7 +176,6 @@ fn editor_width_soft_wrap_keeps_mixed_cjk_inside_text_bounds(cx: &mut TestAppCon
                     }
 
                     let mut wrapped_text = String::new();
-
                     for row in &viewport {
                         let WrapRowKind::Text {
                             byte_range,
@@ -210,66 +215,38 @@ fn editor_width_soft_wrap_keeps_mixed_cjk_inside_text_bounds(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn large_buffer_layout_shapes_only_visible_rows(cx: &mut TestAppContext) {
+fn visible_viewport_gutter_and_indent_guide_layout(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let window = cx.add_window(|_, _| Empty);
     window
         .update(cx, |_, window, cx| {
-            let text = (0..10_000)
-                .map(|row| format!("line {row}\n"))
-                .collect::<String>();
-            let snapshot = Buffer::from_text(text, BufferConfig::default())
-                .expect("大文本测试 Buffer 应能创建")
-                .snapshot();
-            let presentation = EditorPresentation::new(&snapshot.clone().into(), None);
-            let display_snapshot = project_display_snapshot(cx, snapshot.clone());
-            let layout = layout_visible_lines(
-                display_snapshot,
+            // 1. 大文本只塑形可见行。
+            let large_text: String = (0..10_000).map(|row| format!("line {row}\n")).collect();
+            let snapshot = buf_snapshot(&large_text);
+            let layout = layout_simple(
+                project_display_snapshot(cx, snapshot.clone()),
+                &snapshot,
                 None,
-                presentation,
-                None,
-                VisibleLineLayoutParams {
-                    geometry: EditorGeometry {
-                        text_bounds: Bounds::new(point(px(0.), px(0.)), size(px(800.), px(100.))),
-                        text_clip_bounds: Bounds::new(
-                            point(px(0.), px(0.)),
-                            size(px(800.), px(100.)),
-                        ),
-                        gutter: None,
-                    },
-                    active_lines: &BTreeSet::new(),
-                    fold_anchor_lines: &BTreeSet::new(),
-                    start_row: DisplayRow::new(5_000),
-                    scroll_offset: point(px(0.), px(10.)),
-                    primary_caret_column: None,
-                    line_height: px(20.),
-                },
+                SimpleLayoutViewport::new(
+                    simple_geometry(0., 800., 100.),
+                    5_000,
+                    point(px(0.), px(10.)),
+                ),
                 window,
                 cx,
             );
-
             assert_eq!(
-                layout.lines.first().map(|line| line.row),
+                layout.lines.first().map(|l| l.row),
                 Some(DisplayRow::new(5_000))
             );
             assert_eq!(
-                layout.lines.last().map(|line| line.row),
+                layout.lines.last().map(|l| l.row),
                 Some(DisplayRow::new(5_006))
             );
             assert_eq!(layout.lines.len(), 7);
-        })
-        .expect("测试窗口应保持可用");
-}
 
-#[gpui::test]
-fn gutter_and_text_share_vertical_rows_but_only_text_scrolls_horizontally(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let window = cx.add_window(|_, _| Empty);
-    window
-        .update(cx, |_, window, cx| {
-            let snapshot = Buffer::from_text("one\ntwo\nthree".to_owned(), BufferConfig::default())
-                .expect("测试 Buffer 应能创建")
-                .snapshot();
+            // 2. gutter 与正文共享垂直行，但仅正文水平滚动。
+            let snapshot = buf_snapshot("one\ntwo\nthree");
             let dimensions = GutterDimensions {
                 crease_width: px(8.),
                 left_padding: px(8.),
@@ -279,15 +256,14 @@ fn gutter_and_text_share_vertical_rows_but_only_text_scrolls_horizontally(cx: &m
             };
             let gutter_bounds =
                 Bounds::new(point(px(0.), px(0.)), size(dimensions.width, px(100.)));
-            let text_bounds = Bounds::new(point(px(59.), px(0.)), size(px(341.), px(100.)));
             let layout = layout_visible_lines(
                 project_display_snapshot(cx, snapshot.clone()),
                 None,
-                EditorPresentation::new(&snapshot.clone().into(), None),
+                EditorPresentation::new(&snapshot, None),
                 None,
                 VisibleLineLayoutParams {
                     geometry: EditorGeometry {
-                        text_bounds,
+                        text_bounds: Bounds::new(point(px(59.), px(0.)), size(px(341.), px(100.))),
                         text_clip_bounds: Bounds::new(
                             point(px(56.), px(0.)),
                             size(px(344.), px(100.)),
@@ -305,7 +281,6 @@ fn gutter_and_text_share_vertical_rows_but_only_text_scrolls_horizontally(cx: &m
                 cx,
             );
             let gutter = layout.gutter.as_ref().expect("Full Editor 应布局 gutter");
-
             assert_eq!(layout.lines[0].origin.x, px(39.));
             let first = gutter.rows[0].line_number.as_ref().expect("首行应有行号");
             let second = gutter.rows[1].line_number.as_ref().expect("次行应有行号");
@@ -316,47 +291,22 @@ fn gutter_and_text_share_vertical_rows_but_only_text_scrolls_horizontally(cx: &m
             assert_eq!(gutter.rows[0].y, layout.lines[0].origin.y);
             assert!(first.x > gutter_bounds.left());
             assert_eq!(layout.text_clip_bounds.left(), gutter_bounds.right());
-        })
-        .expect("测试窗口应保持可用");
-}
 
-#[gpui::test]
-fn indent_guide_columns_use_the_same_tab_size_as_text(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let window = cx.add_window(|_, _| Empty);
-    window
-        .update(cx, |_, window, cx| {
-            let text = Buffer::from_text(
-                "root\n    outer\n        inner\nend".to_owned(),
-                BufferConfig::default(),
-            )
-            .expect("测试 Buffer 应能创建")
-            .snapshot();
+            // 3. 缩进参考线与正文使用相同的 tab 宽度。
+            let text = buf_snapshot("root\n    outer\n        inner\nend");
             let display = project_display_snapshot(cx, text.clone());
             let guides = display
                 .buffer_snapshot()
                 .indent_guides_in_range(Line::ZERO..Line::new(4), false);
-            let layout = layout_visible_lines(
+            let layout = layout_simple(
                 display,
+                &text,
                 None,
-                EditorPresentation::new(&text.into(), None),
-                None,
-                VisibleLineLayoutParams {
-                    geometry: EditorGeometry {
-                        text_bounds: Bounds::new(point(px(60.), px(0.)), size(px(320.), px(100.))),
-                        text_clip_bounds: Bounds::new(
-                            point(px(60.), px(0.)),
-                            size(px(320.), px(100.)),
-                        ),
-                        gutter: None,
-                    },
-                    active_lines: &BTreeSet::new(),
-                    fold_anchor_lines: &BTreeSet::new(),
-                    start_row: DisplayRow::ZERO,
-                    scroll_offset: point(px(0.), px(0.)),
-                    primary_caret_column: None,
-                    line_height: px(20.),
-                },
+                SimpleLayoutViewport::new(
+                    simple_geometry(60., 320., 100.),
+                    0,
+                    point(px(0.), px(0.)),
+                ),
                 window,
                 cx,
             );
@@ -366,7 +316,6 @@ fn indent_guide_columns_use_the_same_tab_size_as_text(cx: &mut TestAppContext) {
                 .expect("应有第二级缩进");
             let font = window.text_style().font();
             let font_size = window.text_style().font_size.to_pixels(window.rem_size());
-            // 参考线的列宽必须等于该字体真实塑形的若干空格宽度。
             let indent_width = column_pixels(window, &font, font_size, 4);
             let projected = layout_indent_guides(
                 &layout,
@@ -383,11 +332,11 @@ fn indent_guide_columns_use_the_same_tab_size_as_text(cx: &mut TestAppContext) {
             assert_eq!(projected.len(), 2);
             let outer = projected
                 .iter()
-                .find(|guide| guide.origin.x == px(60.))
+                .find(|g| g.origin.x == px(60.))
                 .expect("应有第一级缩进");
             let inner = projected
                 .iter()
-                .find(|guide| guide.origin.x == px(60.) + indent_width)
+                .find(|g| g.origin.x == px(60.) + indent_width)
                 .expect("应有第二级缩进");
             assert_eq!(outer.length, px(40.));
             assert!(!outer.active);
@@ -397,135 +346,71 @@ fn indent_guide_columns_use_the_same_tab_size_as_text(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn folded_projection_rows_drive_layout_and_hit_testing(cx: &mut TestAppContext) {
+fn folded_projection_rows_and_cross_fragment_coordinates(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let snapshot = Buffer::from_text(
-        "anchor\nhidden one\nhidden two\nafter".to_owned(),
-        BufferConfig::default(),
-    )
-    .expect("测试 Buffer 应能创建")
-    .snapshot();
-    let map = new_display_map(cx, snapshot.clone());
-    cx.update_entity(&map, |map, cx| {
-        let range = {
-            let display = map.snapshot(cx);
-            let snapshot = display.buffer_snapshot();
-            snapshot.anchor_at(MultiBufferOffset::new(6), Affinity::Before)
-                ..snapshot.anchor_at(MultiBufferOffset::new(28), Affinity::After)
-        };
-        map.fold_range(range, FoldPlaceholder::default(), cx)
-    })
-    .expect("折叠应成功");
 
-    // 行布局会测量折叠占位符元素，必须发生在真实的 request_layout/prepaint 生命周期内；
-    // 断言在生命周期内完成，避免持有元素超出其 arena 生命周期。
-    let visual = cx.add_empty_window();
-    visual.draw(
+    // 1. 多行折叠合并为同一显示行。
+    let snapshot = buf_snapshot("anchor\nhidden one\nhidden two\nafter");
+    let map = new_display_map(cx, snapshot.clone());
+    fold_offsets(&map, 6, 28, FoldPlaceholder::default(), cx);
+    cx.add_empty_window().draw(
         point(px(0.), px(0.)),
         size(px(400.), px(100.)),
         |window, cx| {
-            let layout = layout_visible_lines(
+            let layout = layout_simple(
                 map.update(cx, |map, cx| map.snapshot(cx)),
+                &snapshot,
                 None,
-                EditorPresentation::new(&snapshot.clone().into(), None),
-                None,
-                VisibleLineLayoutParams {
-                    geometry: EditorGeometry {
-                        text_bounds: Bounds::new(point(px(0.), px(0.)), size(px(400.), px(100.))),
-                        text_clip_bounds: Bounds::new(
-                            point(px(0.), px(0.)),
-                            size(px(400.), px(100.)),
-                        ),
-                        gutter: None,
-                    },
-                    active_lines: &BTreeSet::new(),
-                    fold_anchor_lines: &BTreeSet::new(),
-                    start_row: DisplayRow::ZERO,
-                    scroll_offset: point(px(0.), px(0.)),
-                    primary_caret_column: None,
-                    line_height: px(20.),
-                },
+                SimpleLayoutViewport::new(
+                    simple_geometry(0., 400., 100.),
+                    0,
+                    point(px(0.), px(0.)),
+                ),
                 window,
                 cx,
             );
-
             assert_eq!(layout.lines.len(), 2);
-            // 折叠合并行：anchor 文本 + 占位符拼成同一显示行。
             assert_eq!(layout.lines[0].line.text.as_str(), "anchor⋯");
             assert_eq!(layout.lines[1].line.text.as_str(), "after");
             Empty
         },
     );
-}
 
-/// 折叠占位符是真正的行内元素片段：跨片段坐标与命中必须穿过文本→元素→文本，
-/// 元素内部的点击按像素中点吸附到前后边界，元素之后回到元素终点。
-#[gpui::test]
-fn folded_element_participates_in_cross_fragment_coordinates(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let snapshot = Buffer::from_text(
-        "anchor\nhidden one\nafter".to_owned(),
-        BufferConfig::default(),
-    )
-    .expect("测试 Buffer 应能创建")
-    .snapshot();
+    // 2. 折叠占位符作为行内元素片段参与跨片段坐标与命中测试。
+    let snapshot = buf_snapshot("anchor\nhidden one\nafter");
     let map = new_display_map(cx, snapshot.clone());
     let placeholder = FoldPlaceholder {
         render: Arc::new(|_, _, _| div().w(px(30.)).h(px(10.)).into_any_element()),
         constrain_width: false,
         ..FoldPlaceholder::default()
     };
-    cx.update_entity(&map, |map, cx| {
-        let range = {
-            let display = map.snapshot(cx);
-            let snapshot = display.buffer_snapshot();
-            snapshot.anchor_at(MultiBufferOffset::new(6), Affinity::Before)
-                ..snapshot.anchor_at(MultiBufferOffset::new(17), Affinity::After)
-        };
-        map.fold_range(range, placeholder, cx)
-    })
-    .expect("折叠应成功");
-
-    let visual = cx.add_empty_window();
-    visual.draw(
+    fold_offsets(&map, 6, 17, placeholder, cx);
+    cx.add_empty_window().draw(
         point(px(0.), px(0.)),
         size(px(400.), px(100.)),
         |window, cx| {
-            let layout = layout_visible_lines(
+            let layout = layout_simple(
                 map.update(cx, |map, cx| map.snapshot(cx)),
+                &snapshot,
                 None,
-                EditorPresentation::new(&snapshot.clone().into(), None),
-                None,
-                VisibleLineLayoutParams {
-                    geometry: EditorGeometry {
-                        text_bounds: Bounds::new(point(px(0.), px(0.)), size(px(400.), px(100.))),
-                        text_clip_bounds: Bounds::new(
-                            point(px(0.), px(0.)),
-                            size(px(400.), px(100.)),
-                        ),
-                        gutter: None,
-                    },
-                    active_lines: &BTreeSet::new(),
-                    fold_anchor_lines: &BTreeSet::new(),
-                    start_row: DisplayRow::ZERO,
-                    scroll_offset: point(px(0.), px(0.)),
-                    primary_caret_column: None,
-                    line_height: px(20.),
-                },
+                SimpleLayoutViewport::new(
+                    simple_geometry(0., 400., 100.),
+                    0,
+                    point(px(0.), px(0.)),
+                ),
                 window,
                 cx,
             );
-
             let line = &layout.lines[0].line;
             assert_eq!(line.text.as_str(), "anchor⋯");
-            assert!(
-                matches!(line.fragments.first(), Some(LineFragment::Text(_))),
-                "折叠行必须以文本片段开头"
-            );
+            assert!(matches!(
+                line.fragments.first(),
+                Some(LineFragment::Text(_))
+            ));
             let (element_size, element_len) = line
                 .fragments
                 .iter()
-                .find_map(|fragment| match fragment {
+                .find_map(|f| match f {
                     LineFragment::Element { size, len, .. } => Some((*size, *len)),
                     LineFragment::Text(_) => None,
                 })
@@ -533,35 +418,23 @@ fn folded_element_participates_in_cross_fragment_coordinates(cx: &mut TestAppCon
             assert_eq!(element_len, "⋯".len());
             assert_eq!(element_size.width, px(30.));
 
-            // 完整行索引空间包含被替换文本：元素起点仍对应折叠范围的起始字节。
             let element_start = line.x_for_index(6);
-            assert_eq!(
-                line.x_for_index(6 + element_len - 1),
-                element_start,
-                "元素内部索引必须吸附到元素起点"
-            );
+            assert_eq!(line.x_for_index(6 + element_len - 1), element_start);
             assert_eq!(
                 line.x_for_index(6 + element_len),
-                element_start + element_size.width,
-                "元素之后必须回到元素终点"
+                element_start + element_size.width
             );
-            assert_eq!(
-                line.closest_index_for_x(element_start + px(5.)),
-                6,
-                "元素左半侧命中必须返回起点"
-            );
+            assert_eq!(line.closest_index_for_x(element_start + px(5.)), 6);
             assert_eq!(
                 line.closest_index_for_x(element_start + px(25.)),
-                6 + element_len,
-                "元素右半侧命中必须返回终点"
+                6 + element_len
             );
             assert_eq!(
                 layout.display_point_for_position(point(
                     layout.lines[0].origin.x + element_start + px(25.),
                     layout.lines[0].origin.y + px(5.),
                 )),
-                Some(DisplayPoint::new(DisplayRow::ZERO, DisplayColumn::new(7),)),
-                "鼠标命中必须把占位符右半侧映射到其后方显示列"
+                Some(DisplayPoint::new(DisplayRow::ZERO, DisplayColumn::new(7)))
             );
             assert_eq!(
                 layout
@@ -570,8 +443,8 @@ fn folded_element_participates_in_cross_fragment_coordinates(cx: &mut TestAppCon
                         DisplayRow::ZERO,
                         DisplayColumn::new(7),
                     ))
-                    .expect("占位符后方显示列应能映射回源文本"),
-                MultiBufferOffset::new(17),
+                    .unwrap(),
+                MultiBufferOffset::new(17)
             );
             assert_eq!(
                 layout
@@ -580,35 +453,26 @@ fn folded_element_participates_in_cross_fragment_coordinates(cx: &mut TestAppCon
                         DisplayPoint::new(DisplayRow::ZERO, DisplayColumn::new(6)),
                         DisplayBias::Right,
                     )
-                    .expect("占位符内点的右偏置应映射到折叠终点"),
-                MultiBufferOffset::new(17),
+                    .unwrap(),
+                MultiBufferOffset::new(17)
             );
             for index in 0..6 {
-                assert_eq!(
-                    line.closest_index_for_x(line.x_for_index(index)),
-                    index,
-                    "文本片段内的索引与 x 必须往返一致"
-                );
+                assert_eq!(line.closest_index_for_x(line.x_for_index(index)), index);
             }
             Empty
         },
     );
 }
 
-/// constrain_width 决定元素收到的可用宽度：为真时等于占位符文本塑形宽度，
-/// 为假时按内容测量（MinContent），由渲染层交给元素布局消费。
 #[gpui::test]
-fn constrain_width_bounds_element_fragment(cx: &mut TestAppContext) {
+fn inline_element_constrain_width_and_translated_prepaint(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
+
+    // 1. constrain_width 决定元素收到的可用宽度：真=Definite，假=MinContent。
     let mut available = [None; 2];
     for (constrain_width, slot) in [(true, 0usize), (false, 1usize)] {
         let recorded = Arc::new(Mutex::new(None));
-        let snapshot = Buffer::from_text(
-            "anchor\nhidden one\nafter".to_owned(),
-            BufferConfig::default(),
-        )
-        .expect("测试 Buffer 应能创建")
-        .snapshot();
+        let snapshot = buf_snapshot("anchor\nhidden one\nafter");
         let map = new_display_map(cx, snapshot.clone());
         let placeholder = FoldPlaceholder {
             render: {
@@ -624,46 +488,20 @@ fn constrain_width_bounds_element_fragment(cx: &mut TestAppContext) {
             constrain_width,
             ..FoldPlaceholder::default()
         };
-        cx.update_entity(&map, |map, cx| {
-            let range = {
-                let display = map.snapshot(cx);
-                let snapshot = display.buffer_snapshot();
-                snapshot.anchor_at(MultiBufferOffset::new(6), Affinity::Before)
-                    ..snapshot.anchor_at(MultiBufferOffset::new(17), Affinity::After)
-            };
-            map.fold_range(range, placeholder, cx)
-        })
-        .expect("折叠应成功");
-
-        let visual = cx.add_empty_window();
-        visual.draw(
+        fold_offsets(&map, 6, 17, placeholder, cx);
+        cx.add_empty_window().draw(
             point(px(0.), px(0.)),
             size(px(400.), px(100.)),
             |window, cx| {
-                layout_visible_lines(
+                layout_simple(
                     map.update(cx, |map, cx| map.snapshot(cx)),
+                    &snapshot,
                     None,
-                    EditorPresentation::new(&snapshot.clone().into(), None),
-                    None,
-                    VisibleLineLayoutParams {
-                        geometry: EditorGeometry {
-                            text_bounds: Bounds::new(
-                                point(px(0.), px(0.)),
-                                size(px(400.), px(100.)),
-                            ),
-                            text_clip_bounds: Bounds::new(
-                                point(px(0.), px(0.)),
-                                size(px(400.), px(100.)),
-                            ),
-                            gutter: None,
-                        },
-                        active_lines: &BTreeSet::new(),
-                        fold_anchor_lines: &BTreeSet::new(),
-                        start_row: DisplayRow::ZERO,
-                        scroll_offset: point(px(0.), px(0.)),
-                        primary_caret_column: None,
-                        line_height: px(20.),
-                    },
+                    SimpleLayoutViewport::new(
+                        simple_geometry(0., 400., 100.),
+                        0,
+                        point(px(0.), px(0.)),
+                    ),
                     window,
                     cx,
                 );
@@ -672,35 +510,18 @@ fn constrain_width_bounds_element_fragment(cx: &mut TestAppContext) {
         );
         available[slot] = recorded.lock().expect("可用宽度记录锁不能中毒").take();
     }
+    assert!(matches!(
+        available[0].expect("元素必须被布局").width,
+        AvailableSpace::Definite(_)
+    ));
+    assert!(matches!(
+        available[1].expect("元素必须被布局").width,
+        AvailableSpace::MinContent
+    ));
 
-    assert!(
-        matches!(
-            available[0].expect("元素必须被布局").width,
-            AvailableSpace::Definite(_)
-        ),
-        "constrain_width 为真时必须传入占位符文本塑形宽度"
-    );
-    assert!(
-        matches!(
-            available[1].expect("元素必须被布局").width,
-            AvailableSpace::MinContent
-        ),
-        "constrain_width 为假时必须按内容测量"
-    );
-}
-
-/// 行内元素必须在行原点（含水平自动滚动平移）最终确定后 prepaint，
-/// 平移布局后 prepaint 原点跟随行原点。
-#[gpui::test]
-fn inline_element_prepaints_at_the_final_translated_origin(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    // 2. 平移布局后行内元素 prepaint 原点跟随行原点。
     let recorded = Arc::new(Mutex::new(None));
-    let snapshot = Buffer::from_text(
-        "anchor\nhidden one\nafter".to_owned(),
-        BufferConfig::default(),
-    )
-    .expect("测试 Buffer 应能创建")
-    .snapshot();
+    let snapshot = buf_snapshot("anchor\nhidden one\nafter");
     let map = new_display_map(cx, snapshot.clone());
     let placeholder = FoldPlaceholder {
         render: {
@@ -715,97 +536,50 @@ fn inline_element_prepaints_at_the_final_translated_origin(cx: &mut TestAppConte
         },
         ..FoldPlaceholder::default()
     };
-    cx.update_entity(&map, |map, cx| {
-        let range = {
-            let display = map.snapshot(cx);
-            let snapshot = display.buffer_snapshot();
-            snapshot.anchor_at(MultiBufferOffset::new(6), Affinity::Before)
-                ..snapshot.anchor_at(MultiBufferOffset::new(17), Affinity::After)
-        };
-        map.fold_range(range, placeholder, cx)
-    })
-    .expect("折叠应成功");
-
+    fold_offsets(&map, 6, 17, placeholder, cx);
     let mut baseline = None;
-    let visual = cx.add_empty_window();
-    visual.draw(
+    cx.add_empty_window().draw(
         point(px(0.), px(0.)),
         size(px(400.), px(100.)),
         |window, cx| {
-            let mut layout = layout_visible_lines(
+            let mut layout = layout_simple(
                 map.update(cx, |map, cx| map.snapshot(cx)),
+                &snapshot,
                 None,
-                EditorPresentation::new(&snapshot.clone().into(), None),
-                None,
-                VisibleLineLayoutParams {
-                    geometry: EditorGeometry {
-                        text_bounds: Bounds::new(point(px(0.), px(0.)), size(px(400.), px(100.))),
-                        text_clip_bounds: Bounds::new(
-                            point(px(0.), px(0.)),
-                            size(px(400.), px(100.)),
-                        ),
-                        gutter: None,
-                    },
-                    active_lines: &BTreeSet::new(),
-                    fold_anchor_lines: &BTreeSet::new(),
-                    start_row: DisplayRow::ZERO,
-                    scroll_offset: point(px(0.), px(0.)),
-                    primary_caret_column: None,
-                    line_height: px(20.),
-                },
+                SimpleLayoutViewport::new(
+                    simple_geometry(0., 400., 100.),
+                    0,
+                    point(px(0.), px(0.)),
+                ),
                 window,
                 cx,
             );
             baseline = Some(layout.lines[0].origin.x + layout.lines[0].line.x_for_index(6));
-            let delta = point(px(-40.), Pixels::ZERO);
-            layout.translate(delta);
+            layout.translate(point(px(-40.), Pixels::ZERO));
             layout.prepaint_line_elements(window, cx);
             Empty
         },
     );
-
-    let baseline = baseline.expect("行布局必须执行");
-    let origin = recorded
-        .lock()
-        .expect("prepaint 原点记录锁不能中毒")
-        .expect("折叠元素必须 prepaint");
-    // 元素起点来自塑形宽度累加，允许亚像素差异。
-    let moved = origin.x - baseline;
+    let moved = recorded.lock().unwrap().expect("折叠元素必须 prepaint").x
+        - baseline.expect("行布局必须执行");
     assert!(
         moved > px(-41.) && moved < px(-39.),
         "元素 prepaint 原点必须跟随行原点的水平平移，实际位移 {moved:?}"
     );
 }
 
-/// 折叠元素实测宽度回写折叠层后，软换行必须按该像素宽度切分折叠合并行；
-/// 相同宽度不产生显示编辑。
 #[gpui::test]
-fn measured_element_width_drives_soft_wrap(cx: &mut TestAppContext) {
+fn folded_placeholder_width_and_theme(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let window = cx.add_window(|_, _| Empty);
     window
         .update(cx, |_, window, cx| {
-            let snapshot = Buffer::from_text(
-                "anchor\nhidden one\ntail".to_owned(),
-                BufferConfig::default(),
-            )
-            .expect("测试 Buffer 应能创建")
-            .snapshot();
+            // 1. 实测元素宽度回写后驱动软换行，相同宽度不产生显示编辑。
+            let snapshot = buf_snapshot("anchor\nhidden one\ntail");
             let map = new_display_map(cx, snapshot.clone());
-            cx.update_entity(&map, |map, cx| {
-                let range = {
-                    let display = map.snapshot(cx);
-                    let snapshot = display.buffer_snapshot();
-                    snapshot.anchor_at(MultiBufferOffset::new(6), Affinity::Before)
-                        ..snapshot.anchor_at(MultiBufferOffset::new(17), Affinity::After)
-                };
-                map.fold_range(range, FoldPlaceholder::default(), cx)
-            })
-            .expect("折叠应成功");
-
+            fold_offsets(&map, 6, 17, FoldPlaceholder::default(), cx);
             let renderer_id =
                 cx.update_entity(&map, |map, cx| placeholder_renderer(&map.snapshot(cx)).id);
-
             let text_style = window.text_style();
             let font_size = text_style.font_size.to_pixels(window.rem_size());
             cx.update_entity(&map, |map, cx| {
@@ -818,67 +592,33 @@ fn measured_element_width_drives_soft_wrap(cx: &mut TestAppContext) {
                 )
             });
             let before = cx.update_entity(&map, |map, cx| map.snapshot(cx).line_count());
-
-            let changed = cx.update_entity(&map, |map, cx| {
+            assert!(cx.update_entity(&map, |map, cx| {
                 map.update_fold_widths([(renderer_id, px(400.))], cx)
-            });
-            assert!(changed, "宽度变化必须推进显示链");
+            }));
             let after = cx.update_entity(&map, |map, cx| map.snapshot(cx).line_count());
-            assert!(
-                after > before,
-                "实测元素宽度必须参与软换行：before={before}, after={after}"
-            );
-
-            let changed = cx.update_entity(&map, |map, cx| {
+            assert!(after > before, "实测元素宽度必须参与软换行");
+            assert!(!cx.update_entity(&map, |map, cx| {
                 map.update_fold_widths([(renderer_id, px(400.))], cx)
-            });
-            assert!(!changed, "相同实测宽度不应产生显示编辑");
-        })
-        .expect("测试窗口应保持可用");
-}
+            }));
 
-/// 折叠占位符的渲染色只在 render 调用时读取：切换主题后仍能产出元素。
-///
-/// gpui 的 AnyElement 不暴露子元素的文字颜色，无法直接断言像素色；
-/// 这里验证 render 闭包在主题切换后仍产出 Div 元素，颜色读取时机由构造签名与实现保证。
-#[gpui::test]
-fn ellipsis_render_reads_theme_at_call_time(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let window = cx.add_window(|_, _| Empty);
-    window
-        .update(cx, |_, _window, cx| {
-            let snapshot = Buffer::from_text(
-                "anchor\nhidden one\ntail".to_owned(),
-                BufferConfig::default(),
-            )
-            .expect("测试 Buffer 应能创建")
-            .snapshot();
-            let map = new_display_map(cx, snapshot.clone());
-            cx.update_entity(&map, |map, cx| {
-                let range = {
-                    let display = map.snapshot(cx);
-                    let snapshot = display.buffer_snapshot();
-                    snapshot.anchor_at(MultiBufferOffset::new(6), Affinity::Before)
-                        ..snapshot.anchor_at(MultiBufferOffset::new(17), Affinity::After)
-                };
-                map.fold_range(range, FoldPlaceholder::ellipsis(), cx)
-            })
-            .expect("折叠应成功");
+            // 2. 省略号占位符渲染色在调用时读取主题。
+            let map = new_display_map(cx, snapshot);
+            fold_offsets(&map, 6, 17, FoldPlaceholder::ellipsis(), cx);
             let renderer =
                 cx.update_entity(&map, |map, cx| placeholder_renderer(&map.snapshot(cx)));
-
-            let mut dark_color = None;
-            let mut light_color = None;
-            for (theme_id, slot) in [("dark", &mut dark_color), ("light", &mut light_color)] {
-                zcv_theme::apply_theme(theme_id, cx);
-                *slot = Some(zcv_theme::color::current(cx).text_placeholder);
-                let mut element = (renderer.render)(cx);
-                assert!(
-                    element.downcast_mut::<gpui::Div>().is_some(),
-                    "省略号占位符必须渲染成 Div"
-                );
-            }
-            assert_ne!(dark_color, light_color, "测试主题必须提供不同的占位符颜色");
+            let colors: Vec<_> = ["dark", "light"]
+                .into_iter()
+                .map(|theme_id| {
+                    zcv_theme::apply_theme(theme_id, cx);
+                    let mut element = (renderer.render)(cx);
+                    assert!(
+                        element.downcast_mut::<gpui::Div>().is_some(),
+                        "省略号占位符必须渲染成 Div"
+                    );
+                    zcv_theme::color::current(cx).text_placeholder
+                })
+                .collect();
+            assert_ne!(colors[0], colors[1], "测试主题必须提供不同的占位符颜色");
         })
         .expect("测试窗口应保持可用");
 }

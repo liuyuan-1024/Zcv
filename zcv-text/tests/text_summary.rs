@@ -5,16 +5,41 @@ use zcv_text::{
     TextSummary, TransactionMetadata,
 };
 
-fn b(value: usize) -> ByteOffset {
-    ByteOffset::new(value)
-}
-
 fn range(start: usize, end: usize) -> TextRange {
-    TextRange::new(b(start), b(end)).expect("测试区间必须满足 start <= end")
+    TextRange::new(ByteOffset::new(start), ByteOffset::new(end)).unwrap()
 }
 
 fn buffer(text: &str) -> Buffer {
-    Buffer::from_text(text.to_string(), BufferConfig::default()).expect("Buffer 必须能创建")
+    Buffer::from_text(text.to_string(), BufferConfig::default()).unwrap()
+}
+
+fn replace(buf: &mut Buffer, start: usize, end: usize, text: &str) {
+    buf.edit(
+        [Edit::replace(range(start, end), text)],
+        TransactionMetadata::default(),
+    )
+    .unwrap();
+}
+
+fn ascii_summary(
+    len: usize,
+    lines: usize,
+    first_line_chars: usize,
+    last_line_len: usize,
+    longest_row: usize,
+    longest_row_chars: usize,
+) -> TextSummary {
+    TextSummary {
+        len,
+        chars: len,
+        len_utf16: len,
+        lines,
+        first_line_chars,
+        last_line_len,
+        last_line_chars: last_line_len,
+        longest_row,
+        longest_row_chars,
+    }
 }
 
 /// 独立参考实现：直接扫描文本，按稳定语义计算多维摘要。
@@ -26,10 +51,10 @@ fn scan_summary(text: &str) -> TextSummary {
             .map_or(text.len(), |(_, tail)| tail.len()),
         ..TextSummary::default()
     };
-    for character in text.chars() {
+    for ch in text.chars() {
         summary.chars += 1;
-        summary.len_utf16 += character.len_utf16();
-        if character == '\n' {
+        summary.len_utf16 += ch.len_utf16();
+        if ch == '\n' {
             summary.lines += 1;
             summary.last_line_chars = 0;
         } else {
@@ -46,9 +71,8 @@ fn scan_summary(text: &str) -> TextSummary {
     summary
 }
 
-/// 合法编辑边界：内部文本已统一为 LF，此处只需枚举字符边界。
 fn char_boundaries(text: &str) -> Vec<usize> {
-    let mut boundaries: Vec<usize> = text.char_indices().map(|(index, _)| index).collect();
+    let mut boundaries: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
     boundaries.push(text.len());
     boundaries
 }
@@ -56,7 +80,7 @@ fn char_boundaries(text: &str) -> Vec<usize> {
 fn snapshot_text(snapshot: &Snapshot) -> String {
     snapshot
         .slice_text(range(0, snapshot.len_bytes().get()))
-        .expect("全文范围必须合法")
+        .unwrap()
         .as_str()
         .to_string()
 }
@@ -67,124 +91,38 @@ fn assert_summary_matches_scan(buffer: &Buffer, text: &str) {
     assert_eq!(
         snapshot
             .text_summary_for_range(range(0, text.len()))
-            .expect("整段范围必须合法"),
-        scan_summary(text),
-        "整段摘要必须等于逐行扫描"
+            .unwrap(),
+        scan_summary(text)
     );
-
     let boundaries = char_boundaries(text);
     for &start in &boundaries {
         for &end in &boundaries {
-            if end < start {
-                continue;
+            if end >= start {
+                assert_eq!(
+                    snapshot.text_summary_for_range(range(start, end)).unwrap(),
+                    scan_summary(&text[start..end]),
+                    "区间 {start}..{end}"
+                );
             }
-            assert_eq!(
-                snapshot
-                    .text_summary_for_range(range(start, end))
-                    .expect("字符边界区间必须合法"),
-                scan_summary(&text[start..end]),
-                "区间 {start}..{end} 的摘要必须等于逐行扫描"
-            );
         }
     }
 }
 
 #[test]
 fn text_summary_for_range_matches_zed_semantics() {
-    let buffer = buffer("ab\nefg\nhklm\nnopqrs\ntuvwxyz");
-    let snapshot = buffer.snapshot();
-    let checks = [
-        (
-            0..2,
-            TextSummary {
-                len: 2,
-                chars: 2,
-                len_utf16: 2,
-                lines: 0,
-                first_line_chars: 2,
-                last_line_len: 2,
-                last_line_chars: 2,
-                longest_row: 0,
-                longest_row_chars: 2,
-            },
-        ),
-        (
-            1..3,
-            TextSummary {
-                len: 2,
-                chars: 2,
-                len_utf16: 2,
-                lines: 1,
-                first_line_chars: 1,
-                last_line_len: 0,
-                last_line_chars: 0,
-                longest_row: 0,
-                longest_row_chars: 1,
-            },
-        ),
-        (
-            1..12,
-            TextSummary {
-                len: 11,
-                chars: 11,
-                len_utf16: 11,
-                lines: 3,
-                first_line_chars: 1,
-                last_line_len: 0,
-                last_line_chars: 0,
-                longest_row: 2,
-                longest_row_chars: 4,
-            },
-        ),
-        (
-            0..20,
-            TextSummary {
-                len: 20,
-                chars: 20,
-                len_utf16: 20,
-                lines: 4,
-                first_line_chars: 2,
-                last_line_len: 1,
-                last_line_chars: 1,
-                longest_row: 3,
-                longest_row_chars: 6,
-            },
-        ),
-        (
-            0..22,
-            TextSummary {
-                len: 22,
-                chars: 22,
-                len_utf16: 22,
-                lines: 4,
-                first_line_chars: 2,
-                last_line_len: 3,
-                last_line_chars: 3,
-                longest_row: 3,
-                longest_row_chars: 6,
-            },
-        ),
-        (
-            7..22,
-            TextSummary {
-                len: 15,
-                chars: 15,
-                len_utf16: 15,
-                lines: 2,
-                first_line_chars: 4,
-                last_line_len: 3,
-                last_line_chars: 3,
-                longest_row: 1,
-                longest_row_chars: 6,
-            },
-        ),
-    ];
-
-    for (spec, expected) in checks {
+    let snapshot = buffer("ab\nefg\nhklm\nnopqrs\ntuvwxyz").snapshot();
+    for (spec, expected) in [
+        (0..2, ascii_summary(2, 0, 2, 2, 0, 2)),
+        (1..3, ascii_summary(2, 1, 1, 0, 0, 1)),
+        (1..12, ascii_summary(11, 3, 1, 0, 2, 4)),
+        (0..20, ascii_summary(20, 4, 2, 1, 3, 6)),
+        (0..22, ascii_summary(22, 4, 2, 3, 3, 6)),
+        (7..22, ascii_summary(15, 2, 4, 3, 1, 6)),
+    ] {
         assert_eq!(
             snapshot
                 .text_summary_for_range(range(spec.start, spec.end))
-                .expect("用例区间必须合法"),
+                .unwrap(),
             expected,
             "区间 {spec:?}"
         );
@@ -193,52 +131,19 @@ fn text_summary_for_range_matches_zed_semantics() {
 
 #[test]
 fn targeted_edits_keep_summary_equal_to_scan() {
-    let mut buffer = buffer("alpha\nbravo\ncharlie\n");
-    assert_summary_matches_scan(&buffer, "alpha\nbravo\ncharlie\n");
-
-    // 在行尾插入换行，拆出空行。
-    buffer
-        .edit(
-            [Edit::replace(range(5, 6), "\n\n")],
-            TransactionMetadata::default(),
-        )
-        .expect("插入换行必须合法");
-    assert_eq!(
-        snapshot_text(&buffer.snapshot()),
-        "alpha\n\nbravo\ncharlie\n"
-    );
-    assert_summary_matches_scan(&buffer, "alpha\n\nbravo\ncharlie\n");
-
-    // 删除整行（含行终止符）。
-    buffer
-        .edit(
-            [Edit::replace(range(7, 13), "")],
-            TransactionMetadata::default(),
-        )
-        .expect("删除整行必须合法");
-    assert_eq!(snapshot_text(&buffer.snapshot()), "alpha\n\ncharlie\n");
-    assert_summary_matches_scan(&buffer, "alpha\n\ncharlie\n");
-
-    // 跨行替换：把两行合并成一行。
-    buffer
-        .edit(
-            [Edit::replace(range(0, 7), "x\n")],
-            TransactionMetadata::default(),
-        )
-        .expect("跨行替换必须合法");
-    assert_eq!(snapshot_text(&buffer.snapshot()), "x\ncharlie\n");
-    assert_summary_matches_scan(&buffer, "x\ncharlie\n");
-
-    // 去掉结尾换行，最后一行变为不完整行。
-    let len = buffer.len_bytes().get();
-    buffer
-        .edit(
-            [Edit::replace(range(len - 1, len), "")],
-            TransactionMetadata::default(),
-        )
-        .expect("去掉结尾换行必须合法");
-    assert_eq!(snapshot_text(&buffer.snapshot()), "x\ncharlie");
-    assert_summary_matches_scan(&buffer, "x\ncharlie");
+    let mut buf = buffer("alpha\nbravo\ncharlie\n");
+    assert_summary_matches_scan(&buf, "alpha\nbravo\ncharlie\n");
+    // 依次：行尾插空行、删整行、跨行合并、去末尾换行。
+    for (start, end, text, expected) in [
+        (5, 6, "\n\n", "alpha\n\nbravo\ncharlie\n"),
+        (7, 13, "", "alpha\n\ncharlie\n"),
+        (0, 7, "x\n", "x\ncharlie\n"),
+        (9, 10, "", "x\ncharlie"),
+    ] {
+        replace(&mut buf, start, end, text);
+        assert_eq!(snapshot_text(&buf.snapshot()), expected);
+        assert_summary_matches_scan(&buf, expected);
+    }
 }
 
 #[test]
@@ -254,111 +159,82 @@ fn trailing_newline_normalized_input_and_multibyte_summaries_are_stable() {
         "\r\na\r\n\r\n",
         "中\n🙂\r\nb",
     ] {
-        let buffer = buffer(text);
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-        let summary = buffer
+        let summary = buffer(text)
             .snapshot()
             .text_summary_for_range(range(0, normalized.len()))
-            .expect("整段范围必须合法");
+            .unwrap();
         assert_eq!(summary, scan_summary(&normalized), "文本 {text:?}");
     }
 }
 
 #[test]
 fn random_edits_keep_summary_equal_to_scan() {
-    let mut rng = Lcg::new(0x9E37_79B9_7F4A_7C15);
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next_usize = |bound: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((state >> 33) as usize) % bound.max(1)
+    };
     let mut text = "ab\ncde\nf".to_string();
-    let mut buffer = buffer(&text);
+    let mut buf = buffer(&text);
     let replacements = ["", "\n", "\r\n", "x", "中", "ab\n", "\n\n", "hello", "🙂"];
 
     for _ in 0..250 {
         let boundaries = char_boundaries(&text);
-        let start_index = rng.next_usize(boundaries.len());
-        let end_index = start_index + rng.next_usize(boundaries.len() - start_index);
-        let start = boundaries[start_index];
-        let end = boundaries[end_index];
-
-        let mut replacement = replacements[rng.next_usize(replacements.len())];
-        // 让文本长度在有限范围内震荡，保证全区间对照仍可接受。
-        if text.len() >= 40 && replacement.len() > end - start {
-            replacement = "";
+        let si = next_usize(boundaries.len());
+        let ei = si + next_usize(boundaries.len() - si);
+        let (start, end) = (boundaries[si], boundaries[ei]);
+        let mut repl = replacements[next_usize(replacements.len())];
+        if text.len() >= 40 && repl.len() > end - start {
+            repl = "";
         }
-        if text.len() <= 6 && replacement.is_empty() && start == end {
-            replacement = "z";
+        if text.len() <= 6 && repl.is_empty() && start == end {
+            repl = "z";
         }
-        if start == end && replacement.is_empty() {
+        if start == end && repl.is_empty() {
             continue;
         }
-
-        buffer
-            .edit(
-                [Edit::replace(range(start, end), replacement)],
-                TransactionMetadata::default(),
-            )
-            .expect("生成的编辑必须合法");
-        let normalized = replacement.replace("\r\n", "\n").replace('\r', "\n");
-        text.replace_range(start..end, &normalized);
-
-        assert_summary_matches_scan(&buffer, &text);
+        replace(&mut buf, start, end, repl);
+        text.replace_range(start..end, &repl.replace("\r\n", "\n").replace('\r', "\n"));
+        assert_summary_matches_scan(&buf, &text);
     }
 }
 
 #[test]
-fn undo_redo_keep_summary_equal_to_scan() {
-    let mut buffer = buffer("ab\ncd");
-    buffer
-        .edit(
-            [Edit::replace(range(0, 1), "XY\n")],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    assert_summary_matches_scan(&buffer, &snapshot_text(&buffer.snapshot()));
-
-    buffer
-        .edit(
-            [Edit::replace(range(3, 4), "")],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    assert_summary_matches_scan(&buffer, &snapshot_text(&buffer.snapshot()));
-
-    while buffer.can_undo() {
-        buffer.undo().expect("undo 必须成功");
-        assert_summary_matches_scan(&buffer, &snapshot_text(&buffer.snapshot()));
+fn undo_redo_large_transaction_derived_snapshot_and_invalid_ranges() {
+    // undo / redo
+    let mut buf = buffer("ab\ncd");
+    replace(&mut buf, 0, 1, "XY\n");
+    assert_summary_matches_scan(&buf, &snapshot_text(&buf.snapshot()));
+    replace(&mut buf, 3, 4, "");
+    assert_summary_matches_scan(&buf, &snapshot_text(&buf.snapshot()));
+    while buf.can_undo() {
+        buf.undo().unwrap();
+        assert_summary_matches_scan(&buf, &snapshot_text(&buf.snapshot()));
     }
-    while buffer.can_redo() {
-        buffer.redo().expect("redo 必须成功");
-        assert_summary_matches_scan(&buffer, &snapshot_text(&buffer.snapshot()));
+    while buf.can_redo() {
+        buf.redo().unwrap();
+        assert_summary_matches_scan(&buf, &snapshot_text(&buf.snapshot()));
     }
-}
 
-#[test]
-fn skipped_history_large_transaction_still_advances_summary() {
+    // 跳过历史的大事务仍推进摘要
     let mut config = BufferConfig::default();
     config.large_file.large_transaction_threshold_bytes = 4;
     config.large_file.large_transaction_policy = LargeTransactionPolicy::SkipHistory;
-    let mut buffer = Buffer::from_text("a\nb\n".to_string(), config).expect("Buffer 必须能创建");
-
-    buffer
-        .edit(
-            [Edit::replace(range(0, 3), "wide\nline\n")],
-            TransactionMetadata::default(),
-        )
-        .expect("大事务必须提交文本");
-
-    assert!(!buffer.can_undo(), "大事务必须丢弃历史");
-    let text = snapshot_text(&buffer.snapshot());
+    let mut big = Buffer::from_text("a\nb\n".to_string(), config).unwrap();
+    replace(&mut big, 0, 3, "wide\nline\n");
+    assert!(!big.can_undo());
+    let text = snapshot_text(&big.snapshot());
     assert_eq!(text, "wide\nline\n\n");
-    assert_summary_matches_scan(&buffer, &text);
-}
+    assert_summary_matches_scan(&big, &text);
 
-#[test]
-fn derived_snapshot_and_fast_forward_expose_the_same_summary() {
-    let mut buffer = buffer("one\ntwo\nthree");
-    let edited = buffer
+    // 派生快照与 fast_forward
+    let mut derived_buf = buffer("one\ntwo\nthree");
+    let edited = derived_buf
         .snapshot_with_edits([Edit::replace(range(4, 7), "2\n")])
         .unwrap();
-
     let derived_text = snapshot_text(edited.snapshot());
     assert_eq!(derived_text, "one\n2\n\nthree");
     assert_eq!(
@@ -369,44 +245,20 @@ fn derived_snapshot_and_fast_forward_expose_the_same_summary() {
         scan_summary(&derived_text)
     );
     assert_eq!(
-        buffer
+        derived_buf
             .snapshot()
             .text_summary_for_range(range(0, 13))
             .unwrap(),
         scan_summary("one\ntwo\nthree")
     );
+    derived_buf.fast_forward(edited).unwrap();
+    assert_eq!(snapshot_text(&derived_buf.snapshot()), derived_text);
+    assert_summary_matches_scan(&derived_buf, &derived_text);
 
-    buffer.fast_forward(edited).unwrap();
-    let installed_text = snapshot_text(&buffer.snapshot());
-    assert_eq!(installed_text, derived_text);
-    assert_summary_matches_scan(&buffer, &installed_text);
-}
-
-#[test]
-fn text_summary_for_range_rejects_invalid_ranges() {
-    let buffer = buffer("a中b");
-    let snapshot = buffer.snapshot();
-
-    assert!(snapshot.text_summary_for_range(range(0, 99)).is_err());
-    // '中' 占据字节 1..4，字节 2 不是字符边界。
-    assert!(snapshot.text_summary_for_range(range(0, 2)).is_err());
-}
-
-/// 确定性伪随机源；测试只要求可复现的编辑序列，不引入额外依赖。
-struct Lcg(u64);
-
-impl Lcg {
-    fn new(seed: u64) -> Self {
-        Self(seed)
-    }
-
-    fn next_usize(&mut self, bound: usize) -> usize {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        ((self.0 >> 33) as usize) % bound.max(1)
-    }
+    // 越界与非字符边界拒绝（'中' 占字节 1..4）
+    let snap = buffer("a中b").snapshot();
+    assert!(snap.text_summary_for_range(range(0, 99)).is_err());
+    assert!(snap.text_summary_for_range(range(0, 2)).is_err());
 }
 
 #[test]

@@ -5,14 +5,71 @@ use std::{
     process::{Command, Stdio},
 };
 
-use gpui::Context;
+use gpui::{Context, TestAppContext};
 
 use zcv_find::FindToolbar;
-use zcv_multi_buffer::{DisplayHunk, MultiBuffer};
+use zcv_multi_buffer::{DisplayHunk, MultiBuffer, MultiBufferSnapshot};
+use zcv_project::Project;
+use zcv_settings::{SettingsStore, UserSettings};
 
 use super::super::*;
+use crate::test_support::test_project;
 
-/// 测试用：走生产路径（快照 `resolved_diff_hunks`）读取组合文档 diff 视图。
+pub(super) fn init_settings(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+}
+
+pub(super) fn park(cx: &mut TestAppContext) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+    }
+}
+
+pub(super) fn view_snapshot(
+    view: &mut DiffView,
+    cx: &mut Context<DiffView>,
+) -> MultiBufferSnapshot {
+    view.multi_buffer
+        .update(cx, |buffer, cx| buffer.snapshot(cx))
+}
+
+pub(super) fn view_text(view: &Entity<DiffView>, cx: &mut TestAppContext) -> String {
+    view.update(cx, |view, cx| {
+        String::from_utf8(view_snapshot(view, cx).text_bytes()).expect("投影应为 UTF-8")
+    })
+}
+
+pub(super) fn view_paths(view: &Entity<DiffView>, cx: &mut TestAppContext) -> Vec<PathBuf> {
+    view.update(cx, |view, cx| {
+        view_snapshot(view, cx)
+            .excerpts()
+            .map(|e| e.path().to_path_buf())
+            .collect()
+    })
+}
+
+pub(super) fn excerpt_count(view: &Entity<DiffView>, cx: &mut TestAppContext) -> usize {
+    view.update(cx, |view, cx| view_snapshot(view, cx).excerpts().count())
+}
+
+pub(super) fn refresh_paths(project: &Entity<Project>, paths: &[PathBuf], cx: &mut TestAppContext) {
+    let store = project.read_with(cx, |project, _| project.git_store());
+    store.update(cx, |store, cx| store.refresh_statuses_for_paths(paths, cx));
+    park(cx);
+}
+
+pub(super) fn open_diff(
+    kind: ProjectDiffKind,
+    root: PathBuf,
+    cx: &mut TestAppContext,
+) -> (Entity<Project>, Entity<DiffView>) {
+    let project = test_project(root, cx);
+    let view = cx.new(|cx| DiffView::new(kind, project.clone(), cx));
+    park(cx);
+    (project, view)
+}
+
+/// 走生产路径读取组合文档 diff 视图。
 pub(super) fn display_hunks(
     buffer: &mut MultiBuffer,
     cx: &mut Context<MultiBuffer>,
@@ -29,6 +86,20 @@ pub(super) fn canonical_root(path: &Path) -> PathBuf {
     AbsolutePathBuf::canonicalize(path)
         .expect("应规范化仓库路径")
         .into_path_buf()
+}
+
+pub(super) fn git_output(dir: &Path, args: &[&str]) -> Vec<u8> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("应执行 Git 命令");
+    assert!(
+        output.status.success(),
+        "命令 git {args:?} 失败：{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
 }
 
 pub(super) fn run_in(dir: &Path, args: &[&str]) {
@@ -78,13 +149,8 @@ pub(super) fn repository_with_files(files: &[(&str, &[u8])]) -> (tempfile::TempD
 pub(super) fn mark_conflicted(root: &Path, names: &[&str]) {
     let mut entries = String::new();
     for name in names {
-        let output = Command::new("git")
-            .args(["rev-parse", &format!("HEAD:{name}")])
-            .current_dir(root)
-            .output()
-            .expect("应读取冲突文件的基准对象");
-        assert!(output.status.success(), "应能找到已提交的冲突文件");
-        let object = String::from_utf8(output.stdout).unwrap();
+        let object =
+            String::from_utf8(git_output(root, &["rev-parse", &format!("HEAD:{name}")])).unwrap();
         let object = object.trim();
         entries.push_str(&format!("0 {}\t{name}\n", "0".repeat(object.len())));
         for stage in 1..=3 {

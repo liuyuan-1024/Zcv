@@ -14,108 +14,94 @@ use byte_range::{b, range};
 use full_text::buffer_text;
 
 #[test]
-fn snapshot_with_edits_derives_without_mutating_the_buffer() {
-    let buffer = buffer("abc");
-    let v0 = buffer.version();
-    let edited = buffer
-        .snapshot_with_edits([Edit::replace(range(0, 1), "X".to_string())])
+fn snapshot_with_edits_derives_installs_and_handles_no_op() {
+    // 派生快照不修改主文档，且自带可查询增量版本链。
+    let buf = buffer("abc");
+    let v0 = buf.version();
+    let edited = buf
+        .snapshot_with_edits([Edit::replace(range(0, 1), "X")])
         .unwrap();
-
     assert!(edited.did_edit());
-    assert_eq!(edited.base_version(), v0);
-    assert_eq!(edited.snapshot().version(), v0.next().unwrap());
+    assert_eq!(
+        (edited.base_version(), edited.snapshot().version()),
+        (v0, v0.next().unwrap())
+    );
     assert_eq!(buffer_text(edited.snapshot()), "Xbc");
-
-    // 派生快照自带连续版本链，可以独立查询增量。
     let batch = edited.snapshot().edits_since(v0).unwrap();
     assert_eq!(batch.new_version(), Some(v0.next().unwrap()));
     assert!(!batch.patch().is_empty());
+    assert_eq!(
+        (buffer_text(&buf), buf.version(), buf.can_undo()),
+        ("abc".to_string(), v0, false)
+    );
 
-    // 主文档在派生期间保持不变。
-    assert_eq!(buffer_text(&buffer), "abc");
-    assert_eq!(buffer.version(), v0);
-    assert!(!buffer.can_undo());
-}
-
-#[test]
-fn fast_forward_installs_the_derived_snapshot_through_the_transaction_path() {
-    let mut buffer = buffer("abc");
-    let v0 = buffer.version();
-    let subscription = buffer.subscribe();
-
-    let edited = buffer
+    // fast_forward 通过事务管线安装并进入历史与订阅。
+    let mut buf = buffer("abc");
+    let (v0, sub) = (buf.version(), buf.subscribe());
+    let edited = buf
         .snapshot_with_edits([
-            Edit::replace(range(0, 1), "X".to_string()),
-            Edit::insert(b(3), "!".to_string()).unwrap(),
+            Edit::replace(range(0, 1), "X"),
+            Edit::insert(b(3), "!").unwrap(),
         ])
         .unwrap();
-    buffer.fast_forward(edited).unwrap();
-
-    assert_eq!(buffer_text(&buffer), "Xbc!");
-    assert_eq!(buffer.version(), v0.next().unwrap());
-    assert!(buffer.can_undo(), "派生安装应进入历史");
-
-    let batch = subscription.consume();
-    assert_eq!(batch.old_version(), Some(v0));
-    assert_eq!(batch.new_version(), Some(buffer.version()));
+    buf.fast_forward(edited).unwrap();
+    assert_eq!(
+        (buffer_text(&buf), buf.version(), buf.can_undo()),
+        ("Xbc!".to_string(), v0.next().unwrap(), true)
+    );
+    let batch = sub.consume();
+    assert_eq!(
+        (batch.old_version(), batch.new_version()),
+        (Some(v0), Some(buf.version()))
+    );
     assert!(!batch.patch().is_empty());
+
+    // 空编辑派生为 no-op 安装。
+    let mut buf = buffer("abc");
+    let v0 = buf.version();
+    let edited = buf.snapshot_with_edits(Vec::<Edit>::new()).unwrap();
+    assert!(!edited.did_edit());
+    assert_eq!(edited.snapshot().version(), v0);
+    buf.fast_forward(edited).unwrap();
+    assert_eq!(
+        (buf.version(), buffer_text(&buf), buf.can_undo()),
+        (v0, "abc".to_string(), false)
+    );
 }
 
 #[test]
-fn fast_forward_rejects_a_stale_derivation_after_the_buffer_advances() {
-    let mut buffer = buffer("abc");
-    let v0 = buffer.version();
-    let edited = buffer
-        .snapshot_with_edits([Edit::replace(range(0, 1), "X".to_string())])
+fn fast_forward_rejects_stale_derivation_and_invalid_edits() {
+    let mut buf = buffer("abc");
+    let v0 = buf.version();
+    let edited = buf
+        .snapshot_with_edits([Edit::replace(range(0, 1), "X")])
         .unwrap();
-
-    buffer
-        .edit(
-            [Edit::insert(b(3), "z".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    let current = buffer.version();
-
-    let error = buffer.fast_forward(edited).unwrap_err();
+    buf.edit(
+        [Edit::insert(b(3), "z").unwrap()],
+        TransactionMetadata::default(),
+    )
+    .unwrap();
+    let current = buf.version();
+    let err = buf.fast_forward(edited).unwrap_err();
     assert!(matches!(
-        error,
+        err,
         TextError::Transaction(TransactionError::VersionMismatch { expected, actual })
             if expected == current && actual == v0
     ));
-    assert_eq!(buffer_text(&buffer), "abcz", "被拒绝的安装不改变文本");
-}
+    assert_eq!(buffer_text(&buf), "abcz");
 
-#[test]
-fn snapshot_with_edits_without_edits_is_a_no_op_install() {
-    let mut buffer = buffer("abc");
-    let v0 = buffer.version();
-    let edited = buffer.snapshot_with_edits(Vec::<Edit>::new()).unwrap();
-
-    assert!(!edited.did_edit());
-    assert_eq!(edited.snapshot().version(), v0);
-
-    buffer.fast_forward(edited).unwrap();
-    assert_eq!(buffer.version(), v0);
-    assert_eq!(buffer_text(&buffer), "abc");
-    assert!(!buffer.can_undo());
-}
-
-#[test]
-fn snapshot_with_edits_rejects_invalid_edits_without_touching_the_baseline() {
-    let buffer = buffer("abc");
-    let v0 = buffer.version();
-
+    let buf = buffer("abc");
+    let v0 = buf.version();
     assert!(matches!(
-        buffer.snapshot_with_edits([
-            Edit::replace(range(0, 2), "X".to_string()),
-            Edit::replace(range(1, 2), "Y".to_string()),
+        buf.snapshot_with_edits([
+            Edit::replace(range(0, 2), "X"),
+            Edit::replace(range(1, 2), "Y")
         ]),
         Err(TextError::Edit(EditError::OverlappingEdits { .. }))
     ));
     assert!(matches!(
-        buffer.snapshot_with_edits([Edit::replace(range(1, 9), "X".to_string())]),
+        buf.snapshot_with_edits([Edit::replace(range(1, 9), "X")]),
         Err(TextError::Edit(EditError::RangeOutOfBounds { .. }))
     ));
-    assert_eq!(buffer.version(), v0);
+    assert_eq!(buf.version(), v0);
 }

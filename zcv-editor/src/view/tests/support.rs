@@ -89,6 +89,24 @@ pub(super) fn test_buffer(
     cx.new(|cx| LanguageBuffer::new(buffer, None, crate::test_support::test_registry(), cx))
 }
 
+pub(super) fn test_file_buffer(
+    cx: &mut TestAppContext,
+    path: impl Into<PathBuf>,
+    text: impl Into<String>,
+) -> Entity<LanguageBuffer> {
+    let buffer =
+        Buffer::from_text(text.into(), BufferConfig::default()).expect("测试 Buffer 应能创建");
+    let path = path.into();
+    cx.new(move |cx| {
+        LanguageBuffer::new(
+            buffer,
+            Some(test_file(path)),
+            crate::test_support::test_registry(),
+            cx,
+        )
+    })
+}
+
 pub(super) fn focus_editor(editor: &Entity<Editor>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         let focus = editor.read(cx).focus_handle();
@@ -135,40 +153,13 @@ pub(super) fn inject_editor_diff(
     base_text: Option<Arc<str>>,
     cx: &mut TestAppContext,
 ) {
-    editor.update(cx, |editor, cx| {
-        // diff 路径必须与工作区源一致：excerpt 的路径身份来自源，生产不变式是两者相同。
-        let working_path = source
-            .read(cx)
-            .file_path()
-            .map_or_else(|| PathBuf::from("src/a.rs"), |path| path.to_path_buf());
-        // 旧测试会用 None 表示“整份文本均为新增”。现在仍由一对真实文档快照
-        // 派生该 Added hunk，而不是注入 hunk。
-        let language_registry = source.read(cx).language_registry();
-        let diff = cx.new(|cx| {
-            BufferDiff::new(
-                BufferDiffInput {
-                    operations: None,
-                    working: source.clone(),
-                    base_text: Some(Arc::from(base_text.as_deref().unwrap_or_default())),
-                    index_text: None,
-                    path: working_path.clone(),
-                    language_registry,
-                    key: 0,
-                },
-                cx,
-            )
-        });
-        editor.set_diff_files(
-            vec![DiffFile {
-                diff,
-                display_path: working_path.clone(),
-                excerpt_ranges: DiffExcerptRanges::FullFile,
-            }],
-            cx,
-        );
-    });
-    // diff 在后台异步计算；注入后等待落定，测试才能看到派生 hunk。
-    cx.run_until_parked();
+    // 旧测试会用 None 表示“整份文本均为新增”，统一由一对真实文档快照派生。
+    inject_file_diff(
+        editor,
+        source,
+        Arc::from(base_text.as_deref().unwrap_or_default()),
+        cx,
+    );
 }
 
 /// 为单文件组合文档注入 Git diff 投影。
@@ -202,12 +193,13 @@ pub(super) fn inject_file_diff(
         editor.set_diff_files(
             vec![DiffFile {
                 diff,
-                display_path: working_path.clone(),
+                display_path: working_path,
                 excerpt_ranges: DiffExcerptRanges::FullFile,
             }],
             cx,
         );
     });
+    // diff 在后台异步计算；注入后等待落定，测试才能看到派生 hunk。
     cx.run_until_parked();
 }
 

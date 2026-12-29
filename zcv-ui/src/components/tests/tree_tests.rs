@@ -5,92 +5,78 @@ use gpui::{Context, Modifiers, MouseButton, Render, TestAppContext};
 use super::*;
 use crate::TreeDisclosure;
 
-struct TreeRowHost {
-    toggles: Rc<Cell<usize>>,
-    row_clicks: Rc<Cell<usize>>,
-}
-
-impl Render for TreeRowHost {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let toggles = self.toggles.clone();
-        let row_clicks = self.row_clicks.clone();
-        div()
-            .flex()
-            .flex_col()
-            .child(
-                TreeRowFrame::default()
-                    .tree_depth(0)
-                    .leading_control(
-                        div()
-                            .flex_none()
-                            .debug_selector(|| "disclosure".into())
-                            .child(TreeDisclosure::new("tree-disclosure", true, move |_| {
-                                toggles.set(toggles.get() + 1);
-                            })),
-                    )
-                    .content(tree_row_label(
-                        div()
-                            .debug_selector(|| "branch-label".into())
-                            .child("父节点"),
-                    ))
-                    .interactive("branch-row", window, cx)
-                    .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                        row_clicks.set(row_clicks.get() + 1);
-                    }),
-            )
-            .child(
-                TreeRowFrame::default()
-                    .tree_depth(0)
-                    .content(tree_row_label(
-                        div().debug_selector(|| "leaf-label".into()).child("叶子"),
-                    ))
-                    .render(window, cx),
-            )
-            .child(
-                TreeRowFrame::default()
-                    .tree_depth(1)
-                    .content(tree_row_label(
-                        div()
-                            .debug_selector(|| "child-label".into())
-                            .child("子节点"),
-                    ))
-                    .render(window, cx),
-            )
-    }
+fn label_node(selector: &'static str, text: &'static str) -> impl IntoElement {
+    tree_row_label(div().debug_selector(move || selector.into()).child(text))
 }
 
 #[gpui::test]
 fn tree_rows_align_labels_and_isolate_disclosure_clicks(cx: &mut TestAppContext) {
-    let toggles = Rc::new(Cell::new(0));
-    let row_clicks = Rc::new(Cell::new(0));
+    struct TreeRowHost {
+        toggles: Rc<Cell<usize>>,
+        row_clicks: Rc<Cell<usize>>,
+    }
+    impl Render for TreeRowHost {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let (toggles, row_clicks) = (self.toggles.clone(), self.row_clicks.clone());
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    TreeRowFrame::default()
+                        .tree_depth(0)
+                        .leading_control(
+                            div()
+                                .flex_none()
+                                .debug_selector(|| "disclosure".into())
+                                .child(TreeDisclosure::new("tree-disclosure", true, move |_| {
+                                    toggles.set(toggles.get() + 1);
+                                })),
+                        )
+                        .content(label_node("branch-label", "父节点"))
+                        .interactive("branch-row", window, cx)
+                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                            row_clicks.set(row_clicks.get() + 1);
+                        }),
+                )
+                .child(
+                    TreeRowFrame::default()
+                        .tree_depth(0)
+                        .content(label_node("leaf-label", "叶子"))
+                        .render(window, cx),
+                )
+                .child(
+                    TreeRowFrame::default()
+                        .tree_depth(1)
+                        .content(label_node("child-label", "子节点"))
+                        .render(window, cx),
+                )
+        }
+    }
+
+    let (toggles, row_clicks) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
     let (_, cx) = cx.add_window_view(|_, _| TreeRowHost {
         toggles: toggles.clone(),
         row_clicks: row_clicks.clone(),
     });
+    let [branch, leaf, child, disclosure] =
+        ["branch-label", "leaf-label", "child-label", "disclosure"]
+            .map(|id| cx.debug_bounds(id).unwrap());
 
-    let branch = cx
-        .debug_bounds("branch-label")
-        .expect("父节点标题应参与布局");
-    let leaf = cx.debug_bounds("leaf-label").expect("叶子标题应参与布局");
-    let child = cx
-        .debug_bounds("child-label")
-        .expect("子节点标题应参与布局");
     assert_eq!(branch.left(), leaf.left(), "同层级标题不受折叠控件影响");
     assert!(child.left() > branch.left(), "子节点标题应进一步缩进");
 
-    let disclosure = cx.debug_bounds("disclosure").expect("折叠控件应参与布局");
     let expected_hit = cx.update(|window, cx| ButtonSize::Compact.square_size(window, cx));
     assert!(
         (f32::from(disclosure.size.width) - f32::from(expected_hit)).abs() <= 1.0
             && (f32::from(disclosure.size.height) - f32::from(expected_hit)).abs() <= 1.0,
-        "折叠控件热区应与紧凑热区一致：实际 {:?}，期望 {:?}",
-        disclosure.size,
-        expected_hit,
+        "折叠控件热区应与紧凑热区一致"
     );
     cx.simulate_click(disclosure.center(), Modifiers::default());
-    assert_eq!(toggles.get(), 1);
-    assert_eq!(row_clicks.get(), 0, "点击折叠控件不能触发行导航");
-
+    assert_eq!(
+        (toggles.get(), row_clicks.get()),
+        (1, 0),
+        "点击折叠控件不触发行导航"
+    );
     cx.simulate_click(branch.center(), Modifiers::default());
     assert_eq!(row_clicks.get(), 1);
 }
@@ -98,44 +84,51 @@ fn tree_rows_align_labels_and_isolate_disclosure_clicks(cx: &mut TestAppContext)
 #[gpui::test]
 fn tree_depth_disclosure_matches_flat_header_spacing_and_center(cx: &mut TestAppContext) {
     struct HeaderAlignmentHost;
-
     impl Render for HeaderAlignmentHost {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let disclosure = |id: &'static str, selector: &'static str| {
-                div()
-                    .flex_none()
-                    .debug_selector(move || selector.into())
-                    .child(TreeDisclosure::new(id, true, |_| {}))
+            let disclosure_row = |depth: Option<usize>,
+                                  id: &'static str,
+                                  d_sel: &'static str,
+                                  l_sel: &'static str,
+                                  text: &'static str| {
+                let frame = match depth {
+                    Some(d) => TreeRowFrame::default().tree_depth(d),
+                    None => TreeRowFrame::default(),
+                };
+                frame
+                    .leading_control(
+                        div()
+                            .flex_none()
+                            .debug_selector(move || d_sel.into())
+                            .child(TreeDisclosure::new(id, true, |_| {})),
+                    )
+                    .content(label_node(l_sel, text))
+                    .render(window, cx)
             };
             div()
                 .flex()
                 .flex_col()
-                .child(
-                    TreeRowFrame::default()
-                        .leading_control(disclosure("flat-toggle", "flat-disclosure"))
-                        .content(tree_row_label(
-                            div().debug_selector(|| "flat-label".into()).child("已暂存"),
-                        ))
-                        .render(window, cx),
-                )
-                .child(
-                    TreeRowFrame::default()
-                        .tree_depth(0)
-                        .leading_control(disclosure("d0-toggle", "d0-disclosure"))
-                        .content(tree_row_label(
-                            div().debug_selector(|| "d0-label".into()).child("零级"),
-                        ))
-                        .render(window, cx),
-                )
-                .child(
-                    TreeRowFrame::default()
-                        .tree_depth(1)
-                        .leading_control(disclosure("d1-toggle", "d1-disclosure"))
-                        .content(tree_row_label(
-                            div().debug_selector(|| "d1-label".into()).child("核心源码"),
-                        ))
-                        .render(window, cx),
-                )
+                .child(disclosure_row(
+                    None,
+                    "flat-toggle",
+                    "flat-disclosure",
+                    "flat-label",
+                    "已暂存",
+                ))
+                .child(disclosure_row(
+                    Some(0),
+                    "d0-toggle",
+                    "d0-disclosure",
+                    "d0-label",
+                    "零级",
+                ))
+                .child(disclosure_row(
+                    Some(1),
+                    "d1-toggle",
+                    "d1-disclosure",
+                    "d1-label",
+                    "核心源码",
+                ))
                 .child(
                     TreeRowFrame::default()
                         .tree_depth(0)
@@ -145,9 +138,7 @@ fn tree_depth_disclosure_matches_flat_header_spacing_and_center(cx: &mut TestApp
                                 .debug_selector(|| "icon-leading".into())
                                 .child(SvgIcon::new("icons/file.svg")),
                         )
-                        .content(tree_row_label(
-                            div().debug_selector(|| "icon-label".into()).child("文件"),
-                        ))
+                        .content(label_node("icon-label", "文件"))
                         .render(window, cx),
                 )
         }
@@ -167,42 +158,30 @@ fn tree_depth_disclosure_matches_flat_header_spacing_and_center(cx: &mut TestApp
             )
         });
 
-    let flat_d = cx.debug_bounds("flat-disclosure").unwrap();
-    let flat_l = cx.debug_bounds("flat-label").unwrap();
-    let d0_d = cx.debug_bounds("d0-disclosure").unwrap();
-    let d0_l = cx.debug_bounds("d0-label").unwrap();
-    let d1_d = cx.debug_bounds("d1-disclosure").unwrap();
-    let d1_l = cx.debug_bounds("d1-label").unwrap();
-    let icon_d = cx.debug_bounds("icon-leading").unwrap();
-    let icon_l = cx.debug_bounds("icon-label").unwrap();
+    let [flat_d, flat_l, d0_d, d0_l, d1_d, d1_l, icon_d, icon_l] = [
+        "flat-disclosure",
+        "flat-label",
+        "d0-disclosure",
+        "d0-label",
+        "d1-disclosure",
+        "d1-label",
+        "icon-leading",
+        "icon-label",
+    ]
+    .map(|id| cx.debug_bounds(id).unwrap());
 
     let flat_gap = flat_l.left() - flat_d.right();
-    let d0_gap = d0_l.left() - d0_d.right();
-    let d1_gap = d1_l.left() - d1_d.right();
-    let icon_gap = icon_l.left() - icon_d.right();
-
     assert_eq!(
         flat_gap, expected_control_gap,
-        "顶层分组行折叠控件到文字间距应抵消热区右侧光学留白"
+        "顶层分组行折叠控件到文字间距应抵消热区留白"
     );
-    assert_eq!(d0_gap, flat_gap, "depth=0 箭头到文字间距应与顶层分组行一致");
-    assert_eq!(d1_gap, flat_gap, "depth=1 箭头到文字间距应与顶层分组行一致");
-    assert_eq!(icon_gap, expected_icon_gap, "图标行图形到文字间距应保持 S4");
+    assert_eq!(d0_l.left() - d0_d.right(), flat_gap);
+    assert_eq!(d1_l.left() - d1_d.right(), flat_gap);
+    assert_eq!(icon_l.left() - icon_d.right(), expected_icon_gap);
     assert!(
         (f32::from(d0_l.left() - icon_l.left()) - f32::from(expected_label_delta)).abs() <= 1.0,
-        "同层级折叠按钮行 ({:?}) 与图标行 ({:?}) 的文字左缘差应仅来自热区防重叠下限 ({:?})",
-        d0_l.left(),
-        icon_l.left(),
-        expected_label_delta
+        "同层级折叠按钮行与图标行的文字左缘差应仅来自热区防重叠下限"
     );
-    assert_eq!(
-        d0_d.center().x,
-        flat_d.center().x,
-        "depth=0 折叠控件圆心应与顶层分组行一致"
-    );
-    assert_eq!(
-        d1_d.center().x,
-        flat_d.center().x + ui_size,
-        "depth=1 折叠控件圆心应严格右移一个 ui_size"
-    );
+    assert_eq!(d0_d.center().x, flat_d.center().x);
+    assert_eq!(d1_d.center().x, flat_d.center().x + ui_size);
 }

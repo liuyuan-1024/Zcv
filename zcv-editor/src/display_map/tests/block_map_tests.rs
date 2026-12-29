@@ -1,26 +1,27 @@
 //! 块投影层的白盒测试：验证显式换行 patch 推进后，块变换始终只覆盖当前快照。
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     iter,
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
 };
-use zcv_language::{FileDiskState, FileHandle, LanguageBuffer};
 
-use gpui::{AppContext as _, TestAppContext, font, px};
+use gpui::{AppContext as _, Empty, Entity, IntoElement, TestAppContext, font, px};
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer};
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer};
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_text::{Buffer, BufferConfig};
+use zcv_text::{Buffer, BufferConfig, ByteOffset, Edit, TextRange, TransactionMetadata};
 
 use super::*;
-use crate::display_map::DisplayMap;
+use crate::display_map::{DisplayMap, DisplaySnapshot};
 
-fn language_buffer(
-    path: &str,
-    text: &str,
-    cx: &mut TestAppContext,
-) -> gpui::Entity<LanguageBuffer> {
+fn line_range(range: Range<usize>) -> Vec<Range<usize>> {
+    iter::once(range).collect()
+}
+
+fn language_buffer(path: &str, text: &str, cx: &mut TestAppContext) -> Entity<LanguageBuffer> {
     cx.new(|cx| {
         LanguageBuffer::new(
             Buffer::from_text(text.to_owned(), BufferConfig::default())
@@ -35,9 +36,88 @@ fn language_buffer(
     })
 }
 
-/// 按显示顺序收集每个块变换携带的身份。
-///
-/// 身份是当前块快照中虚拟块的稳定描述，可用于验证块类型和数量。
+fn setup_multi(
+    cx: &mut TestAppContext,
+    files: &[(&str, &str, &[Range<usize>])],
+    tree_ordered: bool,
+) -> (
+    Entity<MultiBuffer>,
+    Entity<DisplayMap>,
+    Vec<Entity<LanguageBuffer>>,
+) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let sources: Vec<_> = files
+        .iter()
+        .map(|(path, text, _)| language_buffer(path, text, cx))
+        .collect();
+    let multi = if tree_ordered {
+        cx.new(MultiBuffer::empty_tree_ordered)
+    } else {
+        cx.new(MultiBuffer::empty)
+    };
+    multi.update(cx, |buffer, cx| {
+        for (source, (_, _, ranges)) in sources.iter().zip(files) {
+            let excerpts = ranges
+                .iter()
+                .map(|range| ExcerptRange::line_range(source.clone(), range.clone(), cx))
+                .collect();
+            buffer.set_excerpts_for_path(excerpts, cx);
+        }
+    });
+    let (subscription, snapshot) = multi.update(cx, MultiBuffer::subscribe_and_snapshot);
+    let display = cx.new(|cx| {
+        let mut map = DisplayMap::new(snapshot, cx);
+        map.set_multi_buffer(multi.clone(), subscription, cx);
+        map
+    });
+    (multi, display, sources)
+}
+
+fn snap(display: &Entity<DisplayMap>, cx: &mut TestAppContext) -> DisplaySnapshot {
+    display.update(cx, |map, cx| map.snapshot(cx))
+}
+
+fn set_wrap(display: &Entity<DisplayMap>, width: f32, cx: &mut TestAppContext) {
+    display.update(cx, |map, cx| {
+        map.set_wrap_width(
+            Some(px(width)),
+            font("Helvetica"),
+            px(16.),
+            &cx.text_system().clone(),
+            cx,
+        );
+    });
+}
+
+fn set_folded(
+    display: &Entity<DisplayMap>,
+    paths: impl IntoIterator<Item = PathBuf>,
+    folded: bool,
+    cx: &mut TestAppContext,
+) {
+    display.update(cx, |map, cx| map.set_files_folded(paths, folded, cx));
+}
+
+fn edit_source(
+    source: &Entity<LanguageBuffer>,
+    edits: impl IntoIterator<Item = Edit>,
+    cx: &mut TestAppContext,
+) {
+    source.update(cx, |source, cx| {
+        source
+            .edit(edits, TransactionMetadata::default(), cx)
+            .unwrap();
+    });
+}
+
+fn newline_offsets(text: &str) -> Vec<usize> {
+    text.match_indices('\n').map(|(offset, _)| offset).collect()
+}
+
+fn delete_byte(offset: usize) -> Edit {
+    Edit::delete(TextRange::new(ByteOffset::new(offset), ByteOffset::new(offset + 1)).unwrap())
+}
+
 fn block_placements(snapshot: &BlockSnapshot) -> Vec<Arc<PlacedBlock>> {
     let mut cursor = snapshot.transforms.cursor::<InputToOutput>(());
     cursor.seek(&InputRows(0), Bias::Left);
@@ -51,6 +131,18 @@ fn block_placements(snapshot: &BlockSnapshot) -> Vec<Arc<PlacedBlock>> {
     placements
 }
 
+fn last_block(snapshot: &DisplaySnapshot) -> Arc<PlacedBlock> {
+    block_placements(&snapshot.block_snapshot)
+        .last()
+        .unwrap()
+        .clone()
+}
+
+fn collect_rows(snapshot: &BlockSnapshot) -> Vec<BlockRow> {
+    let mut cursor = snapshot.rows(DisplayRow::ZERO, snapshot.line_count());
+    iter::from_fn(|| cursor.next()).collect()
+}
+
 fn assert_current_projection(snapshot: &BlockSnapshot) {
     let fresh = BlockSnapshot::new(
         snapshot.wrap_snapshot.clone(),
@@ -58,24 +150,19 @@ fn assert_current_projection(snapshot: &BlockSnapshot) {
         &snapshot.file_blocks,
         &snapshot.custom_blocks,
     );
-    let rows = |snapshot: &BlockSnapshot| {
-        let mut cursor = snapshot.rows(DisplayRow::ZERO, snapshot.line_count());
-        iter::from_fn(|| cursor.next()).collect::<Vec<_>>()
+    let ids = |s: &BlockSnapshot| {
+        block_placements(s)
+            .iter()
+            .map(|b| (b.kind, b.file.as_ref().map(|f| f.id)))
+            .collect::<Vec<_>>()
     };
-    let actual_blocks = block_placements(snapshot)
-        .iter()
-        .map(|block| (block.kind, block.file.as_ref().map(|file| file.id)))
-        .collect::<Vec<_>>();
-    let expected_blocks = block_placements(&fresh)
-        .iter()
-        .map(|block| (block.kind, block.file.as_ref().map(|file| file.id)))
-        .collect::<Vec<_>>();
     assert_eq!(
-        actual_blocks, expected_blocks,
+        ids(snapshot),
+        ids(&fresh),
         "增量文件块成员与顺序必须等于当前快照"
     );
-    let actual = rows(snapshot);
-    let expected = rows(&fresh);
+    let actual = collect_rows(snapshot);
+    let expected = collect_rows(&fresh);
     assert_eq!(
         actual.len(),
         expected.len(),
@@ -110,97 +197,61 @@ fn assert_current_projection(snapshot: &BlockSnapshot) {
 }
 
 #[gpui::test]
-fn disjoint_line_deletions_in_one_text_transform_keep_paired_endpoints(cx: &mut TestAppContext) {
-    use zcv_text::{ByteOffset, Edit, TextRange, TransactionMetadata};
-
+fn disjoint_line_deletions_keep_paired_endpoints_and_input_coverage(cx: &mut TestAppContext) {
+    // 单 buffer 文本变换内的多处不相邻换行删除。
     let text = (0..4680).map(|row| format!("{row}\n")).collect::<String>();
     let text = text.trim_end_matches('\n');
     let mut buffer = Buffer::from_text(text.to_owned(), BufferConfig::default()).unwrap();
     let changes = buffer.subscribe();
     let display = cx.new(|cx| DisplayMap::new(buffer.snapshot(), cx));
-    let newline_offsets = text
-        .match_indices('\n')
-        .map(|(offset, _)| offset)
-        .collect::<Vec<_>>();
-    let edits = [newline_offsets[1], newline_offsets[3000]].map(|offset| {
-        Edit::delete(TextRange::new(ByteOffset::new(offset), ByteOffset::new(offset + 1)).unwrap())
-    });
-    buffer.edit(edits, TransactionMetadata::default()).unwrap();
+    let nl = newline_offsets(text);
+    buffer
+        .edit(
+            [delete_byte(nl[1]), delete_byte(nl[3000])],
+            TransactionMetadata::default(),
+        )
+        .unwrap();
     display.update(cx, |map, cx| {
         map.sync(buffer.snapshot(), changes.consume(), cx)
     });
-    let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
+    let snapshot = snap(&display, cx);
     assert_eq!(snapshot.line_count(), 4678, "两处删除换行必须同时生效");
     assert_current_projection(&snapshot.block_snapshot);
-}
 
-#[gpui::test]
-fn disjoint_line_deletions_before_a_header_keep_exact_input_coverage(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    use zcv_text::{ByteOffset, Edit, TextRange, TransactionMetadata};
-
-    let text = (0..4000).map(|row| format!("{row}\n")).collect::<String>();
-    let text = text.trim_end_matches('\n');
-    let first = language_buffer("src/first.txt", text, cx);
+    // 组合文档文件标题前的多处换行删除：保持输入覆盖且不重建后缀标题。
+    let first_text = (0..4000).map(|row| format!("{row}\n")).collect::<String>();
+    let first_text = first_text.trim_end_matches('\n');
     let last_text = (0..680)
         .map(|row| format!("tail {row}\n"))
         .collect::<String>();
-    let last = language_buffer("src/last.txt", last_text.trim_end_matches('\n'), cx);
-    let multi = cx.new(MultiBuffer::empty);
-    multi.update(cx, |buffer, cx| {
-        buffer.set_excerpts_for_path(
-            vec![ExcerptRange::line_range(first.clone(), 0..4000, cx)],
-            cx,
-        );
-        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(last, 0..680, cx)], cx);
-    });
-    let (subscription, snapshot) = multi.update(cx, MultiBuffer::subscribe_and_snapshot);
-    let display = cx.new(|cx| {
-        let mut map = DisplayMap::new(snapshot, cx);
-        map.set_multi_buffer(multi.clone(), subscription, cx);
-        map
-    });
-    let before = display.update(cx, |map, cx| map.snapshot(cx));
+    let (_, display, sources) = setup_multi(
+        cx,
+        &[
+            ("src/first.txt", first_text, &line_range(0..4000)),
+            (
+                "src/last.txt",
+                last_text.trim_end_matches('\n'),
+                &line_range(0..680),
+            ),
+        ],
+        false,
+    );
+    let before = snap(&display, cx);
     assert_eq!(before.wrap_snapshot().line_count(), 4680);
-    let last_header = block_placements(&before.block_snapshot)
-        .last()
-        .unwrap()
-        .clone();
-    let newline_offsets = text
-        .match_indices('\n')
-        .map(|(offset, _)| offset)
-        .collect::<Vec<_>>();
-    first.update(cx, |source, cx| {
-        source
-            .edit(
-                [newline_offsets[1], newline_offsets[3000]].map(|offset| {
-                    Edit::delete(
-                        TextRange::new(ByteOffset::new(offset), ByteOffset::new(offset + 1))
-                            .unwrap(),
-                    )
-                }),
-                TransactionMetadata::default(),
-                cx,
-            )
-            .unwrap();
-    });
-    let after = display.update(cx, |map, cx| map.snapshot(cx));
+    let last_header = last_block(&before);
+    let nl = newline_offsets(first_text);
+    edit_source(&sources[0], [delete_byte(nl[1]), delete_byte(nl[3000])], cx);
+    let after = snap(&display, cx);
     assert_eq!(after.wrap_snapshot().line_count(), 4678);
     assert_current_projection(&after.block_snapshot);
     assert!(
-        Arc::ptr_eq(
-            &last_header,
-            block_placements(&after.block_snapshot).last().unwrap()
-        ),
+        Arc::ptr_eq(&last_header, &last_block(&after)),
         "未受影响的后缀文件标题必须共享原有身份"
     );
 }
 
 #[gpui::test]
 fn coalesced_edits_keep_text_folded_blocks_and_async_wraps_consistent(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    use zcv_text::{ByteOffset, Edit, TextRange, TransactionMetadata};
-
     cx.background_executor.set_block_on_ticks(0..=0);
     for soft_wrap in [false, true] {
         for folded in [false, true] {
@@ -213,80 +264,40 @@ fn coalesced_edits_keep_text_folded_blocks_and_async_wraps_consistent(cx: &mut T
                 let text = (0..24)
                     .map(|row| format!("第 {row} 行\t{}\n", "中文 abc ".repeat(8)))
                     .collect::<String>();
-                let first = language_buffer("src/a.txt", "before\nunchanged", cx);
-                let middle = language_buffer("src/b.txt", &text, cx);
-                let last = language_buffer("src/c.txt", "after\nunchanged", cx);
-                let middle_path = cx.read_entity(&middle, |source, _| source.file_path().unwrap());
-                let multi = cx.new(MultiBuffer::empty);
-                multi.update(cx, |buffer, cx| {
-                    for (source, lines) in [(first, 0..2), (middle.clone(), 0..24), (last, 0..2)] {
-                        buffer.set_excerpts_for_path(
-                            vec![ExcerptRange::line_range(source, lines, cx)],
-                            cx,
-                        );
-                    }
-                });
-                let (subscription, snapshot) =
-                    multi.update(cx, MultiBuffer::subscribe_and_snapshot);
-                let display = cx.new(|cx| {
-                    let mut map = DisplayMap::new(snapshot, cx);
-                    map.set_multi_buffer(multi.clone(), subscription, cx);
-                    map
-                });
+                let (_, display, sources) = setup_multi(
+                    cx,
+                    &[
+                        ("src/a.txt", "before\nunchanged", &line_range(0..2)),
+                        ("src/b.txt", &text, &line_range(0..24)),
+                        ("src/c.txt", "after\nunchanged", &line_range(0..2)),
+                    ],
+                    false,
+                );
+                let middle_path =
+                    cx.read_entity(&sources[1], |source, _| source.file_path().unwrap());
                 if soft_wrap {
-                    display.update(cx, |map, cx| {
-                        map.set_wrap_width(
-                            Some(px(120.)),
-                            font("Helvetica"),
-                            px(16.),
-                            &cx.text_system().clone(),
-                            cx,
-                        );
-                    });
+                    set_wrap(&display, 120., cx);
                     cx.run_until_parked();
                 }
-                display.update(cx, |map, cx| {
-                    map.set_files_folded([middle_path.clone()], folded, cx)
+                set_folded(&display, [middle_path.clone()], folded, cx);
+                let before = snap(&display, cx);
+                let last_header = last_block(&before);
+                let nl = newline_offsets(&text);
+                let edits = [1, 9, 17].into_iter().zip(replacements).map(|(row, rep)| {
+                    let offset = nl[row];
+                    Edit::replace(
+                        TextRange::new(ByteOffset::new(offset), ByteOffset::new(offset + 1))
+                            .unwrap(),
+                        rep,
+                    )
                 });
-                let before = display.update(cx, |map, cx| map.snapshot(cx));
-                let last_header = block_placements(&before.block_snapshot)
-                    .last()
-                    .unwrap()
-                    .clone();
-                let newline_offsets = text
-                    .match_indices('\n')
-                    .map(|(offset, _)| offset)
-                    .collect::<Vec<_>>();
-                middle.update(cx, |source, cx| {
-                    let edits =
-                        [1, 9, 17]
-                            .into_iter()
-                            .zip(replacements)
-                            .map(|(row, replacement)| {
-                                let offset = newline_offsets[row];
-                                Edit::replace(
-                                    TextRange::new(
-                                        ByteOffset::new(offset),
-                                        ByteOffset::new(offset + 1),
-                                    )
-                                    .unwrap(),
-                                    replacement,
-                                )
-                            });
-                    source
-                        .edit(edits, TransactionMetadata::default(), cx)
-                        .unwrap();
-                });
-                let intermediate = display.update(cx, |map, cx| map.snapshot(cx));
-                assert_current_projection(&intermediate.block_snapshot);
+                edit_source(&sources[1], edits, cx);
+                assert_current_projection(&snap(&display, cx).block_snapshot);
                 cx.run_until_parked();
-                let settled = display.update(cx, |map, cx| map.snapshot(cx));
+                let settled = snap(&display, cx);
                 assert_current_projection(&settled.block_snapshot);
                 assert!(
-                    Arc::ptr_eq(
-                        &last_header,
-                        block_placements(&settled.block_snapshot).last().unwrap()
-                    ),
+                    Arc::ptr_eq(&last_header, &last_block(&settled)),
                     "多段编辑、折叠块与后台换行不得重建未受影响的后缀文件标题；soft_wrap={soft_wrap} folded={folded} replacements={replacements:?}"
                 );
                 if folded {
@@ -295,11 +306,8 @@ fn coalesced_edits_keep_text_folded_blocks_and_async_wraps_consistent(cx: &mut T
                         settled.line_count(),
                         "折叠文件内编辑不改变可见行数"
                     );
-                    display.update(cx, |map, cx| {
-                        map.set_files_folded([middle_path.clone()], false, cx)
-                    });
-                    let expanded = display.update(cx, |map, cx| map.snapshot(cx));
-                    assert_current_projection(&expanded.block_snapshot);
+                    set_folded(&display, [middle_path], false, cx);
+                    assert_current_projection(&snap(&display, cx).block_snapshot);
                 }
             }
         }
@@ -307,123 +315,99 @@ fn coalesced_edits_keep_text_folded_blocks_and_async_wraps_consistent(cx: &mut T
 }
 
 #[gpui::test]
-fn folding_a_middle_buffer_rebuilds_an_exact_current_block_projection(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let first = language_buffer("src/a.rs", "a0\na1\n", cx);
-    let middle = language_buffer("src/b.rs", "b0\nb1\n", cx);
-    let last = language_buffer("src/c.rs", "c0\nc1\n", cx);
-    let combined = cx.new(MultiBuffer::empty);
-    cx.update_entity(&combined, |buffer, cx| {
-        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(first, 0..1, cx)], cx);
-        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(middle.clone(), 0..1, cx)], cx);
-        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(last, 0..1, cx)], cx);
-    });
-    let (_, snapshot) = cx.update_entity(&combined, |buffer, cx| buffer.subscribe_and_snapshot(cx));
-    let display = cx.new(|cx| DisplayMap::new(snapshot, cx));
-    let display_snapshot = cx.update_entity(&display, |map, cx| map.snapshot(cx));
-    let wrap_snapshot = display_snapshot.wrap_snapshot().clone();
+fn folding_buffers_rebuilds_exact_block_projection(cx: &mut TestAppContext) {
+    // 1. 单 excerpt 中间文件折叠。
+    let (_, display, _) = setup_multi(
+        cx,
+        &[
+            ("src/a.rs", "a0\na1\n", &line_range(0..1)),
+            ("src/b.rs", "b0\nb1\n", &line_range(0..1)),
+            ("src/c.rs", "c0\nc1\n", &line_range(0..1)),
+        ],
+        false,
+    );
+    let wrap = snap(&display, cx).wrap_snapshot().clone();
     let unfolded = BlockSnapshot::new(
-        wrap_snapshot.clone(),
+        wrap.clone(),
         &Arc::new(HashSet::new()),
         &Arc::from([]),
         &Arc::from([]),
     );
-    let mut folded_files = HashSet::new();
-    folded_files.insert(std::path::PathBuf::from("src/b.rs"));
+    let folded_set = Arc::new(HashSet::from([PathBuf::from("src/b.rs")]));
     let folded = unfolded.sync(
-        wrap_snapshot.clone(),
-        &Arc::new(folded_files),
+        wrap.clone(),
+        &folded_set,
         &[],
         &Arc::from([]),
         &Arc::from([]),
     );
-
     assert_eq!(
         folded.transforms.summary().input_rows,
-        wrap_snapshot.line_count(),
+        wrap.line_count(),
         "块投影变换的输入行必须精确覆盖换行投影"
     );
-
-    let before = block_placements(&unfolded);
-    let after = block_placements(&folded);
-    assert_eq!(before.len(), 6, "三个文件各有标题和底部间隙");
-    assert_eq!(after.len(), 5, "折叠中间文件后隐藏其底部间隙");
+    assert_eq!(block_placements(&unfolded).len(), 6);
+    assert_eq!(block_placements(&folded).len(), 5);
     assert!(
         folded.line_count() < unfolded.line_count(),
         "整文件折叠必须隐藏被折叠文件的文本行"
     );
-}
 
-/// 回归：被折叠文件含多个 excerpt 时新旧块数量不同，后缀必须按旧规格下标定位，
-/// 否则会与重建区间重叠，使变换输入行多算。
-#[gpui::test]
-fn folding_a_buffer_with_multiple_excerpts_keeps_input_coverage(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let first = language_buffer("src/a.rs", "a0\na1\n", cx);
-    let middle = language_buffer("src/b.rs", "b0\nb1\nb2\nb3\nb4\n", cx);
-    let last = language_buffer("src/c.rs", "c0\nc1\n", cx);
-    let combined = cx.new(MultiBuffer::empty);
-    cx.update_entity(&combined, |buffer, cx| {
-        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(first, 0..1, cx)], cx);
-        buffer.set_excerpts_for_path(
-            vec![
-                ExcerptRange::line_range(middle.clone(), 1..2, cx),
-                ExcerptRange::line_range(middle.clone(), 3..4, cx),
-            ],
-            cx,
-        );
-        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(last, 0..1, cx)], cx);
-    });
-    let (_, snapshot) = cx.update_entity(&combined, |buffer, cx| buffer.subscribe_and_snapshot(cx));
-    let display = cx.new(|cx| DisplayMap::new(snapshot, cx));
-    let display_snapshot = cx.update_entity(&display, |map, cx| map.snapshot(cx));
-    let wrap_snapshot = display_snapshot.wrap_snapshot().clone();
+    // 2. 回归：被折叠文件含多个 excerpt 时后缀必须按旧规格下标定位，避免输入行多算。
+    let (_, display, _) = setup_multi(
+        cx,
+        &[
+            ("src/a.rs", "a0\na1\n", &line_range(0..1)),
+            ("src/b.rs", "b0\nb1\nb2\nb3\nb4\n", &[1..2, 3..4]),
+            ("src/c.rs", "c0\nc1\n", &line_range(0..1)),
+        ],
+        false,
+    );
+    let wrap = snap(&display, cx).wrap_snapshot().clone();
     let unfolded = BlockSnapshot::new(
-        wrap_snapshot.clone(),
+        wrap.clone(),
         &Arc::new(HashSet::new()),
         &Arc::from([]),
         &Arc::from([]),
     );
     let middle_gaps = |blocks: &BlockSnapshot| {
-        let mut rows = blocks.rows(DisplayRow::ZERO, blocks.line_count());
-        iter::from_fn(|| rows.next())
+        collect_rows(blocks)
+            .into_iter()
             .filter_map(|row| {
                 let block = row.block()?;
                 if block.source.path() != Path::new("src/b.rs") {
                     return None;
                 }
-                let gap = block.excerpt_gap(wrap_snapshot.buffer_snapshot())?;
+                let gap = block.excerpt_gap(wrap.buffer_snapshot())?;
                 assert_eq!(row.height(), 1);
                 Some(gap.start..gap.end)
             })
             .collect::<Vec<_>>()
     };
     assert_eq!(middle_gaps(&unfolded), vec![0..1, 2..3, 4..5]);
-    let before = block_placements(&unfolded);
     assert_eq!(
-        before.len(),
+        block_placements(&unfolded).len(),
         8,
         "三个标题、三个底部间隙以及 B 的顶部和中间间隙"
     );
-
-    let mut folded_files = HashSet::new();
-    folded_files.insert(std::path::PathBuf::from("src/b.rs"));
     let folded = unfolded.sync(
-        wrap_snapshot.clone(),
-        &Arc::new(folded_files),
+        wrap.clone(),
+        &folded_set,
         &[],
         &Arc::from([]),
         &Arc::from([]),
     );
-
     assert_eq!(
         folded.transforms.summary().input_rows,
-        wrap_snapshot.line_count(),
+        wrap.line_count(),
         "折叠含多个 excerpt 的文件后输入行仍必须精确覆盖换行投影"
     );
-    let after = block_placements(&folded);
     assert!(middle_gaps(&folded).is_empty());
-    assert_eq!(after.len(), 5, "折叠后 B 合并为一个整文件折叠块");
+    assert_eq!(
+        block_placements(&folded).len(),
+        5,
+        "折叠后 B 合并为一个整文件折叠块"
+    );
 }
 
 #[gpui::test]
@@ -431,18 +415,16 @@ fn out_of_range_wrap_row_fails_explicitly(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let buffer = language_buffer("src/a.rs", "a0\na1\n", cx);
     let combined = cx.new(|cx| MultiBuffer::singleton(buffer, cx));
-    let (_, snapshot) = cx.update_entity(&combined, |buffer, cx| buffer.subscribe_and_snapshot(cx));
+    let (_, snapshot) = combined.update(cx, MultiBuffer::subscribe_and_snapshot);
     let display = cx.new(|cx| DisplayMap::new(snapshot, cx));
-    let display_snapshot = cx.update_entity(&display, |map, cx| map.snapshot(cx));
-    let wrap_snapshot = display_snapshot.wrap_snapshot().clone();
+    let wrap = snap(&display, cx).wrap_snapshot().clone();
     let block = BlockSnapshot::new(
-        wrap_snapshot.clone(),
+        wrap.clone(),
         &Arc::new(HashSet::new()),
         &Arc::from([]),
         &Arc::from([]),
     );
-
-    let out_of_range = wrap_snapshot.line_count();
+    let out_of_range = wrap.line_count();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         block.projected_wrap_row_to_display_row(out_of_range)
     }));
@@ -452,42 +434,32 @@ fn out_of_range_wrap_row_fails_explicitly(cx: &mut TestAppContext) {
     );
 }
 
-/// 回归：组合文档中折叠某个文件后再编辑源文本，块锚点在前缀与后缀之间重定位，
-/// 块投影的输入行必须始终精确覆盖换行投影。
+/// 回归：组合文档中折叠某个文件后再编辑源文本，块投影的输入行必须始终精确覆盖换行投影。
 #[gpui::test]
 fn editing_a_folded_composite_document_keeps_block_input_coverage(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let first = language_buffer("src/a.rs", "a0\na1\na2\na3\n", cx);
-    let middle = language_buffer("src/b.rs", "b0\nb1\nb2\nb3\nb4\n", cx);
-    let last = language_buffer("src/c.rs", "c0\nc1\nc2\nc3\n", cx);
-    let combined = cx.new(MultiBuffer::empty);
-    cx.update_entity(&combined, |buffer, cx| {
-        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(first, 0..4, cx)], cx);
-        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(middle.clone(), 0..5, cx)], cx);
-        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(last.clone(), 0..4, cx)], cx);
-    });
-    let (subscription, snapshot) =
-        cx.update_entity(&combined, |buffer, cx| buffer.subscribe_and_snapshot(cx));
-    let display = cx.new(|cx| DisplayMap::new(snapshot, cx));
-    display.update(cx, |map, cx| {
-        map.set_multi_buffer(combined.clone(), subscription, cx)
-    });
-    let _ = display.update(cx, |map, cx| map.snapshot(cx));
-    let middle_path = cx.read_entity(&middle, |buffer, _| buffer.file_path().unwrap());
+    let (_, display, sources) = setup_multi(
+        cx,
+        &[
+            ("src/a.rs", "a0\na1\na2\na3\n", &line_range(0..4)),
+            ("src/b.rs", "b0\nb1\nb2\nb3\nb4\n", &line_range(0..5)),
+            ("src/c.rs", "c0\nc1\nc2\nc3\n", &line_range(0..4)),
+        ],
+        false,
+    );
+    let _ = snap(&display, cx);
+    let middle_path = cx.read_entity(&sources[1], |b, _| b.file_path().unwrap());
 
-    display.update(cx, |map, cx| {
-        map.set_files_folded([middle_path.clone()], true, cx)
-    });
-    let _ = display.update(cx, |map, cx| map.snapshot(cx));
+    set_folded(&display, [middle_path.clone()], true, cx);
+    let _ = snap(&display, cx);
 
     for text in ["b0\nb1\nb2\nb3\nb4\nbX\n", "b0\nb2\n", "b0\nb1\nb2\nb3\n"] {
-        cx.update_entity(&middle, |buffer, cx| {
+        sources[1].update(cx, |buffer, cx| {
             buffer
                 .replace_text(text.to_owned(), cx)
                 .expect("外部更新应成功");
         });
         cx.run_until_parked();
-        let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
+        let snapshot = snap(&display, cx);
         assert_eq!(
             snapshot.block_snapshot.transforms.summary().input_rows,
             snapshot.wrap_snapshot().line_count(),
@@ -495,18 +467,16 @@ fn editing_a_folded_composite_document_keeps_block_input_coverage(cx: &mut TestA
         );
     }
 
-    display.update(cx, |map, cx| {
-        map.set_files_folded([middle_path.clone()], false, cx)
-    });
-    let _ = display.update(cx, |map, cx| map.snapshot(cx));
+    set_folded(&display, [middle_path], false, cx);
+    let _ = snap(&display, cx);
 
-    cx.update_entity(&last, |buffer, cx| {
+    sources[2].update(cx, |buffer, cx| {
         buffer
             .replace_text("c0\nc1\nc2\nc3\nc4\n".to_owned(), cx)
             .expect("外部更新应成功");
     });
     cx.run_until_parked();
-    let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
+    let snapshot = snap(&display, cx);
     assert_eq!(
         snapshot.block_snapshot.transforms.summary().input_rows,
         snapshot.wrap_snapshot().line_count(),
@@ -516,43 +486,23 @@ fn editing_a_folded_composite_document_keeps_block_input_coverage(cx: &mut TestA
 
 #[gpui::test]
 fn block_patch_preserves_unaffected_headers_after_edit_and_removal(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    use zcv_text::{ByteOffset, Edit, TransactionMetadata};
-    let first = language_buffer("src/a.rs", "a0\na1\n", cx);
-    let middle = language_buffer("src/b.rs", "b0\nb1\n", cx);
-    let last = language_buffer("src/c.rs", "c0\nc1\n", cx);
-    let multi = cx.new(MultiBuffer::empty);
-    multi.update(cx, |buffer, cx| {
-        for source in [first, middle.clone(), last] {
-            buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(source, 0..2, cx)], cx);
-        }
-    });
-    let (subscription, snapshot) = multi.update(cx, MultiBuffer::subscribe_and_snapshot);
-    let display = cx.new(|cx| {
-        let mut map = DisplayMap::new(snapshot, cx);
-        map.set_multi_buffer(multi.clone(), subscription, cx);
-        map
-    });
-    let before = display.update(cx, |map, cx| map.snapshot(cx));
-    let last_header = block_placements(&before.block_snapshot)
-        .last()
-        .unwrap()
-        .clone();
-    middle.update(cx, |source, cx| {
-        source
-            .edit(
-                [Edit::insert(ByteOffset::new(1), "\ninserted\n").unwrap()],
-                TransactionMetadata::default(),
-                cx,
-            )
-            .unwrap()
-    });
+    let (multi, display, sources) = setup_multi(
+        cx,
+        &[
+            ("src/a.rs", "a0\na1\n", &line_range(0..2)),
+            ("src/b.rs", "b0\nb1\n", &line_range(0..2)),
+            ("src/c.rs", "c0\nc1\n", &line_range(0..2)),
+        ],
+        false,
+    );
+    let last_header = last_block(&snap(&display, cx));
+    edit_source(
+        &sources[1],
+        [Edit::insert(ByteOffset::new(1), "\ninserted\n").unwrap()],
+        cx,
+    );
     cx.run_until_parked();
-    let edited = display.update(cx, |map, cx| map.snapshot(cx));
-    let edited_header = block_placements(&edited.block_snapshot)
-        .last()
-        .unwrap()
-        .clone();
+    let edited_header = last_block(&snap(&display, cx));
     assert!(
         Arc::ptr_eq(&last_header, &edited_header),
         "局部源编辑必须保留未变化的后缀块"
@@ -560,11 +510,8 @@ fn block_patch_preserves_unaffected_headers_after_edit_and_removal(cx: &mut Test
     multi.update(cx, |buffer, cx| {
         buffer.remove_excerpts_for_path(Path::new("src/a.rs"), cx)
     });
-    let removed = display.update(cx, |map, cx| map.snapshot(cx));
-    let removed_header = block_placements(&removed.block_snapshot)
-        .last()
-        .unwrap()
-        .clone();
+    let removed = snap(&display, cx);
+    let removed_header = last_block(&removed);
     assert!(
         Arc::ptr_eq(&last_header, &removed_header),
         "删除前面的文件不得重建后缀块身份"
@@ -575,122 +522,61 @@ fn block_patch_preserves_unaffected_headers_after_edit_and_removal(cx: &mut Test
             .excerpt_for_placement(&removed_header)
             .unwrap()
             .path(),
-        std::path::Path::new("src/c.rs"),
+        Path::new("src/c.rs"),
         "稳定块 Anchor 必须解析到原来的文件"
     );
-    let fresh = BlockSnapshot::new(
-        removed.wrap_snapshot().clone(),
-        &Arc::new(HashSet::new()),
-        &Arc::from([]),
-        &Arc::from([]),
-    );
-    let rows = |snapshot: &BlockSnapshot| {
-        let mut cursor = snapshot.rows(DisplayRow::ZERO, snapshot.line_count());
-        iter::from_fn(|| cursor.next()).collect::<Vec<_>>()
-    };
-    assert_eq!(
-        rows(&removed.block_snapshot),
-        rows(&fresh),
-        "增量投影必须与当前快照的完整构造相同"
-    );
+    assert_current_projection(&removed.block_snapshot);
 }
 
 #[gpui::test]
 fn block_patches_cover_disjoint_edits_wraps_and_window_changes(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    use zcv_text::{ByteOffset, Edit, TransactionMetadata};
-    let sources: Vec<_> = (0..4)
+    let texts: Vec<String> = (0..4)
         .map(|file| {
-            language_buffer(
-                &format!("src/{file}.rs"),
-                &(0..40)
-                    .map(|row| format!("{file}:{row}\t{}\n", "中文 abc ".repeat(8)))
-                    .collect::<String>(),
-                cx,
-            )
+            (0..40)
+                .map(|row| format!("{file}:{row}\t{}\n", "中文 abc ".repeat(8)))
+                .collect()
         })
         .collect();
-    let multi = cx.new(MultiBuffer::empty);
-    multi.update(cx, |buffer, cx| {
-        for source in &sources {
-            buffer.set_excerpts_for_path(
-                vec![
-                    ExcerptRange::line_range(source.clone(), 0..10, cx),
-                    ExcerptRange::line_range(source.clone(), 28..35, cx),
-                ],
-                cx,
-            );
-        }
-    });
-    let (subscription, snapshot) = multi.update(cx, MultiBuffer::subscribe_and_snapshot);
-    let display = cx.new(|cx| {
-        let mut map = DisplayMap::new(snapshot, cx);
-        map.set_multi_buffer(multi.clone(), subscription, cx);
-        map
-    });
+    let names: Vec<String> = (0..4).map(|f| format!("src/{f}.rs")).collect();
+    let ranges = [0..10, 28..35];
+    let files: Vec<_> = names
+        .iter()
+        .zip(&texts)
+        .map(|(n, t)| (n.as_str(), t.as_str(), ranges.as_slice()))
+        .collect();
+    let (multi, display, sources) = setup_multi(cx, &files, false);
     cx.background_executor.set_block_on_ticks(0..=0);
-    display.update(cx, |map, cx| {
-        map.set_wrap_width(
-            Some(px(120.)),
-            font("Helvetica"),
-            px(16.),
-            &cx.text_system().clone(),
-            cx,
-        );
-    });
+    set_wrap(&display, 120., cx);
     let check = |cx: &mut TestAppContext| {
         cx.run_until_parked();
-        let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
-        let current = &snapshot.block_snapshot;
-        let fresh = BlockSnapshot::new(
-            snapshot.wrap_snapshot().clone(),
-            &current.folded_files,
-            &current.file_blocks,
-            &current.custom_blocks,
-        );
-        let rows = |snapshot: &BlockSnapshot| {
-            let mut cursor = snapshot.rows(DisplayRow::ZERO, snapshot.line_count());
-            iter::from_fn(|| cursor.next()).collect::<Vec<_>>()
-        };
+        let snapshot = snap(&display, cx);
+        assert_current_projection(&snapshot.block_snapshot);
         assert_eq!(
-            rows(current),
-            rows(&fresh),
-            "显示行和块来源必须与当前窗口一致"
-        );
-        assert_eq!(
-            current.transforms.summary().input_rows,
+            snapshot.block_snapshot.transforms.summary().input_rows,
             snapshot.wrap_snapshot().line_count()
         );
     };
     check(cx);
     for source in [&sources[0], &sources[2]] {
-        source.update(cx, |source, cx| {
-            source
-                .edit(
-                    [Edit::insert(ByteOffset::new(3), "\n插入的长行 abc def ghi\n").unwrap()],
-                    TransactionMetadata::default(),
-                    cx,
-                )
-                .unwrap();
-        });
+        edit_source(
+            source,
+            [Edit::insert(ByteOffset::new(3), "\n插入的长行 abc def ghi\n").unwrap()],
+            cx,
+        );
     }
     check(cx);
     let folded = [
-        cx.read_entity(&sources[0], |source, _| source.file_path().unwrap()),
-        cx.read_entity(&sources[2], |source, _| source.file_path().unwrap()),
+        cx.read_entity(&sources[0], |s, _| s.file_path().unwrap()),
+        cx.read_entity(&sources[2], |s, _| s.file_path().unwrap()),
     ];
-    display.update(cx, |map, cx| map.set_files_folded(folded.clone(), true, cx));
+    set_folded(&display, folded.clone(), true, cx);
     check(cx);
     for source in [&sources[2], &sources[3]] {
-        source.update(cx, |source, cx| {
-            source
-                .edit(
-                    [Edit::insert(ByteOffset::new(1), "\n再次插入\n").unwrap()],
-                    TransactionMetadata::default(),
-                    cx,
-                )
-                .unwrap();
-        });
+        edit_source(
+            source,
+            [Edit::insert(ByteOffset::new(1), "\n再次插入\n").unwrap()],
+            cx,
+        );
     }
     check(cx);
     multi.update(cx, |buffer, cx| {
@@ -708,35 +594,33 @@ fn block_patches_cover_disjoint_edits_wraps_and_window_changes(cx: &mut TestAppC
         );
     });
     check(cx);
-    display.update(cx, |map, cx| map.set_files_folded(folded, false, cx));
+    set_folded(&display, folded, false, cx);
     check(cx);
 }
 
 #[gpui::test]
 fn file_block_edits_share_incremental_projection_with_text_edits(cx: &mut TestAppContext) {
     use crate::file_blocks::FileBlockProperties;
-    use zcv_text::{ByteOffset, Edit, TransactionMetadata};
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let first = language_buffer("a.txt", "one\ntwo\nthree\n", cx);
-    let last = language_buffer("z.txt", "last\n", cx);
-    let multi = cx.new(MultiBuffer::empty_tree_ordered);
-    multi.update(cx, |buffer, cx| {
-        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(first.clone(), 0..3, cx)], cx);
-        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(last, 0..1, cx)], cx);
-    });
-    let (subscription, snapshot) = multi.update(cx, MultiBuffer::subscribe_and_snapshot);
+
+    let (_, display, sources) = setup_multi(
+        cx,
+        &[
+            ("a.txt", "one\ntwo\nthree\n", &line_range(0..3)),
+            ("z.txt", "last\n", &line_range(0..1)),
+        ],
+        true,
+    );
+    let snapshot = snap(&display, cx);
     let next = snapshot
+        .buffer_snapshot()
         .excerpts()
         .find(|excerpt| excerpt.path() == Path::new("z.txt"))
         .unwrap()
         .output_range()
         .start();
-    let anchor = snapshot.anchor_at(next, zcv_text::Affinity::Before);
-    let display = cx.new(|cx| {
-        let mut map = DisplayMap::new(snapshot, cx);
-        map.set_multi_buffer(multi.clone(), subscription, cx);
-        map
-    });
+    let anchor = snapshot
+        .buffer_snapshot()
+        .anchor_at(next, zcv_text::Affinity::Before);
     let file = |id, anchor, body_rows| FileBlock {
         id: FileBlockId(id),
         properties: FileBlockProperties {
@@ -764,45 +648,34 @@ fn file_block_edits_share_incremental_projection_with_text_edits(cx: &mut TestAp
         vec![file(3, anchor, 8), file(4, MultiBufferAnchor::Max, 4)],
         Vec::new(),
     ] {
-        display.update(cx, |map, cx| {
-            map.set_file_blocks(blocks.into(), cx);
-        });
-        let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
-        assert_current_projection(&snapshot.block_snapshot);
-        first.update(cx, |source, cx| {
-            source
-                .edit(
-                    [Edit::insert(ByteOffset::ZERO, "new\n").unwrap()],
-                    TransactionMetadata::default(),
-                    cx,
-                )
-                .unwrap();
-        });
-        let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
-        assert_current_projection(&snapshot.block_snapshot);
+        display.update(cx, |map, cx| map.set_file_blocks(blocks.into(), cx));
+        assert_current_projection(&snap(&display, cx).block_snapshot);
+        edit_source(
+            &sources[0],
+            [Edit::insert(ByteOffset::ZERO, "new\n").unwrap()],
+            cx,
+        );
+        assert_current_projection(&snap(&display, cx).block_snapshot);
     }
 }
 
 #[gpui::test]
 fn custom_blocks_support_above_below_priority_resize_and_file_folding(cx: &mut TestAppContext) {
     use crate::custom_blocks::{BlockPlacement, BlockStyle, CustomBlockProperties};
-    use gpui::{Empty, IntoElement};
-    use std::collections::{HashMap, HashSet};
 
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let source = language_buffer("a.txt", "line0\nline1\nline2\n", cx);
-    let multi = cx.new(MultiBuffer::empty_tree_ordered);
-    multi.update(cx, |buffer, cx| {
-        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(source, 0..3, cx)], cx);
-    });
-    let (subscription, snapshot) = multi.update(cx, MultiBuffer::subscribe_and_snapshot);
-    let line1_start = snapshot.line_start_byte(Line::new(1)).unwrap();
-    let line1_anchor = snapshot.anchor_at(line1_start, zcv_text::Affinity::Before);
-    let display = cx.new(|cx| {
-        let mut map = DisplayMap::new(snapshot, cx);
-        map.set_multi_buffer(multi.clone(), subscription, cx);
-        map
-    });
+    let (_, display, _) = setup_multi(
+        cx,
+        &[("a.txt", "line0\nline1\nline2\n", &line_range(0..3))],
+        true,
+    );
+    let init = snap(&display, cx);
+    let line1_start = init
+        .buffer_snapshot()
+        .line_start_byte(Line::new(1))
+        .unwrap();
+    let line1_anchor = init
+        .buffer_snapshot()
+        .anchor_at(line1_start, zcv_text::Affinity::Before);
 
     let make_block = |placement, priority, height| CustomBlockProperties {
         anchor: line1_anchor,
@@ -826,7 +699,7 @@ fn custom_blocks_support_above_below_priority_resize_and_file_folding(cx: &mut T
     });
     let (above_late, above_first, below_auto) = (ids[0], ids[1], ids[2]);
 
-    let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
+    let snapshot = snap(&display, cx);
     assert_current_projection(&snapshot.block_snapshot);
     assert_eq!(
         snapshot.custom_block_info(above_first),
@@ -843,11 +716,10 @@ fn custom_blocks_support_above_below_priority_resize_and_file_folding(cx: &mut T
     // MultiBuffer 含 2 行 BufferHeader + 3 行正文 = 5 行，叠加 3 个 1 行自定义块共 8 行。
     assert_eq!(snapshot.line_count(), 8);
 
-    let changed = display.update(cx, |map, cx| {
+    assert!(display.update(cx, |map, cx| {
         map.resize_blocks(HashMap::from([(below_auto, 3)]), cx)
-    });
-    assert!(changed);
-    let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
+    }));
+    let snapshot = snap(&display, cx);
     assert_current_projection(&snapshot.block_snapshot);
     assert_eq!(
         snapshot.custom_block_info(below_auto),
@@ -856,17 +728,13 @@ fn custom_blocks_support_above_below_priority_resize_and_file_folding(cx: &mut T
     assert_eq!(snapshot.line_count(), 10);
 
     // 关联文件折叠时自定义块随之隐藏，展开后恢复原高度与位置。
-    display.update(cx, |map, cx| {
-        map.set_files_folded([PathBuf::from("a.txt")], true, cx);
-    });
-    let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
+    set_folded(&display, [PathBuf::from("a.txt")], true, cx);
+    let snapshot = snap(&display, cx);
     assert_current_projection(&snapshot.block_snapshot);
     assert_eq!(snapshot.custom_block_info(below_auto), None);
 
-    display.update(cx, |map, cx| {
-        map.set_files_folded([PathBuf::from("a.txt")], false, cx);
-    });
-    let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
+    set_folded(&display, [PathBuf::from("a.txt")], false, cx);
+    let snapshot = snap(&display, cx);
     assert_current_projection(&snapshot.block_snapshot);
     assert_eq!(
         snapshot.custom_block_info(below_auto),
@@ -880,7 +748,7 @@ fn custom_blocks_support_above_below_priority_resize_and_file_folding(cx: &mut T
             cx,
         );
     });
-    let snapshot = display.update(cx, |map, cx| map.snapshot(cx));
+    let snapshot = snap(&display, cx);
     assert_current_projection(&snapshot.block_snapshot);
     assert_eq!(snapshot.line_count(), 5);
 }

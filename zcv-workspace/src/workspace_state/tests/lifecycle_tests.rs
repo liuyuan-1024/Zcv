@@ -1,17 +1,20 @@
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{EventEmitter, TestAppContext, VisualTestContext};
-use zcv_language::LanguageRegistry;
 use zcv_settings::UserSettings;
 
 use super::*;
-use crate::{Item, test_support::QuietWatcher};
+use crate::{
+    Item,
+    test_support::{empty_project_default, workspace_in_dir},
+};
 
 struct DirtyItem {
     focus: FocusHandle,
     dirty: Rc<Cell<bool>>,
     fail_save: bool,
 }
+
 impl EventEmitter<()> for DirtyItem {}
 impl Focusable for DirtyItem {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -51,23 +54,20 @@ impl Item for DirtyItem {
 }
 
 fn workspace(dir: &Path, window: &mut Window, cx: &mut Context<Workspace>) -> Workspace {
-    let project = cx.new(|cx| {
-        Project::empty_with_watcher(
-            Arc::new(LanguageRegistry::new()),
-            Arc::new(QuietWatcher),
-            cx,
-        )
-    });
-    crate::test_support::init_test_storage(cx);
-    Workspace::build(
-        project,
+    workspace_in_dir(
+        empty_project_default(cx),
         dir.to_path_buf(),
         dir.join("bounds.json"),
-        WindowZoom::default(),
         window,
         cx,
-        |_, _, _| {},
     )
+}
+
+fn set_autosave_off(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings {
+        autosave: AutosaveSetting::Off,
+        ..Default::default()
+    }));
 }
 
 fn add_dirty(
@@ -117,86 +117,83 @@ fn click_confirm(visual: &mut VisualTestContext, selector: &'static str) {
     visual.simulate_click(bounds.center(), gpui::Modifiers::none());
 }
 
+/// 关闭或替换工作区时，确认浮层的取消、保存、保存失败与显式放弃路径。
 #[gpui::test]
-fn replacing_workspace_with_autosave_off_can_be_cancelled(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    cx.set_global(SettingsStore::new(UserSettings {
-        autosave: AutosaveSetting::Off,
-        ..Default::default()
-    }));
-    let (owner, visual) = cx.add_window_view(|window, cx| workspace(dir.path(), window, cx));
-    let dirty = add_dirty(&owner, visual, false);
-    let result = prepare(&owner, visual, CloseIntent::ReplaceWorkspace);
-    assert_eq!(result.get(), None);
-    click_confirm(visual, "confirm-overlay-cancel");
-    visual.run_until_parked();
-    assert_eq!(result.get(), Some(false));
-    assert!(dirty.get());
-    assert!(
-        !crate::layout_state::path_in(dir.path(), &[]).exists(),
-        "取消不能提交替换布局"
-    );
-}
-
-#[gpui::test]
-fn closing_saves_dirty_items_before_committing_layout(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    cx.set_global(SettingsStore::new(UserSettings {
-        autosave: AutosaveSetting::Off,
-        ..Default::default()
-    }));
-    let (owner, visual) = cx.add_window_view(|window, cx| workspace(dir.path(), window, cx));
-    let dirty = add_dirty(&owner, visual, false);
-    let result = prepare(&owner, visual, CloseIntent::CloseWindow);
-    click_confirm(visual, "confirm-overlay-confirm");
-    visual.run_until_parked();
-    assert_eq!(result.get(), Some(true));
-    assert!(!dirty.get());
-    assert!(crate::layout_state::path_in(dir.path(), &[]).exists());
-    assert!(dir.path().join("bounds.json").exists());
-}
-
-#[gpui::test]
-fn saving_failure_prevents_workspace_destruction(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    cx.set_global(SettingsStore::new(UserSettings {
-        autosave: AutosaveSetting::Off,
-        ..Default::default()
-    }));
-    let (owner, visual) = cx.add_window_view(|window, cx| workspace(dir.path(), window, cx));
-    let dirty = add_dirty(&owner, visual, true);
-    let result = prepare(&owner, visual, CloseIntent::ReplaceWorkspace);
-    click_confirm(visual, "confirm-overlay-confirm");
-    visual.run_until_parked();
-    assert_eq!(result.get(), Some(false));
-    assert!(dirty.get());
-    assert!(!crate::layout_state::path_in(dir.path(), &[]).exists());
-}
-
-#[gpui::test]
-fn explicit_discard_allows_close_without_saving_content(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    cx.set_global(SettingsStore::new(UserSettings {
-        autosave: AutosaveSetting::Off,
-        ..Default::default()
-    }));
-    let (owner, visual) = cx.add_window_view(|window, cx| workspace(dir.path(), window, cx));
-    let dirty = add_dirty(&owner, visual, false);
-    let result = prepare(&owner, visual, CloseIntent::CloseWindow);
-    click_confirm(visual, "confirm-overlay-skip");
-    visual.run_until_parked();
-    assert_eq!(result.get(), Some(true));
-    assert!(dirty.get(), "放弃只授权关闭，不伪造文档保存点");
+fn close_confirm_overlay_paths_with_autosave_off(cx: &mut TestAppContext) {
+    set_autosave_off(cx);
+    let cases = [
+        // (intent, fail_save, button, expected_allowed, expected_dirty, expect_layout, expect_bounds)
+        (
+            CloseIntent::ReplaceWorkspace,
+            false,
+            "confirm-overlay-cancel",
+            false,
+            true,
+            false,
+            false,
+        ),
+        (
+            CloseIntent::CloseWindow,
+            false,
+            "confirm-overlay-confirm",
+            true,
+            false,
+            true,
+            true,
+        ),
+        (
+            CloseIntent::ReplaceWorkspace,
+            true,
+            "confirm-overlay-confirm",
+            false,
+            true,
+            false,
+            false,
+        ),
+        (
+            CloseIntent::CloseWindow,
+            false,
+            "confirm-overlay-skip",
+            true,
+            true,
+            true,
+            true,
+        ),
+    ];
+    for (
+        intent,
+        fail_save,
+        button,
+        expected_allowed,
+        expected_dirty,
+        expect_layout,
+        expect_bounds,
+    ) in cases
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let (owner, visual) = cx.add_window_view(|window, cx| workspace(dir.path(), window, cx));
+        let dirty = add_dirty(&owner, visual, fail_save);
+        let result = prepare(&owner, visual, intent);
+        assert_eq!(result.get(), None);
+        click_confirm(visual, button);
+        visual.run_until_parked();
+        assert_eq!(result.get(), Some(expected_allowed));
+        assert_eq!(dirty.get(), expected_dirty);
+        assert_eq!(
+            crate::layout_state::path_in(dir.path(), &[]).exists(),
+            expect_layout
+        );
+        if expect_bounds {
+            assert!(dir.path().join("bounds.json").exists());
+        }
+    }
 }
 
 #[gpui::test]
 fn quitting_checks_other_workspaces_before_allowing_exit(cx: &mut TestAppContext) {
+    set_autosave_off(cx);
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
-    cx.set_global(SettingsStore::new(UserSettings {
-        autosave: AutosaveSetting::Off,
-        ..Default::default()
-    }));
     let (_first, _) = cx.add_window_view(|window, cx| workspace(first.path(), window, cx));
     let (other, visual) = cx.add_window_view(|window, cx| workspace(second.path(), window, cx));
     let dirty = add_dirty(&other, visual, false);
@@ -217,24 +214,19 @@ fn quitting_checks_other_workspaces_before_allowing_exit(cx: &mut TestAppContext
 
 #[gpui::test]
 fn native_close_can_be_cancelled_and_retried(cx: &mut TestAppContext) {
+    set_autosave_off(cx);
     let dir = tempfile::tempdir().unwrap();
-    cx.set_global(SettingsStore::new(UserSettings {
-        autosave: AutosaveSetting::Off,
-        ..Default::default()
-    }));
     let (owner, visual) = cx.add_window_view(|window, cx| workspace(dir.path(), window, cx));
     let dirty = add_dirty(&owner, visual, false);
-    owner.update_in(visual, |workspace, window, cx| {
-        workspace.close_window(window, cx);
-        workspace.close_window(window, cx);
+    owner.update_in(visual, |ws, window, cx| {
+        ws.close_window(window, cx);
+        ws.close_window(window, cx);
     });
     visual.run_until_parked();
     click_confirm(visual, "confirm-overlay-cancel");
     visual.run_until_parked();
     assert!(dirty.get());
-    owner.update_in(visual, |workspace, window, cx| {
-        workspace.close_window(window, cx)
-    });
+    owner.update_in(visual, |ws, window, cx| ws.close_window(window, cx));
     visual.run_until_parked();
     click_confirm(visual, "confirm-overlay-confirm");
     visual.run_until_parked();
@@ -249,17 +241,21 @@ fn persistence_failure_prevents_close_and_can_be_retried(cx: &mut TestAppContext
     std::fs::write(&blocked, "不能作为目录").unwrap();
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let (owner, visual) = cx.add_window_view(|window, cx| {
-        let mut workspace = workspace(dir.path(), window, cx);
-        workspace.window_bounds_path = blocked.join("bounds.json");
-        workspace
+        let mut ws = workspace(dir.path(), window, cx);
+        ws.window_bounds_path = blocked.join("bounds.json");
+        ws
     });
-    let result = prepare(&owner, visual, CloseIntent::ReplaceWorkspace);
-    assert_eq!(result.get(), Some(false));
+    assert_eq!(
+        prepare(&owner, visual, CloseIntent::ReplaceWorkspace).get(),
+        Some(false)
+    );
     assert!(!crate::layout_state::path_in(dir.path(), &[]).exists());
-    owner.update(visual, |workspace, _| {
-        workspace.window_bounds_path = dir.path().join("bounds.json")
+    owner.update(visual, |ws, _| {
+        ws.window_bounds_path = dir.path().join("bounds.json")
     });
-    let result = prepare(&owner, visual, CloseIntent::ReplaceWorkspace);
-    assert_eq!(result.get(), Some(true));
+    assert_eq!(
+        prepare(&owner, visual, CloseIntent::ReplaceWorkspace).get(),
+        Some(true)
+    );
     assert!(crate::layout_state::path_in(dir.path(), &[]).exists());
 }

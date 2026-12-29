@@ -1,6 +1,6 @@
-use std::fs;
+use std::{cell::RefCell, fs, rc::Rc};
 
-use gpui::{AppContext, TestAppContext};
+use gpui::{AppContext, Entity, TestAppContext};
 
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{ByteOffset, Edit, TransactionMetadata};
@@ -11,100 +11,155 @@ use super::super::{
 };
 use crate::test_support::test_project;
 
-#[gpui::test]
-fn renaming_root_preserves_id_and_updates_display_label(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时目录");
-    let old_root = directory.path().join("old-root");
-    fs::create_dir_all(&old_root).expect("应创建根目录");
-    let old_file = old_root.join("same.txt");
-    fs::write(&old_file, "needle\n").expect("应创建文件");
-    let old_root = AbsolutePathBuf::canonicalize(&old_root)
-        .expect("旧根应可规范化")
+const TINY_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#;
+
+fn temp_project(cx: &mut TestAppContext) -> (tempfile::TempDir, PathBuf, Entity<Project>) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = AbsolutePathBuf::canonicalize(dir.path())
+        .unwrap()
         .into_path_buf();
-    let old_file = old_root.join("same.txt");
+    let project = test_project(root.clone(), cx);
+    (dir, root, project)
+}
+
+#[gpui::test]
+fn rename_root_files_languages_and_mixed_directories_preserve_open_documents(
+    cx: &mut TestAppContext,
+) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+
+    // 1. 根重命名保持 root id、更新标签并发出 WorktreeRootChanged 事件
+    let dir = tempfile::tempdir().unwrap();
+    let old_root = dir.path().join("old-root");
+    fs::create_dir_all(&old_root).unwrap();
+    fs::write(old_root.join("same.txt"), "needle\n").unwrap();
+    let old_root = AbsolutePathBuf::canonicalize(&old_root)
+        .unwrap()
+        .into_path_buf();
     let project = test_project(old_root.clone(), cx);
-    let root_id = cx.read_entity(&project, |project, _| {
-        project
-            .display_path_for_path(&old_file)
-            .expect("文件应属于根")
+    let root_id = cx.read_entity(&project, |p, _| {
+        p.display_path_for_path(&old_root.join("same.txt"))
+            .unwrap()
             .root()
             .id
     });
-    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let events = Rc::new(RefCell::new(Vec::new()));
     let sink = events.clone();
-    let _subscription = cx.update(|cx| {
+    let _sub = cx.update(|cx| {
         cx.subscribe(&project, move |_, event: &ProjectEvent, _| {
             if let ProjectEvent::WorktreeRootChanged { id, .. } = event {
                 sink.borrow_mut().push(*id);
             }
         })
     });
-
     let new_root = old_root.with_file_name("new-root");
     project
-        .update(cx, |project, cx| {
-            project.rename_path(&old_root, &new_root, cx)
-        })
-        .expect("根重命名应成功");
-    assert!(!old_root.exists());
-    let new_file = new_root.join("same.txt");
-    assert!(new_file.exists());
-    cx.read_entity(&project, |project, _| {
-        let display_path = project
-            .display_path_for_path(&new_file)
-            .expect("重命名后文件仍应属于根");
-        assert_eq!(display_path.root().id, root_id);
-        assert_eq!(display_path.relative().as_str(), "same.txt");
-        assert_eq!(display_path.root().label(), "new-root");
+        .update(cx, |p, cx| p.rename_path(&old_root, &new_root, cx))
+        .unwrap();
+    assert!(!old_root.exists() && new_root.join("same.txt").exists());
+    cx.read_entity(&project, |p, _| {
+        let dp = p.display_path_for_path(&new_root.join("same.txt")).unwrap();
+        assert_eq!(
+            (dp.root().id, dp.relative().as_str(), dp.root().label()),
+            (root_id, "same.txt", "new-root")
+        );
     });
     assert_eq!(events.borrow().as_slice(), &[root_id]);
-}
 
-#[gpui::test]
-fn renaming_file_keeps_open_buffer_indexed_by_new_path(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let old_path = directory.path().join("old.txt");
-    let new_path = directory.path().join("new.txt");
-    fs::write(&old_path, "content").expect("应创建测试文件");
-
-    let project = test_project(directory.path().to_path_buf(), cx);
-    let original = project.update(cx, |project, cx| {
-        project.open_buffer(&old_path, cx).expect("应打开测试文件")
-    });
+    // 2. 重命名文件保持已打开 buffer 索引，跨扩展名更新语言且不标脏
+    let (_dir, root, project) = temp_project(cx);
+    let (old_rs, new_py) = (root.join("old.rs"), root.join("new.py"));
+    fs::write(&old_rs, "hello\n").unwrap();
+    let source = project
+        .update(cx, |p, cx| p.open_buffer(&old_rs, cx))
+        .unwrap();
+    let ver = source.read_with(cx, |b, _| b.version());
     project
-        .update(cx, |project, cx| {
-            project.rename_path(&old_path, &new_path, cx)
-        })
-        .expect("应重命名测试文件");
-    let reopened = project.update(cx, |project, cx| {
+        .update(cx, |p, cx| p.rename_path(&old_rs, &new_py, cx))
+        .unwrap();
+    assert!(!old_rs.exists() && new_py.exists());
+    assert_eq!(
         project
-            .open_buffer(&new_path, cx)
-            .expect("应从新路径打开文件")
+            .update(cx, |p, cx| p.open_buffer(&new_py, cx))
+            .unwrap(),
+        source
+    );
+    source.read_with(cx, |b, _| {
+        assert_eq!(
+            (b.file_path(), b.version(), b.is_dirty(), b.language_name()),
+            (Some(new_py), ver, false, Some("Python"))
+        );
     });
 
-    assert_eq!(original, reopened);
-    assert!(!old_path.exists());
-    assert!(new_path.exists());
+    // 3. 混合目录重命名同时迁移文本与图像索引、保留脏编辑
+    let (_dir, root, project) = temp_project(cx);
+    let (old, new) = (root.join("old"), root.join("new"));
+    fs::create_dir(&old).unwrap();
+    fs::write(old.join("note.txt"), "原文\n").unwrap();
+    fs::write(old.join("image.svg"), TINY_SVG).unwrap();
+    let text = project
+        .update(cx, |p, cx| p.open_buffer(&old.join("note.txt"), cx))
+        .unwrap();
+    let image = project
+        .update(cx, |p, cx| p.open_image(&old.join("image.svg"), cx))
+        .unwrap();
+    text.update(cx, |t, cx| {
+        t.edit(
+            [Edit::insert(ByteOffset::ZERO, "未保存\n").unwrap()],
+            TransactionMetadata::default(),
+            cx,
+        )
+    })
+    .unwrap();
+    let ver = text.read_with(cx, |t, _| t.text_snapshot().version());
+    project
+        .update(cx, |p, cx| p.rename_path(&old, &new, cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        project
+            .update(cx, |p, cx| p.open_buffer(&new.join("note.txt"), cx))
+            .unwrap(),
+        text
+    );
+    assert_eq!(
+        project
+            .update(cx, |p, cx| p.open_image(&new.join("image.svg"), cx))
+            .unwrap(),
+        image
+    );
+    text.read_with(cx, |t, _| {
+        assert_eq!(t.text_snapshot().version(), ver);
+        assert!(t.is_dirty() && t.file_path() == Some(new.join("note.txt")));
+    });
+    image.read_with(cx, |i, _| {
+        assert!(i.path() == new.join("image.svg") && i.image().is_some())
+    });
+    project.read_with(cx, |p, _| {
+        assert!(
+            p.buffer_store.buffers_under_path(&old).is_empty()
+                && p.image_store.images_under_path(&old).is_empty()
+        );
+    });
 }
 
 #[gpui::test]
-fn creating_path_rejects_existing_file_and_directory_collisions(cx: &mut TestAppContext) {
+fn create_directory_primitives_and_trash_path_validation(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let file = directory.path().join("src/components/new.txt");
-    let folder = directory.path().join("assets/icons/new-folder");
-    let project = test_project(directory.path().to_path_buf(), cx);
+    let (_dir, root, project) = temp_project(cx);
 
+    // create_path 拒绝已有文件/目录冲突与父目录逃逸
+    let (file, folder) = (
+        root.join("src/components/new.txt"),
+        root.join("assets/icons/new-folder"),
+    );
     project
-        .update(cx, |project, cx| project.create_path(&file, false, cx))
-        .expect("应创建文件");
+        .update(cx, |p, cx| p.create_path(&file, false, cx))
+        .unwrap();
     project
-        .update(cx, |project, cx| project.create_path(&folder, true, cx))
-        .expect("应创建目录");
-    fs::write(&file, "existing content").expect("应写入已有文件内容");
-
+        .update(cx, |p, cx| p.create_path(&folder, true, cx))
+        .unwrap();
+    fs::write(&file, "existing content").unwrap();
     for (path, is_dir) in [
         (&file, false),
         (&file, true),
@@ -113,614 +168,411 @@ fn creating_path_rejects_existing_file_and_directory_collisions(cx: &mut TestApp
     ] {
         assert!(
             project
-                .update(cx, |project, cx| project.create_path(path, is_dir, cx))
-                .is_err(),
-            "不应覆盖已有条目：{}",
-            path.display()
+                .update(cx, |p, cx| p.create_path(path, is_dir, cx))
+                .is_err()
         );
     }
-    assert_eq!(
-        fs::read_to_string(&file).expect("应读取已有文件"),
-        "existing content",
-        "创建冲突不应改动已有文件内容"
-    );
-    assert!(folder.is_dir(), "创建冲突不应替换已有目录");
-
-    let unsafe_path = directory.path().join("../outside.txt");
+    assert!(fs::read_to_string(&file).unwrap() == "existing content" && folder.is_dir());
     assert!(
         project
-            .update(cx, |project, cx| {
-                project.create_path(&unsafe_path, false, cx)
-            })
-            .is_err(),
-        "不应允许父目录逃逸"
+            .update(cx, |p, cx| p.create_path(
+                &root.join("../outside.txt"),
+                false,
+                cx
+            ))
+            .is_err()
+    );
+
+    // trash_path 拒绝根目录与项目外路径
+    for path in [root.clone(), PathBuf::from("/outside/file.txt")] {
+        assert!(project.update(cx, |p, cx| p.trash_path(&path, cx)).is_err());
+    }
+
+    // missing_parent_dirs / create_dir_if_missing / remove_empty_dir
+    let existing = root.join("existing");
+    fs::create_dir(&existing).unwrap();
+    let missing = cx.read_entity(&project, |p, _| {
+        p.missing_parent_dirs(&existing.join("a/b/c.rs"))
+    });
+    assert_eq!(
+        missing,
+        vec![
+            AbsolutePathBuf::new(existing.join("a")).unwrap(),
+            AbsolutePathBuf::new(existing.join("a/b")).unwrap()
+        ]
+    );
+
+    let (dir_a, dir_b, blocker) = (
+        existing.join("a"),
+        existing.join("a/b"),
+        existing.join("blocker.txt"),
+    );
+    project
+        .update(cx, |p, cx| p.create_dir_if_missing(&dir_b, cx))
+        .unwrap();
+    project
+        .update(cx, |p, cx| p.create_dir_if_missing(&dir_b, cx))
+        .unwrap();
+    fs::write(&blocker, "file").unwrap();
+    assert!(
+        project
+            .update(cx, |p, cx| p.create_dir_if_missing(&blocker, cx))
+            .is_err()
+    );
+
+    let keep = dir_a.join("keep.txt");
+    fs::write(&keep, "keep").unwrap();
+    project
+        .update(cx, |p, cx| p.remove_empty_dir(&dir_b, cx))
+        .unwrap();
+    assert!(!dir_b.exists());
+    project
+        .update(cx, |p, cx| p.remove_empty_dir(&dir_a, cx))
+        .unwrap();
+    assert!(dir_a.is_dir() && keep.is_file());
+    project
+        .update(cx, |p, cx| p.remove_empty_dir(&dir_b, cx))
+        .unwrap();
+    assert!(
+        project
+            .update(cx, |p, cx| p.remove_empty_dir(&root, cx))
+            .is_err()
     );
 }
 
 #[gpui::test]
-fn trashing_path_rejects_project_root_and_outside_entries(cx: &mut TestAppContext) {
+fn move_path_files_directories_overwrites_and_safety_guards(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let project = test_project(directory.path().to_path_buf(), cx);
 
-    for path in [
-        directory.path().to_path_buf(),
-        PathBuf::from("/outside/file.txt"),
-    ] {
-        assert!(
-            project
-                .update(cx, |project, cx| project.trash_path(&path, cx))
-                .is_err(),
-            "不应允许删除 {}",
-            path.display()
-        );
-    }
+    // 1. 跨目录移动保留已打开 buffer 索引
+    let (_dir, root, project) = temp_project(cx);
+    fs::create_dir(root.join("sub")).unwrap();
+    let (old_path, new_path) = (root.join("old.txt"), root.join("sub/new.txt"));
+    fs::write(&old_path, "content").unwrap();
+    let orig = project
+        .update(cx, |p, cx| p.open_buffer(&old_path, cx))
+        .unwrap();
+    project
+        .update(cx, |p, cx| p.move_path(&old_path, &new_path, false, cx))
+        .unwrap();
+    assert_eq!(
+        project
+            .update(cx, |p, cx| p.open_buffer(&new_path, cx))
+            .unwrap(),
+        orig
+    );
+    assert!(!old_path.exists() && new_path.exists());
+
+    // 2. 文件移动冲突拒绝与 overwrite 替换
+    let (src, dst) = (root.join("source.txt"), root.join("target.txt"));
+    fs::write(&src, "源内容").unwrap();
+    fs::write(&dst, "目标内容").unwrap();
+    assert!(
+        project
+            .update(cx, |p, cx| p.move_path(&src, &dst, false, cx))
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&dst).unwrap(), "目标内容");
+    project
+        .update(cx, |p, cx| p.move_path(&src, &dst, true, cx))
+        .unwrap();
+    assert!(!src.exists() && fs::read_to_string(&dst).unwrap() == "源内容");
+
+    // 3. 目录移动（无冲突与 overwrite 替换已有目录）
+    let (src_dir, dst_dir) = (root.join("src"), root.join("dest"));
+    fs::create_dir_all(src_dir.join("nested")).unwrap();
+    fs::write(src_dir.join("nested/file.txt"), "内容").unwrap();
+    project
+        .update(cx, |p, cx| p.move_path(&src_dir, &dst_dir, false, cx))
+        .unwrap();
+    assert!(
+        !src_dir.exists() && fs::read_to_string(dst_dir.join("nested/file.txt")).unwrap() == "内容"
+    );
+
+    let (src2, dst2) = (root.join("src2"), root.join("dest2"));
+    fs::create_dir_all(src2.join("nested")).unwrap();
+    fs::write(src2.join("nested/file.txt"), "新内容").unwrap();
+    fs::create_dir_all(dst2.join("old")).unwrap();
+    fs::write(dst2.join("old/legacy.txt"), "旧内容").unwrap();
+    project
+        .update(cx, |p, cx| p.move_path(&src2, &dst2, true, cx))
+        .unwrap();
+    assert!(
+        !src2.exists()
+            && fs::read_to_string(dst2.join("nested/file.txt")).unwrap() == "新内容"
+            && !dst2.join("old/legacy.txt").exists()
+    );
+
+    // 4. 拒绝移动到自身内部或自身祖先（即使 overwrite = true）
+    let guard = root.join("guard");
+    fs::create_dir_all(guard.join("sub")).unwrap();
+    fs::write(guard.join("file.txt"), "原有内容").unwrap();
+    fs::write(guard.join("sub/file.txt"), "源内容").unwrap();
+    let inside = guard.join("sub/x");
+    assert!(
+        project
+            .update(cx, |p, cx| p.move_path(&guard, &inside, false, cx))
+            .is_err()
+    );
+    assert!(guard.is_dir() && guard.join("file.txt").is_file() && !inside.exists());
+    assert!(
+        project
+            .update(cx, |p, cx| p.move_path(
+                &guard.join("sub"),
+                &guard,
+                true,
+                cx
+            ))
+            .is_err()
+    );
+    assert_eq!(
+        fs::read_to_string(guard.join("sub/file.txt")).unwrap(),
+        "源内容"
+    );
+    assert_eq!(
+        fs::read_to_string(guard.join("file.txt")).unwrap(),
+        "原有内容"
+    );
+
+    // 5. 覆盖已打开文本或图像目标在触碰磁盘前被拒绝
+    let (from_txt, to_txt) = (root.join("from.txt"), root.join("to.txt"));
+    fs::write(&from_txt, "source").unwrap();
+    fs::write(&to_txt, "target").unwrap();
+    let open_txt = project
+        .update(cx, |p, cx| p.open_buffer(&to_txt, cx))
+        .unwrap();
+    assert!(
+        project
+            .update(cx, |p, cx| p.move_path(&from_txt, &to_txt, true, cx))
+            .is_err()
+    );
+    assert_eq!(
+        (
+            fs::read_to_string(&from_txt).unwrap(),
+            fs::read_to_string(&to_txt).unwrap()
+        ),
+        ("source".to_owned(), "target".to_owned())
+    );
+    assert_eq!(open_txt.read_with(cx, |b, _| b.file_path()), Some(to_txt));
+
+    let (from_svg, to_svg) = (root.join("from.svg"), root.join("to.svg"));
+    fs::write(&from_svg, TINY_SVG).unwrap();
+    fs::write(&to_svg, TINY_SVG).unwrap();
+    let open_img = project
+        .update(cx, |p, cx| p.open_image(&to_svg, cx))
+        .unwrap();
+    assert!(
+        project
+            .update(cx, |p, cx| p.move_path(&from_svg, &to_svg, true, cx))
+            .is_err()
+    );
+    assert!(fs::read(&from_svg).unwrap() == TINY_SVG && fs::read(&to_svg).unwrap() == TINY_SVG);
+    assert_eq!(
+        open_img.read_with(cx, |i, _| i.path().to_path_buf()),
+        to_svg
+    );
 }
 
 #[gpui::test]
 async fn trashing_path_moves_file_to_system_trash_and_restores(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let file = directory.path().join("to-trash-and-restore.txt");
-    fs::write(&file, "recoverable content").expect("应创建测试文件");
-    let expected_path = AbsolutePathBuf::canonicalize(&file).expect("测试文件路径应可规范化");
-    let project = test_project(directory.path().to_path_buf(), cx);
-
-    let task = project
-        .update(cx, |project, cx| project.trash_path(&file, cx))
-        .expect("校验应通过");
-    let trash_id = task.await.expect("应移到系统废纸篓并返回 TrashId");
-
-    assert!(!file.exists(), "被删除文件应不再位于原路径");
-    assert_eq!(
-        cx.read_entity(&project, |project, _| project
-            .original_path_for_trash_id(trash_id)),
-        Some(expected_path.clone()),
-        "应能按 TrashId 查询原路径"
-    );
-
-    // 原位置存在冲突时拒绝覆盖，并保留 TrashId 供后续重试。
-    fs::write(&file, "collision content").expect("应创建冲突文件");
-    let collision = project
-        .update(cx, |project, cx| {
-            project.restore_trashed_entry(trash_id, cx)
-        })
-        .await;
-    assert!(
-        matches!(collision, Err(TrashRestoreError::Collision { .. })),
-        "原位置被占用时应返回 Collision，实际：{collision:?}"
-    );
-    assert_eq!(
-        fs::read_to_string(&file).expect("应保留冲突文件"),
-        "collision content"
-    );
-
-    // 移除冲突文件后重试恢复应成功，并消费 TrashId。
-    fs::remove_file(&file).expect("应移除冲突文件");
-    let restored = project
-        .update(cx, |project, cx| {
-            project.restore_trashed_entry(trash_id, cx)
-        })
+    let (_dir, root, project) = temp_project(cx);
+    let file = root.join("to-trash-and-restore.txt");
+    fs::write(&file, "recoverable content").unwrap();
+    let expected = AbsolutePathBuf::canonicalize(&file).unwrap();
+    let trash_id = project
+        .update(cx, |p, cx| p.trash_path(&file, cx))
+        .unwrap()
         .await
-        .expect("移除冲突后应能从回收站恢复");
-    assert_eq!(restored, expected_path);
+        .unwrap();
+    assert!(!file.exists());
     assert_eq!(
-        fs::read_to_string(&file).expect("应读取恢复后的文件"),
-        "recoverable content"
-    );
-    assert!(
-        cx.read_entity(&project, |project, _| project
-            .original_path_for_trash_id(trash_id))
-            .is_none(),
-        "恢复成功后应清除 TrashId 登记"
+        cx.read_entity(&project, |p, _| p.original_path_for_trash_id(trash_id)),
+        Some(expected.clone())
     );
 
-    // 同一 TrashId 不可重复恢复。
-    let repeat = project
-        .update(cx, |project, cx| {
-            project.restore_trashed_entry(trash_id, cx)
-        })
+    fs::write(&file, "collision content").unwrap();
+    let collision = project
+        .update(cx, |p, cx| p.restore_trashed_entry(trash_id, cx))
         .await;
+    assert!(matches!(
+        collision,
+        Err(TrashRestoreError::Collision { .. })
+    ));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "collision content");
+
+    fs::remove_file(&file).unwrap();
+    let restored = project
+        .update(cx, |p, cx| p.restore_trashed_entry(trash_id, cx))
+        .await
+        .unwrap();
+    assert_eq!(restored, expected);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "recoverable content");
     assert!(
-        matches!(repeat, Err(TrashRestoreError::AlreadyRestored)),
-        "已消费的 TrashId 再次恢复应返回 AlreadyRestored，实际：{repeat:?}"
+        cx.read_entity(&project, |p, _| p.original_path_for_trash_id(trash_id))
+            .is_none()
+    );
+    let repeat = project
+        .update(cx, |p, cx| p.restore_trashed_entry(trash_id, cx))
+        .await;
+    assert!(matches!(repeat, Err(TrashRestoreError::AlreadyRestored)));
+}
+
+#[gpui::test]
+async fn pending_file_load_follows_a_project_rename(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let (_dir, root, project) = temp_project(cx);
+    let (old, new) = (root.join("old.txt"), root.join("new.txt"));
+    fs::write(&old, "hello\n").unwrap();
+    let loaded = project.update(cx, |p, cx| p.open_buffer_async(old.clone(), cx));
+    project
+        .update(cx, |p, cx| p.rename_path(&old, &new, cx))
+        .unwrap();
+    let source = loaded.await.unwrap();
+    assert_eq!(
+        source.read_with(cx, |b, _| b.file_path()),
+        Some(new.clone())
+    );
+    assert_eq!(
+        project.update(cx, |p, cx| p.open_buffer(&new, cx)).unwrap(),
+        source
     );
 }
 
 #[gpui::test]
-fn directory_primitives_support_idempotent_create_empty_remove_and_missing_parents(
+async fn copy_path_background_tasks_overwrites_external_imports_and_guards(
     cx: &mut TestAppContext,
 ) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let root = AbsolutePathBuf::canonicalize(directory.path())
-        .expect("根路径应可规范化")
-        .into_path_buf();
-    let existing = root.join("existing");
-    fs::create_dir(&existing).expect("应创建已有目录");
-    let project = test_project(root.clone(), cx);
+    let (_dir, root, project) = temp_project(cx);
 
-    // missing_parent_dirs 只返回尚不存在的祖先目录，按从浅到深排序。
-    let target_file = existing.join("a").join("b").join("c.rs");
-    let missing = cx.read_entity(&project, |project, _| {
-        project.missing_parent_dirs(&target_file)
-    });
+    // 1. 后台复制单文件与递归目录
+    let (src_f, dst_f) = (root.join("single.txt"), root.join("single-copy.txt"));
+    fs::write(&src_f, "内容").unwrap();
+    project
+        .update(cx, |p, cx| p.copy_path(&src_f, &dst_f, false, cx))
+        .unwrap()
+        .await
+        .unwrap();
+    assert!(src_f.is_file() && fs::read_to_string(&dst_f).unwrap() == "内容");
+
+    let (src_d, dst_d) = (root.join("src"), root.join("copy"));
+    fs::create_dir_all(src_d.join("嵌套")).unwrap();
+    fs::write(src_d.join("顶层.md"), "顶层内容").unwrap();
+    fs::write(src_d.join("嵌套/中文文件.txt"), "嵌套内容").unwrap();
+    project
+        .update(cx, |p, cx| p.copy_path(&src_d, &dst_d, false, cx))
+        .unwrap()
+        .await
+        .unwrap();
     assert_eq!(
-        missing,
-        vec![
-            AbsolutePathBuf::new(existing.join("a")).expect("绝对路径"),
-            AbsolutePathBuf::new(existing.join("a").join("b")).expect("绝对路径"),
-        ]
-    );
-
-    // create_dir_if_missing 幂等创建目录，遇到同名文件则报错。
-    let dir_a = existing.join("a");
-    let dir_b = dir_a.join("b");
-    project
-        .update(cx, |project, cx| project.create_dir_if_missing(&dir_b, cx))
-        .expect("应创建缺失目录");
-    project
-        .update(cx, |project, cx| project.create_dir_if_missing(&dir_b, cx))
-        .expect("目录已存在时应幂等成功");
-    let blocker = existing.join("blocker.txt");
-    fs::write(&blocker, "file").expect("应创建同名文件");
-    assert!(
-        project
-            .update(cx, |project, cx| {
-                project.create_dir_if_missing(&blocker, cx)
-            })
-            .is_err(),
-        "同名位置存在非目录条目时应拒绝"
-    );
-
-    // remove_empty_dir 仅在目录为空时删除；非空目录与不存在路径静默保留，根目录拒绝。
-    let keep = dir_a.join("keep.txt");
-    fs::write(&keep, "keep").expect("应创建保留文件");
-    project
-        .update(cx, |project, cx| project.remove_empty_dir(&dir_b, cx))
-        .expect("空目录应成功删除");
-    assert!(!dir_b.exists(), "空目录 b 应已删除");
-    project
-        .update(cx, |project, cx| project.remove_empty_dir(&dir_a, cx))
-        .expect("非空目录应静默保留");
-    assert!(dir_a.is_dir(), "非空目录 a 不应被删除");
-    assert!(keep.is_file(), "目录内的用户文件不应被误删");
-    project
-        .update(cx, |project, cx| project.remove_empty_dir(&dir_b, cx))
-        .expect("不存在路径应静默成功");
-    assert!(
-        project
-            .update(cx, |project, cx| project.remove_empty_dir(&root, cx))
-            .is_err(),
-        "不能删除项目根目录"
-    );
-}
-
-#[gpui::test]
-fn moving_file_across_directories_keeps_open_buffer_indexed_by_new_path(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let old_path = directory.path().join("old.txt");
-    let new_path = directory.path().join("sub").join("new.txt");
-    fs::create_dir(directory.path().join("sub")).expect("应创建子目录");
-    fs::write(&old_path, "content").expect("应创建测试文件");
-
-    let project = test_project(directory.path().to_path_buf(), cx);
-    let original = project.update(cx, |project, cx| {
-        project.open_buffer(&old_path, cx).expect("应打开测试文件")
-    });
-    project
-        .update(cx, |project, cx| {
-            project.move_path(&old_path, &new_path, false, cx)
-        })
-        .expect("应跨目录移动测试文件");
-    let reopened = project.update(cx, |project, cx| {
-        project
-            .open_buffer(&new_path, cx)
-            .expect("应从新路径打开文件")
-    });
-
-    assert_eq!(original, reopened);
-    assert!(!old_path.exists());
-    assert!(new_path.exists());
-}
-
-#[gpui::test]
-fn moving_directory_into_itself_is_rejected(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let dir = directory.path().join("dir");
-    fs::create_dir_all(dir.join("sub")).expect("应创建嵌套目录");
-    fs::write(dir.join("file.txt"), "内容").expect("应创建测试文件");
-    let project = test_project(directory.path().to_path_buf(), cx);
-
-    let destination = dir.join("sub").join("x");
-    assert!(
-        project
-            .update(cx, |project, cx| {
-                project.move_path(&dir, &destination, false, cx)
-            })
-            .is_err(),
-        "不应允许把目录移动到自身内部"
-    );
-    assert!(dir.is_dir(), "原目录应完好");
-    assert!(dir.join("file.txt").is_file(), "原目录内文件应完好");
-    assert!(!destination.exists(), "目标不应被创建");
-}
-
-#[gpui::test]
-fn moving_file_overwrites_or_rejects_existing_destination(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let source = directory.path().join("source.txt");
-    let target = directory.path().join("target.txt");
-    fs::write(&source, "源内容").expect("应创建源文件");
-    fs::write(&target, "目标内容").expect("应创建目标文件");
-    let project = test_project(directory.path().to_path_buf(), cx);
-
-    assert!(
-        project
-            .update(cx, |project, cx| {
-                project.move_path(&source, &target, false, cx)
-            })
-            .is_err(),
-        "无 overwrite 时冲突应被拒绝"
-    );
-    assert_eq!(
-        fs::read_to_string(&target).expect("应读取目标文件"),
-        "目标内容",
-        "冲突被拒后目标内容不应变化"
-    );
-
-    project
-        .update(cx, |project, cx| {
-            project.move_path(&source, &target, true, cx)
-        })
-        .expect("overwrite 时应替换目标文件");
-    assert_eq!(
-        fs::read_to_string(&target).expect("应读取目标文件"),
-        "源内容",
-        "替换后目标内容应为源内容"
-    );
-    assert!(!source.exists(), "源文件应已移走");
-}
-
-#[gpui::test]
-fn moving_directory_moves_nested_files(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let source_dir = directory.path().join("src");
-    let target_dir = directory.path().join("dest");
-    fs::create_dir_all(source_dir.join("nested")).expect("应创建嵌套目录");
-    fs::write(source_dir.join("nested").join("file.txt"), "内容").expect("应创建测试文件");
-    let project = test_project(directory.path().to_path_buf(), cx);
-
-    project
-        .update(cx, |project, cx| {
-            project.move_path(&source_dir, &target_dir, false, cx)
-        })
-        .expect("应移动目录");
-
-    assert!(!source_dir.exists(), "旧目录不应再存在");
-    assert_eq!(
-        fs::read_to_string(target_dir.join("nested").join("file.txt")).expect("应读取迁移后的文件"),
-        "内容"
-    );
-}
-
-#[gpui::test]
-fn moving_directory_with_overwrite_replaces_existing_directory(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let source_dir = directory.path().join("src");
-    let target_dir = directory.path().join("dest");
-    fs::create_dir_all(source_dir.join("nested")).expect("应创建源目录");
-    fs::write(source_dir.join("nested").join("file.txt"), "新内容").expect("应创建测试文件");
-    fs::create_dir_all(target_dir.join("old")).expect("应创建目标目录");
-    fs::write(target_dir.join("old").join("legacy.txt"), "旧内容").expect("应创建测试文件");
-    let project = test_project(directory.path().to_path_buf(), cx);
-
-    project
-        .update(cx, |project, cx| {
-            project.move_path(&source_dir, &target_dir, true, cx)
-        })
-        .expect("overwrite 时应替换目标目录");
-
-    assert!(!source_dir.exists(), "源目录应已移走");
-    assert_eq!(
-        fs::read_to_string(target_dir.join("nested").join("file.txt")).expect("应读取替换后的文件"),
-        "新内容"
-    );
-    assert!(
-        !target_dir.join("old").join("legacy.txt").exists(),
-        "目标目录原有内容应被移除"
-    );
-}
-
-#[gpui::test]
-async fn copying_directory_recursively_replicates_contents(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let source_dir = directory.path().join("src");
-    fs::create_dir_all(source_dir.join("嵌套")).expect("应创建嵌套目录");
-    fs::write(source_dir.join("顶层.md"), "顶层内容").expect("应创建测试文件");
-    fs::write(source_dir.join("嵌套").join("中文文件.txt"), "嵌套内容").expect("应创建测试文件");
-    let destination_dir = directory.path().join("copy");
-    let project = test_project(directory.path().to_path_buf(), cx);
-
-    let task = project
-        .update(cx, |project, cx| {
-            project.copy_path(&source_dir, &destination_dir, false, cx)
-        })
-        .expect("应复制目录");
-    // 复制本体在后台线程执行，await 任务后新路径才存在。
-    task.await.expect("复制任务应成功");
-
-    assert_eq!(
-        fs::read_to_string(destination_dir.join("顶层.md")).expect("应读取复制出的文件"),
+        fs::read_to_string(dst_d.join("顶层.md")).unwrap(),
         "顶层内容"
     );
     assert_eq!(
-        fs::read_to_string(destination_dir.join("嵌套").join("中文文件.txt"))
-            .expect("应读取复制出的文件"),
+        fs::read_to_string(dst_d.join("嵌套/中文文件.txt")).unwrap(),
         "嵌套内容"
     );
-    // 复制不改动源目录。
-    assert!(source_dir.join("嵌套").join("中文文件.txt").is_file());
-}
+    assert!(src_d.join("嵌套/中文文件.txt").is_file());
 
-#[gpui::test]
-fn copying_into_own_subtree_is_rejected(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let source_dir = directory.path().join("src");
-    fs::create_dir_all(&source_dir).expect("应创建源目录");
-    fs::write(source_dir.join("file.txt"), "内容").expect("应创建测试文件");
-    let project = test_project(directory.path().to_path_buf(), cx);
-
-    let destination = source_dir.join("copy");
+    // 2. 拒绝复制到自身子树、自身祖先及无 overwrite 冲突；overwrite 替换目标
     assert!(
         project
-            .update(cx, |project, cx| {
-                project.copy_path(&source_dir, &destination, false, cx)
-            })
-            .is_err(),
-        "不应允许把目录复制到自身内部"
-    );
-    assert!(!destination.exists(), "目标不应被创建");
-}
-
-#[gpui::test]
-fn copying_without_overwrite_rejects_existing_destination(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let source = directory.path().join("source.txt");
-    let destination = directory.path().join("destination.txt");
-    fs::write(&source, "源内容").expect("应创建源文件");
-    fs::write(&destination, "目标内容").expect("应创建目标文件");
-    let project = test_project(directory.path().to_path_buf(), cx);
-
-    assert!(
-        project
-            .update(cx, |project, cx| {
-                project.copy_path(&source, &destination, false, cx)
-            })
-            .is_err(),
-        "无 overwrite 时冲突应被拒绝"
-    );
-    assert_eq!(
-        fs::read_to_string(&destination).expect("应读取目标文件"),
-        "目标内容",
-        "冲突被拒后目标内容不应变化"
-    );
-    assert!(source.is_file(), "源文件不应被删除");
-}
-
-#[gpui::test]
-async fn copying_file_completes_in_background(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let source = directory.path().join("source.txt");
-    let destination = directory.path().join("destination.txt");
-    fs::write(&source, "内容").expect("应创建测试文件");
-    let project = test_project(directory.path().to_path_buf(), cx);
-
-    let task = project
-        .update(cx, |project, cx| {
-            project.copy_path(&source, &destination, false, cx)
-        })
-        .expect("应复制文件");
-    // 复制本体在后台线程执行，await 任务后新路径才存在。
-    task.await.expect("复制任务应成功");
-
-    assert_eq!(
-        fs::read_to_string(&destination).expect("应读取复制出的文件"),
-        "内容"
-    );
-    assert!(source.is_file(), "复制不删除源文件");
-}
-
-#[gpui::test]
-async fn copying_external_directory_into_project(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let project_dir = tempfile::tempdir().expect("应创建项目目录");
-    let external_dir = tempfile::tempdir().expect("应创建外部目录");
-    let source = external_dir.path().join("源目录");
-    fs::create_dir(&source).expect("应创建源目录");
-    fs::write(source.join("内容.txt"), "外部内容").expect("应创建外部文件");
-    let destination = project_dir.path().join("源目录");
-    let project = test_project(project_dir.path().to_path_buf(), cx);
-
-    assert!(
-        project
-            .update(cx, |project, cx| project.copy_path(
-                &source,
-                &destination,
+            .update(cx, |p, cx| p.copy_path(
+                &src_d,
+                &src_d.join("copy"),
                 false,
                 cx
             ))
-            .is_err(),
-        "项目内复制入口仍应要求项目内源路径"
+            .is_err()
     );
-    let task = project
-        .update(cx, |project, cx| {
-            project.copy_external_path(&source, &destination, false, cx)
-        })
-        .expect("外部复制入口应接收项目外源路径");
-    task.await.expect("应完成外部目录复制");
-
-    assert_eq!(
-        fs::read_to_string(destination.join("内容.txt")).expect("应读取导入文件"),
-        "外部内容"
-    );
-    assert!(source.join("内容.txt").exists(), "导入不移动源目录");
-}
-
-#[gpui::test]
-fn copying_external_path_rejects_target_outside_project(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let project_dir = tempfile::tempdir().expect("应创建项目目录");
-    let external_dir = tempfile::tempdir().expect("应创建外部目录");
-    let source = external_dir.path().join("source.txt");
-    fs::write(&source, "内容").expect("应创建外部文件");
-    let destination = external_dir.path().join("destination.txt");
-    let project = test_project(project_dir.path().to_path_buf(), cx);
-
+    assert!(!src_d.join("copy").exists());
     assert!(
         project
-            .update(cx, |project, cx| {
-                project.copy_external_path(&source, &destination, false, cx)
-            })
-            .is_err(),
-        "目标必须位于项目内"
+            .update(cx, |p, cx| p.copy_path(&src_d, &root, true, cx))
+            .is_err()
     );
-    assert!(!destination.exists());
-}
+    assert!(src_d.join("顶层.md").is_file());
 
-#[gpui::test]
-async fn copying_with_overwrite_replaces_existing_destination(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let source = directory.path().join("source.txt");
-    let destination = directory.path().join("destination.txt");
-    fs::write(&source, "新内容").expect("应创建源文件");
-    fs::write(&destination, "旧内容").expect("应创建目标文件");
-    let project = test_project(directory.path().to_path_buf(), cx);
+    let (ov_src, ov_dst) = (root.join("ov-src.txt"), root.join("ov-dst.txt"));
+    fs::write(&ov_src, "新内容").unwrap();
+    fs::write(&ov_dst, "旧内容").unwrap();
+    assert!(
+        project
+            .update(cx, |p, cx| p.copy_path(&ov_src, &ov_dst, false, cx))
+            .is_err()
+    );
+    assert!(ov_src.is_file() && fs::read_to_string(&ov_dst).unwrap() == "旧内容");
+    project
+        .update(cx, |p, cx| p.copy_path(&ov_src, &ov_dst, true, cx))
+        .unwrap()
+        .await
+        .unwrap();
+    assert!(ov_src.is_file() && fs::read_to_string(&ov_dst).unwrap() == "新内容");
 
-    let task = project
-        .update(cx, |project, cx| {
-            project.copy_path(&source, &destination, true, cx)
+    // 3. 外部目录导入（项目内入口拒绝项目外源；外部入口拒绝项目外目标）
+    let ext = tempfile::tempdir().unwrap();
+    let ext_dir = ext.path().join("源目录");
+    fs::create_dir(&ext_dir).unwrap();
+    fs::write(ext_dir.join("内容.txt"), "外部内容").unwrap();
+    let imported = root.join("源目录");
+    assert!(
+        project
+            .update(cx, |p, cx| p.copy_path(&ext_dir, &imported, false, cx))
+            .is_err()
+    );
+    project
+        .update(cx, |p, cx| {
+            p.copy_external_path(&ext_dir, &imported, false, cx)
         })
-        .expect("overwrite 时应替换目标文件");
-    task.await.expect("复制任务应成功");
-
-    assert_eq!(
-        fs::read_to_string(&destination).expect("应读取目标文件"),
-        "新内容",
-        "复制后目标内容应为源内容"
-    );
-    assert!(source.is_file(), "复制不删除源文件");
-}
-
-#[gpui::test]
-fn moving_directory_into_own_ancestor_is_rejected_even_with_overwrite(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let ancestor = directory.path().join("dir");
-    let source = ancestor.join("sub");
-    fs::create_dir_all(&source).expect("应创建源目录");
-    fs::write(source.join("file.txt"), "源内容").expect("应创建测试文件");
-    fs::write(ancestor.join("keep.txt"), "原有内容").expect("应创建测试文件");
-    let project = test_project(directory.path().to_path_buf(), cx);
-
-    // 目标是源的祖先目录；若不拦截，覆盖路径的「先删目标」会把源一起递归删掉。
-    let result = project.update(cx, |project, cx| {
-        project.move_path(&source, &ancestor, true, cx)
-    });
-    assert!(result.is_err(), "不应允许把条目移动到自身的祖先目录");
-    assert!(source.is_dir(), "源目录应完好");
-    assert_eq!(
-        fs::read_to_string(source.join("file.txt")).expect("应读取源目录内文件"),
-        "源内容",
-        "源目录内容不应被破坏"
-    );
-    assert_eq!(
-        fs::read_to_string(ancestor.join("keep.txt")).expect("应读取祖先目录原有文件"),
-        "原有内容",
-        "祖先目录原有内容不应被破坏"
-    );
-}
-
-#[gpui::test]
-fn copying_directory_into_own_ancestor_is_rejected(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let source = directory.path().join("src");
-    fs::create_dir_all(&source).expect("应创建源目录");
-    fs::write(source.join("file.txt"), "内容").expect("应创建测试文件");
-    let project = test_project(directory.path().to_path_buf(), cx);
-
-    // 目标是项目根（源的祖先）：即便允许覆盖也必须拒绝。
-    let destination = directory.path().to_path_buf();
-    let result = project.update(cx, |project, cx| {
-        project.copy_path(&source, &destination, true, cx)
-    });
-    assert!(result.is_err(), "不应允许把条目复制到自身的祖先目录");
-    assert!(source.join("file.txt").is_file(), "源目录内容应完好");
-}
-
-/// 复制失败的注入点选在同步入口（源不存在）：直接调内部函数验证失败路径。
-/// （copy_path 后台任务的失败同样从 `copy_entry_overwrite` 起源，覆盖同一条失败链。）
-#[test]
-fn failed_copy_preserves_existing_destination_and_leaves_no_tmp() {
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let source = directory.path().join("missing.txt");
-    let destination = directory.path().join("destination.txt");
-    fs::write(&destination, "目标内容").expect("应创建目标文件");
-
+        .unwrap()
+        .await
+        .unwrap();
     assert!(
-        copy_entry_overwrite(&source, &destination).is_err(),
-        "源不存在时复制应失败"
+        ext_dir.join("内容.txt").exists()
+            && fs::read_to_string(imported.join("内容.txt")).unwrap() == "外部内容"
     );
-    assert_eq!(
-        fs::read_to_string(&destination).expect("应读取目标文件"),
-        "目标内容",
-        "复制失败不应破坏原目标"
-    );
+
+    let ext_file = ext.path().join("source.txt");
+    let ext_dst = ext.path().join("destination.txt");
+    fs::write(&ext_file, "内容").unwrap();
     assert!(
-        !sibling_tmp_path(&destination).exists(),
-        "失败后不应残留临时文件"
+        project
+            .update(cx, |p, cx| p
+                .copy_external_path(&ext_file, &ext_dst, false, cx))
+            .is_err()
     );
+    assert!(!ext_dst.exists());
 }
 
 #[test]
-fn overwrite_copy_replaces_existing_file_and_directory() {
-    // 文件覆盖文件：目标内容被替换，源不动。
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let source_file = directory.path().join("source.txt");
-    let dest_file = directory.path().join("destination.txt");
-    fs::write(&source_file, "新内容").expect("应创建源文件");
-    fs::write(&dest_file, "旧内容").expect("应创建目标文件");
-    copy_entry_overwrite(&source_file, &dest_file).expect("应覆盖文件");
-    assert_eq!(
-        fs::read_to_string(&dest_file).expect("应读取目标文件"),
-        "新内容"
-    );
+fn copy_entry_overwrite_replaces_entries_and_preserves_target_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let dst = dir.path().join("destination.txt");
+    fs::write(&dst, "目标内容").unwrap();
+    assert!(copy_entry_overwrite(&dir.path().join("missing.txt"), &dst).is_err());
+    assert_eq!(fs::read_to_string(&dst).unwrap(), "目标内容");
+    assert!(!sibling_tmp_path(&dst).exists());
 
-    // 目录覆盖目录：旧内容被移除，新内容入位。
-    let source_dir = directory.path().join("source-dir");
-    let dest_dir = directory.path().join("destination-dir");
-    fs::create_dir_all(&source_dir).expect("应创建源目录");
-    fs::write(source_dir.join("new.txt"), "新目录内容").expect("应创建测试文件");
-    fs::create_dir_all(&dest_dir).expect("应创建目标目录");
-    fs::write(dest_dir.join("old.txt"), "旧目录内容").expect("应创建测试文件");
-    copy_entry_overwrite(&source_dir, &dest_dir).expect("应覆盖目录");
+    let src_f = dir.path().join("source.txt");
+    fs::write(&src_f, "新内容").unwrap();
+    copy_entry_overwrite(&src_f, &dst).unwrap();
+    assert_eq!(fs::read_to_string(&dst).unwrap(), "新内容");
+
+    let (src_d, dst_d) = (
+        dir.path().join("source-dir"),
+        dir.path().join("destination-dir"),
+    );
+    fs::create_dir_all(&src_d).unwrap();
+    fs::write(src_d.join("new.txt"), "新目录内容").unwrap();
+    fs::create_dir_all(&dst_d).unwrap();
+    fs::write(dst_d.join("old.txt"), "旧目录内容").unwrap();
+    copy_entry_overwrite(&src_d, &dst_d).unwrap();
     assert_eq!(
-        fs::read_to_string(dest_dir.join("new.txt")).expect("应读取替换后的文件"),
+        fs::read_to_string(dst_d.join("new.txt")).unwrap(),
         "新目录内容"
     );
-    assert!(!dest_dir.join("old.txt").exists(), "目标目录旧内容应被移除");
-    assert!(source_dir.join("new.txt").is_file(), "源目录不应被删除");
+    assert!(!dst_d.join("old.txt").exists() && src_d.join("new.txt").is_file());
 }
 
 #[cfg(unix)]
@@ -728,210 +580,15 @@ fn overwrite_copy_replaces_existing_file_and_directory() {
 fn copying_directory_with_ancestor_symlink_does_not_hang() {
     use super::super::fs_ops::copy_entry_recursive;
 
-    // 链接指向自身祖先目录（链接环）：按链接本身复制，不跟随目标、不挂死。
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let source_dir = directory.path().join("dir");
-    fs::create_dir_all(&source_dir).expect("应创建源目录");
-    fs::write(source_dir.join("real.txt"), "内容").expect("应创建测试文件");
-    std::os::unix::fs::symlink(directory.path(), source_dir.join("loop"))
-        .expect("应创建指向祖先目录的符号链接");
-    let destination = directory.path().join("copy");
-
-    copy_entry_recursive(&source_dir, &destination).expect("应完成含链接环的复制");
-
-    assert_eq!(
-        fs::read_to_string(destination.join("real.txt")).expect("应读取复制出的文件"),
-        "内容"
-    );
-    let link = destination.join("loop");
-    assert!(
-        link.symlink_metadata()
-            .expect("应读取链接元信息")
-            .file_type()
-            .is_symlink(),
-        "链接应按链接本身复制"
-    );
-    assert_eq!(
-        fs::read_link(&link).expect("应读取链接目标"),
-        directory.path().to_path_buf(),
-        "链接目标应保持原样"
-    );
-}
-
-#[gpui::test]
-fn rename_updates_source_document_without_a_workspace(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().unwrap();
-    let root = AbsolutePathBuf::canonicalize(directory.path())
-        .unwrap()
-        .into_path_buf();
-    let old = root.join("old.rs");
-    let new = root.join("new.py");
-    fs::write(&old, "hello\n").unwrap();
-    let project = test_project(root, cx);
-    let source = project
-        .update(cx, |project, cx| project.open_buffer(&old, cx))
-        .unwrap();
-    let version = source.read_with(cx, |buffer, _| buffer.version());
-    project
-        .update(cx, |project, cx| project.rename_path(&old, &new, cx))
-        .unwrap();
-    source.read_with(cx, |buffer, _| {
-        assert_eq!(buffer.file_path(), Some(new));
-        assert_eq!(buffer.version(), version);
-        assert!(!buffer.is_dirty());
-        assert_eq!(buffer.language_name(), Some("Python"));
-    });
-}
-
-#[gpui::test]
-async fn pending_file_load_follows_a_project_rename(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().unwrap();
-    let root = AbsolutePathBuf::canonicalize(directory.path())
-        .unwrap()
-        .into_path_buf();
-    let old = root.join("old.txt");
-    let new = root.join("new.txt");
-    fs::write(&old, "hello\n").unwrap();
-    let project = test_project(root, cx);
-    let loaded = project.update(cx, |project, cx| project.open_buffer_async(old.clone(), cx));
-    project
-        .update(cx, |project, cx| project.rename_path(&old, &new, cx))
-        .unwrap();
-    let source = loaded.await.unwrap();
-    assert_eq!(
-        source.read_with(cx, |buffer, _| buffer.file_path()),
-        Some(new.clone())
-    );
-    let reopened = project
-        .update(cx, |project, cx| project.open_buffer(&new, cx))
-        .unwrap();
-    assert_eq!(source, reopened);
-}
-
-#[gpui::test]
-fn moving_over_a_living_target_rejects_before_touching_disk(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().unwrap();
-    let root = AbsolutePathBuf::canonicalize(directory.path())
-        .unwrap()
-        .into_path_buf();
-    let from = root.join("source.txt");
-    let to = root.join("target.txt");
-    fs::write(&from, "source").unwrap();
-    fs::write(&to, "target").unwrap();
-    let project = test_project(root, cx);
-    let target = project
-        .update(cx, |project, cx| project.open_buffer(&to, cx))
-        .unwrap();
-    assert!(
-        project
-            .update(cx, |project, cx| project.move_path(&from, &to, true, cx))
-            .is_err()
-    );
-    assert_eq!(fs::read_to_string(&from).unwrap(), "source");
-    assert_eq!(fs::read_to_string(&to).unwrap(), "target");
-    assert_eq!(
-        target.read_with(cx, |buffer, _| buffer.file_path()),
-        Some(to)
-    );
-}
-
-#[gpui::test]
-fn mixed_directory_rename_preserves_documents_and_replaces_both_indexes(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().unwrap();
-    let root = AbsolutePathBuf::canonicalize(directory.path())
-        .unwrap()
-        .into_path_buf();
-    let old = root.join("old");
-    let new = root.join("new");
-    fs::create_dir(&old).unwrap();
-    fs::write(old.join("note.txt"), "原文\n").unwrap();
-    fs::write(
-        old.join("image.svg"),
-        br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#,
-    )
-    .unwrap();
-    let project = test_project(root, cx);
-    let text = project
-        .update(cx, |project, cx| {
-            project.open_buffer(&old.join("note.txt"), cx)
-        })
-        .unwrap();
-    let image = project
-        .update(cx, |project, cx| {
-            project.open_image(&old.join("image.svg"), cx)
-        })
-        .unwrap();
-    text.update(cx, |text, cx| {
-        text.edit(
-            [Edit::insert(ByteOffset::ZERO, "未保存\n").unwrap()],
-            TransactionMetadata::default(),
-            cx,
-        )
-    })
-    .unwrap();
-    let version = text.read_with(cx, |text, _| text.text_snapshot().version());
-    project
-        .update(cx, |project, cx| project.rename_path(&old, &new, cx))
-        .unwrap();
-    cx.run_until_parked();
-    assert_eq!(
-        project
-            .update(cx, |project, cx| project
-                .open_buffer(&new.join("note.txt"), cx))
-            .unwrap(),
-        text
-    );
-    assert_eq!(
-        project
-            .update(cx, |project, cx| project
-                .open_image(&new.join("image.svg"), cx))
-            .unwrap(),
-        image
-    );
-    text.read_with(cx, |text, _| {
-        assert_eq!(text.text_snapshot().version(), version);
-        assert!(text.is_dirty());
-        assert_eq!(text.file_path(), Some(new.join("note.txt")));
-    });
-    image.read_with(cx, |image, _| {
-        assert_eq!(image.path(), new.join("image.svg"));
-        assert!(image.image().is_some());
-    });
-    project.read_with(cx, |project, _| {
-        assert!(project.buffer_store.buffers_under_path(&old).is_empty());
-        assert!(project.image_store.images_under_path(&old).is_empty());
-    });
-}
-
-#[gpui::test]
-fn moving_over_a_living_image_rejects_before_touching_disk(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().unwrap();
-    let root = AbsolutePathBuf::canonicalize(directory.path())
-        .unwrap()
-        .into_path_buf();
-    let from = root.join("source.svg");
-    let to = root.join("target.svg");
-    let original = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#;
-    fs::write(&from, original).unwrap();
-    fs::write(&to, original).unwrap();
-    let project = test_project(root, cx);
-    let target = project
-        .update(cx, |project, cx| project.open_image(&to, cx))
-        .unwrap();
-    assert!(
-        project
-            .update(cx, |project, cx| project.move_path(&from, &to, true, cx))
-            .is_err()
-    );
-    assert_eq!(fs::read(&from).unwrap(), original);
-    assert_eq!(fs::read(&to).unwrap(), original);
-    assert_eq!(
-        target.read_with(cx, |image, _| image.path().to_path_buf()),
-        to
-    );
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("dir");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("real.txt"), "内容").unwrap();
+    std::os::unix::fs::symlink(dir.path(), src.join("loop")).unwrap();
+    let dst = dir.path().join("copy");
+    copy_entry_recursive(&src, &dst).unwrap();
+    assert_eq!(fs::read_to_string(dst.join("real.txt")).unwrap(), "内容");
+    let link = dst.join("loop");
+    assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+    assert_eq!(fs::read_link(&link).unwrap(), dir.path().to_path_buf());
 }

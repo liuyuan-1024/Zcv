@@ -15,10 +15,6 @@ use zcv_workspace::{PaneToolbarItemLocation, PaneToolbarItemView, WindowZoom, Wo
 use super::*;
 use crate::{FindToolbar, tests::support::TestWatcher};
 
-fn test_workspace(root: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) -> Workspace {
-    test_workspace_with_roots(vec![root], window, cx)
-}
-
 fn test_workspace_with_roots(
     roots: Vec<PathBuf>,
     window: &mut Window,
@@ -37,34 +33,77 @@ fn test_workspace_with_roots(
     Workspace::new_with_project(project, WindowZoom::default(), window, cx, |_, _, _| {})
 }
 
+fn setup_workspace(
+    cx: &mut TestAppContext,
+    roots: Vec<PathBuf>,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    cx.update(|cx| init(cx, Arc::new(LanguageRegistry::new())));
+    cx.add_window_view(move |window, cx| test_workspace_with_roots(roots, window, cx))
+}
+
+fn canonical_root(path: &std::path::Path) -> PathBuf {
+    AbsolutePathBuf::canonicalize(path)
+        .expect("根应可规范化")
+        .into_path_buf()
+}
+
+fn run_search_and_display_paths(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    query: &str,
+) -> (Entity<ProjectFindView>, Vec<PathBuf>) {
+    workspace.update_in(cx, |workspace, window, cx| {
+        deploy(workspace, None, window, cx)
+    });
+    let view = workspace.read_with(cx, project_find_view);
+    view.update_in(cx, |view, window, cx| {
+        view.run_search(
+            SearchQuery {
+                query: query.into(),
+                ..Default::default()
+            },
+            window,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let display_paths = view.update(cx, |view, cx| {
+        let snapshot = view.excerpts.update(cx, |buffer, cx| buffer.snapshot(cx));
+        snapshot
+            .excerpts()
+            .map(|excerpt| excerpt.display_path().to_path_buf())
+            .collect()
+    });
+    (view, display_paths)
+}
+
 #[gpui::test]
 fn reopening_project_find_reuses_view_and_focuses_query(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let registry = Arc::new(LanguageRegistry::new());
-    cx.update(|cx| init(cx, registry));
-    let (workspace, cx) = cx.add_window_view(move |window, cx| {
-        test_workspace(directory.path().to_path_buf(), window, cx)
-    });
+    let (workspace, cx) = setup_workspace(cx, vec![directory.path().to_path_buf()]);
     workspace.update_in(cx, |workspace, window, cx| {
         crate::install(workspace, window, cx);
         crate::deploy_project_find(workspace, window, cx);
     });
+    cx.run_until_parked();
     let view = workspace.read_with(cx, project_find_view);
     let bar = view.read_with(cx, |view, _| view.find_bar.clone());
     assert!(bar.read_with(cx, |bar, _| bar.has_target()));
+    assert_query_input_focused(&workspace, cx, "新建标签后");
 
+    // 焦点移回结果编辑器后，再次打开项目内查找应复用视图并重新聚焦查询框。
+    let results_focus = view.read_with(cx, |v, cx| v.results_editor.read(cx).focus_handle());
+    cx.update(|window, cx| window.focus(&results_focus, cx));
     workspace.update_in(cx, |workspace, window, cx| {
         crate::deploy_project_find(workspace, window, cx);
     });
-
     assert_eq!(workspace.read_with(cx, project_find_view), view);
-    let focus = bar.read_with(cx, |bar, cx| bar.query_focus_handle(cx));
-    cx.update(|window, _| assert!(focus.is_focused(window)));
+    assert_query_input_focused(&workspace, cx, "已有标签重新打开后");
 
     cx.dispatch_action(DeployProjectFind);
     assert_eq!(workspace.read_with(cx, project_find_view), view);
-    cx.update(|window, _| assert!(focus.is_focused(window)));
+    assert_query_input_focused(&workspace, cx, "动作触发后");
 }
 
 #[gpui::test]
@@ -121,76 +160,39 @@ fn project_find_folds_all_files_in_one_display_update(cx: &mut TestAppContext) {
             }
         })
     });
-    editor.update(cx, |editor, cx| editor.set_all_buffers_folded(true, cx));
-    cx.run_until_parked();
-    assert_eq!(events.get(), 1, "折叠全部文件只发布一次事件");
-    cx.read_entity(&editor, |editor, cx| {
-        assert!(ids.iter().all(|id| editor.is_buffer_folded(*id, cx)));
-    });
 
-    editor.update(cx, |editor, cx| editor.set_all_buffers_folded(true, cx));
-    cx.run_until_parked();
-    assert_eq!(events.get(), 1, "重复折叠不产生事件");
-
-    editor.update(cx, |editor, cx| editor.set_all_buffers_folded(false, cx));
-    cx.run_until_parked();
-    assert_eq!(events.get(), 2, "展开全部文件也只发布一次事件");
-    cx.read_entity(&editor, |editor, cx| {
-        assert!(ids.iter().all(|id| !editor.is_buffer_folded(*id, cx)));
-    });
+    for (fold, expected_events) in [(true, 1), (true, 1), (false, 2)] {
+        editor.update(cx, |editor, cx| editor.set_all_buffers_folded(fold, cx));
+        cx.run_until_parked();
+        assert_eq!(events.get(), expected_events);
+        cx.read_entity(&editor, |editor, cx| {
+            assert!(
+                ids.iter()
+                    .all(|id| editor.is_buffer_folded(*id, cx) == fold)
+            );
+        });
+    }
 }
 
 #[gpui::test]
 async fn project_find_orders_roots_by_root_id_not_absolute_path(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
+    let directory = tempfile::tempdir().unwrap();
     let later = directory.path().join("z-root");
     let earlier = directory.path().join("a-root");
-    fs::create_dir_all(&later).expect("应创建后加入的根");
-    fs::create_dir_all(&earlier).expect("应创建先加入的根");
-    fs::write(later.join("same.txt"), "needle\n").expect("应创建文件");
-    fs::write(earlier.join("same.txt"), "needle\n").expect("应创建文件");
-    let later = AbsolutePathBuf::canonicalize(&later)
-        .expect("根应可规范化")
-        .into_path_buf();
-    let earlier = AbsolutePathBuf::canonicalize(&earlier)
-        .expect("根应可规范化")
-        .into_path_buf();
-    cx.update(|cx| init(cx, Arc::new(LanguageRegistry::new())));
+    fs::create_dir_all(&later).unwrap();
+    fs::create_dir_all(&earlier).unwrap();
+    fs::write(later.join("same.txt"), "needle\n").unwrap();
+    fs::write(earlier.join("same.txt"), "needle\n").unwrap();
 
     // 根加入顺序与绝对路径字典序相反：先 z-root，后 a-root。
-    let (workspace, cx) = cx.add_window_view(move |window, cx| {
-        test_workspace_with_roots(vec![later, earlier], window, cx)
-    });
-    workspace.update_in(cx, |workspace, window, cx| {
-        deploy(workspace, None, window, cx)
-    });
-    let view = workspace.read_with(cx, project_find_view);
-    view.update_in(cx, |view, window, cx| {
-        view.run_search(
-            SearchQuery {
-                query: "needle".into(),
-                ..Default::default()
-            },
-            window,
-            cx,
-        )
-    });
-    cx.run_until_parked();
-
-    let display_paths = view.update(cx, |view, cx| {
-        let snapshot = view.excerpts.update(cx, |buffer, cx| buffer.snapshot(cx));
-        snapshot
-            .excerpts()
-            .map(|excerpt| excerpt.display_path().to_path_buf())
-            .collect::<Vec<_>>()
-    });
-    assert_eq!(display_paths.len(), 2);
+    let (workspace, cx) =
+        setup_workspace(cx, vec![canonical_root(&later), canonical_root(&earlier)]);
+    let (_, display_paths) = run_search_and_display_paths(&workspace, cx, "needle");
     assert_eq!(
         display_paths,
         vec![
             PathBuf::from("z-root/same.txt"),
-            PathBuf::from("a-root/same.txt"),
+            PathBuf::from("a-root/same.txt")
         ],
         "跨根结果必须按根 id 顺序装配，不能按绝对路径重排"
     );
@@ -198,46 +200,14 @@ async fn project_find_orders_roots_by_root_id_not_absolute_path(cx: &mut TestApp
 
 #[gpui::test]
 async fn nested_root_file_is_searched_exactly_once_by_inner_root(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
+    let directory = tempfile::tempdir().unwrap();
     let outer = directory.path().join("outer");
     let inner = outer.join("packages/app");
-    fs::create_dir_all(&inner).expect("应创建嵌套根");
-    fs::write(inner.join("same.txt"), "needle\n").expect("应创建文件");
-    let outer = AbsolutePathBuf::canonicalize(&outer)
-        .expect("根应可规范化")
-        .into_path_buf();
-    let inner = AbsolutePathBuf::canonicalize(&inner)
-        .expect("根应可规范化")
-        .into_path_buf();
-    cx.update(|cx| init(cx, Arc::new(LanguageRegistry::new())));
+    fs::create_dir_all(&inner).unwrap();
+    fs::write(inner.join("same.txt"), "needle\n").unwrap();
 
-    let (workspace, cx) = cx.add_window_view(move |window, cx| {
-        test_workspace_with_roots(vec![outer, inner], window, cx)
-    });
-    workspace.update_in(cx, |workspace, window, cx| {
-        deploy(workspace, None, window, cx)
-    });
-    let view = workspace.read_with(cx, project_find_view);
-    view.update_in(cx, |view, window, cx| {
-        view.run_search(
-            SearchQuery {
-                query: "needle".into(),
-                ..Default::default()
-            },
-            window,
-            cx,
-        )
-    });
-    cx.run_until_parked();
-
-    let display_paths = view.update(cx, |view, cx| {
-        let snapshot = view.excerpts.update(cx, |buffer, cx| buffer.snapshot(cx));
-        snapshot
-            .excerpts()
-            .map(|excerpt| excerpt.display_path().to_path_buf())
-            .collect::<Vec<_>>()
-    });
+    let (workspace, cx) = setup_workspace(cx, vec![canonical_root(&outer), canonical_root(&inner)]);
+    let (_, display_paths) = run_search_and_display_paths(&workspace, cx, "needle");
     assert_eq!(
         display_paths,
         vec![PathBuf::from("app/same.txt")],
@@ -247,43 +217,17 @@ async fn nested_root_file_is_searched_exactly_once_by_inner_root(cx: &mut TestAp
 
 #[gpui::test]
 async fn project_find_installs_background_loaded_results(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let root = AbsolutePathBuf::canonicalize(directory.path())
-        .expect("项目根应可规范化")
-        .into_path_buf();
-    fs::write(root.join("result.txt"), "needle\n").expect("应创建命中文件");
-    cx.update(|cx| init(cx, Arc::new(LanguageRegistry::new())));
+    let directory = tempfile::tempdir().unwrap();
+    let root = canonical_root(directory.path());
+    fs::write(root.join("result.txt"), "needle\n").unwrap();
 
-    let (workspace, cx) = cx.add_window_view(move |window, cx| test_workspace(root, window, cx));
-    workspace.update_in(cx, |workspace, window, cx| {
-        deploy(workspace, None, window, cx)
-    });
-    let view = workspace.read_with(cx, project_find_view);
-    view.update_in(cx, |view, window, cx| {
-        view.run_search(
-            SearchQuery {
-                query: "needle".into(),
-                ..Default::default()
-            },
-            window,
-            cx,
-        )
-    });
-    cx.run_until_parked();
-
+    let (workspace, cx) = setup_workspace(cx, vec![root]);
+    let (view, display_paths) = run_search_and_display_paths(&workspace, cx, "needle");
     assert_eq!(
         view.read_with(cx, |view, cx| SearchableItem::search_count(view, cx).0),
         1,
         "后台加载的命中文档应经唯一 Editor 管线展示"
     );
-    let display_paths = view.update(cx, |view, cx| {
-        let snapshot = view.excerpts.update(cx, |buffer, cx| buffer.snapshot(cx));
-        snapshot
-            .excerpts()
-            .map(|excerpt| excerpt.display_path().to_path_buf())
-            .collect::<Vec<_>>()
-    });
     assert_eq!(
         display_paths,
         vec![PathBuf::from("result.txt")],
@@ -292,68 +236,41 @@ async fn project_find_installs_background_loaded_results(cx: &mut TestAppContext
 }
 
 /// 回归：布局恢复出的项目内查找标签必须与 deploy 新建的一样接上工作区的打开订阅。
-///
-/// 漏接时点击「打开文件」与 alt-enter 都只发出事件而无人处理，表现为搜索结果无法打开文件。
 #[gpui::test]
 async fn restored_project_find_tab_opens_excerpt_files(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let root = AbsolutePathBuf::canonicalize(directory.path())
-        .expect("项目根应可规范化")
-        .into_path_buf();
+    let directory = tempfile::tempdir().unwrap();
+    let root = canonical_root(directory.path());
     let file = root.join("needle.txt");
-    fs::write(&file, "needle").expect("应创建测试文件");
-    // 打开文件经 ItemProvider 注册表分发，测试同样需要文本 Provider。
-    cx.update(|cx| init(cx, Arc::new(LanguageRegistry::new())));
+    fs::write(&file, "needle").unwrap();
 
-    let provider = ProjectFindSerializedItemProvider;
-    let (workspace, cx) = cx.add_window_view({
-        let root = root.clone();
-        move |window, cx| test_workspace(root, window, cx)
-    });
-
-    // 按布局恢复路径重建项目内查找标签，再像 restore_pane 一样放进 Pane。
+    let (workspace, cx) = setup_workspace(cx, vec![root]);
     let state = serde_json::to_value(ProjectFindState {
         query: "needle".into(),
         options: MatchOptions::default(),
     })
-    .expect("查找栏状态应可序列化");
+    .unwrap();
     let restored = workspace.update_in(cx, |workspace, window, cx| {
-        provider.restore(state, workspace.project().clone(), window, cx)
+        ProjectFindSerializedItemProvider.restore(state, workspace.project().clone(), window, cx)
     });
     let item = restored.await.expect("项目内查找标签应可恢复");
     workspace.update_in(cx, |workspace, window, cx| {
         workspace.open_item(item, window, cx)
     });
 
-    let view = cx.read_entity(&workspace, |workspace, cx| {
-        workspace
-            .active_pane()
-            .read(cx)
-            .tabs()
-            .find_map(|item| item.act_as::<ProjectFindView>(cx))
-            .expect("恢复出的标签应是项目内查找视图")
-    });
-
+    let view = workspace.read_with(cx, project_find_view);
     cx.read_entity(&view, |view, cx| {
         assert!(
             view.find_bar.read(cx).visible(),
             "恢复的标签应重新打开查找栏"
         );
-        assert_eq!(
-            view.find_bar.read(cx).query_text(cx),
-            "needle",
-            "查询状态应由共享查找栏恢复"
-        );
+        assert_eq!(view.find_bar.read(cx).query_text(cx), "needle");
     });
 
-    // 命中片段请求打开源文件：与点击「打开文件」和 alt-enter 发出的事件同一条路径。
     view.update(cx, |_, cx| {
         cx.emit(ProjectFindEvent::OpenExcerptsRequested(vec![
             ExcerptLocation {
                 path: file.clone(),
-                source_range: TextRange::new(ByteOffset::ZERO, ByteOffset::ZERO)
-                    .expect("同点源范围必须有效"),
+                source_range: TextRange::new(ByteOffset::ZERO, ByteOffset::ZERO).unwrap(),
             },
         ]));
     });
@@ -373,15 +290,11 @@ async fn restored_project_find_tab_opens_excerpt_files(cx: &mut TestAppContext) 
     });
 }
 
-/// 回归：项目内查找视图与其查找栏之间不得互相强引用。
-///
-/// 视图持有 FindBar，FindBar 又曾强持有视图作为搜索目标，构成环；
-/// 关闭标签/面板（不触发活动 Item 变化、因而不会清 target）时两者都无法释放。
-/// 目标改为弱句柄后，释放外部强引用即可让视图与查找栏一起释放。
+/// 回归：项目内查找视图与其查找栏之间不得互相强引用，关闭后应一起释放。
 #[gpui::test]
 fn project_find_view_and_find_bar_release_together(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
+    let directory = tempfile::tempdir().unwrap();
     let project = cx.new(|cx| {
         Project::new_with_watcher(
             vec![directory.path().to_path_buf()],
@@ -389,14 +302,13 @@ fn project_find_view_and_find_bar_release_together(cx: &mut TestAppContext) {
             Arc::new(LanguageRegistry::new()),
             cx,
         )
-        .expect("测试项目根目录应可规范化")
+        .unwrap()
     });
     let view = cx.new(|cx| ProjectFindView::new(project, cx));
     let find_bar = cx.read_entity(&view, |view, _| view.find_bar.clone());
     let weak_view = view.downgrade();
     let weak_find_bar = find_bar.downgrade();
 
-    // 模拟工具项激活：查找栏把视图登记为自搜索目标。
     let (_, visual) = cx.add_window_view(|window, cx| {
         let controls = cx.new(FindToolbar::<ProjectFindView>::new);
         let location = controls.update(cx, |controls, cx| {
@@ -410,11 +322,10 @@ fn project_find_view_and_find_bar_release_together(cx: &mut TestAppContext) {
 
     assert!(
         !find_bar.read_with(visual, |bar, _| bar.has_target()),
-        "工具栏释放时应解绑仍然存活的视图会话"
+        "工具栏释放时应解绑视图会话"
     );
     drop(find_bar);
     drop(view);
-    // 实体释放分多轮 effect 完成：逐轮刷新直到视图与查找栏都被回收。
     for _ in 0..4 {
         visual.update(|_, _| {});
         visual.run_until_parked();
@@ -422,60 +333,18 @@ fn project_find_view_and_find_bar_release_together(cx: &mut TestAppContext) {
 
     assert!(
         weak_view.upgrade().is_none(),
-        "视图在外部强引用释放后应被回收（不再被查找栏强持有）"
+        "视图在外部强引用释放后应被回收"
     );
     assert!(weak_find_bar.upgrade().is_none(), "查找栏应随视图一起释放");
 }
 
-/// 打开项目内查找后应直接聚焦查询输入框；Item 主焦点默认落在结果编辑器上。
-#[gpui::test]
-async fn deploying_project_find_focuses_query_input(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let root = AbsolutePathBuf::canonicalize(directory.path())
-        .expect("项目根应可规范化")
-        .into_path_buf();
-    cx.update(|cx| init(cx, Arc::new(LanguageRegistry::new())));
-
-    let (workspace, cx) = cx.add_window_view({
-        let root = root.clone();
-        move |window, cx| test_workspace(root, window, cx)
-    });
-
-    // 首次打开：新建项目内查找标签。
-    workspace.update_in(cx, |workspace, window, cx| {
-        deploy(workspace, None, window, cx);
-    });
-    cx.run_until_parked();
-    assert_query_input_focused(&workspace, cx, "新建标签后");
-
-    // 已有标签：先把焦点移回结果编辑器，再重新打开项目内查找。
-    let results_focus = cx.read_entity(&workspace, |workspace, cx| {
-        project_find_view(workspace, cx)
-            .read(cx)
-            .results_editor
-            .read(cx)
-            .focus_handle()
-    });
-    cx.update(|window, cx| window.focus(&results_focus, cx));
-    workspace.update_in(cx, |workspace, window, cx| {
-        deploy(workspace, None, window, cx);
-    });
-    cx.run_until_parked();
-    assert_query_input_focused(&workspace, cx, "已有标签重新打开后");
-}
-
 #[gpui::test]
 async fn cmd_f_in_project_find_results_reuses_project_query(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时项目目录");
-    let root = AbsolutePathBuf::canonicalize(directory.path())
-        .expect("项目根应可规范化")
-        .into_path_buf();
+    let directory = tempfile::tempdir().unwrap();
+    let root = canonical_root(directory.path());
     let result_path = root.join("result.txt");
-    cx.update(|cx| init(cx, Arc::new(LanguageRegistry::new())));
 
-    let (workspace, cx) = cx.add_window_view(move |window, cx| test_workspace(root, window, cx));
+    let (workspace, cx) = setup_workspace(cx, vec![root]);
     workspace.update_in(cx, |workspace, window, cx| {
         crate::install(workspace, window, cx);
         deploy(workspace, Some("alpha".into()), window, cx);
@@ -498,19 +367,14 @@ async fn cmd_f_in_project_find_results_reuses_project_query(cx: &mut TestAppCont
                 editor,
                 &SearchQuery {
                     query: "alpha".into(),
-                    case_sensitive: false,
-                    whole_word: false,
-                    regex: false,
+                    ..Default::default()
                 },
                 window,
                 cx,
             )
         });
     });
-    assert!(
-        view.read_with(cx, |view, cx| SearchableItem::search_count(view, cx).0) > 0,
-        "项目查询应先产生可聚焦的结果"
-    );
+    assert!(view.read_with(cx, |view, cx| SearchableItem::search_count(view, cx).0) > 0);
     let results_focus = view.read_with(cx, |view, cx| view.results_editor.read(cx).focus_handle());
     cx.update(|window, cx| window.focus(&results_focus, cx));
     cx.refresh().unwrap();
@@ -526,8 +390,8 @@ async fn cmd_f_in_project_find_results_reuses_project_query(cx: &mut TestAppCont
     cx.dispatch_action(DeployDocumentFind);
     cx.update(|window, _| assert!(query_focus.is_focused(window)));
     assert_eq!(
-        view.read_with(cx, |view, cx| view.find_bar.read(cx).query_text(cx)),
-        "alpha",
+        view.read_with(cx, |v, cx| v.find_bar.read(cx).query_text(cx)),
+        "alpha"
     );
 }
 

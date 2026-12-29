@@ -2,27 +2,6 @@ use gpui::{point, px, size};
 
 use super::*;
 
-#[test]
-fn reserves_at_least_four_line_number_digits() {
-    let dimensions = GutterDimensions::line_numbers_only(9, px(8.), px(3.));
-
-    assert_eq!(dimensions.crease_width, px(8.));
-    assert_eq!(dimensions.left_padding, px(8.));
-    assert_eq!(dimensions.right_padding, px(8.));
-    assert_eq!(dimensions.width, px(56.));
-    assert_eq!(dimensions.margin, px(3.));
-    assert_eq!(dimensions.full_width(), px(59.));
-}
-
-#[test]
-fn grows_after_the_reserved_digit_count_is_exceeded() {
-    let four_digits = GutterDimensions::line_numbers_only(9_999, px(8.), px(-3.));
-    let five_digits = GutterDimensions::line_numbers_only(10_000, px(8.), px(-3.));
-
-    assert_eq!(five_digits.width - four_digits.width, px(8.));
-    assert_eq!(five_digits.margin, px(3.));
-}
-
 fn test_row(display_row: usize, logical_line: usize, y: f32, has_number: bool) -> GutterRow {
     GutterRow {
         display_row: DisplayRow::new(display_row),
@@ -37,72 +16,32 @@ fn test_row(display_row: usize, logical_line: usize, y: f32, has_number: bool) -
 }
 
 #[test]
-fn position_maps_to_the_nearest_visible_gutter_row() {
-    let layout = GutterLayout {
-        bounds: Bounds::new(point(px(0.), px(0.)), size(px(48.), px(100.))),
-        line_height: px(20.),
-        rows: vec![test_row(0, 10, -5., true), test_row(1, 11, 15., true)],
-        crease_width: px(8.),
-    };
+fn gutter_dimensions_and_slot_ranges() {
+    // 至少预留 4 位行号宽度，超过 4 位按字宽增长。
+    let d = GutterDimensions::line_numbers_only(9, px(8.), px(3.));
+    assert_eq!(
+        (
+            d.crease_width,
+            d.left_padding,
+            d.right_padding,
+            d.width,
+            d.margin,
+            d.full_width()
+        ),
+        (px(8.), px(8.), px(8.), px(56.), px(3.), px(59.))
+    );
+    let four = GutterDimensions::line_numbers_only(9_999, px(8.), px(-3.));
+    let five = GutterDimensions::line_numbers_only(10_000, px(8.), px(-3.));
+    assert_eq!(five.width - four.width, px(8.));
+    assert_eq!(five.margin, px(3.));
 
-    assert_eq!(
-        layout.logical_line_for_position(point(px(4.), px(2.))),
-        Some(Line::new(10))
-    );
-    assert_eq!(
-        layout.logical_line_for_position(point(px(4.), px(22.))),
-        Some(Line::new(11))
-    );
-    assert_eq!(
-        layout.logical_line_for_position(point(px(60.), px(22.))),
-        None
-    );
-}
-
-#[test]
-fn exact_row_and_single_annotation_slot_hit_only_matching_row() {
-    let layout = GutterLayout {
-        bounds: Bounds::new(point(px(0.), px(0.)), size(px(72.), px(100.))),
-        line_height: px(20.),
-        rows: vec![test_row(0, 10, 0., true), test_row(1, 11, 20., true)],
-        crease_width: px(8.),
-    };
-
-    assert_eq!(
-        layout
-            .row_at(point(px(10.), px(10.)))
-            .map(|r| (r.display_row, r.logical_line)),
-        Some((DisplayRow::new(0), Line::new(10)))
-    );
-    assert_eq!(
-        layout
-            .row_at(point(px(10.), px(25.)))
-            .map(|r| (r.display_row, r.logical_line)),
-        Some((DisplayRow::new(1), Line::new(11)))
-    );
-    assert!(layout.row_at(point(px(10.), px(50.))).is_none());
-    // 单列槽位于 [ANNOTATION_SLOT_LEFT, ANNOTATION_SLOT_LEFT + ANNOTATION_SLOT) = [6, 22)
-    assert_eq!(layout.annotation_slot(point(px(5.), px(10.))), None);
-    assert_eq!(
-        layout.annotation_slot(point(px(6.), px(10.))),
-        Some(Line::new(10))
-    );
-    assert_eq!(
-        layout.annotation_slot(point(px(21.), px(25.))),
-        Some(Line::new(11))
-    );
-    assert_eq!(layout.annotation_slot(point(px(22.), px(10.))), None);
-    assert_eq!(layout.annotation_slot(point(px(14.), px(50.))), None);
-}
-
-#[test]
-fn gutter_dimensions_and_slot_ranges_share_single_geometry_source() {
+    // 标注槽宽度与 slot_x_range 共享单一几何源。
     let base = GutterDimensions::line_numbers_only(20, px(8.), px(2.));
-    let disabled = base.with_annotation_slot(false);
-    let enabled = base.with_annotation_slot(true);
-    assert_eq!(disabled.width, base.width);
-    assert_eq!(enabled.width, base.width + px(ANNOTATION_SLOT));
-
+    assert_eq!(base.with_annotation_slot(false).width, base.width);
+    assert_eq!(
+        base.with_annotation_slot(true).width,
+        base.width + px(ANNOTATION_SLOT)
+    );
     let layout = GutterLayout {
         bounds: Bounds::new(point(px(10.), px(0.)), size(px(80.), px(60.))),
         line_height: px(20.),
@@ -120,8 +59,56 @@ fn gutter_dimensions_and_slot_ranges_share_single_geometry_source() {
 }
 
 #[test]
-fn wrapped_display_rows_hit_every_visual_row_for_same_logical_line() {
+fn gutter_hit_testing_and_wrapped_rows() {
+    // 1. 最近可见行映射。
     let layout = GutterLayout {
+        bounds: Bounds::new(point(px(0.), px(0.)), size(px(48.), px(100.))),
+        line_height: px(20.),
+        rows: vec![test_row(0, 10, -5., true), test_row(1, 11, 15., true)],
+        crease_width: px(8.),
+    };
+    for (x, y, expected) in [
+        (4., 2., Some(Line::new(10))),
+        (4., 22., Some(Line::new(11))),
+        (60., 22., None),
+    ] {
+        assert_eq!(
+            layout.logical_line_for_position(point(px(x), px(y))),
+            expected
+        );
+    }
+
+    // 2. 精确行命中与单列标注槽 [ANNOTATION_SLOT_LEFT, ANNOTATION_SLOT_LEFT + ANNOTATION_SLOT) = [6, 22)。
+    let layout = GutterLayout {
+        bounds: Bounds::new(point(px(0.), px(0.)), size(px(72.), px(100.))),
+        line_height: px(20.),
+        rows: vec![test_row(0, 10, 0., true), test_row(1, 11, 20., true)],
+        crease_width: px(8.),
+    };
+    for (y, expected) in [
+        (10., Some((DisplayRow::new(0), Line::new(10)))),
+        (25., Some((DisplayRow::new(1), Line::new(11)))),
+        (50., None),
+    ] {
+        assert_eq!(
+            layout
+                .row_at(point(px(10.), px(y)))
+                .map(|r| (r.display_row, r.logical_line)),
+            expected
+        );
+    }
+    for (x, y, expected) in [
+        (5., 10., None),
+        (6., 10., Some(Line::new(10))),
+        (21., 25., Some(Line::new(11))),
+        (22., 10., None),
+        (14., 50., None),
+    ] {
+        assert_eq!(layout.annotation_slot(point(px(x), px(y))), expected);
+    }
+
+    // 3. 软换行显示行：所有视觉子行均映射到同一逻辑行。
+    let wrapped = GutterLayout {
         bounds: Bounds::new(point(px(0.), px(0.)), size(px(72.), px(120.))),
         line_height: px(20.),
         rows: vec![
@@ -132,46 +119,28 @@ fn wrapped_display_rows_hit_every_visual_row_for_same_logical_line() {
         ],
         crease_width: px(8.),
     };
-
+    for (y, expected) in [
+        (5., Some((DisplayRow::new(0), Line::new(3), true))),
+        (25., Some((DisplayRow::new(1), Line::new(3), false))),
+        (45., Some((DisplayRow::new(2), Line::new(3), false))),
+        (65., Some((DisplayRow::new(3), Line::new(4), true))),
+        (85., None),
+    ] {
+        assert_eq!(
+            wrapped.row_at(point(px(14.), px(y))).map(|r| (
+                r.display_row,
+                r.logical_line,
+                r.line_number.is_some()
+            )),
+            expected
+        );
+    }
     assert_eq!(
-        layout.row_at(point(px(14.), px(5.))).map(|r| (
-            r.display_row,
-            r.logical_line,
-            r.line_number.is_some()
-        )),
-        Some((DisplayRow::new(0), Line::new(3), true))
-    );
-    assert_eq!(
-        layout.row_at(point(px(14.), px(25.))).map(|r| (
-            r.display_row,
-            r.logical_line,
-            r.line_number.is_some()
-        )),
-        Some((DisplayRow::new(1), Line::new(3), false))
-    );
-    assert_eq!(
-        layout.row_at(point(px(14.), px(45.))).map(|r| (
-            r.display_row,
-            r.logical_line,
-            r.line_number.is_some()
-        )),
-        Some((DisplayRow::new(2), Line::new(3), false))
-    );
-    assert_eq!(
-        layout.row_at(point(px(14.), px(65.))).map(|r| (
-            r.display_row,
-            r.logical_line,
-            r.line_number.is_some()
-        )),
-        Some((DisplayRow::new(3), Line::new(4), true))
-    );
-    assert_eq!(
-        layout.annotation_slot(point(px(14.), px(45.))),
+        wrapped.annotation_slot(point(px(14.), px(45.))),
         Some(Line::new(3))
     );
     assert_eq!(
-        layout.logical_line_for_position(point(px(14.), px(45.))),
+        wrapped.logical_line_for_position(point(px(14.), px(45.))),
         Some(Line::new(3))
     );
-    assert!(layout.row_at(point(px(14.), px(85.))).is_none());
 }

@@ -1,11 +1,10 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{iter, path::PathBuf, sync::Arc};
 
-use gpui::{AppContext, Empty, TestAppContext, TextSystem, WindowTextSystem, rgba};
+use gpui::{AppContext, Empty, Rgba, TestAppContext, TextSystem, WindowTextSystem, rgba};
 
-use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
+use zcv_language::LanguageRegistry;
 use zcv_multi_buffer::{MultiBuffer, MultiBufferOffset, MultiBufferRange, MultiBufferSnapshot};
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_text::{Buffer, BufferConfig};
 use zcv_theme::typography;
 use zcv_ui::selection::{ALL_STRAIGHT, SelectionSegmentShape};
 
@@ -17,30 +16,37 @@ use crate::{
         selection::layout_line_background_fragments,
         text::{composite_background, shape_text_piece, text_run_with_contrast},
     },
-    view::EditorPresentation,
 };
+
+fn ligature_text_system() -> WindowTextSystem {
+    WindowTextSystem::new(Arc::new(TextSystem::new(Arc::new(
+        ligature_text_system::LigatureTextSystem,
+    ))))
+}
+
+fn plain_run(len: usize, color: Rgba) -> TextRun {
+    TextRun {
+        len,
+        font: typography::content_font(),
+        color: color.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    }
+}
 
 fn expanded_diff_snapshot(old: &str, new: &str, cx: &mut TestAppContext) -> MultiBufferSnapshot {
     use zcv_buffer_diff::{BufferDiff, BufferDiffInput};
     use zcv_multi_buffer::{DiffExcerptRanges, DiffFile};
 
     let registry = Arc::new(LanguageRegistry::new());
-    let working = cx.new(|cx| {
-        LanguageBuffer::new(
-            Buffer::from_text(new.into(), BufferConfig::default()).unwrap(),
-            Some(FileHandle::new(
-                PathBuf::from("src/example.rs"),
-                FileDiskState::Historic,
-            )),
-            registry.clone(),
-            cx,
-        )
-    });
+    let path = PathBuf::from("src/example.rs");
+    let working = lang_buffer(Some(path.clone()), new, registry.clone(), cx);
     let diff = cx.new(|cx| {
         BufferDiff::new(
             BufferDiffInput {
                 working: working.clone(),
-                path: PathBuf::from("src/example.rs"),
+                path: path.clone(),
                 base_text: Some(old.into()),
                 index_text: None,
                 language_registry: registry,
@@ -56,7 +62,7 @@ fn expanded_diff_snapshot(old: &str, new: &str, cx: &mut TestAppContext) -> Mult
         buffer.add_diff(
             DiffFile {
                 diff,
-                display_path: PathBuf::from("src/example.rs"),
+                display_path: path,
                 excerpt_ranges: DiffExcerptRanges::FullFile,
             },
             cx,
@@ -68,26 +74,15 @@ fn expanded_diff_snapshot(old: &str, new: &str, cx: &mut TestAppContext) -> Mult
 }
 
 #[test]
-fn word_diff_background_has_character_geometry_inside_a_ligature() {
-    let text_system = WindowTextSystem::new(Arc::new(TextSystem::new(Arc::new(
-        ligature_text_system::LigatureTextSystem,
-    ))));
+fn word_diff_and_selection_backgrounds_split_ligatures_and_multibyte_text() {
+    let text_system = ligature_text_system();
+
+    // 1. 连字内的词级 diff 背景保留等号的实际字形宽度与命中。
     let text = "条件 <= limit";
     let start = text.find('=').unwrap();
-    let run = TextRun {
-        len: text.len(),
-        font: typography::content_font(),
-        color: rgba(0x44ccccff).into(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
+    let run = plain_run(text.len(), rgba(0x44ccccff));
     let unsplit = text_system.shape_line(text.into(), px(16.), std::slice::from_ref(&run), None);
-    assert_eq!(
-        unsplit.x_for_index(start),
-        unsplit.x_for_index(start + 1),
-        "字体必须能复现连字内的字符边界丢失"
-    );
+    assert_eq!(unsplit.x_for_index(start), unsplit.x_for_index(start + 1));
     let symbol = text_system.shape_line(
         "=".into(),
         px(16.),
@@ -99,9 +94,7 @@ fn word_diff_background_has_character_geometry_inside_a_ligature() {
     );
     let backgrounds = LineBackgrounds {
         diffs: vec![(start..start + 1, rgba(0x22aa4444))],
-        highlights: Vec::new(),
-        runs: Vec::new(),
-        selections: Vec::new(),
+        ..Default::default()
     };
     let line = FragmentedLine {
         fragments: shape_text_piece(
@@ -123,143 +116,23 @@ fn word_diff_background_has_character_geometry_inside_a_ligature() {
         text: text.into(),
     };
     let symbol_x = line.x_for_index(start);
-    assert!(
-        (line.x_for_index(start + 1) - symbol_x - symbol.width).abs() < px(0.01),
-        "新增背景必须覆盖等号的实际字形宽度"
-    );
+    assert!((line.x_for_index(start + 1) - symbol_x - symbol.width).abs() < px(0.01));
     assert_eq!(
         line.closest_index_for_x(symbol_x + symbol.width * 0.2),
-        start,
-        "高亮内的命中必须返回新增字符"
+        start
     );
-    assert_eq!(
-        line.len(),
-        text.len(),
-        "塑形不能改变源文本或 UTF-8 字节索引"
-    );
-}
+    assert_eq!(line.len(), text.len());
 
-#[test]
-fn inline_highlight_adjusts_only_text_with_insufficient_contrast() {
-    let editor_background = rgba(0xfafafaff);
-    let selection_background = rgba(0x5c78e23d);
-    let deleted_word = rgba(0xe06c76cc);
-    let foreground = rgba(0xe06c76ff).into();
-    let run = TextRun {
-        len: 3,
-        font: typography::content_font(),
-        color: foreground,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let word_background =
-        inline_background_color(None, Some(deleted_word), None).expect("删除词应有背景");
-    let adjusted = text_run_with_contrast(
-        run.clone(),
-        Some(editor_background.blend(word_background).into()),
-        45.0,
-    );
-    assert_ne!(adjusted.color, run.color, "低对比度时应调整原语法颜色");
-    assert_eq!(adjusted.color.h, run.color.h, "优先保留语法色相");
-    assert_eq!(
-        text_run_with_contrast(run.clone(), None, 45.0).color,
-        run.color
-    );
-    assert_eq!(
-        text_run_with_contrast(run.clone(), Some(word_background.into()), 0.0).color,
-        run.color,
-        "设置为 0 时不调整文字"
-    );
-    assert_eq!(
-        inline_background_color(None, None, None),
-        None,
-        "整行 Git 背景不进入行内文字对比度路径"
-    );
-    assert_eq!(
-        inline_background_color(None, Some(deleted_word), Some(selection_background)),
-        Some(composite_background(deleted_word, selection_background)),
-        "选区应半透明叠加在词级背景上"
-    );
-    let run_background = rgba(0x3377aa66);
-    let contrast = ContrastStyle {
-        editor_background,
-        selection_background,
-        minimum: 45.0,
-    };
-    let mut backgrounds = LineBackgrounds {
-        runs: vec![(0..3, run_background)],
-        ..Default::default()
-    };
-    assert_eq!(
-        backgrounds.contrast_color_at(1, contrast),
-        None,
-        "语法样式背景自身不触发字色修正"
-    );
-    backgrounds.highlights.push((0..3, deleted_word));
-    assert_eq!(
-        backgrounds.contrast_color_at(1, contrast),
-        Some(editor_background.blend(deleted_word).into()),
-        "独立高亮的对比度计算不叠加语法样式背景"
-    );
-    let layered = inline_background_color(
-        Some(run_background),
-        Some(deleted_word),
-        Some(selection_background),
-    )
-    .unwrap();
-    let actual = editor_background.blend(layered);
-    let expected = editor_background
-        .blend(run_background)
-        .blend(deleted_word)
-        .blend(selection_background);
-    for (actual, expected) in [
-        (actual.r, expected.r),
-        (actual.g, expected.g),
-        (actual.b, expected.b),
-    ] {
-        assert!((actual - expected).abs() < 0.0001);
-    }
-    let overlapping = inline_background_color(
-        [run_background],
-        [deleted_word],
-        [selection_background, selection_background],
-    )
-    .unwrap();
-    let actual = editor_background.blend(overlapping);
-    let expected = expected.blend(selection_background);
-    for (actual, expected) in [
-        (actual.r, expected.r),
-        (actual.g, expected.g),
-        (actual.b, expected.b),
-    ] {
-        assert!((actual - expected).abs() < 0.0001);
-    }
-}
-
-#[test]
-fn selection_background_splits_multibyte_text_before_shaping() {
-    let text_system = WindowTextSystem::new(Arc::new(TextSystem::new(Arc::new(
-        ligature_text_system::LigatureTextSystem,
-    ))));
+    // 2. 多字节文本的选区背景在塑形前按 UTF-8 边界切分。
     let text = "a世界b";
     let selected = text.find('世').unwrap();
-    let run = TextRun {
-        len: text.len(),
-        font: typography::content_font(),
-        color: rgba(0x58585aff).into(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let selection = selected..selected + '世'.len_utf8();
     let backgrounds = LineBackgrounds {
-        selections: vec![selection],
+        selections: iter::once(selected..selected + '世'.len_utf8()).collect(),
         ..Default::default()
     };
     let shaped = shape_text_piece(
         text.into(),
-        &[run],
+        &[plain_run(text.len(), rgba(0x58585aff))],
         0,
         &backgrounds,
         ContrastStyle {
@@ -271,16 +144,69 @@ fn selection_background_splits_multibyte_text_before_shaping() {
         &text_system,
     );
     assert_eq!(
-        shaped
-            .iter()
-            .map(|piece| piece.text.as_ref())
-            .collect::<Vec<_>>(),
+        shaped.iter().map(|p| p.text.as_ref()).collect::<Vec<_>>(),
         vec!["a", "世", "界b"]
     );
+    assert_eq!(shaped.iter().map(|p| p.len()).sum::<usize>(), text.len());
+}
+
+#[test]
+fn inline_highlight_adjusts_only_text_with_insufficient_contrast() {
+    let editor_bg = rgba(0xfafafaff);
+    let sel_bg = rgba(0x5c78e23d);
+    let deleted_word = rgba(0xe06c76cc);
+    let run = plain_run(3, rgba(0xe06c76ff));
+    let word_bg = inline_background_color(None, Some(deleted_word), None).unwrap();
+
+    let adjusted = text_run_with_contrast(run.clone(), Some(editor_bg.blend(word_bg).into()), 45.0);
+    assert_ne!(adjusted.color, run.color, "低对比度时应调整原语法颜色");
+    assert_eq!(adjusted.color.h, run.color.h, "优先保留语法色相");
     assert_eq!(
-        shaped.iter().map(|piece| piece.len()).sum::<usize>(),
-        text.len()
+        text_run_with_contrast(run.clone(), None, 45.0).color,
+        run.color
     );
+    assert_eq!(
+        text_run_with_contrast(run.clone(), Some(word_bg.into()), 0.0).color,
+        run.color
+    );
+    assert_eq!(inline_background_color(None, None, None), None);
+    assert_eq!(
+        inline_background_color(None, Some(deleted_word), Some(sel_bg)),
+        Some(composite_background(deleted_word, sel_bg))
+    );
+
+    let run_bg = rgba(0x3377aa66);
+    let contrast = ContrastStyle {
+        editor_background: editor_bg,
+        selection_background: sel_bg,
+        minimum: 45.0,
+    };
+    let mut backgrounds = LineBackgrounds {
+        runs: vec![(0..3, run_bg)],
+        ..Default::default()
+    };
+    assert_eq!(backgrounds.contrast_color_at(1, contrast), None);
+    backgrounds.highlights.push((0..3, deleted_word));
+    assert_eq!(
+        backgrounds.contrast_color_at(1, contrast),
+        Some(editor_bg.blend(deleted_word).into())
+    );
+
+    let assert_rgb_eq = |actual: Rgba, expected: Rgba| {
+        for (a, e) in [
+            (actual.r, expected.r),
+            (actual.g, expected.g),
+            (actual.b, expected.b),
+        ] {
+            assert!((a - e).abs() < 0.0001);
+        }
+    };
+    let layered = inline_background_color(Some(run_bg), Some(deleted_word), Some(sel_bg)).unwrap();
+    let expected = editor_bg.blend(run_bg).blend(deleted_word).blend(sel_bg);
+    assert_rgb_eq(editor_bg.blend(layered), expected);
+
+    let overlapping = inline_background_color([run_bg], [deleted_word], [sel_bg, sel_bg]).unwrap();
+    assert_rgb_eq(editor_bg.blend(overlapping), expected.blend(sel_bg));
 }
 
 #[gpui::test]
@@ -328,37 +254,22 @@ fn word_diff_background_keeps_changed_operator_out_of_adjacent_ligatures(cx: &mu
         window
             .update(cx, |_, window, cx| {
                 let display = map.update(cx, |map, cx| map.snapshot(cx));
-                let layout = layout_visible_lines(
+                let layout = layout_simple(
                     display.clone(),
+                    &snapshot,
                     None,
-                    EditorPresentation::new(&snapshot, None),
-                    None,
-                    VisibleLineLayoutParams {
-                        geometry: EditorGeometry {
-                            text_bounds: Bounds::new(
-                                point(px(60.), px(0.)),
-                                size(px(320.), px(600.)),
-                            ),
-                            text_clip_bounds: Bounds::new(
-                                point(px(60.), px(0.)),
-                                size(px(320.), px(600.)),
-                            ),
-                            gutter: None,
-                        },
-                        active_lines: &BTreeSet::new(),
-                        fold_anchor_lines: &BTreeSet::new(),
-                        start_row: DisplayRow::ZERO,
-                        scroll_offset: point(scroll_x, px(0.)),
-                        primary_caret_column: None,
-                        line_height: px(20.),
-                    },
+                    SimpleLayoutViewport::new(
+                        simple_geometry(60., 320., 600.),
+                        0,
+                        point(scroll_x, px(0.)),
+                    ),
                     window,
                     cx,
                 );
                 let decorations = display.diff_decorations_for_viewport(0..display.line_count());
-                let highlights = decorations
+                let highlights: Vec<_> = decorations
                     .visible_word_diff_highlights(&(0..display.line_count()))
-                    .collect::<Vec<_>>();
+                    .collect();
                 assert_eq!(highlights.len(), 1, "只有等号发生变化");
                 let (kind, range) = highlights[0];
                 assert_eq!(
@@ -374,23 +285,17 @@ fn word_diff_background_keeps_changed_operator_out_of_adjacent_ligatures(cx: &mu
                     .iter()
                     .find(|line| line.row == range.start().row())
                     .unwrap();
-                let start = local_byte_for_display_column(
-                    line,
-                    range.start().column().get(),
-                    display.tab_width_at(line.row).get(),
-                );
-                let end = local_byte_for_display_column(
-                    line,
-                    range.end().column().get(),
-                    display.tab_width_at(line.row).get(),
-                );
+                let tab_w = display.tab_width_at(line.row).get();
+                let start =
+                    local_byte_for_display_column(line, range.start().column().get(), tab_w);
+                let end = local_byte_for_display_column(line, range.end().column().get(), tab_w);
                 assert_eq!(&line.line.text[start..end], "=");
                 if scroll_columns > 0. {
-                    assert!(line.window_start_column > 0, "必须实际覆盖水平窗口化的布局");
+                    assert!(line.window_start_column > 0);
                 }
                 let selection_color = rgba(0x334477ff);
                 let backgrounds = layout_line_background_fragments(line, &[], selection_color);
-                assert_eq!(backgrounds.len(), 1, "词级背景应进入统一合成管线");
+                assert_eq!(backgrounds.len(), 1);
                 let expected_color = if deleted {
                     color::current(cx).version_control_word_deleted
                 } else {
@@ -417,8 +322,7 @@ fn word_diff_background_keeps_changed_operator_out_of_adjacent_ligatures(cx: &mu
                 );
                 assert_eq!(
                     selected[0].color,
-                    composite_background(expected_color, selection_color),
-                    "选区应按既定顺序叠加在词级背景上"
+                    composite_background(expected_color, selection_color)
                 );
                 let mut byte = 0;
                 for fragment in &line.line.fragments {
@@ -427,7 +331,7 @@ fn word_diff_background_keeps_changed_operator_out_of_adjacent_ligatures(cx: &mu
                             assert!(
                                 !(byte < start && start < byte + shaped.len())
                                     && !(byte < end && end < byte + shaped.len()),
-                                "词级背景边界必须成为塑形边界，避免未变化的字符与等号形成连字"
+                                "词级背景边界必须成为塑形边界"
                             );
                             shaped.len()
                         }
@@ -435,96 +339,64 @@ fn word_diff_background_keeps_changed_operator_out_of_adjacent_ligatures(cx: &mu
                     };
                     byte += len;
                 }
-                assert_eq!(byte, line.line.len(), "片段不能改变文本索引空间");
+                assert_eq!(byte, line.line.len());
             })
             .unwrap();
     }
 }
 
 /// 回归：run 背景（搜索高亮等）片段必须叠加行原点 x。
-///
-/// 背景片段与选区片段同处窗口绝对坐标；
-/// run 背景的字节区间是 shaped 文本内偏移，只取 `x_for_index` 而不加 `line.origin.x` 会把高亮整体左移（漏掉文本区起点偏移）。
 #[gpui::test]
 fn background_fragments_include_line_origin_x(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let text = "代码 abc 代码\n";
-    let buffer =
-        Buffer::from_text(text.to_owned(), BufferConfig::default()).expect("应创建 Buffer");
-    let language_buffer = cx.new(|cx| {
-        LanguageBuffer::new(
-            buffer,
-            Some(FileHandle::new(
-                PathBuf::from("README.md"),
-                FileDiskState::Historic,
-            )),
-            Arc::new(LanguageRegistry::new()),
-            cx,
-        )
-    });
+    let language_buffer = lang_buffer(
+        Some(PathBuf::from("README.md")),
+        "代码 abc 代码\n",
+        Arc::new(LanguageRegistry::new()),
+        cx,
+    );
     cx.run_until_parked();
-    let snapshot = cx.read_entity(&language_buffer, |language_buffer, _| {
-        language_buffer.text_snapshot()
-    });
+    let snapshot: MultiBufferSnapshot = cx
+        .read_entity(&language_buffer, |lb, _| lb.text_snapshot())
+        .into();
     let multi_buffer = cx.new(|cx| MultiBuffer::singleton(language_buffer, cx));
     cx.run_until_parked();
-    let multi_snapshot =
-        cx.update_entity(&multi_buffer, |multi_buffer, cx| multi_buffer.snapshot(cx));
-
-    let ranges = vec![
+    let multi_snapshot = multi_buffer.update(cx, |mb, cx| mb.snapshot(cx));
+    let ranges = [
         MultiBufferRange::new(MultiBufferOffset::new(0), MultiBufferOffset::new(6)).unwrap(),
         MultiBufferRange::new(MultiBufferOffset::new(11), MultiBufferOffset::new(17)).unwrap(),
     ];
+
     let window = cx.add_window(|_, _| Empty);
     window
         .update(cx, |_, window, cx| {
             let map = new_display_map(cx, multi_snapshot.clone());
             let display = cx.update_entity(&map, |map, cx| map.snapshot(cx));
-            let search_decorations =
-                SearchDecorationSnapshot::for_test(&display, &ranges, 0);
-            // 文本区起点 = 60px（真实编辑器带 gutter 时的典型偏移）。
-            let text_origin_x = px(60.);
-            let layout = layout_visible_lines(
+            let search = SearchDecorationSnapshot::for_test(&display, &ranges, 0);
+            let layout = layout_simple(
                 display,
-                None,
-                EditorPresentation::new(&snapshot.clone().into(), None),
-                Some(&search_decorations),
-                VisibleLineLayoutParams {
-                    geometry: EditorGeometry {
-                        text_bounds: Bounds::new(
-                            point(text_origin_x, px(0.)),
-                            size(px(700.), px(80.)),
-                        ),
-                        text_clip_bounds: Bounds::new(
-                            point(text_origin_x, px(0.)),
-                            size(px(700.), px(80.)),
-                        ),
-                        gutter: None,
-                    },
-                    active_lines: &BTreeSet::new(),
-                    fold_anchor_lines: &BTreeSet::new(),
-                    start_row: DisplayRow::new(0),
-                    scroll_offset: point(px(0.), px(0.)),
-                    primary_caret_column: None,
-                    line_height: px(20.),
-                },
+                &snapshot,
+                Some(&search),
+                SimpleLayoutViewport::new(
+                    simple_geometry(60., 700., 80.),
+                    0,
+                    point(px(0.), px(0.)),
+                ),
                 window,
                 cx,
             );
-            assert_eq!(layout.lines[0].row, DisplayRow::new(0));
             let line = &layout.lines[0];
-            assert_eq!(line.backgrounds.highlights.len(), 2, "两个匹配都应进入独立高亮层");
-            // 每个搜索高亮的片段像素区间必须与“行原点 + 字形偏移”一致。
+            assert_eq!(line.row, DisplayRow::new(0));
+            assert_eq!(line.backgrounds.highlights.len(), 2);
             let fragments = layout_line_background_fragments(line, &[], rgba(0xff0000ff));
             assert_eq!(fragments.len(), line.backgrounds.highlights.len());
             for (fragment, (byte_range, _)) in fragments.iter().zip(&line.backgrounds.highlights) {
-                let expected_start =
-                    line.origin.x + line.line.x_for_index(byte_range.start);
+                let expected_start = line.origin.x + line.line.x_for_index(byte_range.start);
                 let expected_end = line.origin.x + line.line.x_for_index(byte_range.end);
                 assert!(
                     (fragment.start_x - expected_start).abs() < px(1.)
                         && (fragment.end_x - expected_end).abs() < px(1.),
-                    "搜索高亮片段必须与文本对齐：片段 {fragment:?}，期望 {expected_start:?}..{expected_end:?}"
+                    "搜索高亮片段必须与文本对齐"
                 );
             }
         })

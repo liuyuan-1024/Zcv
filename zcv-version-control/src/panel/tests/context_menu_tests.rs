@@ -19,58 +19,58 @@ fn target(section: ProjectDiffKind, status: FileStatus) -> MenuTarget {
         files: vec![(path, status)],
     }
 }
+
 fn modified() -> FileStatus {
     FileStatus::Tracked {
         index_status: StatusCode::Modified,
         worktree_status: StatusCode::Modified,
     }
 }
+
+fn init_context(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    cx.update(|cx| zcv_editor::init(cx, Arc::new(LanguageRegistry::new())));
+}
+
 #[test]
-fn context_menu_file_open_is_first_and_diff_commands_are_absent() {
-    let target = target(ProjectDiffKind::Unstaged, modified());
-    let entries = target.entries();
+fn context_menu_entries_match_file_status_and_section() {
+    // 未暂存已修改文件：打开文件居首，含暂存与放弃，无“差异”项。
+    let entries = target(ProjectDiffKind::Unstaged, modified()).entries();
     assert_eq!(entries[0], ("打开文件", MenuCommand::OpenFile, false));
+    assert!(entries.iter().any(|(_, c, _)| *c == MenuCommand::Stage));
     assert!(
         entries
             .iter()
-            .any(|(_, command, _)| *command == MenuCommand::Stage)
-    );
-    assert!(
-        entries
-            .iter()
-            .any(|(_, command, disabled)| *command == MenuCommand::Discard && !disabled)
+            .any(|(_, c, d)| *c == MenuCommand::Discard && !d)
     );
     assert!(!entries.iter().any(|(label, _, _)| label.contains("差异")));
-}
-#[test]
-fn context_menu_staged_and_conflicted_files_do_not_offer_discard() {
-    for section in [ProjectDiffKind::Staged, ProjectDiffKind::Conflict] {
-        let status = if section == ProjectDiffKind::Conflict {
-            FileStatus::Unmerged
-        } else {
-            modified()
-        };
-        let entries = target(section, status).entries();
-        assert!(!entries.iter().any(|(_, command, _)| matches!(
-            command,
-            MenuCommand::Discard | MenuCommand::TrashNewFile | MenuCommand::Stage
-        )));
+
+    // 已暂存与冲突文件不提供放弃/移到回收站/暂存。
+    for (section, status) in [
+        (ProjectDiffKind::Staged, modified()),
+        (ProjectDiffKind::Conflict, FileStatus::Unmerged),
+    ] {
+        assert!(
+            !target(section, status)
+                .entries()
+                .iter()
+                .any(|(_, c, _)| matches!(
+                    c,
+                    MenuCommand::Discard | MenuCommand::TrashNewFile | MenuCommand::Stage
+                ))
+        );
     }
-}
-#[test]
-fn context_menu_new_file_discard_means_trash_and_deleted_file_discard_means_restore() {
-    let entries = target(ProjectDiffKind::Unstaged, FileStatus::Untracked).entries();
+
+    // 新文件放弃走回收站；已删除文件禁用打开文件并可放弃恢复。
+    let untracked = target(ProjectDiffKind::Unstaged, FileStatus::Untracked).entries();
     assert!(
-        entries
+        untracked
             .iter()
-            .any(|(_, command, _)| *command == MenuCommand::TrashNewFile)
+            .any(|(_, c, _)| *c == MenuCommand::TrashNewFile)
     );
-    assert!(
-        !entries
-            .iter()
-            .any(|(_, command, _)| *command == MenuCommand::Discard)
-    );
-    let entries = target(
+    assert!(!untracked.iter().any(|(_, c, _)| *c == MenuCommand::Discard));
+
+    let deleted = target(
         ProjectDiffKind::Unstaged,
         FileStatus::Tracked {
             index_status: StatusCode::Unmodified,
@@ -78,85 +78,92 @@ fn context_menu_new_file_discard_means_trash_and_deleted_file_discard_means_rest
         },
     )
     .entries();
-    assert_eq!(entries[0], ("打开文件", MenuCommand::OpenFile, true));
+    assert_eq!(deleted[0], ("打开文件", MenuCommand::OpenFile, true));
     assert!(
-        entries
+        deleted
             .iter()
-            .any(|(_, command, disabled)| *command == MenuCommand::Discard && !disabled)
+            .any(|(_, c, d)| *c == MenuCommand::Discard && !d)
     );
+
+    // 路径解析仅对条目生效。
+    for section in [
+        ProjectDiffKind::Staged,
+        ProjectDiffKind::Unstaged,
+        ProjectDiffKind::Conflict,
+    ] {
+        let mut t = target(section, modified());
+        let resolved = t.resolved_path().unwrap();
+        assert_eq!(
+            resolved.absolute.as_path(),
+            t.workdir.join("file.txt").as_path()
+        );
+        assert_eq!(resolved.relative.as_deref(), Some("file.txt"));
+        t.path = None;
+        assert!(t.resolved_path().is_none());
+    }
 }
+
 #[test]
-fn context_menu_directory_discard_filters_out_new_files() {
-    let mut target = target(ProjectDiffKind::Unstaged, modified());
-    target.is_dir = true;
-    target.files.push((
-        AbsolutePathBuf::new(target.path.as_ref().unwrap().join("new.txt")).unwrap(),
+fn context_menu_directory_section_and_role_group_labels() {
+    let mut dir = target(ProjectDiffKind::Unstaged, modified());
+    dir.is_dir = true;
+    dir.files.push((
+        AbsolutePathBuf::new(dir.path.as_ref().unwrap().join("new.txt")).unwrap(),
         FileStatus::Untracked,
     ));
-    assert_eq!(target.tracked_paths().len(), 1);
+    assert_eq!(dir.tracked_paths().len(), 1);
     assert!(
-        !target
-            .entries()
+        !dir.entries()
             .iter()
-            .any(|(_, command, _)| *command == MenuCommand::OpenFile)
+            .any(|(_, c, _)| *c == MenuCommand::OpenFile)
     );
-    target.path = None;
-    target.is_section = true;
+    dir.path = None;
+    dir.is_section = true;
     assert!(
-        target
-            .entries()
+        dir.entries()
             .iter()
-            .any(|(label, _, _)| *label == "放弃全部未暂存更改…")
-    );
-}
-
-#[test]
-fn context_menu_role_group_uses_non_section_labels_without_path_actions() {
-    let mut unstaged = target(ProjectDiffKind::Unstaged, modified());
-    unstaged.path = None;
-    unstaged.is_dir = true;
-    unstaged.is_section = false;
-    assert_eq!(
-        unstaged.entries(),
-        [
-            ("暂存更改", MenuCommand::Stage, false),
-            ("放弃未暂存更改…", MenuCommand::Discard, false),
-        ]
+            .any(|(l, _, _)| *l == "放弃全部未暂存更改…")
     );
 
-    let mut staged = target(ProjectDiffKind::Staged, modified());
-    staged.path = None;
-    staged.is_dir = true;
-    staged.is_section = false;
-    assert_eq!(
-        staged.entries(),
-        [("取消暂存", MenuCommand::Unstage, false)]
-    );
-
-    let mut conflict = target(ProjectDiffKind::Conflict, FileStatus::Unmerged);
-    conflict.path = None;
-    conflict.is_dir = true;
-    conflict.is_section = false;
-    assert!(conflict.entries().is_empty());
+    for (section, status, expected) in [
+        (
+            ProjectDiffKind::Unstaged,
+            modified(),
+            vec![
+                ("暂存更改", MenuCommand::Stage, false),
+                ("放弃未暂存更改…", MenuCommand::Discard, false),
+            ],
+        ),
+        (
+            ProjectDiffKind::Staged,
+            modified(),
+            vec![("取消暂存", MenuCommand::Unstage, false)],
+        ),
+        (ProjectDiffKind::Conflict, FileStatus::Unmerged, vec![]),
+    ] {
+        let mut role = target(section, status);
+        role.path = None;
+        role.is_dir = true;
+        assert_eq!(role.entries(), expected);
+    }
 }
 
 #[gpui::test]
 fn context_menu_role_group_targets_and_stages_only_matching_role(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    cx.update(|cx| zcv_editor::init(cx, Arc::new(LanguageRegistry::new())));
+    init_context(cx);
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().to_path_buf();
     let run = |args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let out = std::process::Command::new("git")
             .args(args)
             .current_dir(&root)
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            out.status.success(),
             "git {:?} 失败: {}",
             args,
-            String::from_utf8_lossy(&output.stderr)
+            String::from_utf8_lossy(&out.stderr)
         );
     };
     run(&["init"]);
@@ -164,33 +171,36 @@ fn context_menu_role_group_targets_and_stages_only_matching_role(cx: &mut TestAp
     run(&["config", "user.name", "Test"]);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir_all(root.join("docs")).unwrap();
-    fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
-    fs::write(root.join("src/main_test.rs"), "#[test] fn t() {}\n").unwrap();
-    fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
-    fs::write(root.join("docs/guide.md"), "# guide\n").unwrap();
+    for (p, initial) in [
+        ("src/main.rs", "fn main() {}\n"),
+        ("src/main_test.rs", "#[test] fn t() {}\n"),
+        ("Cargo.toml", "[package]\nname = \"demo\"\n"),
+        ("docs/guide.md", "# guide\n"),
+    ] {
+        fs::write(root.join(p), initial).unwrap();
+    }
     run(&["add", "."]);
     run(&["commit", "-m", "init"]);
-    fs::write(root.join("src/main.rs"), "fn main() { let x = 1; }\n").unwrap();
-    fs::write(
-        root.join("src/main_test.rs"),
-        "#[test] fn t() { assert!(true); }\n",
-    )
-    .unwrap();
-    fs::write(
-        root.join("Cargo.toml"),
-        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
-    )
-    .unwrap();
-    fs::write(root.join("docs/guide.md"), "# guide\nupdated\n").unwrap();
+    for (p, updated) in [
+        ("src/main.rs", "fn main() { let x = 1; }\n"),
+        ("src/main_test.rs", "#[test] fn t() { assert!(true); }\n"),
+        (
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        ),
+        ("docs/guide.md", "# guide\nupdated\n"),
+    ] {
+        fs::write(root.join(p), updated).unwrap();
+    }
 
-    let project = crate::test_support::test_project(root.clone(), cx);
+    let project = crate::test_support::test_project(root, cx);
     let (panel, visual) =
         cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
     visual.run_until_parked();
     visual.refresh().unwrap();
     let button = visual
         .debug_bounds("version-control-grouping-button")
-        .expect("应存在分组切换按钮");
+        .unwrap();
     visual.simulate_click(button.center(), Modifiers::default());
     visual.run_until_parked();
 
@@ -200,9 +210,9 @@ fn context_menu_role_group_targets_and_stages_only_matching_role(cx: &mut TestAp
             .borrow()
             .rows()
             .iter()
-            .find(|row| {
+            .find(|r| {
                 matches!(
-                    row,
+                    r,
                     GitRow::Header {
                         section: ProjectDiffKind::Unstaged,
                         role: Some(Role::Source),
@@ -211,68 +221,62 @@ fn context_menu_role_group_targets_and_stages_only_matching_role(cx: &mut TestAp
                 )
             })
             .cloned()
-            .expect("应存在核心源码分组标题")
+            .unwrap()
     });
-    let workdir = visual.update(|_, cx| {
-        panel
-            .read(cx)
+    let (workdir, target) = visual.update(|_, cx| {
+        let p = panel.read(cx);
+        let workdir = p
             .project
             .read(cx)
             .git_store()
             .read(cx)
             .active_repository_workdir()
             .unwrap()
-            .to_path_buf()
+            .to_path_buf();
+        (workdir, p.menu_target(&source_header, cx).unwrap())
     });
-    let target = visual.update(|_, cx| {
-        panel
-            .read(cx)
-            .menu_target(&source_header, cx)
-            .expect("角色分组标题应有右键菜单目标")
-    });
-    let rel_paths = target
+    let rel_paths: Vec<_> = target
         .files
         .iter()
-        .map(|(path, _)| path.as_path().strip_prefix(&workdir).unwrap().to_path_buf())
-        .collect::<Vec<_>>();
+        .map(|(p, _)| p.as_path().strip_prefix(&workdir).unwrap().to_path_buf())
+        .collect();
     assert_eq!(rel_paths, [PathBuf::from("src/main.rs")]);
     assert_eq!(
         target.entries(),
         [
             ("暂存更改", MenuCommand::Stage, false),
-            ("放弃未暂存更改…", MenuCommand::Discard, false),
+            ("放弃未暂存更改…", MenuCommand::Discard, false)
         ]
     );
 
-    visual.update(|window, cx| {
-        panel.update(cx, |panel, cx| {
-            panel.run_context_command(target, MenuCommand::Stage, window, cx);
-        });
+    visual.update(|w, cx| {
+        panel.update(cx, |p, cx| {
+            p.run_context_command(target, MenuCommand::Stage, w, cx)
+        })
     });
     visual.run_until_parked();
     visual.run_until_parked();
 
-    let staged_rel = panel.read_with(visual, |panel, _| {
+    let staged_rel: Vec<_> = panel.read_with(visual, |panel, _| {
         panel
             .state
             .borrow()
             .rows()
             .iter()
-            .filter_map(|row| match row {
-                GitRow::Entry(entry) if entry.section == ProjectDiffKind::Staged => {
-                    Some(PathBuf::from(&entry.name))
+            .filter_map(|r| match r {
+                GitRow::Entry(e) if e.section == ProjectDiffKind::Staged => {
+                    Some(PathBuf::from(&e.name))
                 }
                 _ => None,
             })
-            .collect::<Vec<_>>()
+            .collect()
     });
     assert_eq!(staged_rel, [PathBuf::from("src/main.rs")]);
 }
 
 #[gpui::test]
 fn context_menu_trash_new_file_rejects_stale_repo_without_blocking_prompt(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    cx.update(|cx| zcv_editor::init(cx, Arc::new(LanguageRegistry::new())));
+    init_context(cx);
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("new.txt");
     fs::write(&file, "新增内容").unwrap();
@@ -288,10 +292,10 @@ fn context_menu_trash_new_file_rejects_stale_repo_without_blocking_prompt(cx: &m
         is_section: false,
         files: vec![(path, FileStatus::Untracked)],
     };
-    cx.update(|window, cx| {
-        panel.update(cx, |panel, cx| {
-            panel.run_context_command(target, MenuCommand::TrashNewFile, window, cx)
-        });
+    cx.update(|w, cx| {
+        panel.update(cx, |p, cx| {
+            p.run_context_command(target, MenuCommand::TrashNewFile, w, cx)
+        })
     });
     assert!(
         cx.pending_prompt().is_none(),
@@ -299,23 +303,4 @@ fn context_menu_trash_new_file_rejects_stale_repo_without_blocking_prompt(cx: &m
     );
     cx.run_until_parked();
     assert_eq!(fs::read_to_string(file).unwrap(), "新增内容");
-}
-
-#[test]
-fn context_menu_resolves_paths_relative_to_repository_only_for_entries() {
-    for section in [
-        ProjectDiffKind::Staged,
-        ProjectDiffKind::Unstaged,
-        ProjectDiffKind::Conflict,
-    ] {
-        let mut target = target(section, modified());
-        let path = target.resolved_path().unwrap();
-        assert_eq!(
-            path.absolute.as_path(),
-            target.workdir.join("file.txt").as_path()
-        );
-        assert_eq!(path.relative.as_deref(), Some("file.txt"));
-        target.path = None;
-        assert!(target.resolved_path().is_none());
-    }
 }

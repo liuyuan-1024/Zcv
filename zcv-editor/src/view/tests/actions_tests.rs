@@ -1,24 +1,102 @@
-use zcv_language::LanguageRegistry;
-use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferOffset, MultiBufferRange};
+use std::{path::PathBuf, sync::Arc};
 
-use gpui::{Modifiers, TestAppContext, point, px, size};
+use gpui::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, point, px, size};
 use zcv_actions::{Backspace, Delete};
+use zcv_language::{LanguageBuffer, LanguageRegistry};
+use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferOffset, MultiBufferRange};
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_text::{Edit, TransactionId, TransactionMetadata};
+use zcv_text::{Buffer, BufferConfig, Edit, Line, TransactionId, TransactionMetadata};
 
-use super::test_support::{buffer_text, focus_editor, inject_file_diff, test_buffer, test_file};
-use super::*;
-use crate::test_support::{TestWatcher, test_registry};
+use super::{
+    test_support::{buffer_text, focus_editor, inject_file_diff, test_buffer, test_file},
+    *,
+};
 use crate::{
     display_map::{DisplayPoint, DisplayRow},
     scroll::ScrollViewport,
     selection::{Selection, SelectionSet},
+    test_support::{TestWatcher, test_registry},
 };
-use std::sync::Arc;
+
+fn init_settings(cx: &mut TestAppContext) {
+    if !cx.update(|cx| cx.has_global::<SettingsStore>()) {
+        cx.set_global(SettingsStore::new(UserSettings::default()));
+    }
+}
+
+fn editor_for(cx: &mut TestAppContext, text: &str) -> (Entity<LanguageBuffer>, Entity<Editor>) {
+    init_settings(cx);
+    let buffer = test_buffer(cx, text);
+    let editor = cx.new({
+        let buffer = buffer.clone();
+        move |cx| Editor::for_language_buffer(buffer, cx)
+    });
+    (buffer, editor)
+}
+
+fn window_editor<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+) -> (
+    Entity<LanguageBuffer>,
+    Entity<Editor>,
+    &'a mut VisualTestContext,
+) {
+    init_settings(cx);
+    let buffer = test_buffer(cx, text);
+    let (editor, vcx) = cx.add_window_view({
+        let buffer = buffer.clone();
+        move |_, cx| Editor::for_language_buffer(buffer, cx)
+    });
+    (buffer, editor, vcx)
+}
+
+fn lang_editor(
+    cx: &mut TestAppContext,
+    path: &str,
+    source: &str,
+) -> (Entity<LanguageBuffer>, Entity<Editor>) {
+    init_settings(cx);
+    let raw = Buffer::from_text(source.to_owned(), BufferConfig::default()).unwrap();
+    let file = test_file(PathBuf::from(path));
+    let lb = cx.new(move |cx| LanguageBuffer::new(raw, Some(file), test_registry(), cx));
+    let editor = cx.new({
+        let lb = lb.clone();
+        move |cx| Editor::for_language_buffer(lb, cx)
+    });
+    cx.run_until_parked();
+    (lb, editor)
+}
+
+fn set_caret(editor: &Entity<Editor>, offset: usize, cx: &mut TestAppContext) {
+    cx.update_entity(editor, |e, cx| {
+        e.set_selections(SelectionSet::caret(MultiBufferOffset::new(offset)), cx);
+    });
+}
+
+fn set_range(editor: &Entity<Editor>, start: usize, end: usize, cx: &mut TestAppContext) {
+    cx.update_entity(editor, |e, cx| {
+        e.set_selections(
+            SelectionSet::new(vec![Selection::new(
+                MultiBufferOffset::new(start),
+                MultiBufferOffset::new(end),
+            )]),
+            cx,
+        );
+    });
+}
+
+fn caret_head(editor: &Entity<Editor>, cx: &TestAppContext) -> usize {
+    cx.read_entity(editor, |e, cx| e.selections(cx).primary().head().get())
+}
+
+fn read_clipboard(cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+}
 
 #[gpui::test]
 fn editors_share_buffer_but_keep_view_state_independent(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init_settings(cx);
     let buffer = test_buffer(cx, "abc");
     let first = cx.new(|cx| Editor::for_language_buffer(buffer.clone(), cx));
     let second = cx.new(|cx| Editor::for_language_buffer(buffer.clone(), cx));
@@ -43,31 +121,24 @@ fn editors_share_buffer_but_keep_view_state_independent(cx: &mut TestAppContext)
         editor
             .selection_history
             .transaction_mut(TransactionId::new(1))
-            .expect("插入后应存在")
+            .unwrap()
             .set_redo(redo);
-        // 编辑经组合文档写回共享工作区源，另一个 Editor 经源订阅链同步。
-        editor.multi_buffer().update(cx, |multi_buffer, cx| {
-            multi_buffer
-                .edit(
-                    vec![Edit::insert(MultiBufferOffset::new(3).into(), "d").unwrap()],
-                    TransactionMetadata::default(),
-                    cx,
-                )
-                .expect("共享工作区源编辑应成功");
+        editor.multi_buffer().update(cx, |mb, cx| {
+            mb.edit(
+                vec![Edit::insert(MultiBufferOffset::new(3).into(), "d").unwrap()],
+                TransactionMetadata::default(),
+                cx,
+            )
+            .unwrap();
         });
     });
     cx.run_until_parked();
 
     cx.read_entity(&second, |editor, cx| {
         assert_eq!(editor.mode, EditorMode::Full);
-        // 新架构下两个 Editor 各自持有独立组合文档，共享的是工作区源 LanguageBuffer。
         assert_eq!(
             editor.multi_buffer().read(cx).singleton_source(),
             Some(buffer.clone())
-        );
-        assert_eq!(
-            editor.text_snapshot(cx).len_bytes(),
-            MultiBufferOffset::new(4)
         );
         assert_eq!(
             editor.text_snapshot(cx).len_bytes(),
@@ -93,16 +164,13 @@ fn editors_share_buffer_but_keep_view_state_independent(cx: &mut TestAppContext)
         let history = editor
             .selection_history
             .transaction(TransactionId::new(1))
-            .expect("第一个 Editor 应保存自己的选区历史");
+            .unwrap();
         assert_eq!(
-            history
-                .undo()
-                .resolve(&snapshot)
-                .expect("undo 选区应可解析"),
+            history.undo().resolve(&snapshot).unwrap(),
             SelectionSet::caret(MultiBufferOffset::ZERO)
         );
         assert_eq!(
-            history.resolve_redo(&snapshot).expect("redo 选区应能解析"),
+            history.resolve_redo(&snapshot).unwrap(),
             Some(SelectionSet::caret(MultiBufferOffset::new(1)))
         );
     });
@@ -110,16 +178,10 @@ fn editors_share_buffer_but_keep_view_state_independent(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn editors_sharing_a_singleton_source_also_share_text_history(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init_settings(cx);
     let buffer = test_buffer(cx, "abc");
-    let first = cx.new({
-        let buffer = buffer.clone();
-        move |cx| Editor::for_language_buffer(buffer, cx)
-    });
-    let second = cx.new({
-        let buffer = buffer.clone();
-        move |cx| Editor::for_language_buffer(buffer, cx)
-    });
+    let first = cx.new(|cx| Editor::for_language_buffer(buffer.clone(), cx));
+    let second = cx.new(|cx| Editor::for_language_buffer(buffer.clone(), cx));
 
     cx.update_entity(&first, |editor, cx| {
         editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(3)), cx);
@@ -138,171 +200,109 @@ fn editors_sharing_a_singleton_source_also_share_text_history(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn consecutive_text_input_is_one_undo_and_redo_step(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "");
-    let editor = cx.new({
-        let buffer = buffer.clone();
-        move |cx| Editor::for_language_buffer(buffer, cx)
-    });
-
-    cx.update_entity(&editor, |editor, cx| {
-        editor.replace_text(None, "a", cx);
-        editor.replace_text(None, "b", cx);
+fn text_input_undo_grouping_rules(cx: &mut TestAppContext) {
+    // 连续输入合并为一个撤销/重做步
+    let (buffer, editor) = editor_for(cx, "");
+    cx.update_entity(&editor, |e, cx| {
+        e.replace_text(None, "a", cx);
+        e.replace_text(None, "b", cx);
     });
     assert_eq!(buffer_text(&buffer, cx), "ab");
-
-    cx.update_entity(&editor, |editor, cx| editor.undo(cx));
+    cx.update_entity(&editor, |e, cx| e.undo(cx));
     assert_eq!(buffer_text(&buffer, cx), "");
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx),
-            SelectionSet::caret(MultiBufferOffset::ZERO)
-        );
-    });
-
-    cx.update_entity(&editor, |editor, cx| editor.redo(cx));
+    assert_eq!(caret_head(&editor, cx), 0);
+    cx.update_entity(&editor, |e, cx| e.redo(cx));
     assert_eq!(buffer_text(&buffer, cx), "ab");
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx),
-            SelectionSet::caret(MultiBufferOffset::new(2))
-        );
-    });
-}
+    assert_eq!(caret_head(&editor, cx), 2);
 
-#[gpui::test]
-fn changing_selection_breaks_text_input_undo_group(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "");
-    let editor = cx.new({
-        let buffer = buffer.clone();
-        move |cx| Editor::for_language_buffer(buffer, cx)
-    });
-
-    cx.update_entity(&editor, |editor, cx| {
-        editor.replace_text(None, "a", cx);
-        editor.replace_text(None, "b", cx);
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(1)), cx);
-        editor.replace_text(None, "X", cx);
+    // 移动选区打断连续输入分组
+    let (buffer, editor) = editor_for(cx, "");
+    cx.update_entity(&editor, |e, cx| {
+        e.replace_text(None, "a", cx);
+        e.replace_text(None, "b", cx);
+        e.set_selections(SelectionSet::caret(MultiBufferOffset::new(1)), cx);
+        e.replace_text(None, "X", cx);
     });
     assert_eq!(buffer_text(&buffer, cx), "aXb");
-
-    cx.update_entity(&editor, |editor, cx| editor.undo(cx));
+    cx.update_entity(&editor, |e, cx| e.undo(cx));
     assert_eq!(buffer_text(&buffer, cx), "ab");
-    cx.update_entity(&editor, |editor, cx| editor.undo(cx));
+    cx.update_entity(&editor, |e, cx| e.undo(cx));
     assert_eq!(buffer_text(&buffer, cx), "");
-}
 
-#[gpui::test]
-fn typing_after_replacing_a_selection_stays_in_one_undo_group(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "old");
-    let editor = cx.new({
-        let buffer = buffer.clone();
-        move |cx| Editor::for_language_buffer(buffer, cx)
-    });
-
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(
-            SelectionSet::new(vec![Selection::new(
-                MultiBufferOffset::ZERO,
-                MultiBufferOffset::new(3),
-            )]),
-            cx,
-        );
-        editor.replace_text(None, "a", cx);
-        editor.replace_text(None, "b", cx);
+    // 替换选区后继续输入保持在同一撤销组
+    let (buffer, editor) = editor_for(cx, "old");
+    set_range(&editor, 0, 3, cx);
+    cx.update_entity(&editor, |e, cx| {
+        e.replace_text(None, "a", cx);
+        e.replace_text(None, "b", cx);
     });
     assert_eq!(buffer_text(&buffer, cx), "ab");
-
-    cx.update_entity(&editor, |editor, cx| editor.undo(cx));
+    cx.update_entity(&editor, |e, cx| e.undo(cx));
     assert_eq!(buffer_text(&buffer, cx), "old");
-    cx.read_entity(&editor, |editor, cx| {
+    cx.read_entity(&editor, |e, cx| {
         assert_eq!(
-            editor.selections(cx).primary().range(),
+            e.selections(cx).primary().range(),
             MultiBufferRange::new(MultiBufferOffset::ZERO, MultiBufferOffset::new(3)).unwrap()
         );
     });
-}
 
-#[gpui::test]
-fn paste_stays_separate_from_text_input_undo_groups(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "");
-    let editor = cx.new({
-        let buffer = buffer.clone();
-        move |cx| Editor::for_language_buffer(buffer, cx)
-    });
-
-    cx.update_entity(&editor, |editor, cx| {
-        editor.replace_text(None, "a", cx);
-        editor.replace_pasted_text("P", cx);
-        editor.replace_text(None, "b", cx);
+    // 粘贴与普通输入分属不同撤销组
+    let (buffer, editor) = editor_for(cx, "");
+    cx.update_entity(&editor, |e, cx| {
+        e.replace_text(None, "a", cx);
+        e.replace_pasted_text("P", cx);
+        e.replace_text(None, "b", cx);
     });
     assert_eq!(buffer_text(&buffer, cx), "aPb");
-
-    cx.update_entity(&editor, |editor, cx| editor.undo(cx));
-    assert_eq!(buffer_text(&buffer, cx), "aP");
-    cx.update_entity(&editor, |editor, cx| editor.undo(cx));
-    assert_eq!(buffer_text(&buffer, cx), "a");
-    cx.update_entity(&editor, |editor, cx| editor.undo(cx));
-    assert_eq!(buffer_text(&buffer, cx), "");
+    for expected in ["aP", "a", ""] {
+        cx.update_entity(&editor, |e, cx| e.undo(cx));
+        assert_eq!(buffer_text(&buffer, cx), expected);
+    }
 }
 
 #[gpui::test]
-fn consecutive_backspaces_are_one_undo_and_redo_step(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "abcd");
-    let (editor, cx) = cx.add_window_view({
-        let buffer = buffer.clone();
-        move |_, cx| {
-            let mut editor = Editor::for_language_buffer(buffer, cx);
-            editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(4)), cx);
-            editor
-        }
-    });
+fn consecutive_backspaces_and_deletes_are_one_undo_step(cx: &mut TestAppContext) {
+    let (buffer, editor, cx) = window_editor(cx, "abcd");
+    set_caret(&editor, 4, cx);
 
     cx.update(|window, app| {
-        editor.update(app, |editor, cx| {
-            editor.handle_backspace(&Backspace, window, cx);
-            editor.handle_backspace(&Backspace, window, cx);
+        editor.update(app, |e, cx| {
+            e.handle_backspace(&Backspace, window, cx);
+            e.handle_backspace(&Backspace, window, cx);
         });
     });
     assert_eq!(buffer_text(&buffer, cx), "ab");
-
-    cx.update_entity(&editor, |editor, cx| editor.undo(cx));
+    cx.update_entity(&editor, |e, cx| e.undo(cx));
     assert_eq!(buffer_text(&buffer, cx), "abcd");
-    cx.update_entity(&editor, |editor, cx| editor.redo(cx));
+    cx.update_entity(&editor, |e, cx| e.redo(cx));
     assert_eq!(buffer_text(&buffer, cx), "ab");
 
     cx.update(|window, app| {
-        editor.update(app, |editor, cx| {
-            editor.set_selections(SelectionSet::caret(MultiBufferOffset::ZERO), cx);
-            editor.handle_delete(&Delete, window, cx);
-            editor.handle_delete(&Delete, window, cx);
+        editor.update(app, |e, cx| {
+            e.set_selections(SelectionSet::caret(MultiBufferOffset::ZERO), cx);
+            e.handle_delete(&Delete, window, cx);
+            e.handle_delete(&Delete, window, cx);
         });
     });
     assert_eq!(buffer_text(&buffer, cx), "");
-    cx.update_entity(&editor, |editor, cx| editor.undo(cx));
+    cx.update_entity(&editor, |e, cx| e.undo(cx));
     assert_eq!(buffer_text(&buffer, cx), "ab");
-    cx.update_entity(&editor, |editor, cx| editor.redo(cx));
+    cx.update_entity(&editor, |e, cx| e.redo(cx));
     assert_eq!(buffer_text(&buffer, cx), "");
 }
 
 #[gpui::test]
 fn multibuffer_editor_edits_the_underlying_file(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init_settings(cx);
     let source = test_buffer(cx, "abc\n");
-    cx.update_entity(&source, |buffer, cx| {
-        buffer.file_updated(test_file(std::path::PathBuf::from("src/a.rs")), cx)
+    cx.update_entity(&source, |b, cx| {
+        b.file_updated(test_file(PathBuf::from("src/a.rs")), cx)
     });
-    let source_multi = source.clone();
     let combined = cx.new(MultiBuffer::empty);
-    cx.update_entity(&combined, |buffer, cx| {
-        buffer.set_excerpts_for_path(
+    cx.update_entity(&combined, |b, cx| {
+        b.set_excerpts_for_path(
             vec![ExcerptRange::new(
-                source_multi,
+                source.clone(),
                 MultiBufferRange::new(MultiBufferOffset::ZERO, MultiBufferOffset::new(4))
                     .unwrap()
                     .into(),
@@ -311,73 +311,33 @@ fn multibuffer_editor_edits_the_underlying_file(cx: &mut TestAppContext) {
             cx,
         )
     });
-    let editor = cx.new({
-        let combined = combined.clone();
-        move |cx| Editor::for_multi_buffer(combined, cx)
-    });
+    let editor = cx.new(move |cx| Editor::for_multi_buffer(combined, cx));
 
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(3)), cx);
-        editor.replace_text(None, "X", cx);
-    });
-
+    set_caret(&editor, 3, cx);
+    cx.update_entity(&editor, |e, cx| e.replace_text(None, "X", cx));
     assert_eq!(buffer_text(&source, cx), "abcX\n");
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(editor.text(cx), "abcX\n");
-        assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new(4)
-        );
-    });
-    cx.update_entity(&editor, |editor, cx| editor.undo(cx));
+    assert_eq!(cx.read_entity(&editor, |e, cx| e.text(cx)), "abcX\n");
+    assert_eq!(caret_head(&editor, cx), 4);
+
+    cx.update_entity(&editor, |e, cx| e.undo(cx));
     assert_eq!(buffer_text(&source, cx), "abc\n");
-    cx.update_entity(&editor, |editor, cx| editor.redo(cx));
+    cx.update_entity(&editor, |e, cx| e.redo(cx));
     assert_eq!(buffer_text(&source, cx), "abcX\n");
 }
 
 #[gpui::test]
-fn navigate_to_line_column_uses_unicode_logical_columns(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "a你😀\nsecond");
-    let editor = cx.new(|cx| Editor::for_language_buffer(buffer, cx));
-
+fn navigate_to_line_column_handles_unicode_and_empty_document(cx: &mut TestAppContext) {
+    let (_, editor) = editor_for(cx, "a你😀\nsecond");
     editor.update(cx, |editor, cx| {
         assert!(<Editor as zcv_workspace::Item>::can_navigate_to_line_column(editor, cx));
-        assert!(editor.navigate_to_line_column(0, 2, cx));
-        assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new(4)
-        );
-        assert!(editor.navigate_to_line_column(1, 3, cx));
-        assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new(12)
-        );
-        assert!(<Editor as zcv_workspace::Item>::can_navigate_to_line_column(editor, cx));
-        assert!(editor.navigate_to_line_column(99, 0, cx));
-        assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new(9)
-        );
-        assert!(editor.navigate_to_line_column(0, 99, cx));
-        assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new(8)
-        );
-        assert!(editor.navigate_to_line_column(99, 99, cx));
-        assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new(15)
-        );
+        for (line, col, expected) in [(0, 2, 4), (1, 3, 12), (99, 0, 9), (0, 99, 8), (99, 99, 15)] {
+            assert!(editor.navigate_to_line_column(line, col, cx));
+            assert_eq!(editor.selections(cx).primary().head().get(), expected);
+        }
     });
-}
 
-#[gpui::test]
-fn navigate_to_line_column_clamps_empty_document(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "");
-    let editor = cx.new(|cx| Editor::for_language_buffer(buffer, cx));
-    editor.update(cx, |editor, cx| {
+    let (_, empty) = editor_for(cx, "");
+    empty.update(cx, |editor, cx| {
         assert!(<Editor as zcv_workspace::Item>::can_navigate_to_line_column(editor, cx));
         assert!(editor.navigate_to_line_column(999, 999, cx));
         assert_eq!(
@@ -391,33 +351,15 @@ fn navigate_to_line_column_clamps_empty_document(cx: &mut TestAppContext) {
 fn breadcrumb_symbols_follow_cursor_and_navigate_after_unicode_edit(cx: &mut TestAppContext) {
     use zcv_workspace::Item;
 
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     let source = "struct 数据 { value: i32 }\nfn 外层() {\n    fn 内层() { let value = 1; }\n}\n\n";
-    let raw = Buffer::from_text(source.to_owned(), BufferConfig::default()).unwrap();
-    let language_buffer = cx.new(move |cx| {
-        LanguageBuffer::new(
-            raw,
-            Some(test_file(PathBuf::from("main.rs"))),
-            test_registry(),
-            cx,
-        )
-    });
-    let editor = cx.new(|cx| Editor::for_language_buffer(language_buffer, cx));
-    cx.run_until_parked();
+    let (_, editor) = lang_editor(cx, "main.rs", source);
 
     let inner = editor.update(cx, |editor, cx| {
-        editor.select_byte_range(
-            source.find("let value").unwrap()..source.find("let value").unwrap(),
-            cx,
-        );
+        let pos = source.find("let value").unwrap();
+        editor.select_byte_range(pos..pos, cx);
         let symbols = editor.breadcrumb_symbols(cx);
-        assert_eq!(
-            symbols
-                .iter()
-                .map(|symbol| symbol.name.as_ref())
-                .collect::<Vec<_>>(),
-            ["外层", "内层"]
-        );
+        let names: Vec<_> = symbols.iter().map(|s| s.name.as_ref()).collect();
+        assert_eq!(names, ["外层", "内层"]);
         symbols[1].clone()
     });
     editor.update(cx, |editor, cx| {
@@ -433,26 +375,20 @@ fn breadcrumb_symbols_follow_cursor_and_navigate_after_unicode_edit(cx: &mut Tes
             selected.start().get()..selected.end().get(),
             start..start + "内层".len()
         );
-        let symbols = editor.breadcrumb_symbols(cx);
-        assert_eq!(symbols.last().unwrap().name.as_ref(), "内层");
+        assert_eq!(
+            editor.breadcrumb_symbols(cx).last().unwrap().name.as_ref(),
+            "内层"
+        );
 
         let structure = "// 中文前缀\n".len() + source.find("{ value").unwrap() + 1;
         editor.select_byte_range(structure..structure, cx);
-        assert_eq!(
-            editor
-                .breadcrumb_symbols(cx)
-                .iter()
-                .map(|symbol| symbol.name.as_ref())
-                .collect::<Vec<_>>(),
-            ["数据"]
-        );
+        let symbols = editor.breadcrumb_symbols(cx);
+        let names: Vec<_> = symbols.iter().map(|s| s.name.as_ref()).collect();
+        assert_eq!(names, ["数据"]);
 
         let end = editor.text_snapshot(cx).len_bytes().get();
         editor.select_byte_range(end..end, cx);
-        assert!(
-            editor.breadcrumb_symbols(cx).is_empty(),
-            "符号外不保留旧符号"
-        );
+        assert!(editor.breadcrumb_symbols(cx).is_empty());
         let body = source.find("let value").unwrap() + "// 中文前缀\n".len();
         editor.select_byte_range(body..body, cx);
     });
@@ -493,353 +429,203 @@ fn breadcrumb_symbols_follow_cursor_and_navigate_after_unicode_edit(cx: &mut Tes
 }
 
 #[gpui::test]
-fn outline_entries_filter_and_navigate_using_current_snapshot(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let source = "struct 数据 {\n    value: i32,\n}\nfn build() {}\n";
-    let raw_buffer = Buffer::from_text(source.to_owned(), BufferConfig::default())
-        .expect("Rust 测试 Buffer 应能创建");
-    let language_buffer = cx.new({
-        move |cx| {
-            LanguageBuffer::new(
-                raw_buffer,
-                Some(test_file(PathBuf::from("main.rs"))),
-                test_registry(),
-                cx,
-            )
-        }
-    });
-    let editor = cx.new({
-        let language_buffer = language_buffer.clone();
-        move |cx| Editor::for_language_buffer(language_buffer, cx)
-    });
-    cx.run_until_parked();
-
-    let build = cx.read_entity(&editor, |editor, cx| {
-        let entries = editor.outline_source(cx).entries();
+fn outline_entries_navigate_and_survive_utf8_shift(cx: &mut TestAppContext) {
+    let (_, editor) = lang_editor(
+        cx,
+        "main.rs",
+        "struct 数据 {\n    value: i32,\n}\nfn build() {}\n",
+    );
+    let build = cx.read_entity(&editor, |e, cx| {
+        let entries = e.outline_source(cx).entries();
         assert!(entries.iter().any(|entry| entry.item.name == "数据"));
         entries
             .into_iter()
-            .map(|entry| entry.item)
-            .find(|item| item.name == "build")
-            .expect("函数应出现在当前文件大纲中")
+            .map(|e| e.item)
+            .find(|i| i.name == "build")
+            .unwrap()
     });
-    cx.update_entity(&editor, |editor, cx| {
-        assert!(editor.navigate_to_outline_item(&build, cx));
-        let snapshot = editor.display_snapshot(cx);
-        let buffer = snapshot.buffer_snapshot();
+    cx.update_entity(&editor, |e, cx| {
+        assert!(e.navigate_to_outline_item(&build, cx));
+        let buf = e.display_snapshot(cx).buffer_snapshot().clone();
         assert_eq!(
-            editor.selections(cx).primary().range(),
+            e.selections(cx).primary().range(),
             MultiBufferRange::new(
-                buffer.anchor_offset(&build.name_range.start).unwrap(),
-                buffer.anchor_offset(&build.name_range.end).unwrap()
+                buf.anchor_offset(&build.name_range.start).unwrap(),
+                buf.anchor_offset(&build.name_range.end).unwrap(),
             )
             .unwrap()
         );
     });
-}
 
-#[gpui::test]
-fn stale_outline_label_survives_utf8_shift_and_navigates_by_anchor(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let raw_buffer = Buffer::from_text("fn 数据() {}\n".to_owned(), BufferConfig::default())
-        .expect("Rust 测试 Buffer 应能创建");
-    let language_buffer = cx.new(move |cx| {
-        LanguageBuffer::new(
-            raw_buffer,
-            Some(test_file(PathBuf::from("main.rs"))),
-            test_registry(),
-            cx,
-        )
-    });
-    let editor = cx.new(move |cx| Editor::for_language_buffer(language_buffer, cx));
-    cx.run_until_parked();
-
-    let (stale_item, old_name_start) = cx.read_entity(&editor, |editor, cx| {
-        let item = editor
+    // 过时的大纲条目在 UTF-8 偏移移动后仍能安全高亮并按锚点跳转
+    let (_, editor) = lang_editor(cx, "main.rs", "fn 数据() {}\n");
+    let (stale_item, old_start) = cx.read_entity(&editor, |e, cx| {
+        let item = e
             .outline_source(cx)
             .entries()
             .into_iter()
             .map(|entry| entry.item)
             .find(|item| item.name == "数据")
-            .expect("函数应出现在大纲中");
-        let old_start = editor
+            .unwrap();
+        let old = e
             .display_snapshot(cx)
             .buffer_snapshot()
             .anchor_offset(&item.name_range.start)
             .unwrap()
             .get();
-        (item, old_start)
+        (item, old)
     });
     assert!(!stale_item.highlight_ranges.is_empty());
-
-    editor.update(cx, |editor, cx| {
-        editor.select_byte_range(0..0, cx);
-        editor.replace_text(None, "😀", cx);
+    editor.update(cx, |e, cx| {
+        e.select_byte_range(0..0, cx);
+        e.replace_text(None, "😀", cx);
     });
     cx.run_until_parked();
-
-    editor.update(cx, |editor, cx| {
-        let current = editor.text(cx);
-        assert!(!current.is_char_boundary(old_name_start));
+    editor.update(cx, |e, cx| {
+        assert!(!e.text(cx).is_char_boundary(old_start));
         let highlights = Editor::outline_item_highlights(&stale_item, cx);
         assert!(!highlights.is_empty());
-        assert!(highlights.iter().all(|(range, _)| {
-            stale_item.text.is_char_boundary(range.start)
-                && stale_item.text.is_char_boundary(range.end)
+        assert!(highlights.iter().all(|(r, _)| {
+            stale_item.text.is_char_boundary(r.start) && stale_item.text.is_char_boundary(r.end)
         }));
-        assert!(editor.navigate_to_outline_item(&stale_item, cx));
-        assert_eq!(editor.selections(cx).primary().range().start().get(), 7);
+        assert!(e.navigate_to_outline_item(&stale_item, cx));
+        assert_eq!(e.selections(cx).primary().range().start().get(), 7);
     });
 }
 
-/// Markdown section 的范围从标题延伸到文件末尾；diff hunk 会把工作区源切成多段。
-/// 单文件大纲必须来自源的完整语法快照，不能按 diff 片段裁剪，否则跨段定义会丢失。
+/// Markdown section 的范围从标题延伸到文件末尾；diff hunk 会把工作区源切成多段，
+/// 单文件大纲必须来自源的完整语法快照，不能丢失跨段定义。
 #[gpui::test]
 fn diff_injection_keeps_outline_entries_spanning_hunks(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     let text = "# 一级\n\n正文\n\n## 二级\n\n正文\n\n### 三级\n\n正文\n\n## 二级乙\n\n正文\n";
-    let raw_buffer = Buffer::from_text(text.to_owned(), BufferConfig::default())
-        .expect("Markdown 测试 Buffer 应能创建");
-    let language_buffer = cx.new({
-        move |cx| {
-            LanguageBuffer::new(
-                raw_buffer,
-                Some(test_file(PathBuf::from("README.md"))),
-                test_registry(),
-                cx,
-            )
-        }
-    });
-    let editor = cx.new({
-        let language_buffer = language_buffer.clone();
-        move |cx| Editor::for_language_buffer(language_buffer, cx)
-    });
-    cx.run_until_parked();
-
-    let names = |cx: &mut TestAppContext, editor: &Entity<Editor>| {
-        cx.read_entity(editor, |editor, cx| {
-            editor
-                .outline_source(cx)
+    let (language_buffer, editor) = lang_editor(cx, "README.md", text);
+    let names = |cx: &mut TestAppContext| {
+        cx.read_entity(&editor, |e, cx| {
+            e.outline_source(cx)
                 .entries()
                 .into_iter()
-                .map(|entry| entry.item.name.clone())
+                .map(|entry| entry.item.name)
                 .collect::<Vec<_>>()
         })
     };
-    let before = names(cx, &editor);
-    let stale = cx.read_entity(&editor, |editor, cx| {
-        editor
-            .outline_source(cx)
+    let before = names(cx);
+    assert_eq!(before, vec!["一级", "二级", "三级", "二级乙"]);
+    let stale = cx.read_entity(&editor, |e, cx| {
+        e.outline_source(cx)
             .entries()
             .into_iter()
-            .map(|entry| entry.item)
-            .find(|item| item.name == "二级乙")
-            .expect("跨 hunk 的标题应存在")
+            .map(|e| e.item)
+            .find(|i| i.name == "二级乙")
+            .unwrap()
     });
-    assert_eq!(
-        before,
-        vec!["一级", "二级", "三级", "二级乙"],
-        "Markdown 标题应完整出现在大纲中"
-    );
 
-    // 在“三级”段内制造 diff hunk：工作区源被切成多段，跨段的 section 不能因此丢失。
     let base = text.replace("### 三级\n\n正文", "### 三级\n\n修改正文");
     inject_file_diff(&editor, &language_buffer, Arc::from(base.as_str()), cx);
     cx.run_until_parked();
 
-    let after = names(cx, &editor);
-    assert_eq!(after, before, "diff 注入不得丢失跨 hunk 的大纲条目");
-    editor.update(cx, |editor, cx| {
+    assert_eq!(names(cx), before);
+    editor.update(cx, |e, cx| {
         let highlights = Editor::outline_item_highlights(&stale, cx);
-        assert!(highlights.iter().all(|(range, _)| {
-            stale.text.is_char_boundary(range.start) && stale.text.is_char_boundary(range.end)
+        assert!(highlights.iter().all(|(r, _)| {
+            stale.text.is_char_boundary(r.start) && stale.text.is_char_boundary(r.end)
         }));
-        assert!(editor.navigate_to_outline_item(&stale, cx));
-        let snapshot = editor.display_snapshot(cx);
-        let expected = snapshot
+        assert!(e.navigate_to_outline_item(&stale, cx));
+        let expected = e
+            .display_snapshot(cx)
             .buffer_snapshot()
             .projected_anchor_offset(&stale.name_range.start)
             .unwrap()
-            .expect("标题仍在当前投影中");
-        assert_eq!(editor.selections(cx).primary().range().start(), expected);
+            .unwrap();
+        assert_eq!(e.selections(cx).primary().range().start(), expected);
     });
 }
 
 #[gpui::test]
-fn other_editor_editing_shared_buffer_moves_this_editors_selection(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+fn shared_edits_and_external_reload_update_selections(cx: &mut TestAppContext) {
+    // 另一 Editor 编辑共享源时，本 Editor 选区锚点跟随移动
+    init_settings(cx);
     let buffer = test_buffer(cx, "abc");
     let first = cx.new(|cx| Editor::for_language_buffer(buffer.clone(), cx));
     let second = cx.new(|cx| Editor::for_language_buffer(buffer.clone(), cx));
+    set_caret(&first, 3, cx);
+    set_caret(&second, 3, cx);
+    cx.update_entity(&first, |e, cx| e.replace_text(None, "d", cx));
+    cx.run_until_parked();
+    assert_eq!(caret_head(&first, cx), 4);
+    assert_eq!(caret_head(&second, cx), 4);
 
-    // 两个 Editor 的光标都在偏移 3（"abc" 末尾）。
-    cx.update_entity(&first, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(3)), cx);
-    });
-    cx.update_entity(&second, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(3)), cx);
-    });
-
-    // 第一个 Editor 在光标处输入 "d"。
-    cx.update_entity(&first, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(3)), cx);
-        editor.replace_text(None, "d", cx);
+    // 外部 reload 经 diff 迁移选区
+    let (buffer, editor) = editor_for(cx, "alpha\nbravo\ncharlie");
+    set_caret(&editor, 8, cx);
+    cx.update_entity(&buffer, |b, cx| {
+        b.replace_text("alpha\nbrxavo\ncharlie".to_owned(), cx)
+            .unwrap();
     });
     cx.run_until_parked();
+    assert_eq!(caret_head(&editor, cx), 12);
 
-    // 第二个 Editor 的选区端点锚点自动跟随到新文本之后。
-    cx.read_entity(&second, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new(4)
-        );
-    });
-    cx.read_entity(&first, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new(4)
-        );
-    });
-}
-#[gpui::test]
-fn external_reload_moves_selection_through_diff(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "alpha\nbravo\ncharlie");
-    let editor = cx.new(|cx| Editor::for_language_buffer(buffer.clone(), cx));
-    // 光标在 "bravo" 行内 "br" 之后（行内第 2 字节）。
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(8)), cx);
-    });
-
-    // 外部把 "bravo" 改写为 "brxavo"：行内词级 diff 把整个词视为替换，
-    // Fragment 树按「先插后删」顺序排列，落在被替换旧词内的光标收敛到替换段末端。
-    cx.update_entity(&buffer, |buffer, cx| {
-        buffer
-            .replace_text("alpha\nbrxavo\ncharlie".to_owned(), cx)
-            .expect("外部 reload 应成功");
-    });
+    // 完全重写时选区收敛到替换段末端
+    let (buffer, editor) = editor_for(cx, "abc");
+    set_caret(&editor, 2, cx);
+    cx.update_entity(&buffer, |b, cx| b.replace_text("x".to_owned(), cx).unwrap());
     cx.run_until_parked();
-
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new(12)
-        );
-    });
+    assert_eq!(caret_head(&editor, cx), 1);
 }
+
 #[gpui::test]
-fn external_reload_collapses_selection_when_text_is_rewritten(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "abc");
-    let editor = cx.new(|cx| Editor::for_language_buffer(buffer.clone(), cx));
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(2)), cx);
-    });
+fn editor_modes_create_independent_buffers_and_handle_newlines(cx: &mut TestAppContext) {
+    init_settings(cx);
+    let single = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
+    let auto = cx.new(|cx| Editor::auto_height(2, Some(6), Arc::new(LanguageRegistry::new()), cx));
 
-    // 完全重写（无公共内容）：diff 回退为整体替换段，光标随 Fragment 树收敛到替换段末端。
-    cx.update_entity(&buffer, |buffer, cx| {
-        buffer
-            .replace_text("x".to_owned(), cx)
-            .expect("外部 reload 应成功");
+    let single_id = cx.read_entity(&single, |e, cx| {
+        assert_eq!(e.mode, EditorMode::SingleLine);
+        assert_eq!(e.selections(cx), SelectionSet::default());
+        let _ = e.focus_handle();
+        e.multi_buffer().entity_id()
     });
-    cx.run_until_parked();
-
-    cx.read_entity(&editor, |editor, cx| {
+    let auto_id = cx.read_entity(&auto, |e, _| {
         assert_eq!(
-            editor.selections(cx),
-            SelectionSet::caret(MultiBufferOffset::new(1))
-        );
-    });
-}
-#[gpui::test]
-fn constructors_create_expected_modes_and_independent_scratch_buffers(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let single_line = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
-    let auto_height =
-        cx.new(|cx| Editor::auto_height(2, Some(6), Arc::new(LanguageRegistry::new()), cx));
-
-    let single_buffer = cx.read_entity(&single_line, |editor, cx| {
-        assert_eq!(editor.mode, EditorMode::SingleLine);
-        assert_eq!(editor.selections(cx), SelectionSet::default());
-        assert_eq!(
-            editor.display_snapshot(cx).buffer_snapshot().version(),
-            editor.display_snapshot(cx).buffer_snapshot().version()
-        );
-        let _focus = editor.focus_handle();
-        editor.multi_buffer().entity_id()
-    });
-    let auto_height_buffer = cx.read_entity(&auto_height, |editor, _cx| {
-        assert_eq!(
-            editor.mode,
+            e.mode,
             EditorMode::AutoHeight {
                 min_lines: 2,
-                max_lines: Some(6),
+                max_lines: Some(6)
             }
         );
-        editor.multi_buffer().entity_id()
+        e.multi_buffer().entity_id()
     });
+    assert_ne!(single_id, auto_id);
 
-    assert_ne!(single_buffer, auto_height_buffer);
+    cx.update_entity(&single, |e, cx| e.set_text("a\nb", cx));
+    cx.update_entity(&auto, |e, cx| e.set_text("a\nb", cx));
+    assert_eq!(cx.read_entity(&single, |e, cx| e.text(cx)), "ab");
+    assert_eq!(cx.read_entity(&auto, |e, cx| e.text(cx)), "a\nb");
 }
+
 #[gpui::test]
-fn auto_height_keeps_newlines_single_line_strips(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let single_line = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
-    let auto_height =
-        cx.new(|cx| Editor::auto_height(1, Some(4), Arc::new(LanguageRegistry::new()), cx));
-
-    cx.update_entity(&single_line, |editor, cx| editor.set_text("a\nb", cx));
-    cx.update_entity(&auto_height, |editor, cx| editor.set_text("a\nb", cx));
-
-    let single_text = cx.read_entity(&single_line, |editor, cx| editor.text(cx));
-    let multi_text = cx.read_entity(&auto_height, |editor, cx| editor.text(cx));
-    assert_eq!(single_text, "ab", "单行输入应剥离换行");
-    assert_eq!(
-        multi_text, "a\nb",
-        "多行输入应保留换行（搜索/替换多行依赖此行为）"
-    );
-}
-#[gpui::test]
-fn editor_element_renders_multiline_unicode_text(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "a你\n😀b");
-    let (editor, cx) = cx.add_window_view({
-        let buffer = buffer.clone();
-        move |_, cx| Editor::for_language_buffer(buffer, cx)
-    });
-
+fn mouse_gutter_and_committed_unicode_input(cx: &mut TestAppContext) {
+    // 多行 Unicode 点击命中
+    let (_, editor, cx) = window_editor(cx, "a你\n😀b");
     cx.run_until_parked();
     cx.simulate_click(point(px(1000.), px(12.)), Modifiers::default());
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(editor.text_snapshot(cx).line_count(), 2);
-        assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new(4)
-        );
-    });
-}
-#[gpui::test]
-fn clicking_the_gutter_selects_a_logical_line(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "first\nsecond\nthird");
-    let (editor, cx) = cx.add_window_view({
-        let buffer = buffer.clone();
-        move |_, cx| Editor::for_language_buffer(buffer, cx)
+    cx.read_entity(&editor, |e, cx| {
+        assert_eq!(e.text_snapshot(cx).line_count(), 2);
+        assert_eq!(e.selections(cx).primary().head().get(), 4);
     });
 
+    // 点击行号槽选中整行 + Shift 扩展
+    let (_, editor, cx) = window_editor(cx, "first\nsecond\nthird");
     cx.run_until_parked();
     cx.simulate_click(point(px(4.), px(32.)), Modifiers::default());
-
-    cx.read_entity(&editor, |editor, cx| {
+    cx.read_entity(&editor, |e, cx| {
         assert_eq!(
-            editor.selections(cx),
+            e.selections(cx),
             SelectionSet::new(vec![Selection::new(
                 MultiBufferOffset::new(6),
-                MultiBufferOffset::new(13)
+                MultiBufferOffset::new(13),
             )])
         );
     });
-
     cx.simulate_click(
         point(px(4.), px(58.)),
         Modifiers {
@@ -847,294 +633,146 @@ fn clicking_the_gutter_selects_a_logical_line(cx: &mut TestAppContext) {
             ..Default::default()
         },
     );
-    cx.read_entity(&editor, |editor, cx| {
+    cx.read_entity(&editor, |e, cx| {
         assert_eq!(
-            editor.selections(cx),
+            e.selections(cx),
             SelectionSet::new(vec![Selection::new(
                 MultiBufferOffset::new(6),
-                MultiBufferOffset::new(18)
+                MultiBufferOffset::new(18),
             )])
         );
     });
-}
-#[gpui::test]
-fn committed_input_uses_element_input_handler_and_preserves_unicode(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "");
-    let (editor, cx) = cx.add_window_view({
-        let buffer = buffer.clone();
-        move |_, cx| Editor::for_language_buffer(buffer, cx)
-    });
 
+    // 提交输入保留 Unicode 组合字符
+    let (buffer, editor, cx) = window_editor(cx, "");
     cx.simulate_click(point(px(4.), px(12.)), Modifiers::default());
     cx.simulate_input("中😀e\u{301}");
-
     assert_eq!(buffer_text(&buffer, cx), "中😀e\u{301}");
-    cx.read_entity(&editor, |editor, cx| {
+    cx.read_entity(&editor, |e, cx| {
         assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new("中😀e\u{301}".len())
+            e.selections(cx).primary().head().get(),
+            "中😀e\u{301}".len()
         );
-        assert!(editor.composition.is_none());
+        assert!(e.composition.is_none());
     });
 }
-#[gpui::test]
-fn editor_actions_move_extend_delete_and_restore_unicode_selection(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "a😀b");
-    let (editor, cx) = cx.add_window_view({
-        let buffer = buffer.clone();
-        move |_, cx| Editor::for_language_buffer(buffer, cx)
-    });
 
+#[gpui::test]
+fn selection_actions_and_reversed_selection_editing(cx: &mut TestAppContext) {
+    // Unicode 移动、扩展、退格、撤销与重做
+    let (buffer, editor, cx) = window_editor(cx, "a😀b");
     focus_editor(&editor, cx);
     cx.dispatch_action(MoveRight);
     cx.dispatch_action(SelectRight);
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx),
-            SelectionSet::new(vec![Selection::new(
-                MultiBufferOffset::new(1),
-                MultiBufferOffset::new(5)
-            )])
-        );
-    });
+    let emoji_sel = SelectionSet::new(vec![Selection::new(
+        MultiBufferOffset::new(1),
+        MultiBufferOffset::new(5),
+    )]);
+    cx.read_entity(&editor, |e, cx| assert_eq!(e.selections(cx), emoji_sel));
 
     cx.dispatch_action(Backspace);
     assert_eq!(buffer_text(&buffer, cx), "ab");
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx),
-            SelectionSet::caret(MultiBufferOffset::new(1))
-        );
-    });
+    assert_eq!(caret_head(&editor, cx), 1);
 
     cx.dispatch_action(Undo);
     assert_eq!(buffer_text(&buffer, cx), "a😀b");
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx),
-            SelectionSet::new(vec![Selection::new(
-                MultiBufferOffset::new(1),
-                MultiBufferOffset::new(5)
-            )])
-        );
-    });
+    cx.read_entity(&editor, |e, cx| assert_eq!(e.selections(cx), emoji_sel));
 
     cx.dispatch_action(Redo);
     assert_eq!(buffer_text(&buffer, cx), "ab");
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx),
-            SelectionSet::caret(MultiBufferOffset::new(1))
-        );
-    });
-}
+    assert_eq!(caret_head(&editor, cx), 1);
 
-#[gpui::test]
-fn deleting_a_reversed_selection_always_leaves_a_caret_at_its_start(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "abcdef");
-    let (editor, cx) = cx.add_window_view({
-        let buffer = buffer.clone();
-        move |_, cx| Editor::for_language_buffer(buffer, cx)
-    });
-
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(
-            SelectionSet::new(vec![Selection::new(
-                MultiBufferOffset::new(5),
-                MultiBufferOffset::new(2),
-            )]),
-            cx,
-        );
-    });
+    // 反向选区删除落在起点
+    let (buffer, editor, cx) = window_editor(cx, "abcdef");
+    set_range(&editor, 5, 2, cx);
     focus_editor(&editor, cx);
     cx.dispatch_action(Backspace);
-
     assert_eq!(buffer_text(&buffer, cx), "abf");
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx),
-            SelectionSet::caret(MultiBufferOffset::new(2))
-        );
-    });
-}
+    assert_eq!(caret_head(&editor, cx), 2);
 
-#[gpui::test]
-fn replacing_a_reversed_selection_places_the_caret_after_inserted_text(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "abcdef");
-    let editor = cx.new(|cx| Editor::for_language_buffer(buffer.clone(), cx));
-
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(
-            SelectionSet::new(vec![Selection::new(
-                MultiBufferOffset::new(5),
-                MultiBufferOffset::new(2),
-            )]),
-            cx,
-        );
-        editor.replace_text(None, "XYZ", cx);
-    });
-
+    // 反向选区替换光标落在插入文本之后
+    let (buffer, editor) = editor_for(cx, "abcdef");
+    set_range(&editor, 5, 2, cx);
+    cx.update_entity(&editor, |e, cx| e.replace_text(None, "XYZ", cx));
     assert_eq!(buffer_text(&buffer, cx), "abXYZf");
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx),
-            SelectionSet::caret(MultiBufferOffset::new(5))
-        );
-    });
+    assert_eq!(caret_head(&editor, cx), 5);
 }
 
 #[gpui::test]
 fn matching_brackets_come_from_tree_sitter_query(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     let source = "fn main() { call(); }\n";
-    let raw_buffer = Buffer::from_text(source.to_owned(), BufferConfig::default())
-        .expect("Rust 测试 Buffer 应能创建");
-    let language_buffer = cx.new({
-        move |cx| {
-            LanguageBuffer::new(
-                raw_buffer,
-                Some(test_file(PathBuf::from("main.rs"))),
-                test_registry(),
-                cx,
-            )
-        }
-    });
-    let editor = cx.new({
-        let language_buffer = language_buffer.clone();
-        move |cx| Editor::for_language_buffer(language_buffer, cx)
-    });
-    cx.run_until_parked();
+    let (_, editor) = lang_editor(cx, "main.rs", source);
     let open = source.find("()").unwrap();
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(open + 1)), cx);
-    });
+    set_caret(&editor, open + 1, cx);
 
-    cx.update_entity(&editor, |editor, cx| {
-        let pair = editor
-            .matching_bracket_pair(cx)
-            .expect("光标旁的括号应由 tree-sitter query 匹配");
+    cx.update_entity(&editor, |e, cx| {
+        let pair = e.matching_bracket_pair(cx).unwrap();
         assert_eq!(&source[pair.open], "(");
         assert_eq!(&source[pair.close], ")");
-    });
-
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(
+        e.set_selections(
             SelectionSet::new(vec![
                 Selection::caret(MultiBufferOffset::new(open + 1)),
-                Selection::new(MultiBufferOffset::new(0), MultiBufferOffset::new(2)),
+                Selection::new(MultiBufferOffset::ZERO, MultiBufferOffset::new(2)),
             ]),
             cx,
         );
-        assert!(
-            editor.matching_bracket_pair(cx).is_none(),
-            "任一非空选区都应隐藏括号匹配高亮"
-        );
+        assert!(e.matching_bracket_pair(cx).is_none());
     });
 }
+
 #[gpui::test]
-fn word_and_line_delete_actions_follow_editor_boundaries(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "alpha beta gamma");
-    let (editor, cx) = cx.add_window_view({
-        let buffer = buffer.clone();
-        move |_, cx| Editor::for_language_buffer(buffer, cx)
-    });
+fn word_line_and_document_boundary_actions(cx: &mut TestAppContext) {
+    let (buffer, editor, cx) = window_editor(cx, "alpha beta gamma");
     focus_editor(&editor, cx);
 
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(10)), cx);
-    });
+    set_caret(&editor, 10, cx);
     cx.dispatch_action(DeleteToPreviousWordStart);
     assert_eq!(buffer_text(&buffer, cx), "alpha  gamma");
 
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_text("alpha beta gamma", cx);
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(6)), cx);
-    });
+    cx.update_entity(&editor, |e, cx| e.set_text("alpha beta gamma", cx));
+    set_caret(&editor, 6, cx);
     cx.dispatch_action(DeleteToNextWordEnd);
     assert_eq!(buffer_text(&buffer, cx), "alpha  gamma");
 
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_text("one two three four", cx);
-        editor.set_selections(
-            SelectionSet::new(vec![Selection::new(
-                MultiBufferOffset::new(4),
-                MultiBufferOffset::new(13),
-            )]),
-            cx,
-        );
-    });
+    cx.update_entity(&editor, |e, cx| e.set_text("one two three four", cx));
+    set_range(&editor, 4, 13, cx);
     cx.dispatch_action(DeleteToBeginningOfLine);
     assert_eq!(buffer_text(&buffer, cx), " four");
 
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_text("one two three four", cx);
-        editor.set_selections(
-            SelectionSet::new(vec![Selection::new(
-                MultiBufferOffset::new(4),
-                MultiBufferOffset::new(13),
-            )]),
-            cx,
-        );
-    });
+    cx.update_entity(&editor, |e, cx| e.set_text("one two three four", cx));
+    set_range(&editor, 4, 13, cx);
     cx.dispatch_action(DeleteToEndOfLine);
     assert_eq!(buffer_text(&buffer, cx), "one ");
 
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_text("one\ntwo", cx);
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(4)), cx);
-    });
+    cx.update_entity(&editor, |e, cx| e.set_text("one\ntwo", cx));
+    set_caret(&editor, 4, cx);
     cx.dispatch_action(DeleteToBeginningOfLine);
     assert_eq!(buffer_text(&buffer, cx), "onetwo");
-}
-#[gpui::test]
-fn document_boundary_actions_move_and_extend_selection(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let text = "ab\n中😀z";
-    let buffer = test_buffer(cx, text);
-    let (editor, cx) = cx.add_window_view({
-        let buffer = buffer.clone();
-        move |_, cx| Editor::for_language_buffer(buffer, cx)
-    });
-    let end = MultiBufferOffset::new(text.len());
 
+    // 文档首尾移动与扩展选区
+    let text = "ab\n中😀z";
+    let (_, editor, cx) = window_editor(cx, text);
+    let end = MultiBufferOffset::new(text.len());
     focus_editor(&editor, cx);
     cx.dispatch_action(MoveToEnd);
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(editor.selections(cx), SelectionSet::caret(end));
-    });
-
+    assert_eq!(caret_head(&editor, cx), end.get());
     cx.dispatch_action(MoveToBeginning);
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx),
-            SelectionSet::caret(MultiBufferOffset::ZERO)
-        );
-    });
+    assert_eq!(caret_head(&editor, cx), 0);
 
     let anchor = MultiBufferOffset::new(2);
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(anchor), cx);
-    });
+    set_caret(&editor, 2, cx);
     cx.dispatch_action(SelectToEnd);
-    cx.read_entity(&editor, |editor, cx| {
+    cx.read_entity(&editor, |e, cx| {
         assert_eq!(
-            editor.selections(cx),
+            e.selections(cx),
             SelectionSet::new(vec![Selection::new(anchor, end)])
         );
     });
-
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(anchor), cx);
-    });
+    set_caret(&editor, 2, cx);
     cx.dispatch_action(SelectToBeginning);
-    cx.read_entity(&editor, |editor, cx| {
+    cx.read_entity(&editor, |e, cx| {
         assert_eq!(
-            editor.selections(cx),
+            e.selections(cx),
             SelectionSet::new(vec![Selection::new(anchor, MultiBufferOffset::ZERO)])
         );
     });
@@ -1142,165 +780,102 @@ fn document_boundary_actions_move_and_extend_selection(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn page_actions_move_selection_and_viewport_together(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     let text = (0..40).map(|row| format!("{row}\n")).collect::<String>();
-    let buffer = test_buffer(cx, text);
-    let (editor, cx) = cx.add_window_view({
-        let buffer = buffer.clone();
-        move |_, cx| Editor::for_language_buffer(buffer, cx)
-    });
-
+    let (buffer, editor, cx) = window_editor(cx, &text);
     cx.simulate_resize(size(px(100.), px(100.)));
     cx.run_until_parked();
     focus_editor(&editor, cx);
 
-    let page_rows = cx.read_entity(&editor, |editor, _| {
-        editor
-            .scroll_manager
-            .page_row_count()
-            .expect("完成布局后应有可见页行数")
-    });
+    let page_rows = cx.read_entity(&editor, |e, _| e.scroll_manager.page_row_count().unwrap());
     assert!(page_rows > 0);
-
-    cx.dispatch_action(MovePageDown);
-    cx.run_until_parked();
-    cx.read_entity(&editor, |editor, cx| {
-        let caret_row = editor
-            .text_snapshot(cx)
-            .byte_to_position(editor.selections(cx).primary().head())
-            .expect("翻页后的光标应有效")
-            .line()
-            .get();
-        assert_eq!(caret_row, page_rows);
-        assert_eq!(
-            editor.scroll_manager.anchor().row(),
-            DisplayRow::new(page_rows)
-        );
-    });
-
-    let snapshot = cx.read_entity(&buffer, |buffer, _| buffer.text_snapshot());
+    let snapshot = cx.read_entity(&buffer, |b, _| b.text_snapshot());
     let first_page: MultiBufferOffset = snapshot
         .line_start_byte(Line::new(page_rows))
-        .expect("第一页目标行应存在")
+        .unwrap()
         .into();
     let second_page: MultiBufferOffset = snapshot
         .line_start_byte(Line::new(page_rows * 2))
-        .expect("第二页目标行应存在")
+        .unwrap()
         .into();
+
+    cx.dispatch_action(MovePageDown);
+    cx.run_until_parked();
+    cx.read_entity(&editor, |e, cx| {
+        let row = e
+            .text_snapshot(cx)
+            .byte_to_position(e.selections(cx).primary().head())
+            .unwrap()
+            .line()
+            .get();
+        assert_eq!(row, page_rows);
+        assert_eq!(e.scroll_manager.anchor().row(), DisplayRow::new(page_rows));
+    });
 
     cx.dispatch_action(SelectPageDown);
     cx.run_until_parked();
-    cx.read_entity(&editor, |editor, cx| {
-        // 垂直移动持久保留像素目标（从行首起始，目标 x 仍为 0）。
+    cx.read_entity(&editor, |e, cx| {
         assert_eq!(
-            editor.selections(cx),
+            e.selections(cx),
             SelectionSet::new(vec![
                 Selection::new(first_page, second_page).with_goal(Some(0.0))
             ])
         );
         assert_eq!(
-            editor.scroll_manager.anchor().row(),
+            e.scroll_manager.anchor().row(),
             DisplayRow::new(page_rows * 2)
         );
     });
 
     cx.dispatch_action(MovePageUp);
     cx.run_until_parked();
-    cx.read_entity(&editor, |editor, cx| {
+    cx.read_entity(&editor, |e, cx| {
         assert_eq!(
-            editor.selections(cx),
+            e.selections(cx),
             SelectionSet::new(vec![Selection::caret(first_page).with_goal(Some(0.0))])
         );
-        assert_eq!(
-            editor.scroll_manager.anchor().row(),
-            DisplayRow::new(page_rows)
-        );
+        assert_eq!(e.scroll_manager.anchor().row(), DisplayRow::new(page_rows));
     });
 
     cx.dispatch_action(SelectPageUp);
     cx.run_until_parked();
-    cx.read_entity(&editor, |editor, cx| {
+    cx.read_entity(&editor, |e, cx| {
         assert_eq!(
-            editor.selections(cx),
+            e.selections(cx),
             SelectionSet::new(vec![
                 Selection::new(first_page, MultiBufferOffset::ZERO).with_goal(Some(0.0))
             ])
         );
-        assert_eq!(editor.scroll_manager.anchor().row(), DisplayRow::ZERO);
+        assert_eq!(e.scroll_manager.anchor().row(), DisplayRow::ZERO);
     });
 }
+
 #[gpui::test]
-fn clipboard_actions_edit_selected_text_through_transactions(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "hello");
-    let (editor, cx) = cx.add_window_view({
-        let buffer = buffer.clone();
-        move |_, cx| Editor::for_language_buffer(buffer, cx)
-    });
-
+fn clipboard_actions_for_selection_whole_line_and_single_line(cx: &mut TestAppContext) {
+    // 选区复制/剪切/撤销/粘贴
+    let (buffer, editor, cx) = window_editor(cx, "hello");
     focus_editor(&editor, cx);
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(
-            SelectionSet::new(vec![Selection::new(
-                MultiBufferOffset::new(1),
-                MultiBufferOffset::new(4),
-            )]),
-            cx,
-        );
-    });
+    set_range(&editor, 1, 4, cx);
     cx.dispatch_action(Copy);
-    cx.update(|_, cx| {
-        assert_eq!(
-            cx.read_from_clipboard().and_then(|item| item.text()),
-            Some("ell".to_owned())
-        );
-    });
-
+    assert_eq!(read_clipboard(cx).as_deref(), Some("ell"));
     cx.dispatch_action(Cut);
     assert_eq!(buffer_text(&buffer, cx), "ho");
     cx.dispatch_action(Undo);
     assert_eq!(buffer_text(&buffer, cx), "hello");
-
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(5)), cx);
-    });
+    set_caret(&editor, 5, cx);
     cx.dispatch_action(Paste);
     assert_eq!(buffer_text(&buffer, cx), "helloell");
-    assert!(cx.read_entity(&buffer, |buffer, _| buffer.can_undo()));
-}
+    assert!(cx.read_entity(&buffer, |b, _| b.can_undo()));
 
-#[gpui::test]
-fn copy_and_cut_without_selection_operate_on_whole_lines_and_paste_above(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "alpha\nbeta\ngamma");
-    let (editor, cx) = cx.add_window_view({
-        let buffer = buffer.clone();
-        move |_, cx| Editor::for_language_buffer(buffer, cx)
-    });
-
+    // 无选区整行复制/粘贴上方/剪切中间行与末行/多光标去重/有选区替换
+    let (buffer, editor, cx) = window_editor(cx, "alpha\nbeta\ngamma");
     focus_editor(&editor, cx);
-
-    // 无选区复制第二行：复制含换行的整行，并在无选区粘贴时插入到当前行上方且保持光标列位
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(8)), cx);
-    });
+    set_caret(&editor, 8, cx);
     cx.dispatch_action(Copy);
-    cx.update(|_, cx| {
-        assert_eq!(
-            cx.read_from_clipboard().and_then(|item| item.text()),
-            Some("beta\n".to_owned())
-        );
-    });
+    assert_eq!(read_clipboard(cx).as_deref(), Some("beta\n"));
     cx.dispatch_action(Paste);
     assert_eq!(buffer_text(&buffer, cx), "alpha\nbeta\nbeta\ngamma");
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx).as_slice()[0].head(),
-            MultiBufferOffset::new(13)
-        );
-    });
+    assert_eq!(caret_head(&editor, cx), 13);
 
-    // 无选区剪切中间行：删掉该行及行尾换行符，支持一次撤销还原
     cx.dispatch_action(Cut);
     assert_eq!(buffer_text(&buffer, cx), "alpha\nbeta\ngamma");
     cx.dispatch_action(Undo);
@@ -1308,22 +883,13 @@ fn copy_and_cut_without_selection_operate_on_whole_lines_and_paste_above(cx: &mu
     cx.dispatch_action(Redo);
     assert_eq!(buffer_text(&buffer, cx), "alpha\nbeta\ngamma");
 
-    // 无选区剪切末行：连同前置换行一并删除，不残留多余空行
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(13)), cx);
-    });
+    set_caret(&editor, 13, cx);
     cx.dispatch_action(Cut);
     assert_eq!(buffer_text(&buffer, cx), "alpha\nbeta");
-    cx.update(|_, cx| {
-        assert_eq!(
-            cx.read_from_clipboard().and_then(|item| item.text()),
-            Some("gamma\n".to_owned())
-        );
-    });
+    assert_eq!(read_clipboard(cx).as_deref(), Some("gamma\n"));
 
-    // 多光标落在同一行时复制去重，仅输出一次整行
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(
+    cx.update_entity(&editor, |e, cx| {
+        e.set_selections(
             SelectionSet::new(vec![
                 Selection::caret(MultiBufferOffset::new(1)),
                 Selection::caret(MultiBufferOffset::new(3)),
@@ -1332,265 +898,120 @@ fn copy_and_cut_without_selection_operate_on_whole_lines_and_paste_above(cx: &mu
         );
     });
     cx.dispatch_action(Copy);
-    cx.update(|_, cx| {
-        assert_eq!(
-            cx.read_from_clipboard().and_then(|item| item.text()),
-            Some("alpha\n".to_owned())
-        );
-    });
+    assert_eq!(read_clipboard(cx).as_deref(), Some("alpha\n"));
 
-    // 存在非空选区时粘贴整行剪贴板内容仍走普通替换，而不是整行前插
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(
-            SelectionSet::new(vec![Selection::new(
-                MultiBufferOffset::new(6),
-                MultiBufferOffset::new(10),
-            )]),
-            cx,
-        );
-    });
+    set_range(&editor, 6, 10, cx);
     cx.dispatch_action(Paste);
     assert_eq!(buffer_text(&buffer, cx), "alpha\nalpha\n");
-}
 
-#[gpui::test]
-fn single_line_editor_ignores_whole_line_copy_and_cut_without_selection(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, cx) = cx.add_window_view(|_, cx| {
-        let mut editor = Editor::single_line(Arc::new(zcv_language::LanguageRegistry::new()), cx);
-        editor.set_text("hello", cx);
-        editor
+    // 单行编辑器忽略无选区整行复制/剪切
+    let (single, cx) = cx.add_window_view(|_, cx| {
+        let mut e = Editor::single_line(Arc::new(LanguageRegistry::new()), cx);
+        e.set_text("hello", cx);
+        e
     });
-
-    focus_editor(&editor, cx);
-    cx.update(|_, cx| {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string("kept".to_owned()));
-    });
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(2)), cx);
-    });
+    focus_editor(&single, cx);
+    cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("kept".to_owned())));
+    set_caret(&single, 2, cx);
     cx.dispatch_action(Copy);
     cx.dispatch_action(Cut);
-    cx.update(|_, cx| {
-        assert_eq!(
-            cx.read_from_clipboard().and_then(|item| item.text()),
-            Some("kept".to_owned())
-        );
-    });
-    assert_eq!(
-        cx.read_entity(&editor, |editor, cx| editor.text(cx)),
-        "hello"
-    );
+    assert_eq!(read_clipboard(cx).as_deref(), Some("kept"));
+    assert_eq!(cx.read_entity(&single, |e, cx| e.text(cx)), "hello");
 }
+
 #[gpui::test]
-fn directional_moves_collapse_selection_to_its_edges(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "alpha\nbravo\ncharlie\ndelta");
-    let (editor, cx) = cx.add_window_view({
-        let buffer = buffer.clone();
-        move |_, cx| Editor::for_language_buffer(buffer, cx)
-    });
+fn directional_and_boundary_movements(cx: &mut TestAppContext) {
+    // 选区按方向键折叠到边界或上下移动
+    let (_, editor, cx) = window_editor(cx, "alpha\nbravo\ncharlie\ndelta");
     focus_editor(&editor, cx);
 
-    // 选区按 ←：光标折叠到选区左端（不移动）
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(
-            SelectionSet::new(vec![Selection::new(
-                MultiBufferOffset::new(7),
-                MultiBufferOffset::new(11),
-            )]),
-            cx,
-        );
-    });
+    set_range(&editor, 7, 11, cx);
     cx.dispatch_action(MoveLeft);
-    cx.read_entity(&editor, |editor, cx| {
-        let selection = editor.selections(cx).as_slice()[0];
-        assert!(selection.is_caret());
-        assert_eq!(selection.head(), MultiBufferOffset::new(7));
-    });
+    assert_eq!(caret_head(&editor, cx), 7);
 
-    // 选区按 →：光标折叠到选区右端
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(
-            SelectionSet::new(vec![Selection::new(
-                MultiBufferOffset::new(7),
-                MultiBufferOffset::new(11),
-            )]),
-            cx,
-        );
-    });
+    set_range(&editor, 7, 11, cx);
     cx.dispatch_action(MoveRight);
-    cx.read_entity(&editor, |editor, cx| {
-        let selection = editor.selections(cx).as_slice()[0];
-        assert!(selection.is_caret());
-        assert_eq!(selection.head(), MultiBufferOffset::new(11));
-    });
+    assert_eq!(caret_head(&editor, cx), 11);
 
-    // 跨行选区按 ↑：光标从选区顶端出发向上移动一行
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(
-            SelectionSet::new(vec![Selection::new(
-                MultiBufferOffset::new(7),
-                MultiBufferOffset::new(18),
-            )]),
-            cx,
-        );
-    });
+    set_range(&editor, 7, 18, cx);
     cx.dispatch_action(MoveUp);
-    cx.read_entity(&editor, |editor, cx| {
-        let selection = editor.selections(cx).as_slice()[0];
-        assert!(selection.is_caret());
-        assert_eq!(selection.head(), MultiBufferOffset::new(1));
-    });
+    assert_eq!(caret_head(&editor, cx), 1);
 
-    // 跨行选区按 ↓：光标从选区底端出发向下移动一行（列越界钳制到行尾）
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(
-            SelectionSet::new(vec![Selection::new(
-                MultiBufferOffset::new(7),
-                MultiBufferOffset::new(18),
-            )]),
-            cx,
-        );
-    });
+    set_range(&editor, 7, 18, cx);
     cx.dispatch_action(MoveDown);
-    cx.read_entity(&editor, |editor, cx| {
-        let selection = editor.selections(cx).as_slice()[0];
-        assert!(selection.is_caret());
-        // 列 6 越界钳制到末行行尾（delta 无换行，行尾即文档末尾）。
-        assert_eq!(selection.head(), MultiBufferOffset::new(25));
-    });
-}
-#[gpui::test]
-fn word_line_and_vertical_movement_use_engine_boundaries(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "alpha 你好\nxy");
-    let (editor, cx) = cx.add_window_view({
-        let buffer = buffer.clone();
-        move |_, cx| {
-            let mut editor = Editor::for_language_buffer(buffer, cx);
-            editor.set_selections(
-                SelectionSet::caret(MultiBufferOffset::new("alpha 你好".len())),
-                cx,
-            );
-            editor
-        }
-    });
+    assert_eq!(caret_head(&editor, cx), 25);
 
+    // 词/行尾/垂直移动使用引擎边界
+    let (_, editor, cx) = window_editor(cx, "alpha 你好\nxy");
+    set_caret(&editor, "alpha 你好".len(), cx);
     focus_editor(&editor, cx);
     cx.dispatch_action(MoveToPreviousWord);
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new(6)
-        );
-    });
-
+    assert_eq!(caret_head(&editor, cx), 6);
     cx.dispatch_action(MoveToEndOfLine);
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new("alpha 你好".len())
-        );
-    });
-
+    assert_eq!(caret_head(&editor, cx), "alpha 你好".len());
     cx.dispatch_action(MoveDown);
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new("alpha 你好\nxy".len())
-        );
-    });
+    assert_eq!(caret_head(&editor, cx), "alpha 你好\nxy".len());
 }
-#[gpui::test]
-fn newline_is_a_transaction_and_undo_restores_selection(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "ab");
-    let editor = cx.new({
-        let buffer = buffer.clone();
-        move |cx| {
-            let mut editor = Editor::for_language_buffer(buffer, cx);
-            editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(1)), cx);
-            editor
-        }
-    });
 
-    cx.update_entity(&editor, |editor, cx| editor.insert_newline(cx));
+#[gpui::test]
+fn newline_transactions_and_tree_sitter_indent_queries(cx: &mut TestAppContext) {
+    // 换行事务与撤销恢复选区
+    let (buffer, editor) = editor_for(cx, "ab");
+    set_caret(&editor, 1, cx);
+    cx.update_entity(&editor, |e, cx| e.insert_newline(cx));
     assert_eq!(buffer_text(&buffer, cx), "a\nb");
-    assert!(cx.read_entity(&buffer, |buffer, _| buffer.can_undo()));
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx),
-            SelectionSet::caret(MultiBufferOffset::new(2))
-        );
-    });
-
-    cx.update_entity(&editor, |editor, cx| editor.undo(cx));
+    assert!(cx.read_entity(&buffer, |b, _| b.can_undo()));
+    assert_eq!(caret_head(&editor, cx), 2);
+    cx.update_entity(&editor, |e, cx| e.undo(cx));
     assert_eq!(buffer_text(&buffer, cx), "ab");
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx),
-            SelectionSet::caret(MultiBufferOffset::new(1))
-        );
-    });
-}
-#[gpui::test]
-fn newline_uses_tree_sitter_indent_query(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    assert_eq!(caret_head(&editor, cx), 1);
+
+    // Rust Tree-sitter 缩进查询（含不叠加外层块缩进与就近代码行缩进基准）
+    let cases = [
+        ("fn main() {}\n", "{", 1, "fn main() {\n    \n}\n"),
+        (
+            "pub(crate) fn config_dir() -> &'static Path {\n    static CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();\n    CONFIG_DIR.get_or_init(|| home_dir().join(\".zcv\")).as_path()\n}",
+            ".as_path()",
+            2,
+            "pub(crate) fn config_dir() -> &'static Path {\n    static CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();\n    CONFIG_DIR.get_or_init(|| home_dir().join(\".zcv\")).as_path()\n    \n    \n}",
+        ),
+        (
+            "fn main() {\n    build()\n}",
+            "build(",
+            2,
+            "fn main() {\n    build(\n        \n        \n    )\n}",
+        ),
+    ];
+    for (source, needle, presses, expected) in cases {
+        let (lb, editor) = lang_editor(cx, "main.rs", source);
+        let caret = source.find(needle).unwrap() + needle.len();
+        set_caret(&editor, caret, cx);
+        for _ in 0..presses {
+            cx.update_entity(&editor, |e, cx| e.insert_newline(cx));
+        }
+        assert_eq!(buffer_text(&lb, cx), expected);
+    }
+
+    // 组合 excerpt 沿用源的 Tree-sitter 缩进查询
     let source = "fn main() {}\n";
     let caret = source.find('{').unwrap() + 1;
-    let raw_buffer = Buffer::from_text(source.to_owned(), BufferConfig::default())
-        .expect("Rust 测试 Buffer 应能创建");
-    let language_buffer = cx.new({
-        move |cx| {
-            LanguageBuffer::new(
-                raw_buffer,
-                Some(test_file(PathBuf::from("main.rs"))),
-                test_registry(),
-                cx,
-            )
-        }
-    });
-    let editor = cx.new({
-        let language_buffer = language_buffer.clone();
-        move |cx| {
-            let mut editor = Editor::for_language_buffer(language_buffer, cx);
-            editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(caret)), cx);
-            editor
-        }
-    });
-    cx.run_until_parked();
-
-    cx.update_entity(&editor, |editor, cx| editor.insert_newline(cx));
-    // 光标在 `{` 与自动补全的 `}` 之间：额外补一个基准缩进空行（newline 配对行为）。
-    assert_eq!(buffer_text(&language_buffer, cx), "fn main() {\n    \n}\n");
-}
-
-#[gpui::test]
-fn composite_excerpt_uses_its_source_tree_sitter_indent_query(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let source_text = "fn main() {}\n";
-    let caret = source_text.find('{').unwrap() + 1;
-    let raw_buffer = Buffer::from_text(source_text.to_owned(), BufferConfig::default())
-        .expect("Rust 测试 Buffer 应能创建");
-    let language_buffer = cx.new({
-        move |cx| {
-            LanguageBuffer::new(
-                raw_buffer,
-                Some(test_file(PathBuf::from("main.rs"))),
-                test_registry(),
-                cx,
-            )
-        }
+    let raw = Buffer::from_text(source.to_owned(), BufferConfig::default()).unwrap();
+    let lb = cx.new(move |cx| {
+        LanguageBuffer::new(
+            raw,
+            Some(test_file(PathBuf::from("main.rs"))),
+            test_registry(),
+            cx,
+        )
     });
     let combined = cx.new(MultiBuffer::empty);
-    cx.update_entity(&combined, |buffer, cx| {
-        buffer.set_excerpts_for_path(
+    cx.update_entity(&combined, |b, cx| {
+        b.set_excerpts_for_path(
             vec![ExcerptRange::new(
-                language_buffer.clone(),
+                lb.clone(),
                 MultiBufferRange::new(
                     MultiBufferOffset::ZERO,
-                    MultiBufferOffset::new(source_text.len()),
+                    MultiBufferOffset::new(source.len()),
                 )
                 .unwrap()
                 .into(),
@@ -1599,89 +1020,12 @@ fn composite_excerpt_uses_its_source_tree_sitter_indent_query(cx: &mut TestAppCo
             cx,
         );
     });
-    let editor = cx.new({
-        let combined = combined.clone();
-        move |cx| {
-            let mut editor = Editor::for_multi_buffer(combined, cx);
-            editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(caret)), cx);
-            editor
-        }
+    let editor = cx.new(move |cx| {
+        let mut e = Editor::for_multi_buffer(combined, cx);
+        e.set_selections(SelectionSet::caret(MultiBufferOffset::new(caret)), cx);
+        e
     });
     cx.run_until_parked();
-
-    cx.update_entity(&editor, |editor, cx| editor.insert_newline(cx));
-
-    assert_eq!(buffer_text(&language_buffer, cx), "fn main() {\n    \n}\n");
-}
-
-#[gpui::test]
-fn newline_does_not_compound_indent_inside_an_outer_rust_block(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let source = "pub(crate) fn config_dir() -> &'static Path {\n    static CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();\n    CONFIG_DIR.get_or_init(|| home_dir().join(\".zcv\")).as_path()\n}";
-    let caret = source.find(".as_path()").unwrap() + ".as_path()".len();
-    let raw_buffer = Buffer::from_text(source.to_owned(), BufferConfig::default())
-        .expect("Rust 测试 Buffer 应能创建");
-    let language_buffer = cx.new({
-        move |cx| {
-            LanguageBuffer::new(
-                raw_buffer,
-                Some(test_file(PathBuf::from("main.rs"))),
-                test_registry(),
-                cx,
-            )
-        }
-    });
-    let editor = cx.new({
-        let language_buffer = language_buffer.clone();
-        move |cx| {
-            let mut editor = Editor::for_language_buffer(language_buffer, cx);
-            editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(caret)), cx);
-            editor
-        }
-    });
-    cx.run_until_parked();
-
-    cx.update_entity(&editor, |editor, cx| editor.insert_newline(cx));
-    cx.update_entity(&editor, |editor, cx| editor.insert_newline(cx));
-
-    assert_eq!(
-        buffer_text(&language_buffer, cx),
-        "pub(crate) fn config_dir() -> &'static Path {\n    static CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();\n    CONFIG_DIR.get_or_init(|| home_dir().join(\".zcv\")).as_path()\n    \n    \n}"
-    );
-}
-
-#[gpui::test]
-fn newline_uses_the_nearest_code_line_as_its_indent_basis(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let source = "fn main() {\n    build()\n}";
-    let caret = source.find("build(").unwrap() + "build(".len();
-    let raw_buffer = Buffer::from_text(source.to_owned(), BufferConfig::default())
-        .expect("Rust 测试 Buffer 应能创建");
-    let language_buffer = cx.new({
-        move |cx| {
-            LanguageBuffer::new(
-                raw_buffer,
-                Some(test_file(PathBuf::from("main.rs"))),
-                test_registry(),
-                cx,
-            )
-        }
-    });
-    let editor = cx.new({
-        let language_buffer = language_buffer.clone();
-        move |cx| {
-            let mut editor = Editor::for_language_buffer(language_buffer, cx);
-            editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(caret)), cx);
-            editor
-        }
-    });
-    cx.run_until_parked();
-
-    cx.update_entity(&editor, |editor, cx| editor.insert_newline(cx));
-    cx.update_entity(&editor, |editor, cx| editor.insert_newline(cx));
-
-    assert_eq!(
-        buffer_text(&language_buffer, cx),
-        "fn main() {\n    build(\n        \n        \n    )\n}"
-    );
+    cx.update_entity(&editor, |e, cx| e.insert_newline(cx));
+    assert_eq!(buffer_text(&lb, cx), "fn main() {\n    \n}\n");
 }

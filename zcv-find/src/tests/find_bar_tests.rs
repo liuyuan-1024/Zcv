@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use gpui::{
-    AppContext, Context, FocusHandle, Render, TestAppContext, VisualTestContext, Window, div,
+    App, AppContext, Context, FocusHandle, Render, TestAppContext, VisualTestContext, Window, div,
 };
 
-use zcv_actions::DeployDocumentFind;
+use zcv_actions::{DeployDocumentFind, DeployDocumentReplace};
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_workspace::{Item, SearchableItem};
 
@@ -26,6 +26,14 @@ struct FocusFindBarHost {
     other: FocusHandle,
 }
 
+type SequentialReplaceCase = (
+    &'static str,
+    &'static str,
+    &'static str,
+    MatchOptions,
+    &'static [(&'static str, usize, bool)],
+);
+
 impl Render for FocusFindBarHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -35,25 +43,79 @@ impl Render for FocusFindBarHost {
     }
 }
 
+fn new_find_bar(
+    id_prefix: &'static str,
+    registry: Arc<LanguageRegistry>,
+    cx: &mut App,
+) -> Entity<FindBar> {
+    cx.new(|cx| {
+        FindBar::new(
+            FindBarConfig {
+                id_prefix,
+                key_context: "DocumentFindBar",
+                query_placeholder: "查找文本…",
+                replace_placeholder: "替换为...",
+                presentation: FindBarPresentation::OnDemand,
+            },
+            registry,
+            cx,
+        )
+    })
+}
+
+fn setup_editor_and_bar<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+) -> (Entity<Editor>, Entity<FindBar>, &'a mut VisualTestContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let registry = Arc::new(LanguageRegistry::new());
+    let editor = cx.new({
+        let registry = Arc::clone(&registry);
+        move |cx| Editor::single_line(registry, cx)
+    });
+    editor.update(cx, |editor, cx| editor.set_text(text, cx));
+    let bar = cx.update(|cx| new_find_bar("test-search", registry, cx));
+    let (_, visual) = cx.add_window_view({
+        let bar = bar.clone();
+        move |_, _| FindBarHost { bar }
+    });
+    visual.update(|window, cx| {
+        bar.update(cx, |bar, cx| {
+            bar.set_target(Some(Box::new(editor.downgrade())), window, cx);
+        });
+    });
+    (editor, bar, visual)
+}
+
+fn configure_replace_session(
+    editor: &Entity<Editor>,
+    bar: &Entity<FindBar>,
+    cx: &mut VisualTestContext,
+    text: &str,
+    query: &str,
+    replacement: &str,
+    options: MatchOptions,
+) {
+    editor.update(cx, |editor, cx| editor.set_text(text, cx));
+    cx.update(|window, cx| {
+        bar.update(cx, |bar, cx| {
+            bar.close(window, cx);
+            bar.restore(query, options, cx);
+            bar.set_target(Some(Box::new(editor.downgrade())), window, cx);
+            bar.replace_input
+                .update(cx, |e, cx| e.set_text(replacement, cx));
+            bar.deploy(None, window, cx);
+        });
+    });
+}
+
 #[gpui::test]
 fn closing_document_find_only_returns_focus_when_search_owns_it(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let registry = Arc::new(LanguageRegistry::new());
     let (host, cx) = cx.add_window_view(|window, cx| {
         let editor = cx.new(|cx| Editor::single_line(registry.clone(), cx));
-        let bar = cx.new(|cx| {
-            FindBar::new(
-                FindBarConfig {
-                    id_prefix: "test-search-focus",
-                    key_context: "DocumentFindBar",
-                    query_placeholder: "查找文本…",
-                    replace_placeholder: "替换为...",
-                    presentation: FindBarPresentation::OnDemand,
-                },
-                registry,
-                cx,
-            )
-        });
+        let bar = new_find_bar("test-search-focus", registry, cx);
         bar.update(cx, |bar, cx| {
             bar.set_target(Some(Box::new(editor.downgrade())), window, cx);
         });
@@ -63,10 +125,10 @@ fn closing_document_find_only_returns_focus_when_search_owns_it(cx: &mut TestApp
             other: cx.focus_handle(),
         }
     });
-    let (bar, editor, other) = cx.read_entity(&host, |host, _| {
-        (host.bar.clone(), host.editor.clone(), host.other.clone())
+    let (bar, editor, other) = cx.read_entity(&host, |h, _| {
+        (h.bar.clone(), h.editor.clone(), h.other.clone())
     });
-    let editor_focus = cx.read_entity(&editor, |editor, _| editor.focus_handle());
+    let editor_focus = cx.read_entity(&editor, |e, _| e.focus_handle());
 
     bar.update_in(cx, |bar, window, cx| bar.deploy(None, window, cx));
     bar.update_in(cx, |bar, window, cx| bar.close(window, cx));
@@ -79,289 +141,153 @@ fn closing_document_find_only_returns_focus_when_search_owns_it(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn find_from_query_input_uses_target_selection(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let registry = Arc::new(LanguageRegistry::new());
-    let editor = cx.new({
-        let registry = Arc::clone(&registry);
-        move |cx| Editor::single_line(registry, cx)
+fn find_and_replace_deploy_refresh_query_from_target_selection(cx: &mut TestAppContext) {
+    let (editor, bar, cx) = setup_editor_and_bar(cx, "alpha beta");
+
+    // 关闭态触发替换：用目标选区作为查询种子并聚焦替换框。
+    editor.update(cx, |e, cx| {
+        assert!(<Editor as Item>::navigate_to_byte_range(e, 6..10, cx))
     });
-    editor.update(cx, |editor, cx| editor.set_text("alpha beta", cx));
-    let bar = cx.new(|cx| {
-        FindBar::new(
-            FindBarConfig {
-                id_prefix: "test-find-input",
-                key_context: "DocumentFindBar",
-                query_placeholder: "查找文本…",
-                replace_placeholder: "替换为...",
-                presentation: FindBarPresentation::OnDemand,
-            },
-            registry,
-            cx,
-        )
-    });
-    let (_, cx) = cx.add_window_view({
-        let bar = bar.clone();
-        move |_, _| FindBarHost { bar }
+    bar.update_in(cx, |bar, window, cx| {
+        assert!(!bar.visible(), "前置条件：查找栏应处于关闭态");
+        bar.deploy_replace(window, cx);
     });
     cx.update(|window, cx| {
-        bar.update(cx, |bar, cx| {
-            bar.set_target(Some(Box::new(editor.downgrade())), window, cx);
-            bar.deploy(None, window, cx);
-            bar.focus_query(window, cx);
-        });
+        let b = bar.read(cx);
+        assert!(b.visible() && b.show_replace);
+        assert!(b.replace_input.read(cx).focus_handle().is_focused(window));
+        assert_eq!(b.query_text(cx), "beta");
     });
-    editor.update(cx, |editor, cx| {
-        assert!(<Editor as Item>::navigate_to_byte_range(editor, 6..10, cx));
+
+    // 在查询输入框内重复触发查找与替换，应刷新选区种子且保持替换行展开。
+    bar.update_in(cx, |bar, window, cx| bar.focus_query(window, cx));
+    editor.update(cx, |e, cx| {
+        assert!(<Editor as Item>::navigate_to_byte_range(e, 6..10, cx))
     });
     cx.refresh().unwrap();
     cx.dispatch_action(DeployDocumentFind);
-    assert_eq!(bar.read_with(cx, |bar, cx| bar.query_text(cx)), "beta");
-    editor.update(cx, |editor, cx| {
-        assert!(<Editor as Item>::navigate_to_byte_range(editor, 0..5, cx));
-    });
-    cx.dispatch_action(zcv_actions::DeployDocumentReplace);
-    assert_eq!(bar.read_with(cx, |bar, cx| bar.query_text(cx)), "alpha");
-    cx.refresh().unwrap();
-    cx.dispatch_action(zcv_actions::DeployDocumentReplace);
-    assert!(
-        bar.read_with(cx, |bar, _| bar.show_replace),
-        "输入框内重复部署应保持替换行展开"
-    );
-}
+    assert_eq!(bar.read_with(cx, |b, cx| b.query_text(cx)), "beta");
 
-#[gpui::test]
-fn deploy_replace_from_hidden_opens_find_bar_with_replace(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let registry = Arc::new(LanguageRegistry::new());
-    let editor = cx.new({
-        let registry = Arc::clone(&registry);
-        move |cx| Editor::single_line(registry, cx)
+    bar.update(cx, |bar, cx| {
+        bar.replace_input
+            .update(cx, |e, cx| e.set_text("replacement", cx));
     });
-    editor.update(cx, |editor, cx| editor.set_text("alpha beta", cx));
-    let bar = cx.new(|cx| {
-        FindBar::new(
-            FindBarConfig {
-                id_prefix: "test-toggle-replace",
-                key_context: "DocumentFindBar",
-                query_placeholder: "查找文本…",
-                replace_placeholder: "替换为...",
-                presentation: FindBarPresentation::OnDemand,
-            },
-            registry,
-            cx,
-        )
-    });
-    let (_, cx) = cx.add_window_view({
-        let bar = bar.clone();
-        move |_, _| FindBarHost { bar }
-    });
-    // 选中 "beta"：从编辑器直接进入替换时用它作为查询种子。
-    editor.update(cx, |editor, cx| {
-        assert!(<Editor as Item>::navigate_to_byte_range(editor, 6..10, cx));
-    });
-    cx.update(|window, cx| {
-        bar.update(cx, |bar, cx| {
-            bar.set_target(Some(Box::new(editor.downgrade())), window, cx);
-            assert!(!bar.visible(), "前置条件：查找栏应处于关闭态");
-            bar.deploy_replace(window, cx);
-        });
-    });
-    cx.update(|window, cx| {
-        let bar = bar.read(cx);
-        assert!(bar.visible(), "关闭态触发替换应打开查找栏");
-        assert!(bar.show_replace, "关闭态触发替换应展开替换行");
-        assert!(
-            bar.replace_input.read(cx).focus_handle().is_focused(window),
-            "存在选区时焦点应落在替换框"
-        );
-    });
-    assert_eq!(bar.read_with(cx, |bar, cx| bar.query_text(cx)), "beta");
-}
-
-fn find_bar_with_text<'a>(
-    cx: &'a mut TestAppContext,
-    text: &str,
-    query: &str,
-    replacement: &str,
-    options: MatchOptions,
-) -> (Entity<Editor>, Entity<FindBar>, &'a mut VisualTestContext) {
-    let registry = Arc::new(LanguageRegistry::new());
-    let (editor, cx) = cx.add_window_view({
-        let registry = Arc::clone(&registry);
-        move |_, cx| Editor::single_line(registry, cx)
-    });
-    editor.update(cx, |editor, cx| editor.set_text(text, cx));
-    let bar = cx.new(|cx| {
-        FindBar::new(
-            FindBarConfig {
-                id_prefix: "test-search",
-                key_context: "DocumentFindBar",
-                query_placeholder: "查找文本…",
-                replace_placeholder: "替换为...",
-                presentation: FindBarPresentation::OnDemand,
-            },
-            registry,
-            cx,
-        )
-    });
-    cx.update(|window, cx| {
-        bar.update(cx, |bar, cx| {
-            bar.restore(query, options, cx);
-            bar.set_target(Some(Box::new(editor.downgrade())), window, cx);
-            bar.replace_input
-                .update(cx, |editor, cx| editor.set_text(replacement, cx));
-            bar.deploy(None, window, cx);
-        });
-    });
-    (editor, bar, cx)
-}
-
-#[gpui::test]
-fn replace_next_visits_each_remaining_match_in_order(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, bar, cx) =
-        find_bar_with_text(cx, "abc abc abc", "abc", "X", MatchOptions::default());
-    for (text, count) in [("X abc abc", 2), ("X X abc", 1), ("X X X", 0)] {
-        cx.update(|window, cx| {
-            bar.update(cx, |bar, cx| bar.replace_next(window, cx));
-        });
-        cx.read_entity(&editor, |editor, cx| {
-            assert_eq!(editor.text(cx), text);
-            assert_eq!(editor.search_count(cx), (count, (count > 0).then_some(0)));
-            if count > 0 {
-                assert_eq!(editor.query_suggestion(cx).as_deref(), Some("abc"));
-            }
-        });
-    }
-}
-
-#[gpui::test]
-fn replace_next_wraps_after_the_last_match(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, bar, cx) =
-        find_bar_with_text(cx, "abc abc abc", "abc", "X", MatchOptions::default());
-    cx.update(|window, cx| {
-        bar.update(cx, |bar, cx| {
-            bar.move_active(Direction::Next, window, cx);
-            bar.move_active(Direction::Next, window, cx);
-            bar.replace_next(window, cx);
-        });
-    });
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(editor.text(cx), "abc abc X");
-        assert_eq!(editor.search_count(cx), (2, Some(0)));
-        assert_eq!(editor.query_suggestion(cx).as_deref(), Some("abc"));
-    });
-    cx.update(|window, cx| {
-        bar.update(cx, |bar, cx| bar.replace_next(window, cx));
-    });
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(editor.text(cx), "X abc X");
-    });
-}
-
-#[gpui::test]
-fn replace_next_skips_matches_created_inside_the_replacement(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, bar, cx) =
-        find_bar_with_text(cx, "abc abc abc", "abc", "abcabc", MatchOptions::default());
-    cx.update(|window, cx| {
-        bar.update(cx, |bar, cx| bar.replace_next(window, cx));
-    });
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(editor.text(cx), "abcabc abc abc");
-        assert_eq!(editor.search_count(cx), (4, Some(2)));
-    });
-    cx.update(|window, cx| {
-        bar.update(cx, |bar, cx| bar.replace_next(window, cx));
-    });
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(editor.text(cx), "abcabc abcabc abc");
-        assert_eq!(editor.search_count(cx), (5, Some(4)));
-    });
-}
-
-#[gpui::test]
-fn replace_next_deletes_adjacent_matches_in_order(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, bar, cx) = find_bar_with_text(cx, "abcabcabc", "abc", "", MatchOptions::default());
-    for (text, count) in [("abcabc", 2), ("abc", 1), ("", 0)] {
-        cx.update(|window, cx| {
-            bar.update(cx, |bar, cx| bar.replace_next(window, cx));
-        });
-        cx.read_entity(&editor, |editor, cx| {
-            assert_eq!(editor.text(cx), text);
-            assert_eq!(editor.search_count(cx), (count, (count > 0).then_some(0)));
-        });
-    }
-}
-
-#[gpui::test]
-fn replace_next_uses_regex_capture_replacement_lengths(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, bar, cx) = find_bar_with_text(
-        cx,
-        "a1 a22 a333",
-        r"a(\d+)",
-        "[$1]",
-        MatchOptions {
-            regex: true,
-            ..MatchOptions::default()
-        },
-    );
-    for (text, count) in [
-        ("[1] a22 a333", 2),
-        ("[1] [22] a333", 1),
-        ("[1] [22] [333]", 0),
-    ] {
-        cx.update(|window, cx| {
-            bar.update(cx, |bar, cx| bar.replace_next(window, cx));
-        });
-        cx.read_entity(&editor, |editor, cx| {
-            assert_eq!(editor.text(cx), text);
-            assert_eq!(editor.search_count(cx), (count, (count > 0).then_some(0)));
-        });
-    }
-}
-
-#[gpui::test]
-fn replace_command_refreshes_existing_query_from_target_selection(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, bar, cx) = find_bar_with_text(
-        cx,
-        "alpha beta",
-        "alpha",
-        "replacement",
-        MatchOptions::default(),
-    );
-    for range in [6..10, 0..5] {
-        editor.update(cx, |editor, cx| {
+    for range in [0..5, 6..10] {
+        editor.update(cx, |e, cx| {
             assert!(<Editor as Item>::navigate_to_byte_range(
-                editor,
+                e,
                 range.clone(),
                 cx
             ));
         });
         bar.update_in(cx, |bar, window, cx| bar.focus_query(window, cx));
         cx.refresh().unwrap();
-        bar.update_in(cx, |bar, window, cx| {
-            bar.handle_deploy_replace(&zcv_actions::DeployDocumentReplace, window, cx);
-        });
-        cx.read_entity(&bar, |bar, cx| {
-            assert_eq!(bar.query_text(cx), &"alpha beta"[range.clone()]);
-            assert!(bar.visible());
-            assert!(bar.show_replace, "重复部署不能收起替换行");
-            assert_eq!(bar.replace_input.read(cx).text(cx), "replacement");
-        });
+        cx.dispatch_action(DeployDocumentReplace);
         cx.update(|window, cx| {
-            assert!(
-                bar.read(cx)
-                    .replace_input
-                    .read(cx)
-                    .focus_handle()
-                    .is_focused(window)
-            );
+            let b = bar.read(cx);
+            assert_eq!(b.query_text(cx), &"alpha beta"[range.clone()]);
+            assert!(b.visible() && b.show_replace, "重复部署不能收起替换行");
+            assert_eq!(b.replace_input.read(cx).text(cx), "replacement");
+            assert!(b.replace_input.read(cx).focus_handle().is_focused(window));
+        });
+    }
+}
+
+#[gpui::test]
+fn replace_next_handles_order_wrapping_self_match_deletion_and_regex(cx: &mut TestAppContext) {
+    let (editor, bar, cx) = setup_editor_and_bar(cx, "");
+    let regex_opts = MatchOptions {
+        regex: true,
+        ..MatchOptions::default()
+    };
+
+    // 顺序替换、相邻删除、正则捕获替换长度。
+    let sequential_cases: &[SequentialReplaceCase] = &[
+        (
+            "abc abc abc",
+            "abc",
+            "X",
+            MatchOptions::default(),
+            &[
+                ("X abc abc", 2, true),
+                ("X X abc", 1, true),
+                ("X X X", 0, false),
+            ],
+        ),
+        (
+            "abcabcabc",
+            "abc",
+            "",
+            MatchOptions::default(),
+            &[("abcabc", 2, false), ("abc", 1, false), ("", 0, false)],
+        ),
+        (
+            "a1 a22 a333",
+            r"a(\d+)",
+            "[$1]",
+            regex_opts,
+            &[
+                ("[1] a22 a333", 2, false),
+                ("[1] [22] a333", 1, false),
+                ("[1] [22] [333]", 0, false),
+            ],
+        ),
+    ];
+    for &(text, query, replacement, options, steps) in sequential_cases {
+        configure_replace_session(&editor, &bar, cx, text, query, replacement, options);
+        for &(expected_text, count, check_suggestion) in steps {
+            bar.update_in(cx, |bar, window, cx| bar.replace_next(window, cx));
+            cx.read_entity(&editor, |editor, cx| {
+                assert_eq!(editor.text(cx), expected_text);
+                assert_eq!(editor.search_count(cx), (count, (count > 0).then_some(0)));
+                if check_suggestion && count > 0 {
+                    assert_eq!(editor.query_suggestion(cx).as_deref(), Some(query));
+                }
+            });
+        }
+    }
+
+    // 末项替换后回绕到首项。
+    configure_replace_session(
+        &editor,
+        &bar,
+        cx,
+        "abc abc abc",
+        "abc",
+        "X",
+        MatchOptions::default(),
+    );
+    bar.update_in(cx, |bar, window, cx| {
+        bar.move_active(Direction::Next, window, cx);
+        bar.move_active(Direction::Next, window, cx);
+        bar.replace_next(window, cx);
+    });
+    cx.read_entity(&editor, |e, cx| {
+        assert_eq!(e.text(cx), "abc abc X");
+        assert_eq!(e.search_count(cx), (2, Some(0)));
+        assert_eq!(e.query_suggestion(cx).as_deref(), Some("abc"));
+    });
+    bar.update_in(cx, |bar, window, cx| bar.replace_next(window, cx));
+    assert_eq!(editor.read_with(cx, |e, cx| e.text(cx)), "X abc X");
+
+    // 跳过替换文本自身新产生的匹配。
+    configure_replace_session(
+        &editor,
+        &bar,
+        cx,
+        "abc abc abc",
+        "abc",
+        "abcabc",
+        MatchOptions::default(),
+    );
+    for (expected_text, expected_count) in [
+        ("abcabc abc abc", (4, Some(2))),
+        ("abcabc abcabc abc", (5, Some(4))),
+    ] {
+        bar.update_in(cx, |bar, window, cx| bar.replace_next(window, cx));
+        cx.read_entity(&editor, |e, cx| {
+            assert_eq!(e.text(cx), expected_text);
+            assert_eq!(e.search_count(cx), expected_count);
         });
     }
 }
@@ -370,22 +296,24 @@ fn replace_command_refreshes_existing_query_from_target_selection(cx: &mut TestA
 fn replace_deployment_preserves_query_without_selection_and_escapes_selected_text(
     cx: &mut TestAppContext,
 ) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     let options = MatchOptions {
         regex: true,
         ..MatchOptions::default()
     };
-    let (editor, bar, cx) = find_bar_with_text(cx, "a.b beta", "beta", "X", options);
-    editor.update(cx, |editor, cx| {
-        assert!(<Editor as Item>::navigate_to_byte_range(editor, 0..0, cx));
+    let (editor, bar, cx) = setup_editor_and_bar(cx, "a.b beta");
+    configure_replace_session(&editor, &bar, cx, "a.b beta", "beta", "X", options);
+
+    editor.update(cx, |e, cx| {
+        assert!(<Editor as Item>::navigate_to_byte_range(e, 0..0, cx))
     });
     bar.update_in(cx, |bar, window, cx| {
         bar.deploy_replace(window, cx);
         assert_eq!(bar.query_text(cx), "beta", "无选区时保留查询");
         assert!(bar.query_input.read(cx).focus_handle().is_focused(window));
     });
-    editor.update(cx, |editor, cx| {
-        assert!(<Editor as Item>::navigate_to_byte_range(editor, 0..3, cx));
+
+    editor.update(cx, |e, cx| {
+        assert!(<Editor as Item>::navigate_to_byte_range(e, 0..3, cx))
     });
     bar.update_in(cx, |bar, window, cx| {
         bar.toggle_replace(window, cx);
@@ -396,7 +324,9 @@ fn replace_deployment_preserves_query_without_selection_and_escapes_selected_tex
         assert_eq!(bar.query_text(cx), r"a\.b", "选区作为字面文本查询");
         assert_eq!(bar.options(), options);
     });
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(editor.search_count(cx).0, 1, "部署后应更新目标匹配结果");
-    });
+    assert_eq!(
+        editor.read_with(cx, |e, cx| e.search_count(cx).0),
+        1,
+        "部署后应更新目标匹配结果"
+    );
 }

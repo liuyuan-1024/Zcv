@@ -4,7 +4,7 @@ use crate::display_map::{
     test_support::{new_display_map, project_display_snapshot, resolved_hunks},
 };
 use gpui::{AppContext, Empty, TestAppContext, px};
-use std::slice;
+use std::{iter, slice};
 use zcv_multi_buffer::DisplayHunk;
 use zcv_text::{Buffer, BufferConfig, BufferId};
 
@@ -57,130 +57,99 @@ impl SearchDecorationSnapshot {
     }
 }
 
-#[gpui::test]
-fn folded_deleted_hunk_anchor_covers_all_wrapped_subrows(cx: &mut TestAppContext) {
-    // 删除点逻辑行软换行拆成多个子行时，折叠的纯删除块锚点必须覆盖全部子行：
-    // 三角标记落在删除点行尾（最后子行行尾 = 与下一行的边界），点击区域整行可点，而不是只落在第一个子行之间。
-    let window = cx.add_window(|_, _| Empty);
-    window
-        .update(cx, |_, window, cx| {
-            let text_system = window.text_system().clone();
-            let font = window.text_style().font();
-            let font_size = window.text_style().font_size.to_pixels(window.rem_size());
-            let lines = (0..24)
-                .map(|i| {
-                    if i == 20 {
-                        "x".repeat(120)
-                    } else {
-                        format!("line {i}")
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let buffer =
-                Buffer::from_text(lines, BufferConfig::default()).expect("应创建测试 Buffer");
-            let map = new_display_map(cx, buffer.snapshot());
-            assert!(
-                cx.update_entity(&map, |map, cx| map.set_wrap_width(
-                    Some(px(100.)),
-                    font.clone(),
-                    font_size,
-                    &text_system,
-                    cx
-                )),
-                "第 20 行应产生软换行"
-            );
-            let snapshot = cx.update_entity(&map, |map, cx| map.snapshot(cx));
-            let start_row = snapshot
-                .line_to_display_row(Line::new(20))
-                .expect("第 20 行应可映射");
-            let end_row = snapshot
-                .line_to_display_row(Line::new(21))
-                .expect("第 21 行应可映射");
-            assert!(
-                end_row.get() > start_row.get() + 1,
-                "软换行行应拆成多个子行"
-            );
+fn snapshot_from_text(cx: &mut TestAppContext, text: &str) -> DisplaySnapshot {
+    let buffer =
+        Buffer::from_text(text.into(), BufferConfig::default()).expect("应创建测试 Buffer");
+    project_display_snapshot(cx, buffer.snapshot())
+}
 
-            let hunk = DisplayHunk {
-                range: 20..20,
-                old_range: 20..21,
-                kind: DiffHunkKind::Deleted,
-                staging: DiffHunkStaging::NoStaging,
-            };
-            let rendered = hunk_rendering(
-                &snapshot,
-                resolved_hunks(slice::from_ref(&hunk), &[false], &[None], &[]).into_iter(),
-            );
-            assert_eq!(
-                rendered.hit_regions,
-                vec![(start_row.get()..end_row.get(), 0, DiffHunkKind::Deleted)],
-                "折叠删除块锚点应覆盖软换行的全部子行（三角落在删除点行尾）"
-            );
-        })
-        .expect("测试窗口应保持可用");
+fn hunk(
+    range: Range<usize>,
+    old_range: Range<usize>,
+    kind: DiffHunkKind,
+    staging: DiffHunkStaging,
+) -> DisplayHunk {
+    DisplayHunk {
+        range,
+        old_range,
+        kind,
+        staging,
+    }
 }
 
 #[gpui::test]
-fn folded_deleted_hunk_before_wrapped_row_anchors_to_wrapped_first_subrow(cx: &mut TestAppContext) {
-    // 删除点行（第 15 行）无软换行、紧跟在它后面的第 16 行软换行：
-    // 三角落在删除点行行尾 = 软换行第一子行行首（被删行在软换行之前）。
+fn folded_deleted_hunk_anchors_around_wrapped_rows(cx: &mut TestAppContext) {
     let window = cx.add_window(|_, _| Empty);
     window
         .update(cx, |_, window, cx| {
             let text_system = window.text_system().clone();
             let font = window.text_style().font();
             let font_size = window.text_style().font_size.to_pixels(window.rem_size());
-            let lines = (0..24)
-                .map(|i| {
-                    if i == 16 {
-                        "x".repeat(120)
-                    } else {
-                        format!("line {i}")
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let buffer =
-                Buffer::from_text(lines, BufferConfig::default()).expect("应创建测试 Buffer");
-            let map = new_display_map(cx, buffer.snapshot());
-            assert!(
-                cx.update_entity(&map, |map, cx| map.set_wrap_width(
-                    Some(px(100.)),
-                    font.clone(),
-                    font_size,
-                    &text_system,
-                    cx
-                )),
-                "第 16 行应产生软换行"
-            );
-            let snapshot = cx.update_entity(&map, |map, cx| map.snapshot(cx));
-            let del_start = snapshot
-                .line_to_display_row(Line::new(15))
-                .expect("删除点行应可映射")
-                .get();
-            let wrapped_first = snapshot
-                .line_to_display_row(Line::new(16))
-                .expect("第 16 行应可映射")
-                .get();
-            let wrapped_next = snapshot
-                .line_to_display_row(Line::new(17))
-                .expect("第 17 行应可映射")
-                .get();
-            assert!(wrapped_next > wrapped_first + 1, "第 16 行应拆成多个子行");
-            assert_eq!(wrapped_first, del_start + 1, "删除点行应为单显示行");
-
-            let hunk = DisplayHunk {
-                range: 15..15,
-                old_range: 15..16,
-                kind: DiffHunkKind::Deleted,
-                staging: DiffHunkStaging::NoStaging,
+            let build_wrapped = |long_line: usize, cx: &mut gpui::App| {
+                let lines = (0..24)
+                    .map(|i| {
+                        if i == long_line {
+                            "x".repeat(120)
+                        } else {
+                            format!("line {i}")
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let buffer =
+                    Buffer::from_text(lines, BufferConfig::default()).expect("应创建测试 Buffer");
+                let map = new_display_map(cx, buffer.snapshot());
+                assert!(
+                    cx.update_entity(&map, |map, cx| map.set_wrap_width(
+                        Some(px(100.)),
+                        font.clone(),
+                        font_size,
+                        &text_system,
+                        cx
+                    )),
+                    "第 {long_line} 行应产生软换行"
+                );
+                cx.update_entity(&map, |map, cx| map.snapshot(cx))
             };
+
+            // 1. 删除点逻辑行本身软换行：锚点必须覆盖全部子行（三角落在删除点最后子行行尾）。
+            let snapshot = build_wrapped(20, cx);
+            let start = snapshot.line_to_display_row(Line::new(20)).unwrap().get();
+            let end = snapshot.line_to_display_row(Line::new(21)).unwrap().get();
+            assert!(end > start + 1, "软换行行应拆成多个子行");
+            let del = hunk(
+                20..20,
+                20..21,
+                DiffHunkKind::Deleted,
+                DiffHunkStaging::NoStaging,
+            );
             let rendered = hunk_rendering(
                 &snapshot,
-                resolved_hunks(slice::from_ref(&hunk), &[false], &[None], &[]).into_iter(),
+                resolved_hunks(slice::from_ref(&del), &[false], &[None], &[]).into_iter(),
             );
-            // 删除点行是单行 [del_start, del_start+1)，三角在该行行尾 = 软换行第一子行行首。
+            assert_eq!(
+                rendered.hit_regions,
+                vec![(start..end, 0, DiffHunkKind::Deleted)],
+                "折叠删除块锚点应覆盖软换行的全部子行"
+            );
+
+            // 2. 删除点在软换行之前：删除点行是单行，三角落在软换行第一子行行首。
+            let snapshot = build_wrapped(16, cx);
+            let del_start = snapshot.line_to_display_row(Line::new(15)).unwrap().get();
+            let wrapped_first = snapshot.line_to_display_row(Line::new(16)).unwrap().get();
+            let wrapped_next = snapshot.line_to_display_row(Line::new(17)).unwrap().get();
+            assert!(wrapped_next > wrapped_first + 1, "第 16 行应拆成多个子行");
+            assert_eq!(wrapped_first, del_start + 1, "删除点行应为单显示行");
+            let del = hunk(
+                15..15,
+                15..16,
+                DiffHunkKind::Deleted,
+                DiffHunkStaging::NoStaging,
+            );
+            let rendered = hunk_rendering(
+                &snapshot,
+                resolved_hunks(slice::from_ref(&del), &[false], &[None], &[]).into_iter(),
+            );
             assert_eq!(
                 rendered.hit_regions,
                 vec![(del_start..del_start + 1, 0, DiffHunkKind::Deleted)],
@@ -192,33 +161,22 @@ fn folded_deleted_hunk_before_wrapped_row_anchors_to_wrapped_first_subrow(cx: &m
 
 #[gpui::test]
 fn every_diff_hunk_exposes_a_control_anchor(cx: &mut TestAppContext) {
-    let buffer = Buffer::from_text(
-        "line0\nline1\nline2\nline3\nline4\n".into(),
-        BufferConfig::default(),
-    )
-    .expect("应创建测试 Buffer");
-    let snapshot = project_display_snapshot(cx, buffer.snapshot());
-    let hunks = vec![
-        DisplayHunk {
-            range: 0..1,
-            old_range: 0..0,
-            kind: DiffHunkKind::Added,
-            staging: DiffHunkStaging::NoStaging,
-        },
-        DisplayHunk {
-            range: 2..3,
-            old_range: 2..3,
-            kind: DiffHunkKind::Modified,
-            staging: DiffHunkStaging::NoStaging,
-        },
-        DisplayHunk {
-            range: 4..4,
-            old_range: 4..5,
-            kind: DiffHunkKind::Deleted,
-            staging: DiffHunkStaging::NoStaging,
-        },
+    let snapshot = snapshot_from_text(cx, "line0\nline1\nline2\nline3\nline4\n");
+    let hunks = [
+        hunk(0..1, 0..0, DiffHunkKind::Added, DiffHunkStaging::NoStaging),
+        hunk(
+            2..3,
+            2..3,
+            DiffHunkKind::Modified,
+            DiffHunkStaging::NoStaging,
+        ),
+        hunk(
+            4..4,
+            4..5,
+            DiffHunkKind::Deleted,
+            DiffHunkStaging::NoStaging,
+        ),
     ];
-
     let rendered = hunk_rendering(
         &snapshot,
         resolved_hunks(&hunks, &[false, false, false], &[None, None, None], &[]).into_iter(),
@@ -227,8 +185,8 @@ fn every_diff_hunk_exposes_a_control_anchor(cx: &mut TestAppContext) {
         rendered
             .controls
             .iter()
-            .map(|(rows, hunk)| {
-                let HunkControlTarget::Diff(hunk) = hunk else {
+            .map(|(rows, target)| {
+                let HunkControlTarget::Diff(hunk) = target else {
                     unreachable!("普通 diff 渲染不应产生自定义 hunk")
                 };
                 (rows.start, hunk.buffer_id)
@@ -240,7 +198,6 @@ fn every_diff_hunk_exposes_a_control_anchor(cx: &mut TestAppContext) {
             (4, BufferId::new(2)),
         ]
     );
-    // 纯新增块也要登记点击区域，否则普通文档既不能展开也无法着色。
     assert!(
         rendered
             .hit_regions
@@ -252,22 +209,17 @@ fn every_diff_hunk_exposes_a_control_anchor(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn materialized_modified_hunk_uses_real_old_and_new_document_rows(cx: &mut TestAppContext) {
-    let buffer = Buffer::from_text("context\nold\nnew\nafter\n".into(), BufferConfig::default())
-        .expect("应创建测试 Buffer");
-    let snapshot = project_display_snapshot(cx, buffer.snapshot());
-    let hunk = DisplayHunk {
-        range: 2..3,
-        old_range: 10..11,
-        kind: DiffHunkKind::Modified,
-        staging: DiffHunkStaging::NoStaging,
-    };
-    let old_ranges = vec![Some(1..2)];
-
+    let snapshot = snapshot_from_text(cx, "context\nold\nnew\nafter\n");
+    let modified = hunk(
+        2..3,
+        10..11,
+        DiffHunkKind::Modified,
+        DiffHunkStaging::NoStaging,
+    );
     let rendered = hunk_rendering(
         &snapshot,
-        resolved_hunks(slice::from_ref(&hunk), &[true], &old_ranges, &[]).into_iter(),
+        resolved_hunks(slice::from_ref(&modified), &[true], &[Some(1..2)], &[]).into_iter(),
     );
-
     assert_eq!(
         rendered.scrollbar_rows,
         vec![
@@ -297,40 +249,31 @@ fn materialized_modified_hunk_uses_real_old_and_new_document_rows(cx: &mut TestA
 }
 
 #[gpui::test]
-fn word_diff_highlights_only_render_for_expanded_hunks(cx: &mut TestAppContext) {
-    // 词级背景只在展开态出现：折叠的修改块没有物化旧侧，也就没有行内变化文本可着色。
-    let buffer =
-        Buffer::from_text("old\nnew\n".into(), BufferConfig::default()).expect("应创建测试 Buffer");
-    let snapshot = project_display_snapshot(cx, buffer.snapshot());
-    let hunks = vec![DisplayHunk {
-        range: 1..2,
-        old_range: 0..1,
-        kind: DiffHunkKind::Modified,
-        staging: DiffHunkStaging::NoStaging,
-    }];
-    let word_diffs = vec![vec![
+fn word_diff_highlights_require_expanded_and_stay_on_side_across_wraps(cx: &mut TestAppContext) {
+    // 1. 词级背景只在展开态出现。
+    let snapshot = snapshot_from_text(cx, "old\nnew\n");
+    let hunks = [hunk(
+        1..2,
+        0..1,
+        DiffHunkKind::Modified,
+        DiffHunkStaging::NoStaging,
+    )];
+    let word_diffs = [vec![
         (DiffHunkKind::Deleted, 0..3),
         (DiffHunkKind::Added, 4..7),
     ]];
-
     let collapsed = hunk_rendering(
         &snapshot,
         resolved_hunks(&hunks, &[false], &[Some(0..1)], &word_diffs).into_iter(),
     );
-    assert_eq!(
-        collapsed.word_diff_highlights,
-        Vec::<(DiffHunkKind, Range<usize>)>::new()
-    );
-
+    assert!(collapsed.word_diff_highlights.is_empty());
     let expanded = hunk_rendering(
         &snapshot,
         resolved_hunks(&hunks, &[true], &[Some(0..1)], &word_diffs).into_iter(),
     );
     assert_eq!(expanded.word_diff_highlights, word_diffs[0]);
-}
 
-#[gpui::test]
-fn word_diff_highlights_stay_on_their_side_across_soft_wraps(cx: &mut TestAppContext) {
+    // 2. 软换行下词级背景保持在各自一侧，不延伸到上下文行。
     let text = "context\n    old_alpha beta gamma delta epsilon zeta eta theta\nold_tail\n    new_alpha beta gamma delta epsilon zeta eta theta\nnew_tail\ncontext_after\n";
     let buffer = Buffer::from_text(text.into(), BufferConfig::default()).unwrap();
     let map = new_display_map(cx, buffer.snapshot());
@@ -348,47 +291,34 @@ fn word_diff_highlights_stay_on_their_side_across_soft_wraps(cx: &mut TestAppCon
     let old = text.find("old_alpha").unwrap()..text.find("old_tail").unwrap() + "old_tail".len();
     let new = text.find("new_alpha").unwrap()..text.find("new_tail").unwrap() + "new_tail".len();
     let highlights = vec![(DiffHunkKind::Deleted, old), (DiffHunkKind::Added, new)];
-    let hunk = DisplayHunk {
-        range: 3..5,
-        old_range: 1..3,
-        kind: DiffHunkKind::Modified,
-        staging: DiffHunkStaging::Staged,
-    };
+    let modified = hunk(3..5, 1..3, DiffHunkKind::Modified, DiffHunkStaging::Staged);
     let decorations = DiffDecorationSnapshot::from_resolved(
         &snapshot,
         resolved_hunks(
-            &[hunk],
+            &[modified],
             &[true],
             &[Some(1..3)],
             slice::from_ref(&highlights),
         ),
         &[],
     );
-    let actual = decorations
+    let actual: Vec<_> = decorations
         .visible_word_diff_highlights(&(0..snapshot.line_count()))
-        .collect::<Vec<_>>();
-    let expected = highlights
+        .collect();
+    let expected: Vec<_> = highlights
         .iter()
         .map(|(kind, range)| {
-            (
-                *kind,
-                DisplayRange::new(
-                    snapshot
-                        .offset_to_display_point_with_bias(
-                            MultiBufferOffset::new(range.start),
-                            DisplayBias::Right,
-                        )
-                        .unwrap(),
-                    snapshot
-                        .offset_to_display_point_with_bias(
-                            MultiBufferOffset::new(range.end),
-                            DisplayBias::Right,
-                        )
-                        .unwrap(),
-                ),
-            )
+            let pt = |off| {
+                snapshot
+                    .offset_to_display_point_with_bias(
+                        MultiBufferOffset::new(off),
+                        DisplayBias::Right,
+                    )
+                    .unwrap()
+            };
+            (*kind, DisplayRange::new(pt(range.start), pt(range.end)))
         })
-        .collect::<Vec<_>>();
+        .collect();
     assert_eq!(actual, expected, "词级范围不能延伸到另一侧或上下文行");
     let context_row = snapshot.line_to_display_row(Line::new(5)).unwrap().get();
     assert_eq!(
@@ -401,80 +331,45 @@ fn word_diff_highlights_stay_on_their_side_across_soft_wraps(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn staging_drives_hollow_blocks(cx: &mut TestAppContext) {
-    // hunk_rendering 把暂存语义透传到行标记与 gutter 竖条，渲染端据此选空心 / 实心。
-    let buffer =
-        Buffer::from_text("a\nb\nc\n".into(), BufferConfig::default()).expect("应创建测试 Buffer");
-    let snapshot = project_display_snapshot(cx, buffer.snapshot());
-    let staged = DisplayHunk {
-        range: 1..3,
-        old_range: 1..3,
-        kind: DiffHunkKind::Added,
-        staging: DiffHunkStaging::Staged,
-    };
-    let rendered = hunk_rendering(
-        &snapshot,
-        resolved_hunks(&[staged], &[true], &[None], &[]).into_iter(),
-    );
-    assert_eq!(
-        rendered.scrollbar_rows,
-        vec![(1..3, DiffHunkKind::Added, DiffHunkStaging::Staged)]
-    );
-    assert_eq!(
-        rendered.strips,
-        vec![(1..3, DiffHunkKind::Added, DiffHunkStaging::Staged)]
-    );
-    // 多行 hollow 只产出一个连续块，边框按块边界合并，不会逐行描边叠加。
-    assert_eq!(
-        rendered.hollow_blocks,
-        vec![1..3],
-        "多行已暂存 hunk 应合并为单个 hollow 块"
-    );
-    let staging = DisplayHunk {
-        range: 1..3,
-        old_range: 1..3,
-        kind: DiffHunkKind::Added,
-        staging: DiffHunkStaging::StagingPending,
-    };
-    let rendered = hunk_rendering(
-        &snapshot,
-        resolved_hunks(&[staging], &[true], &[None], &[]).into_iter(),
-    );
-    assert_eq!(rendered.hollow_blocks, vec![1..3]);
-    // 实心（未暂存）不产生任何 hollow 块。
-    let unstaged = DisplayHunk {
-        range: 1..3,
-        old_range: 1..3,
-        kind: DiffHunkKind::Added,
-        staging: DiffHunkStaging::NoStaging,
-    };
-    let rendered = hunk_rendering(
-        &snapshot,
-        resolved_hunks(&[unstaged], &[true], &[None], &[]).into_iter(),
-    );
-    assert!(rendered.hollow_blocks.is_empty());
-}
+fn staging_drives_hollow_blocks_and_not_click_regions(cx: &mut TestAppContext) {
+    let snapshot = snapshot_from_text(cx, "a\nb\nc\n");
 
-#[gpui::test]
-fn hunk_click_regions_do_not_depend_on_staging(cx: &mut TestAppContext) {
-    // 点击展开只由 hunk 类型决定；已暂存 / 未暂存只影响配色，避免形成双轨。
-    let buffer =
-        Buffer::from_text("a\nb\nc\n".into(), BufferConfig::default()).expect("应创建测试 Buffer");
-    let snapshot = project_display_snapshot(cx, buffer.snapshot());
+    // 暂存语义透传到行标记与 gutter 竖条，多行已暂存/待暂存合并为单个 hollow 块；未暂存无 hollow 块。
+    for (staging, expect_hollow) in [
+        (DiffHunkStaging::Staged, true),
+        (DiffHunkStaging::StagingPending, true),
+        (DiffHunkStaging::NoStaging, false),
+    ] {
+        let added = hunk(1..3, 1..3, DiffHunkKind::Added, staging);
+        let rendered = hunk_rendering(
+            &snapshot,
+            resolved_hunks(&[added], &[true], &[None], &[]).into_iter(),
+        );
+        assert_eq!(
+            rendered.scrollbar_rows,
+            vec![(1..3, DiffHunkKind::Added, staging)]
+        );
+        assert_eq!(rendered.strips, vec![(1..3, DiffHunkKind::Added, staging)]);
+        assert_eq!(
+            rendered.hollow_blocks,
+            if expect_hollow {
+                iter::once(1..3).collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            }
+        );
+    }
+
+    // 点击区域不随暂存语义变化。
     for staging in [
         DiffHunkStaging::Staged,
         DiffHunkStaging::Unstaged,
         DiffHunkStaging::NoStaging,
     ] {
-        let hunk = DisplayHunk {
-            range: 0..1,
-            old_range: 0..0,
-            kind: DiffHunkKind::Added,
-            staging,
-        };
+        let added = hunk(0..1, 0..0, DiffHunkKind::Added, staging);
         let rendered = hunk_rendering(
             &snapshot,
-            resolved_hunks(&[hunk], &[true], &[None], &[]).into_iter(),
+            resolved_hunks(&[added], &[true], &[None], &[]).into_iter(),
         );
         assert_eq!(
             rendered.hit_regions,

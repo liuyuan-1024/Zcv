@@ -1,105 +1,33 @@
 use std::{path::Path, sync::Arc};
 
-use zcv_language::LanguageRegistry;
+use zcv_language::{
+    LanguageRegistry, SnippetHighlightCancellation, highlight_snippet_with_cancellation,
+};
 
-struct Fixture {
-    file: &'static str,
-    language: &'static str,
-}
-
-const FIXTURES: &[Fixture] = &[
-    Fixture {
-        file: "rust.rs",
-        language: "Rust",
-    },
-    Fixture {
-        file: "main.c",
-        language: "C",
-    },
-    Fixture {
-        file: "main.cpp",
-        language: "C++",
-    },
-    Fixture {
-        file: "main.go",
-        language: "Go",
-    },
-    Fixture {
-        file: "main.py",
-        language: "Python",
-    },
-    Fixture {
-        file: "main.js",
-        language: "JavaScript",
-    },
-    Fixture {
-        file: "view.jsx",
-        language: "JSX",
-    },
-    Fixture {
-        file: "main.ts",
-        language: "TypeScript",
-    },
-    Fixture {
-        file: "view.tsx",
-        language: "TSX",
-    },
-    Fixture {
-        file: "Main.java",
-        language: "Java",
-    },
-    Fixture {
-        file: "script.sh",
-        language: "Shell",
-    },
-    Fixture {
-        file: "script.ps1",
-        language: "PowerShell",
-    },
-    Fixture {
-        file: "build.cmd",
-        language: "Batch",
-    },
-    Fixture {
-        file: "init.lua",
-        language: "Lua",
-    },
-    Fixture {
-        file: "query.sql",
-        language: "SQL",
-    },
-    Fixture {
-        file: "sample.toml",
-        language: "TOML",
-    },
-    Fixture {
-        file: "data.json",
-        language: "JSON",
-    },
-    Fixture {
-        file: "data.yaml",
-        language: "YAML",
-    },
-    Fixture {
-        file: "paper.tex",
-        language: "LaTeX",
-    },
-    Fixture {
-        file: "references.bib",
-        language: "BibTeX",
-    },
-    Fixture {
-        file: "markdown.md",
-        language: "Markdown",
-    },
-    Fixture {
-        file: "index.html",
-        language: "HTML",
-    },
-    Fixture {
-        file: "main.css",
-        language: "CSS",
-    },
+const FIXTURES: &[(&str, &str)] = &[
+    ("rust.rs", "Rust"),
+    ("main.c", "C"),
+    ("main.cpp", "C++"),
+    ("main.go", "Go"),
+    ("main.py", "Python"),
+    ("main.js", "JavaScript"),
+    ("view.jsx", "JSX"),
+    ("main.ts", "TypeScript"),
+    ("view.tsx", "TSX"),
+    ("Main.java", "Java"),
+    ("script.sh", "Shell"),
+    ("script.ps1", "PowerShell"),
+    ("build.cmd", "Batch"),
+    ("init.lua", "Lua"),
+    ("query.sql", "SQL"),
+    ("sample.toml", "TOML"),
+    ("data.json", "JSON"),
+    ("data.yaml", "YAML"),
+    ("paper.tex", "LaTeX"),
+    ("references.bib", "BibTeX"),
+    ("markdown.md", "Markdown"),
+    ("index.html", "HTML"),
+    ("main.css", "CSS"),
 ];
 
 /// 端到端覆盖文件识别与公开的代码片段高亮入口。
@@ -110,34 +38,23 @@ fn local_language_files_are_recognized_and_highlighted() {
         zcv_grammars::builtin_grammars(),
         zcv_grammars::query,
     ));
-    for fixture in FIXTURES {
-        let path = Path::new(fixture.file);
-        let source = std::fs::read_to_string(fixture_dir.join(fixture.file))
-            .unwrap_or_else(|error| panic!("读取 {} 失败：{error}", fixture.file));
-        let language = registry.language_for_file(path, source.lines().next());
-        let language = language.unwrap_or_else(|| panic!("{} 应识别语言", fixture.file));
-        assert_eq!(
-            language.name(),
-            fixture.language,
-            "{} 语言识别错误",
-            fixture.file
-        );
+    let cancellation = SnippetHighlightCancellation::default();
+    for (file, expected_language) in FIXTURES {
+        let path = Path::new(file);
+        let source = std::fs::read_to_string(fixture_dir.join(file))
+            .unwrap_or_else(|e| panic!("读取 {file} 失败：{e}"));
+        let language = registry
+            .language_for_file(path, source.lines().next())
+            .unwrap_or_else(|| panic!("{file} 应识别语言"));
+        assert_eq!(language.name(), *expected_language, "{file} 语言识别错误");
 
-        let extension = path
+        let ext = path
             .extension()
-            .and_then(|extension| extension.to_str())
+            .and_then(|e| e.to_str())
             .expect("高亮样例文件应有扩展名");
-        let highlights = zcv_language::highlight_snippet_with_cancellation(
-            &registry,
-            extension,
-            &source,
-            &zcv_language::SnippetHighlightCancellation::default(),
-        )
-        .unwrap_or_else(|| panic!("{} 应产生高亮", fixture.file));
-        assert!(
-            !highlights.spans.is_empty(),
-            "{} 应产生高亮跨度",
-            fixture.file
-        );
+        let highlights =
+            highlight_snippet_with_cancellation(&registry, ext, &source, &cancellation)
+                .unwrap_or_else(|| panic!("{file} 应产生高亮"));
+        assert!(!highlights.spans.is_empty(), "{file} 应产生高亮跨度");
     }
 }

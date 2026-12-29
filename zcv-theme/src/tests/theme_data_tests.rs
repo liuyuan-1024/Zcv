@@ -18,155 +18,138 @@ fn theme_registry_has_expected_entries() {
     assert!(theme_by_id("unknown").is_none());
 }
 
-/// 语义色由主题文件直接定义：抽样断言关键表面色与明度阶梯。
+/// 语义色由主题文件直接定义：抽样断言深/浅内置主题的关键表面色、Diff 透明度与 ANSI 色。
 #[test]
-fn dark_theme_colors_match_default_palette() {
-    let theme = theme_by_id("dark").expect("内置深色主题应存在");
-    let colors = theme.colors;
-    assert_eq!(colors.shell, rgba(0x121316ff));
-    assert_eq!(colors.canvas, rgba(0x202227ff));
-    assert_eq!(colors.canvas_secondary, rgba(0x1a1c20ff));
-    assert_eq!(colors.elevated, rgba(0x292b31ff));
-    assert_eq!(colors.element_background, rgba(0x2c2f36ff));
-    assert_eq!(colors.backdrop_background, rgba(0x00000073));
-    assert_eq!(colors.element_hover, rgba(0xccced112));
-    assert_eq!(colors.element_active, rgba(0xccced120));
-    assert_eq!(colors.element_selected, rgba(0x66aeb230));
-    assert_eq!(colors.editor_indent_guide, rgba(0x595d6359));
-    assert_eq!(colors.editor_indent_guide_active, rgba(0x92969b91));
-    assert_eq!(colors.text, rgba(0xccced1ff));
-    assert_eq!(colors.accent, rgba(0x66aeb2ff));
-    assert_eq!(colors.accent_hover, rgba(0x7bc0c4ff));
-    assert_eq!(colors.text_on_accent, rgba(0x102022ff));
-    assert_eq!(colors.editor_selection_background, rgba(0x66aeb226));
-    assert_eq!(colors.editor_invisible, rgba(0x565b61ff));
-    assert_eq!(
-        colors.editor_document_highlight_bracket_background,
-        rgba(0x66aeb21c)
-    );
-    assert_ne!(
-        colors.editor_document_highlight_bracket_background,
-        colors.editor_selection_background
-    );
-    assert_ne!(
-        colors.search_match_background,
-        colors.editor_selection_background
-    );
-    assert_eq!(colors.scrollbar_thumb_hover_background, rgba(0xc4c9d25c));
-    assert_eq!(colors.scrollbar_thumb_active_background, rgba(0xc4c9d285));
-    assert_eq!(colors.status_info, rgba(0x74bbc0ff));
-    assert_eq!(colors.version_control_added, rgba(0x72b88aff));
-    assert_eq!(colors.version_control_modified, rgba(0xe0bc55ff));
-    assert_eq!(colors.version_control_deleted, rgba(0xe88088ff));
-    assert_eq!(colors.status_conflict, rgba(0xe86da0ff));
-    assert_eq!(
-        colors.editor_diff_added_background,
-        rgba(0x72b88aff).opacity(0.12)
-    );
-    assert_eq!(
-        colors.editor_diff_added_hollow_background,
-        rgba(0x72b88aff).opacity(0.06)
-    );
-    assert_eq!(
-        colors.editor_diff_added_hollow_border,
-        rgba(0x72b88aff).opacity(0.36)
-    );
-    assert_eq!(
-        colors.editor_diff_deleted_background,
-        rgba(0xe88088ff).opacity(0.12)
-    );
-    assert_eq!(
-        colors.editor_diff_deleted_hollow_background,
-        rgba(0xe88088ff).opacity(0.06)
-    );
-    assert_eq!(
-        colors.editor_diff_deleted_hollow_border,
-        rgba(0xe88088ff).opacity(0.36)
-    );
-    assert_eq!(colors.terminal_ansi_red, rgba(0xe0858bff));
-    assert_eq!(colors.terminal_ansi_yellow, rgba(0xdfc184ff));
-    assert_eq!(colors.terminal_ansi_dim_blue, rgba(0x5e89b8ff));
+fn default_theme_palettes_match_expected_colors() {
+    let dark = theme_by_id("dark").expect("内置深色主题应存在").colors;
+    let light = theme_by_id("light").expect("内置浅色主题应存在").colors;
+
+    for (colors, expected, diff_alphas) in [
+        (
+            dark,
+            [
+                (dark.shell, 0x121316ff),
+                (dark.canvas, 0x202227ff),
+                (dark.canvas_secondary, 0x1a1c20ff),
+                (dark.elevated, 0x292b31ff),
+                (dark.element_background, 0x2c2f36ff),
+                (dark.backdrop_background, 0x00000073),
+                (dark.element_hover, 0xccced112),
+                (dark.element_active, 0xccced120),
+                (dark.element_selected, 0x66aeb230),
+                (dark.editor_indent_guide, 0x595d6359),
+                (dark.editor_indent_guide_active, 0x92969b91),
+                (dark.text, 0xccced1ff),
+                (dark.accent, 0x66aeb2ff),
+                (dark.accent_hover, 0x7bc0c4ff),
+                (dark.text_on_accent, 0x102022ff),
+                (dark.editor_selection_background, 0x66aeb226),
+                (dark.editor_invisible, 0x565b61ff),
+                (
+                    dark.editor_document_highlight_bracket_background,
+                    0x66aeb21c,
+                ),
+                (dark.scrollbar_thumb_hover_background, 0xc4c9d25c),
+                (dark.scrollbar_thumb_active_background, 0xc4c9d285),
+                (dark.status_info, 0x74bbc0ff),
+                (dark.version_control_added, 0x72b88aff),
+                (dark.version_control_modified, 0xe0bc55ff),
+                (dark.version_control_deleted, 0xe88088ff),
+                (dark.status_conflict, 0xe86da0ff),
+            ],
+            (0.12_f32, 0.06_f32, 0.36_f32),
+        ),
+        (
+            light,
+            [
+                (light.shell, 0xe9ecf0ff),
+                (light.canvas, 0xffffffff),
+                (light.canvas_secondary, 0xf4f6f8ff),
+                (light.elevated, 0xffffffff),
+                (light.element_background, 0xffffffff),
+                (light.backdrop_background, 0x00000038),
+                (light.element_hover, 0x1f23280a),
+                (light.element_active, 0x1f232816),
+                (light.element_selected, 0x1d6f721a),
+                (light.editor_indent_guide, 0xc4c9d166),
+                (light.editor_indent_guide_active, 0x7a828e99),
+                (light.text, 0x1f2328ff),
+                (light.accent, 0x1d6f72ff),
+                (light.accent_hover, 0x155b5eff),
+                (light.text_on_accent, 0xffffffff),
+                (light.editor_selection_background, 0x1d6f7224),
+                (light.editor_invisible, 0xb8bec7ff),
+                (
+                    light.editor_document_highlight_bracket_background,
+                    0x1d6f721a,
+                ),
+                (light.scrollbar_thumb_hover_background, 0x3b404861),
+                (light.scrollbar_thumb_active_background, 0x3b40488a),
+                (light.status_info, 0x1d6f72ff),
+                (light.version_control_added, 0x1f7a3fff),
+                (light.version_control_modified, 0xcc9e16ff),
+                (light.version_control_deleted, 0xc42d37ff),
+                (light.status_conflict, 0xbe2663ff),
+            ],
+            (0.16_f32, 0.08_f32, 0.48_f32),
+        ),
+    ] {
+        for (actual, hex) in expected {
+            assert_eq!(actual, rgba(hex));
+        }
+        assert_ne!(
+            colors.editor_document_highlight_bracket_background,
+            colors.editor_selection_background
+        );
+        assert_ne!(
+            colors.search_match_background,
+            colors.editor_selection_background
+        );
+        let (fill, hollow, border) = diff_alphas;
+        assert_eq!(
+            colors.editor_diff_added_background,
+            colors.version_control_added.opacity(fill)
+        );
+        assert_eq!(
+            colors.editor_diff_added_hollow_background,
+            colors.version_control_added.opacity(hollow)
+        );
+        assert_eq!(
+            colors.editor_diff_added_hollow_border,
+            colors.version_control_added.opacity(border)
+        );
+        assert_eq!(
+            colors.editor_diff_deleted_background,
+            colors.version_control_deleted.opacity(fill)
+        );
+        assert_eq!(
+            colors.editor_diff_deleted_hollow_background,
+            colors.version_control_deleted.opacity(hollow)
+        );
+        assert_eq!(
+            colors.editor_diff_deleted_hollow_border,
+            colors.version_control_deleted.opacity(border)
+        );
+    }
+
+    assert_eq!(dark.terminal_ansi_red, rgba(0xe0858bff));
+    assert_eq!(dark.terminal_ansi_yellow, rgba(0xdfc184ff));
+    assert_eq!(dark.terminal_ansi_dim_blue, rgba(0x5e89b8ff));
+    assert_eq!(light.terminal_ansi_yellow, rgba(0x8a590aff));
+    assert_eq!(light.terminal_ansi_blue, rgba(0x1d58b8ff));
 }
 
 #[test]
-fn light_theme_colors_match_default_palette() {
-    let theme = theme_by_id("light").expect("内置浅色主题应存在");
-    let colors = theme.colors;
-    assert_eq!(colors.shell, rgba(0xe9ecf0ff));
-    assert_eq!(colors.canvas, rgba(0xffffffff));
-    assert_eq!(colors.canvas_secondary, rgba(0xf4f6f8ff));
-    assert_eq!(colors.elevated, rgba(0xffffffff));
-    assert_eq!(colors.element_background, rgba(0xffffffff));
-    assert_eq!(colors.backdrop_background, rgba(0x00000038));
-    assert_eq!(colors.editor_indent_guide, rgba(0xc4c9d166));
-    assert_eq!(colors.editor_indent_guide_active, rgba(0x7a828e99));
-    assert_eq!(colors.text, rgba(0x1f2328ff));
-    assert_eq!(colors.accent, rgba(0x1d6f72ff));
-    assert_eq!(colors.accent_hover, rgba(0x155b5eff));
-    assert_eq!(colors.text_on_accent, rgba(0xffffffff));
-    assert_eq!(colors.editor_selection_background, rgba(0x1d6f7224));
-    assert_eq!(colors.editor_invisible, rgba(0xb8bec7ff));
-    assert_eq!(
-        colors.editor_document_highlight_bracket_background,
-        rgba(0x1d6f721a)
-    );
-    assert_ne!(
-        colors.editor_document_highlight_bracket_background,
-        colors.editor_selection_background
-    );
-    assert_ne!(
-        colors.search_match_background,
-        colors.editor_selection_background
-    );
-    assert_eq!(colors.scrollbar_thumb_hover_background, rgba(0x3b404861));
-    assert_eq!(colors.scrollbar_thumb_active_background, rgba(0x3b40488a));
-    assert_eq!(colors.element_hover, rgba(0x1f23280a));
-    assert_eq!(colors.element_active, rgba(0x1f232816));
-    assert_eq!(colors.element_selected, rgba(0x1d6f721a));
-    assert_eq!(colors.status_info, rgba(0x1d6f72ff));
-    assert_eq!(colors.version_control_added, rgba(0x1f7a3fff));
-    assert_eq!(colors.version_control_modified, rgba(0xcc9e16ff));
-    assert_eq!(colors.version_control_deleted, rgba(0xc42d37ff));
-    assert_eq!(colors.status_conflict, rgba(0xbe2663ff));
-    assert_eq!(
-        colors.editor_diff_added_background,
-        rgba(0x1f7a3fff).opacity(0.16)
-    );
-    assert_eq!(
-        colors.editor_diff_added_hollow_background,
-        rgba(0x1f7a3fff).opacity(0.08)
-    );
-    assert_eq!(
-        colors.editor_diff_added_hollow_border,
-        rgba(0x1f7a3fff).opacity(0.48)
-    );
-    assert_eq!(
-        colors.editor_diff_deleted_background,
-        rgba(0xc42d37ff).opacity(0.16)
-    );
-    assert_eq!(
-        colors.editor_diff_deleted_hollow_background,
-        rgba(0xc42d37ff).opacity(0.08)
-    );
-    assert_eq!(
-        colors.editor_diff_deleted_hollow_border,
-        rgba(0xc42d37ff).opacity(0.48)
-    );
-    assert_eq!(colors.terminal_ansi_yellow, rgba(0x8a590aff));
-    assert_eq!(colors.terminal_ansi_blue, rgba(0x1d58b8ff));
-}
-
-#[test]
-fn ui_status_colors_are_shared_across_features() {
+fn ui_status_and_git_diff_colors_satisfy_invariants() {
     for theme in themes() {
         let colors = theme.colors;
         assert_eq!(colors.status_success, colors.version_control_added);
         assert_eq!(colors.status_error, colors.version_control_deleted);
         assert_eq!(colors.status_warning, colors.version_control_modified);
-        // 冲突条目必须与普通修改和删除具备独立色相，确保文件树与版本控制面板一眼可辨。
+        // 冲突条目必须与普通修改和删除具备独立色相。
         assert_ne!(colors.status_conflict, colors.version_control_modified);
         assert_ne!(colors.status_conflict, colors.version_control_deleted);
-        // 浮层表面不应低于编辑区明度（深色严格抬升，浅色保持纸面色温一致并靠阴影/边框分离）。
+        // 浮层表面不应低于编辑区明度（深色严格抬升）。
         assert!(
             colors.elevated.r >= colors.canvas.r,
             "主题 {} 的浮层背景不应暗于画布背景",
@@ -195,36 +178,28 @@ fn ui_status_colors_are_shared_across_features() {
             assert!(word.a > line.a && word.a < base.a);
         }
     }
-}
 
-#[test]
-fn git_diff_syntax_colors_match_default_themes() {
     for (id, added, deleted) in [
         ("dark", 0x91b59cff, 0xe89da4ff),
         ("light", 0x1f703aff, 0xb52630ff),
     ] {
-        let theme = theme_by_id(id).expect("内置主题应存在");
+        let table = &theme_by_id(id).expect("内置主题应存在").syntax_table;
         assert_eq!(
-            theme
-                .syntax_table
-                .get("diff.plus")
-                .and_then(|style| style.color),
+            table.get("diff.plus").and_then(|s| s.color),
             Some(rgba(added).into())
         );
         assert_eq!(
-            theme
-                .syntax_table
-                .get("diff.minus")
-                .and_then(|style| style.color),
+            table.get("diff.minus").and_then(|s| s.color),
             Some(rgba(deleted).into())
         );
-        assert!(!theme.syntax_table.contains_key("diff.delta"));
+        assert!(!table.contains_key("diff.delta"));
     }
 }
 
 /// 最小合法主题：元数据 + 语法规则 + 语义色，供解析失败族测试破坏单点。
 fn minimal_theme() -> String {
-    r##"
+    let mut src = String::from(
+        r##"
         appearance = "dark"
         "keyword" = "red"
         [palette]
@@ -272,130 +247,92 @@ fn minimal_theme() -> String {
         "scrollbar.thumb.background" = "#88888873"
         "scrollbar.thumb.hover_background" = "#8888888c"
         "scrollbar.thumb.active_background" = "#888888a6"
-        "terminal.ansi.black" = "#000000ff"
-        "terminal.ansi.red" = "#ff0000ff"
-        "terminal.ansi.green" = "#00ff00ff"
-        "terminal.ansi.yellow" = "#ffff00ff"
-        "terminal.ansi.blue" = "#0000ffff"
-        "terminal.ansi.magenta" = "#ff00ffff"
-        "terminal.ansi.cyan" = "#00ffffff"
-        "terminal.ansi.white" = "#ffffffff"
-        "terminal.ansi.bright_black" = "#000000ff"
-        "terminal.ansi.bright_red" = "#ff0000ff"
-        "terminal.ansi.bright_green" = "#00ff00ff"
-        "terminal.ansi.bright_yellow" = "#ffff00ff"
-        "terminal.ansi.bright_blue" = "#0000ffff"
-        "terminal.ansi.bright_magenta" = "#ff00ffff"
-        "terminal.ansi.bright_cyan" = "#00ffffff"
-        "terminal.ansi.bright_white" = "#ffffffff"
-        "terminal.ansi.dim_black" = "#000000ff"
-        "terminal.ansi.dim_red" = "#ff0000ff"
-        "terminal.ansi.dim_green" = "#00ff00ff"
-        "terminal.ansi.dim_yellow" = "#ffff00ff"
-        "terminal.ansi.dim_blue" = "#0000ffff"
-        "terminal.ansi.dim_magenta" = "#ff00ffff"
-        "terminal.ansi.dim_cyan" = "#00ffffff"
-        "terminal.ansi.dim_white" = "#ffffffff"
-    "##
-    .to_string()
-}
-
-/// 基线可解析：最小主题必须与 `parse_colors` 必填键集保持同步，否则下方“拒绝非法主题”一族测试会空转通过。
-#[test]
-fn minimal_theme_parses() {
-    assert!(parse_theme("test", &minimal_theme()).is_some());
-}
-
-#[test]
-fn parse_theme_rejects_missing_color_key() {
-    // 夹具行带 8 空格缩进；这里按 key 值定位，不绑定具体缩进。
-    let src = minimal_theme().replace("\"status.yellow\" = \"#ffff00ff\"\n", "");
-    assert!(parse_theme("test", &src).is_none());
-}
-
-#[test]
-fn parse_theme_rejects_invalid_hex() {
-    let src = minimal_theme().replace("#000000ff", "#12zz34ff");
-    assert!(parse_theme("test", &src).is_none());
-}
-
-#[test]
-fn parse_theme_rejects_unknown_appearance() {
-    let src = minimal_theme().replace("appearance = \"dark\"", "appearance = \"blue\"");
-    assert!(parse_theme("test", &src).is_none());
-}
-
-#[test]
-fn parse_theme_rejects_unquoted_dotted_keys() {
-    // 未加引号的点分 key 会解析为嵌套表，语义色取值落空 → 解析失败。
-    let src = minimal_theme().replace(
-        "\"shell.background\" = \"#000000ff\"",
-        "shell.background = \"#000000ff\"",
+"##,
     );
-    assert!(parse_theme("test", &src).is_none());
+    for prefix in ["", "bright_", "dim_"] {
+        for (name, hex) in [
+            ("black", "#000000ff"),
+            ("red", "#ff0000ff"),
+            ("green", "#00ff00ff"),
+            ("yellow", "#ffff00ff"),
+            ("blue", "#0000ffff"),
+            ("magenta", "#ff00ffff"),
+            ("cyan", "#00ffffff"),
+            ("white", "#ffffffff"),
+        ] {
+            src.push_str(&format!("\"terminal.ansi.{prefix}{name}\" = \"{hex}\"\n"));
+        }
+    }
+    src
+}
+
+/// 最小主题必须可解析，单点破坏（缺键、非法 hex、未知 appearance、未加引号点分 key）必须失败。
+#[test]
+fn parse_theme_validates_minimal_and_rejects_broken_variants() {
+    let base = minimal_theme();
+    assert!(parse_theme("test", &base).is_some());
+
+    for (from, to) in [
+        ("\"status.yellow\" = \"#ffff00ff\"\n", ""),
+        ("#000000ff", "#12zz34ff"),
+        ("appearance = \"dark\"", "appearance = \"blue\""),
+        (
+            "\"shell.background\" = \"#000000ff\"",
+            "shell.background = \"#000000ff\"",
+        ),
+    ] {
+        assert!(
+            parse_theme("test", &base.replace(from, to)).is_none(),
+            "替换 {from:?} -> {to:?} 应解析失败"
+        );
+    }
 }
 
 #[test]
-fn syntax_table_ignores_theme_meta_sections() {
-    let table =
-        parse_syntax_table(&toml::from_str(&minimal_theme()).expect("应可解析")).expect("应可解析");
+fn syntax_table_parsing_rules() {
+    let parse =
+        |src: &str| parse_syntax_table(&toml::from_str(src).expect("应能解析")).expect("应能解析");
+
     // 元数据段（appearance / colors）不进入语法规则表。
-    assert_eq!(table.len(), 1);
-    assert!(table.contains_key("keyword"));
-}
+    let meta = parse(&minimal_theme());
+    assert_eq!(meta.len(), 1);
+    assert!(meta.contains_key("keyword"));
 
-#[test]
-fn syntax_table_resolves_palette_references() {
-    let src = r##"
+    // 解析 palette 引用与直接 hex
+    let resolved = parse(
+        r##"
         "keyword" = { fg = "red" }
         "string" = "green"
         "comment" = "#abcdef"
         [palette]
         red = "#ff0000"
         green = "#00ff00"
-    "##;
-    let table = parse_syntax_table(&toml::from_str(src).expect("应能解析")).expect("应能解析");
-    assert_eq!(
-        table.get("keyword").unwrap().color,
-        Some(Hsla::from(rgb(0xff0000)))
+    "##,
     );
-    assert_eq!(
-        table.get("string").unwrap().color,
-        Some(Hsla::from(rgb(0x00ff00)))
-    );
-    assert_eq!(
-        table.get("comment").unwrap().color,
-        Some(Hsla::from(rgb(0xabcdef)))
-    );
-}
+    for (key, hex) in [
+        ("keyword", 0xff0000),
+        ("string", 0x00ff00),
+        ("comment", 0xabcdef),
+    ] {
+        assert_eq!(resolved.get(key).unwrap().color, Some(Hsla::from(rgb(hex))));
+    }
 
-#[test]
-fn syntax_table_skips_entries_without_fg() {
-    let src = r##"
+    // 跳过无 fg 条目和无法解析的颜色 token
+    let filtered = parse(
+        r##"
         "ui.background" = { bg = "black" }
         "diagnostic.unnecessary" = { modifiers = ["dim"] }
+        "missing" = "missing-color"
         "keyword" = { fg = "red" }
         [palette]
         red = "#ff0000"
         black = "#000000"
-    "##;
-    let table = parse_syntax_table(&toml::from_str(src).expect("应能解析")).expect("应能解析");
-    assert!(!table.contains_key("ui.background"));
-    assert!(!table.contains_key("diagnostic.unnecessary"));
-    assert!(table.contains_key("keyword"));
-}
-
-#[test]
-fn syntax_table_skips_unresolved_color_tokens() {
-    let src = r##"
-        "keyword" = "missing-color"
-        "string" = "red"
-        [palette]
-        red = "#ff0000"
-    "##;
-    let table = parse_syntax_table(&toml::from_str(src).expect("应能解析")).expect("应能解析");
-    assert!(!table.contains_key("keyword"));
-    assert!(table.contains_key("string"));
+    "##,
+    );
+    for absent in ["ui.background", "diagnostic.unnecessary", "missing"] {
+        assert!(!filtered.contains_key(absent));
+    }
+    assert!(filtered.contains_key("keyword"));
 }
 
 fn luminance(color: Rgba) -> f32 {
@@ -433,22 +370,9 @@ fn check_text_contrast(theme: &ThemeData, background: Rgba, minimum: f32) {
 }
 
 #[test]
-fn default_themes_keep_text_readable_on_current_line_and_selection() {
+fn default_themes_keep_editor_and_diff_code_readable() {
     for id in ["light", "dark"] {
         let theme = theme_by_id(id).expect("内置主题应已注册");
-        let colors = theme.colors;
-        let page = colors.canvas;
-        for base in [page, page.blend(colors.editor_active_line_background)] {
-            check_text_contrast(theme, base, 4.5);
-            check_text_contrast(theme, base.blend(colors.editor_selection_background), 4.5);
-        }
-    }
-}
-
-#[test]
-fn default_themes_keep_code_readable_in_search_and_diff_views() {
-    for id in ["light", "dark"] {
-        let theme = theme_by_id(id).unwrap();
         let c = theme.colors;
         let page = c.canvas;
         if id == "dark" {
@@ -459,8 +383,11 @@ fn default_themes_keep_code_readable_in_search_and_diff_views() {
             check_text_contrast(theme, page, 5.0);
         }
         assert!(contrast(page, c.editor_line_number) >= 3.0);
+
         for base in [page, page.blend(c.editor_active_line_background)] {
+            check_text_contrast(theme, base, 4.5);
             for overlay in [
+                c.editor_selection_background,
                 c.search_match_background,
                 c.search_active_match_background,
                 c.editor_document_highlight_bracket_background,
@@ -474,6 +401,7 @@ fn default_themes_keep_code_readable_in_search_and_diff_views() {
         ] {
             check_text_contrast(theme, page.blend(diff), 4.5);
         }
+
         assert_eq!(
             theme.syntax_table["variable"].color,
             Some(c.text.into()),
@@ -489,32 +417,27 @@ fn default_themes_keep_code_readable_in_search_and_diff_views() {
             assert_ne!(
                 theme.syntax_table[name].color,
                 Some(c.text.into()),
-                "{id} 的 {name} 应与正文色区分以提高扫描效率"
+                "{id} 的 {name} 应与正文色区分"
             );
         }
     }
 }
 
 #[test]
-fn default_themes_keep_active_tabs_and_files_prominent() {
+fn default_themes_keep_ui_controls_tabs_and_terminal_readable() {
     for id in ["light", "dark"] {
         let c = theme_by_id(id).unwrap().colors;
-        let active_tab = c.canvas.blend(c.element_hover);
-        let selected = c.shell.blend(c.element_selected);
-        for (active, inactive) in [(active_tab, c.canvas), (selected, c.shell)] {
+        for (active, inactive) in [
+            (c.canvas.blend(c.element_hover), c.canvas),
+            (c.shell.blend(c.element_selected), c.shell),
+        ] {
             let secondary = contrast(inactive, c.text_muted);
             assert!(secondary >= 4.5, "{id} 的非活动文字应保持清晰");
             assert!(contrast(active, c.text) > secondary, "{id} 应突出活动项");
         }
         assert!(contrast(c.canvas, c.border) < 1.4);
         assert!(contrast(c.canvas_secondary, c.border_variant) < 1.4);
-    }
-}
 
-#[test]
-fn default_themes_keep_controls_and_terminal_colors_readable() {
-    for id in ["light", "dark"] {
-        let c = theme_by_id(id).unwrap().colors;
         for base in [
             c.shell,
             c.canvas,
@@ -534,7 +457,7 @@ fn default_themes_keep_controls_and_terminal_colors_readable() {
                     "{id} 的 {color:?} 在 {base:?} 上对比度不足"
                 );
             }
-            // 浅色主题的警告与 Git 修改采用清澈金黄色（对齐 Zed One Light 取向），避免为拉高对比度压暗发棕。
+            // 浅色主题的警告采用清澈金黄色，不压暗发棕。
             let warning_minimum = if id == "light" { 2.0 } else { 4.5 };
             assert!(contrast(base, c.status_warning) >= warning_minimum);
         }

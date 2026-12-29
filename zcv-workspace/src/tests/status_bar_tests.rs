@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gpui::{Empty, Pixels, TestAppContext, px, size};
+use gpui::{Empty, Pixels, TestAppContext, VisualTestContext, px, size};
 use zcv_activity::{ActivityChanged, ActivityPhase, ActivitySource, BackgroundActivity};
 use zcv_language::LanguageRegistry;
 use zcv_settings::{SettingsStore, UserSettings};
@@ -29,7 +29,7 @@ impl Render for StatusBarHost {
 
 struct FixedStatusItem {
     selector: &'static str,
-    width: gpui::Pixels,
+    width: Pixels,
     visible: bool,
 }
 
@@ -40,11 +40,6 @@ impl FixedStatusItem {
             width: px(width),
             visible,
         }
-    }
-
-    fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        self.visible = visible;
-        cx.notify();
     }
 }
 
@@ -84,54 +79,57 @@ impl ActivitySource for ProgressSource {
     }
 }
 
-#[gpui::test]
-fn activity_indicator_uses_full_available_middle_width_without_truncating_early(
+fn setup_status_bar(
     cx: &mut TestAppContext,
-) {
+    width: f32,
+    configure: impl FnOnce(&mut StatusBar, &mut Context<StatusBar>) + 'static,
+) -> (&mut VisualTestContext, Pixels) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let languages = Arc::new(LanguageRegistry::new());
-    let progress = cx.new(|_| {
-        Some("Receiving objects: 84% (12345/14696), 128.40 MiB | 12.34 MiB/s — ".repeat(4))
-    });
-
-    let (_, visual) = cx.add_window_view(|window, cx| {
-        let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
+    let (_, visual) = cx.add_window_view(move |window, cx| {
+        let workspace = cx.new(|cx| empty_workspace(Arc::new(LanguageRegistry::new()), window, cx));
         let pane = workspace.read(cx).active_pane().clone();
         let bar = cx.new(|cx| StatusBar::new(pane, cx));
-        let left_btn = cx.new(|_| FixedStatusItem::new("left-btn", 80.0, true));
-        let right_btn = cx.new(|_| FixedStatusItem::new("right-btn", 80.0, true));
-        let indicator = cx
-            .new(|cx| ActivityIndicator::new(vec![Box::new(ProgressSource(progress.clone()))], cx));
-        bar.update(cx, |bar, cx| {
-            bar.add_left_item(left_btn, cx);
-            bar.add_left_item(indicator, cx);
-            bar.add_right_item(right_btn, cx);
-        });
+        bar.update(cx, configure);
         StatusBarHost {
             bar,
             _workspace: workspace,
         }
     });
-
-    let window = visual.windows()[0];
-    visual.simulate_window_resize(window, size(px(1000.0), px(200.0)));
+    let window = *visual.windows().last().unwrap();
+    visual.simulate_window_resize(window, size(px(width), px(200.0)));
     visual.run_until_parked();
-
     let gap = visual.update(|window, _| scale::to_pixels(BAR_ACTION_GAP, window));
-    let left_btn = visual.debug_bounds("left-btn").expect("左侧按钮应完成布局");
-    let right_btn = visual
-        .debug_bounds("right-btn")
-        .expect("右侧按钮应完成布局");
+    (visual, gap)
+}
+
+#[gpui::test]
+fn activity_indicator_uses_full_available_middle_width_without_truncating_early(
+    cx: &mut TestAppContext,
+) {
+    let progress = cx.new(|_| {
+        Some("Receiving objects: 84% (12345/14696), 128.40 MiB | 12.34 MiB/s — ".repeat(4))
+    });
+    let progress_for_bar = progress.clone();
+    let (visual, gap) = setup_status_bar(cx, 1000.0, move |bar, cx| {
+        let left_btn = cx.new(|_| FixedStatusItem::new("left-btn", 80.0, true));
+        let right_btn = cx.new(|_| FixedStatusItem::new("right-btn", 80.0, true));
+        let indicator = cx
+            .new(|cx| ActivityIndicator::new(vec![Box::new(ProgressSource(progress_for_bar))], cx));
+        bar.add_left_item(left_btn, cx);
+        bar.add_left_item(indicator, cx);
+        bar.add_right_item(right_btn, cx);
+    });
+
+    let left_btn = visual.debug_bounds("left-btn").unwrap();
+    let right_btn = visual.debug_bounds("right-btn").unwrap();
     let indicator = visual
         .debug_bounds("workspace-background-task")
-        .expect("长进度后台任务提示应显示");
-
-    assert_eq!(left_btn.size.width, px(80.0), "左侧固定按钮不应被压缩");
-    assert_eq!(right_btn.size.width, px(80.0), "右侧固定按钮不应被压缩");
+        .expect("长进度提示应显示");
+    assert_eq!(left_btn.size.width, px(80.0));
+    assert_eq!(right_btn.size.width, px(80.0));
     assert!(
         indicator.right() > px(500.0),
-        "长进度提示应突破 50% 中线继续向右侧可用空间延展，实际右边界 {:?}",
-        indicator.right()
+        "长进度提示应突破 50% 中线延展"
     );
     assert_gap(
         indicator.left() - left_btn.right(),
@@ -144,108 +142,71 @@ fn activity_indicator_uses_full_available_middle_width_without_truncating_early(
         "长进度提示右侧间距",
     );
 
-    // 切换为短文本时，热区应收缩至内容自然宽度，不铺满中间空白。
-    progress.update(visual, |state, cx| {
-        *state = Some("3/10".into());
+    // 切换短文本、隐藏与重新显示。
+    progress.update(visual, |s, cx| {
+        *s = Some("3/10".into());
         cx.notify();
     });
     visual.run_until_parked();
-    let short_indicator = visual
-        .debug_bounds("workspace-background-task")
-        .expect("短进度后台任务提示应显示");
-    assert!(
-        short_indicator.size.width < px(250.0),
-        "短进度提示不应占满中间空白，实际宽度 {:?}",
-        short_indicator.size.width
-    );
+    let short = visual.debug_bounds("workspace-background-task").unwrap();
+    assert!(short.size.width < px(250.0), "短进度提示不应占满中间空白");
 
-    // 活动结束时应隐藏；再次产生任务时应重新显示。
-    progress.update(visual, |state, cx| {
-        *state = None;
+    progress.update(visual, |s, cx| {
+        *s = None;
         cx.notify();
     });
     visual.run_until_parked();
-    assert!(
-        visual.debug_bounds("workspace-background-task").is_none(),
-        "无活动任务时指示器应隐藏"
-    );
+    assert!(visual.debug_bounds("workspace-background-task").is_none());
 
-    progress.update(visual, |state, cx| {
-        *state = Some("恢复任务".into());
+    progress.update(visual, |s, cx| {
+        *s = Some("恢复任务".into());
         cx.notify();
     });
     visual.run_until_parked();
-    assert!(
-        visual.debug_bounds("workspace-background-task").is_some(),
-        "再次产生任务时指示器应重新显示"
-    );
+    assert!(visual.debug_bounds("workspace-background-task").is_some());
 }
 
 #[gpui::test]
 fn hidden_status_items_do_not_add_extra_gaps_between_buttons(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let languages = Arc::new(LanguageRegistry::new());
     let toggleable = cx.new(|_| FixedStatusItem::new("right-mid", 60.0, false));
-
-    let (_, visual) = cx.add_window_view(|window, cx| {
-        let workspace = cx.new(|cx| empty_workspace(languages, window, cx));
-        let pane = workspace.read(cx).active_pane().clone();
-        let bar = cx.new(|cx| StatusBar::new(pane, cx));
-        let left_a = cx.new(|_| FixedStatusItem::new("left-a", 40.0, true));
-        let left_hidden = cx.new(|_| FixedStatusItem::new("left-hidden", 40.0, false));
-        let left_b = cx.new(|_| FixedStatusItem::new("left-b", 40.0, true));
-        let right_a = cx.new(|_| FixedStatusItem::new("right-a", 40.0, true));
-        let right_hidden = cx.new(|_| FixedStatusItem::new("right-hidden", 40.0, false));
-        let right_b = cx.new(|_| FixedStatusItem::new("right-b", 40.0, true));
-        bar.update(cx, |bar, cx| {
-            bar.add_left_item(left_a, cx);
-            bar.add_left_item(left_hidden, cx);
-            bar.add_left_item(left_b, cx);
-            bar.add_right_item(right_a, cx);
-            bar.add_right_item(toggleable.clone(), cx);
-            bar.add_right_item(right_hidden, cx);
-            bar.add_right_item(right_b, cx);
-        });
-        StatusBarHost {
-            bar,
-            _workspace: workspace,
+    let toggleable_for_bar = toggleable.clone();
+    let (visual, gap) = setup_status_bar(cx, 900.0, move |bar, cx| {
+        for (sel, vis) in [("left-a", true), ("left-hidden", false), ("left-b", true)] {
+            bar.add_left_item(cx.new(|_| FixedStatusItem::new(sel, 40.0, vis)), cx);
         }
+        bar.add_right_item(cx.new(|_| FixedStatusItem::new("right-a", 40.0, true)), cx);
+        bar.add_right_item(toggleable_for_bar, cx);
+        bar.add_right_item(
+            cx.new(|_| FixedStatusItem::new("right-hidden", 40.0, false)),
+            cx,
+        );
+        bar.add_right_item(cx.new(|_| FixedStatusItem::new("right-b", 40.0, true)), cx);
     });
 
-    let window = visual.windows()[0];
-    visual.simulate_window_resize(window, size(px(900.0), px(200.0)));
-    visual.run_until_parked();
-
-    let gap = visual.update(|window, _| scale::to_pixels(BAR_ACTION_GAP, window));
-    let left_a = visual.debug_bounds("left-a").expect("left-a 应存在");
-    let left_b = visual.debug_bounds("left-b").expect("left-b 应存在");
-    let right_a = visual.debug_bounds("right-a").expect("right-a 应存在");
-    let right_b = visual.debug_bounds("right-b").expect("right-b 应存在");
-
+    let b = |visual: &mut VisualTestContext, sel| visual.debug_bounds(sel).unwrap();
     assert_gap(
-        left_b.left() - left_a.right(),
+        b(visual, "left-b").left() - b(visual, "left-a").right(),
         gap,
         "左侧隐藏项不应产生额外间距",
     );
     assert_gap(
-        right_b.left() - right_a.right(),
+        b(visual, "right-b").left() - b(visual, "right-a").right(),
         gap,
         "右侧隐藏项不应产生额外间距",
     );
 
-    // 动态显示中间项后，两侧相邻按钮间距仍全部保持统一。
-    toggleable.update(visual, |item, cx| item.set_visible(true, cx));
+    toggleable.update(visual, |item, cx| {
+        item.visible = true;
+        cx.notify();
+    });
     visual.run_until_parked();
-    let right_a = visual.debug_bounds("right-a").expect("right-a 应存在");
-    let right_mid = visual.debug_bounds("right-mid").expect("right-mid 应显示");
-    let right_b = visual.debug_bounds("right-b").expect("right-b 应存在");
     assert_gap(
-        right_mid.left() - right_a.right(),
+        b(visual, "right-mid").left() - b(visual, "right-a").right(),
         gap,
         "right-a 与 right-mid 间距",
     );
     assert_gap(
-        right_b.left() - right_mid.right(),
+        b(visual, "right-b").left() - b(visual, "right-mid").right(),
         gap,
         "right-mid 与 right-b 间距",
     );

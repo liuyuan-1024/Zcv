@@ -56,43 +56,33 @@ pub(super) fn render_line_chunks<'a>(
     RenderChunks { chunks }
 }
 
-#[test]
-fn clips_shaped_line_at_utf8_boundary() {
-    let text = format!("{}文", "a".repeat(MAX_RENDERED_LINE_LEN - 1));
-    let mut chunks = TextChunks::new(&text);
-    let first = chunks.next().expect("文本应产生第一个 chunk");
-    assert_eq!(first.text.len(), CHUNK_SIZE);
-    assert!(first.text.is_char_boundary(first.text.len()));
-}
-
 fn expand_tabs(text: &str, tab_width: usize, start_column: usize) -> Vec<Chunk<'_>> {
     TabChunks::from_chunks(TextChunks::new(text), tab_width, start_column).collect()
 }
 
-fn chunks_to_runs(chunks: &[Chunk<'_>], base: TextRun) -> Vec<TextRun> {
-    chunks
-        .iter()
-        .map(|chunk| chunk_to_run(chunk, base.clone()))
-        .collect()
+fn red_style() -> HighlightStyle {
+    HighlightStyle {
+        color: Some(red()),
+        ..Default::default()
+    }
 }
 
 #[test]
-fn from_text_marks_char_starts_and_tabs() {
-    let chunk = Chunk::from_text("a\t你😀");
+fn chunk_bitmaps_and_split_at() {
     // 字符起始字节：a(0) tab(1) 你(2) 😀(5)
+    let chunk = Chunk::from_text("a\t你😀");
     assert_eq!(chunk.chars, 0b0000_0000_0010_0111);
     assert_eq!(chunk.tabs, 0b10);
     assert_eq!(chunk.chars_before_tab(1), 1);
-}
 
-#[test]
-fn split_at_shifts_bitmaps_at_a_char_boundary() {
-    let chunk = Chunk::from_text("a你😀");
-    let (left, right) = chunk.split_at(1);
-    assert_eq!(left.text, "a");
-    assert_eq!(left.chars, 0b1);
-    assert_eq!(right.text, "你😀");
-    assert_eq!(right.chars, 0b1001);
+    let (left, right) = Chunk::from_text("a你😀").split_at(1);
+    assert_eq!((left.text, left.chars), ("a", 0b1));
+    assert_eq!((right.text, right.chars), ("你😀", 0b1001));
+
+    let full = "a".repeat(CHUNK_SIZE);
+    let (left, right) = Chunk::from_text(&full).split_at(CHUNK_SIZE);
+    assert_eq!((left.text, left.chars), (full.as_str(), u128::MAX));
+    assert_eq!((right.text, right.chars), ("", 0));
 }
 
 #[test]
@@ -102,25 +92,21 @@ fn split_at_rejects_a_non_boundary_instead_of_repairing_it() {
 }
 
 #[test]
-fn split_at_chunk_capacity_returns_an_empty_suffix() {
-    let text = "a".repeat(CHUNK_SIZE);
-    let (left, right) = Chunk::from_text(&text).split_at(CHUNK_SIZE);
-    assert_eq!(left.text, text);
-    assert_eq!(left.chars, u128::MAX);
-    assert!(right.text.is_empty());
-    assert_eq!(right.chars, 0);
-}
+fn text_chunks_alignment_and_utf8_boundaries() {
+    let clipped = format!("{}文", "a".repeat(MAX_RENDERED_LINE_LEN - 1));
+    let first = TextChunks::new(&clipped)
+        .next()
+        .expect("文本应产生第一个 chunk");
+    assert_eq!(first.text.len(), CHUNK_SIZE);
+    assert!(first.text.is_char_boundary(first.text.len()));
 
-#[test]
-fn text_chunks_emit_128_byte_aligned_pieces() {
-    let text = "a".repeat(300);
-    let chunks: Vec<_> = TextChunks::new(&text).collect();
-    assert_eq!(chunks.len(), 3);
-    assert_eq!(chunks[0].text.len(), 128);
-    assert_eq!(chunks[1].text.len(), 128);
-    assert_eq!(chunks[2].text.len(), 44);
+    let ascii = "a".repeat(300);
+    let chunks: Vec<_> = TextChunks::new(&ascii).collect();
+    assert_eq!(
+        chunks.iter().map(|c| c.text.len()).collect::<Vec<_>>(),
+        vec![128, 128, 44]
+    );
     for chunk in &chunks {
-        // len=128 时全 1（u128 上限）；否则低 len 位为 1。
         let expected = if chunk.text.len() < 128 {
             (1u128 << chunk.text.len()) - 1
         } else {
@@ -128,96 +114,61 @@ fn text_chunks_emit_128_byte_aligned_pieces() {
         };
         assert_eq!(chunk.chars, expected, "len={}", chunk.text.len());
     }
-}
 
-#[test]
-fn text_chunks_split_at_utf8_boundary() {
     // 128 字节切分点落在多字节字符中间时向左修正。
-    let text = format!("{}你{}", "a".repeat(127), "b".repeat(100));
-    let chunks: Vec<_> = TextChunks::new(&text).collect();
+    let boundary = format!("{}你{}", "a".repeat(127), "b".repeat(100));
+    let chunks: Vec<_> = TextChunks::new(&boundary).collect();
     assert_eq!(chunks.len(), 2);
     assert_eq!(chunks[0].text.len(), 127);
     assert!(chunks[0].text.ends_with('a'));
     assert!(chunks[1].text.starts_with('你'));
 }
 
+type TabExpansionCase = (&'static str, usize, &'static [(&'static str, bool)]);
+
 #[test]
-fn style_coordinates_never_become_text_slice_offsets() {
+fn tab_expanded_chunks() {
+    let cases: &[TabExpansionCase] = &[
+        ("a\tb", 0, &[("a", false), ("   ", true), ("b", false)]),
+        ("\ta", 0, &[("    ", true), ("a", false)]),
+        ("ab\tc", 0, &[("ab", false), ("  ", true), ("c", false)]),
+        ("abcd\t", 0, &[("abcd", false), ("    ", true)]),
+        ("\tx", 1, &[("   ", true), ("x", false)]),
+        ("hello", 0, &[("hello", false)]),
+    ];
+    for &(text, start_col, expected) in cases {
+        let actual: Vec<_> = expand_tabs(text, 4, start_col)
+            .into_iter()
+            .map(|c| (c.text, c.is_tab))
+            .collect();
+        assert_eq!(actual, expected, "text={text:?} start_col={start_col}");
+    }
+}
+
+#[test]
+fn chunk_pipeline_styles_tabs_and_clipping() {
+    let styles = [red_style()];
+
+    // 样式坐标落在多字节字符中间时不得变成文本切片偏移。
     let text = "abc机def";
-    let style = HighlightStyle {
-        color: Some(red()),
-        ..Default::default()
-    };
     let line = render_line_chunks(
         text,
         4,
         0,
         HighlightStyles {
-            // 结束位置 4 落在“机”的 UTF-8 编码中间。
             backgrounds: &[],
             spans: &[HighlightSpan {
                 range: 0..4,
                 capture: 0,
             }],
-            styles: &[style],
+            styles: &styles,
             marked: &[],
         },
         0..text.len(),
     );
-    assert_eq!(
-        line.chunks
-            .iter()
-            .map(|chunk| chunk.text)
-            .collect::<String>(),
-        text
-    );
-}
+    assert_eq!(line.chunks.iter().map(|c| c.text).collect::<String>(), text);
 
-#[test]
-fn tab_expanded_chunks_expand_tabs_with_is_tab_markers() {
-    let chunks = expand_tabs("a\tb", 4, 0);
-    assert_eq!(chunks.len(), 3);
-    assert_eq!(chunks[0].text, "a");
-    assert!(!chunks[0].is_tab);
-    // "a" 后 tab：列 1 对齐到 4 → 3 空格。
-    assert_eq!(chunks[1].text, "   ");
-    assert!(chunks[1].is_tab);
-    assert_eq!(chunks[2].text, "b");
-    assert!(!chunks[2].is_tab);
-}
-
-#[test]
-fn tab_expanded_chunks_align_to_tab_stops_with_start_column() {
-    // 行首 tab：列 0 对齐到 4 → 4 空格。
-    let chunks = expand_tabs("\ta", 4, 0);
-    assert_eq!(chunks[0].text, "    ");
-    assert!(chunks[0].is_tab);
-    // 列 2 处的 tab → 2 空格（对齐到 4 的 tab stop）。
-    let chunks = expand_tabs("ab\tc", 4, 0);
-    assert_eq!(chunks[1].text, "  ");
-    assert!(chunks[1].is_tab);
-    // 恰在 tab stop（列 4）处的 tab → 4 空格。
-    let chunks = expand_tabs("abcd\t", 4, 0);
-    assert_eq!(chunks[1].text, "    ");
-    // 起始列 1：tab 从列 1 对齐 → 3 空格。
-    let chunks = expand_tabs("\tx", 4, 1);
-    assert_eq!(chunks[0].text, "   ");
-}
-
-#[test]
-fn tab_expanded_chunks_pass_through_without_tabs() {
-    let chunks = expand_tabs("hello", 4, 0);
-    assert_eq!(chunks.len(), 1);
-    assert_eq!(chunks[0].text, "hello");
-    assert!(!chunks[0].is_tab);
-}
-
-#[test]
-fn chunk_pipeline_splits_styles_before_tab_expansion() {
-    let style = HighlightStyle {
-        color: Some(red()),
-        ..Default::default()
-    };
+    // 样式切分发生在 tab 展开之前。
     let line = render_line_chunks(
         "ab\tc",
         4,
@@ -225,94 +176,25 @@ fn chunk_pipeline_splits_styles_before_tab_expansion() {
         HighlightStyles {
             backgrounds: &[],
             spans: &[HighlightSpan {
-                range: 0..3, // "ab\t"（3 个原字符）
+                range: 0..3,
                 capture: 0,
             }],
-            styles: &[style],
+            styles: &styles,
             marked: &[],
         },
         0..5,
     );
-    // span 端点（原始字节 3）处切分：样式段（含 tab 展开的两个 chunk）与无样式段。
-    assert_eq!(line.chunks.len(), 3);
-    assert_eq!(line.chunks[0].text, "ab");
-    assert!(line.chunks[0].style.is_some());
-    assert_eq!(line.chunks[1].text, "  ");
-    assert!(line.chunks[1].is_tab);
-    assert!(line.chunks[1].style.is_some());
-    assert_eq!(line.chunks[2].text, "c");
-    assert!(line.chunks[2].style.is_none());
-}
-
-#[test]
-fn chunk_pipeline_marks_selected_ranges() {
-    let line = render_line_chunks(
-        "abcdef",
-        4,
-        0,
-        HighlightStyles {
-            backgrounds: &[],
-            spans: &[],
-            styles: &[],
-            marked: &[
-                MultiBufferRange::new(MultiBufferOffset::new(2), MultiBufferOffset::new(4))
-                    .unwrap(),
-            ],
-        },
-        0..6,
-    );
-    let marked = line
+    let summary: Vec<_> = line
         .chunks
         .iter()
-        .find(|chunk| chunk.marked)
-        .expect("应有 marked 段");
-    assert_eq!(marked.text, "cd");
-}
-
-#[test]
-fn chunks_to_runs_preserves_unicode_lengths_and_marked_style() {
-    let text = "a中文b";
-    let line = render_line_chunks(
-        text,
-        4,
-        0,
-        HighlightStyles {
-            backgrounds: &[],
-            spans: &[],
-            styles: &[],
-            marked: &[
-                MultiBufferRange::new(MultiBufferOffset::new(1), MultiBufferOffset::new(7))
-                    .unwrap(),
-            ],
-        },
-        0..text.len(),
-    );
-    let runs = chunks_to_runs(
-        &line.chunks,
-        TextRun {
-            len: 0,
-            font: font("Helvetica"),
-            color: Default::default(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        },
+        .map(|c| (c.text, c.is_tab, c.style.is_some()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![("ab", false, true), ("  ", true, true), ("c", false, false)]
     );
 
-    assert_eq!(runs.iter().map(|run| run.len).sum::<usize>(), text.len());
-    assert_eq!(runs.len(), 3);
-    assert!(runs[0].underline.is_none());
-    assert!(runs[1].underline.is_some());
-    assert!(runs[2].underline.is_none());
-}
-
-#[test]
-fn chunk_pipeline_clips_span_boundaries_to_line() {
-    // span 端点 clip 到行内：行外 span 不产生额外切分。
-    let style = HighlightStyle {
-        color: Some(red()),
-        ..Default::default()
-    };
+    // 行外 span 端点 clip 到行内，不产生额外切分。
     let line = render_line_chunks(
         "abc",
         4,
@@ -323,7 +205,7 @@ fn chunk_pipeline_clips_span_boundaries_to_line() {
                 range: 0..100,
                 capture: 0,
             }],
-            styles: &[style],
+            styles: &styles,
             marked: &[],
         },
         0..3,
@@ -331,4 +213,61 @@ fn chunk_pipeline_clips_span_boundaries_to_line() {
     assert_eq!(line.chunks.len(), 1);
     assert_eq!(line.chunks[0].text, "abc");
     assert!(line.chunks[0].style.is_some());
+}
+
+#[test]
+fn chunk_pipeline_marks_ranges_and_converts_to_runs() {
+    let marked_range = |start, end| {
+        [
+            MultiBufferRange::new(MultiBufferOffset::new(start), MultiBufferOffset::new(end))
+                .unwrap(),
+        ]
+    };
+    let line = render_line_chunks(
+        "abcdef",
+        4,
+        0,
+        HighlightStyles {
+            backgrounds: &[],
+            spans: &[],
+            styles: &[],
+            marked: &marked_range(2, 4),
+        },
+        0..6,
+    );
+    assert_eq!(line.chunks.iter().find(|c| c.marked).unwrap().text, "cd");
+
+    let text = "a中文b";
+    let line = render_line_chunks(
+        text,
+        4,
+        0,
+        HighlightStyles {
+            backgrounds: &[],
+            spans: &[],
+            styles: &[],
+            marked: &marked_range(1, 7),
+        },
+        0..text.len(),
+    );
+    let base = TextRun {
+        len: 0,
+        font: font("Helvetica"),
+        color: Default::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let runs: Vec<_> = line
+        .chunks
+        .iter()
+        .map(|chunk| chunk_to_run(chunk, base.clone()))
+        .collect();
+    assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), text.len());
+    assert_eq!(
+        runs.iter()
+            .map(|r| r.underline.is_some())
+            .collect::<Vec<_>>(),
+        vec![false, true, false]
+    );
 }

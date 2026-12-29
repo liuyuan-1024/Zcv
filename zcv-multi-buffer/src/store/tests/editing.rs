@@ -6,15 +6,14 @@ use std::{
 use gpui::{AppContext as _, Entity, TestAppContext};
 
 use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
-use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{
-    Buffer, BufferConfig, ByteOffset, Edit, LargeFilePolicy, StorageError, TextError, TextRange,
+    Buffer, BufferConfig, ByteOffset, Edit, LargeFilePolicy, StorageError, TextError,
     TransactionMetadata,
 };
 
 use super::{super::*, support::*};
 
-/// 测试辅助：在小阈值大文件策略下构造自动只读的源，用于多源编辑预检。
+/// 在小阈值大文件策略下构造自动只读的源，用于多源编辑预检。
 fn read_only_singleton(path: &str, text: &str, cx: &mut TestAppContext) -> Entity<LanguageBuffer> {
     let config = BufferConfig {
         large_file: LargeFilePolicy {
@@ -24,7 +23,7 @@ fn read_only_singleton(path: &str, text: &str, cx: &mut TestAppContext) -> Entit
         },
     };
     let buffer = Buffer::from_text(text.to_owned(), config).expect("应创建测试 Buffer");
-    assert!(buffer.is_read_only(), "超过 1 字节的文本必须自动切只读");
+    assert!(buffer.is_read_only());
     cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
@@ -38,355 +37,198 @@ fn read_only_singleton(path: &str, text: &str, cx: &mut TestAppContext) -> Entit
     })
 }
 
-/// 不变量：组合编辑后 excerpt 源坐标只映射一次。
-/// 组合编辑在 `MultiBuffer::edit` 内同步映射并重建订阅，`source_changed` 的消费为空，两条路径不会重复映射——这是 hunk 文本跟踪区间更新机制的前提。
+/// 组合编辑后 excerpt 源坐标只映射一次，且同时覆盖直接写入底层源与追踪外部源编辑。
 #[gpui::test]
-fn composite_edit_maps_excerpt_source_ranges_exactly_once(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+fn composite_single_source_editing_and_tracking(cx: &mut TestAppContext) {
+    init_settings(cx);
+    // 1. 组合编辑后 excerpt 源坐标只映射一次（同步 + 异步排空后不重复映射）。
     let source = singleton("src/a.rs", "zero\none\ntwo\n", cx);
     let combined = cx.new(MultiBuffer::empty);
-    cx.update_entity(&combined, |buffer, cx| {
-        buffer.set_excerpts(
-            vec![ExcerptRange::new(
-                source,
-                TextRange::new(ByteOffset::new(5), ByteOffset::new(9)).unwrap(),
-                Vec::new(),
-            )],
-            cx,
-        );
-    });
-    cx.update_entity(&combined, |buffer, cx| {
+    combined.update(cx, |buffer, cx| {
+        buffer.set_excerpts(vec![byte_excerpt(source.clone(), 5..9)], cx);
         buffer
             .edit(
-                vec![Edit::replace(
-                    TextRange::new(ByteOffset::ZERO, ByteOffset::new(1)).unwrap(),
-                    "OO",
-                )],
+                vec![Edit::replace(byte_range(0, 1), "OO")],
                 TransactionMetadata::default(),
                 cx,
             )
             .unwrap();
-    });
-    // 同步路径（edit 内手动映射）后的结果。
-    cx.update_entity(&combined, |buffer, cx| {
-        let snapshot = buffer.snapshot(cx);
         assert_eq!(
-            snapshot.excerpts().next().unwrap().source_range(),
-            TextRange::new(ByteOffset::new(5), ByteOffset::new(10)).unwrap()
+            buffer
+                .snapshot(cx)
+                .excerpts()
+                .next()
+                .unwrap()
+                .source_range(),
+            byte_range(5, 10)
         );
     });
     cx.run_until_parked();
-    cx.update_entity(&combined, |buffer, cx| {
-        let snapshot = buffer.snapshot(cx);
-        let excerpt = &snapshot.excerpts().next().unwrap();
-        // 只映射一次：源 'o'（5..6）替换为 "OO" → 源范围 5..10；二次映射会变成 5..11。
-        assert_eq!(
-            excerpt.source_range(),
-            TextRange::new(ByteOffset::new(5), ByteOffset::new(10)).unwrap(),
-            "组合编辑后 excerpt 源坐标应只映射一次"
-        );
-    });
-}
+    assert_eq!(
+        snapshot_of(&combined, cx)
+            .excerpts()
+            .next()
+            .unwrap()
+            .source_range(),
+        byte_range(5, 10),
+        "组合编辑后 excerpt 源坐标应只映射一次"
+    );
 
-#[gpui::test]
-fn composite_edits_are_applied_to_the_underlying_buffer(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    // 2. 组合事务编辑回写底层源并传播 dirty 状态。
     let source = singleton("src/a.rs", "zero\none\ntwo\n", cx);
     let combined = cx.new(MultiBuffer::empty);
-    cx.update_entity(&combined, |buffer, cx| {
-        buffer.set_excerpts(
-            vec![ExcerptRange::new(
-                source.clone(),
-                TextRange::new(ByteOffset::new(5), ByteOffset::new(9)).unwrap(),
-                Vec::new(),
-            )],
-            cx,
-        );
+    combined.update(cx, |buffer, cx| {
+        buffer.set_excerpts(vec![byte_excerpt(source.clone(), 5..9)], cx);
         buffer.start_transaction(cx).unwrap();
         buffer
             .edit(
-                vec![Edit::replace(
-                    TextRange::new(ByteOffset::ZERO, ByteOffset::new(3)).unwrap(),
-                    "ONE",
-                )],
+                vec![Edit::replace(byte_range(0, 3), "ONE")],
                 TransactionMetadata::default(),
                 cx,
             )
             .unwrap();
         assert!(buffer.end_transaction(cx).is_some());
     });
-
-    let source_contents = cx.read_entity(&source, |source, _| {
-        let snapshot = source.text_snapshot();
-        snapshot
-            .slice_byte_range(ByteOffset::ZERO, snapshot.len_bytes())
-            .unwrap()
-            .as_str()
-            .to_owned()
-    });
-    assert_eq!(source_contents, "zero\nONE\ntwo\n");
-    let projection = cx.update_entity(&combined, |buffer, cx| {
-        String::from_utf8(buffer.snapshot(cx).text_bytes()).unwrap()
-    });
-    assert_eq!(projection, "ONE\n");
-    cx.update_entity(&combined, |buffer, cx| {
+    assert_eq!(read_source(&source, cx), "zero\nONE\ntwo\n");
+    assert_eq!(snapshot_text(&combined, cx), "ONE\n");
+    combined.update(cx, |buffer, cx| {
         let files = buffer.file_buffers(cx);
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].1, PathBuf::from("src/a.rs"));
-        assert!(
-            buffer.is_dirty(cx),
-            "源 Buffer 变脏时组合文档也必须是 dirty"
-        );
+        assert!(buffer.is_dirty(cx));
     });
-}
 
-#[gpui::test]
-fn composite_tracks_edits_made_through_another_editor(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    // 3. 追踪另一编辑器对底层源的直接修改。
     let source = singleton("src/a.rs", "zero\none\ntwo\n", cx);
     let combined = cx.new(MultiBuffer::empty);
-    cx.update_entity(&combined, |buffer, cx| {
-        buffer.set_excerpts(
-            vec![ExcerptRange::new(
-                source.clone(),
-                TextRange::new(ByteOffset::new(5), ByteOffset::new(9)).unwrap(),
-                Vec::new(),
-            )],
-            cx,
-        )
+    combined.update(cx, |buffer, cx| {
+        buffer.set_excerpts(vec![byte_excerpt(source.clone(), 5..9)], cx);
     });
-
-    cx.update_entity(&source, |source, cx| {
-        source
-            .edit(
-                [Edit::replace(
-                    TextRange::new(ByteOffset::new(5), ByteOffset::new(8)).unwrap(),
-                    "ONE",
-                )],
-                TransactionMetadata::default(),
-                cx,
-            )
-            .unwrap();
-    });
+    replace_source(&source, 5..8, "ONE", cx);
     cx.run_until_parked();
-
-    let projection = cx.update_entity(&combined, |buffer, cx| {
-        String::from_utf8(buffer.snapshot(cx).text_bytes()).unwrap()
-    });
-    assert_eq!(projection, "ONE\n");
+    assert_eq!(snapshot_text(&combined, cx), "ONE\n");
 }
 
 #[gpui::test]
 fn composite_splits_cross_excerpt_edits_across_source_buffers(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init_settings(cx);
     let first = singleton("src/a.rs", "one\n", cx);
     let second = singleton("src/b.rs", "two\n", cx);
     let combined = cx.new(MultiBuffer::empty);
-    cx.update_entity(&combined, |buffer, cx| {
+    combined.update(cx, |buffer, cx| {
         buffer.set_excerpts(
             vec![
-                ExcerptRange::new(
-                    first.clone(),
-                    TextRange::new(ByteOffset::ZERO, ByteOffset::new(4)).unwrap(),
-                    Vec::new(),
-                ),
-                ExcerptRange::new(
-                    second.clone(),
-                    TextRange::new(ByteOffset::ZERO, ByteOffset::new(4)).unwrap(),
-                    Vec::new(),
-                ),
+                byte_excerpt(first.clone(), 0..4),
+                byte_excerpt(second.clone(), 0..4),
             ],
             cx,
         );
         buffer.start_transaction(cx).unwrap();
         buffer
             .edit(
-                vec![Edit::replace(
-                    TextRange::new(ByteOffset::new(1), ByteOffset::new(7)).unwrap(),
-                    "X",
-                )],
+                vec![Edit::replace(byte_range(1, 7), "X")],
                 TransactionMetadata::default(),
                 cx,
             )
             .unwrap();
         assert!(buffer.end_transaction(cx).is_some());
     });
-
-    let read = |buffer: &Entity<LanguageBuffer>, cx: &TestAppContext| {
-        cx.read_entity(buffer, |buffer, _| {
-            let snapshot = buffer.text_snapshot();
-            snapshot
-                .slice_byte_range(ByteOffset::ZERO, snapshot.len_bytes())
-                .unwrap()
-                .as_str()
-                .to_owned()
-        })
-    };
-    assert_eq!(read(&first, cx), "oX");
-    assert_eq!(read(&second, cx), "o\n");
+    assert_eq!(read_source(&first, cx), "oX");
+    assert_eq!(read_source(&second, cx), "o\n");
 }
 
-/// 回归：多源编辑中任一源在映射建立后推进版本时，整体失败且不得部分提交其它源。
-///
-/// 映射的源范围只在建立映射的那份源快照上有效；提交前必须一次性校验全部源。
+/// 回归：多源编辑中任一源版本推进或只读时，整体失败且不得部分提交其它源。
 #[gpui::test]
-fn multi_source_edit_does_not_partially_commit_when_a_source_advanced(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+fn multi_source_edit_rejects_without_partial_commit(cx: &mut TestAppContext) {
+    init_settings(cx);
+    // 场景 1：第二源在映射建立后推进版本。
     let first = singleton("src/a.rs", "one\n", cx);
     let second = singleton("src/b.rs", "two\n", cx);
     let combined = cx.new(MultiBuffer::empty);
-    cx.update_entity(&combined, |buffer, cx| {
+    combined.update(cx, |buffer, cx| {
         buffer.set_excerpts(
             vec![
-                ExcerptRange::new(
-                    first.clone(),
-                    TextRange::new(ByteOffset::ZERO, ByteOffset::new(4)).unwrap(),
-                    Vec::new(),
-                ),
-                ExcerptRange::new(
-                    second.clone(),
-                    TextRange::new(ByteOffset::ZERO, ByteOffset::new(4)).unwrap(),
-                    Vec::new(),
-                ),
+                byte_excerpt(first.clone(), 0..4),
+                byte_excerpt(second.clone(), 0..4),
             ],
             cx,
         );
     });
-
-    // 第二源在映射建立后推进版本，旧范围对新文本不再有效。
-    cx.update_entity(&second, |second, cx| {
-        second.replace_text(String::new(), cx).expect("清空第二源");
-    });
-
-    let error = cx
-        .update_entity(&combined, |buffer, cx| {
+    second.update(cx, |s, cx| s.replace_text(String::new(), cx).unwrap());
+    let err = combined
+        .update(cx, |buffer, cx| {
             buffer.edit(
-                vec![Edit::replace(
-                    TextRange::new(ByteOffset::new(1), ByteOffset::new(6)).unwrap(),
-                    "X",
-                )],
+                vec![Edit::replace(byte_range(1, 6), "X")],
                 TransactionMetadata::default(),
                 cx,
             )
         })
         .expect_err("第二源版本已推进时多源编辑必须整体失败");
-    assert!(
-        matches!(error, TextError::Transaction(_)),
-        "失败必须是版本不匹配，而不是第一源提交后第二源越界：{error:?}"
-    );
+    assert!(matches!(err, TextError::Transaction(_)), "{err:?}");
+    assert_eq!(read_source(&first, cx), "one\n");
+    assert_eq!(read_source(&second, cx), "");
 
-    let read = |buffer: &Entity<LanguageBuffer>, cx: &TestAppContext| {
-        cx.read_entity(buffer, |buffer, _| {
-            let snapshot = buffer.text_snapshot();
-            snapshot
-                .slice_byte_range(ByteOffset::ZERO, snapshot.len_bytes())
-                .unwrap()
-                .as_str()
-                .to_owned()
-        })
-    };
-    assert_eq!(
-        read(&first, cx),
-        "one\n",
-        "预检失败不得让第一源留下部分提交文本"
-    );
-    assert_eq!(read(&second, cx), "");
-}
-
-/// 回归：多源编辑中任一源只读时，整体失败且不得部分提交其它源。
-///
-/// 只读拒绝与版本失配一样必须在任何源提交前一次性判定。
-#[gpui::test]
-fn multi_source_edit_does_not_partially_commit_when_a_source_is_read_only(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    // 场景 2：第二源自动只读。
     let first = singleton("src/a.rs", "one\n", cx);
     let second = read_only_singleton("src/b.rs", "two\n", cx);
     let combined = cx.new(MultiBuffer::empty);
-    cx.update_entity(&combined, |buffer, cx| {
+    combined.update(cx, |buffer, cx| {
         buffer.set_excerpts(
             vec![
-                ExcerptRange::new(
-                    first.clone(),
-                    TextRange::new(ByteOffset::ZERO, ByteOffset::new(4)).unwrap(),
-                    Vec::new(),
-                ),
-                ExcerptRange::new(
-                    second.clone(),
-                    TextRange::new(ByteOffset::ZERO, ByteOffset::new(4)).unwrap(),
-                    Vec::new(),
-                ),
+                byte_excerpt(first.clone(), 0..4),
+                byte_excerpt(second.clone(), 0..4),
             ],
             cx,
         );
     });
-
-    let error = cx
-        .update_entity(&combined, |buffer, cx| {
+    let err = combined
+        .update(cx, |buffer, cx| {
             buffer.edit(
-                vec![Edit::replace(
-                    TextRange::new(ByteOffset::new(1), ByteOffset::new(6)).unwrap(),
-                    "X",
-                )],
+                vec![Edit::replace(byte_range(1, 6), "X")],
                 TransactionMetadata::default(),
                 cx,
             )
         })
         .expect_err("存在只读源时多源编辑必须整体失败");
     assert!(
-        matches!(error, TextError::Storage(StorageError::ReadOnly)),
-        "失败必须是只读拒绝，而不是第一源提交后第二源才失败：{error:?}"
+        matches!(err, TextError::Storage(StorageError::ReadOnly)),
+        "{err:?}"
     );
-
-    let read = |buffer: &Entity<LanguageBuffer>, cx: &TestAppContext| {
-        cx.read_entity(buffer, |buffer, _| {
-            let snapshot = buffer.text_snapshot();
-            snapshot
-                .slice_byte_range(ByteOffset::ZERO, snapshot.len_bytes())
-                .unwrap()
-                .as_str()
-                .to_owned()
-        })
-    };
-    assert_eq!(
-        read(&first, cx),
-        "one\n",
-        "只读预检失败不得让第一源留下部分提交文本"
-    );
+    assert_eq!(read_source(&first, cx), "one\n");
 }
 
 #[gpui::test]
-fn read_only_composite_rejects_edits(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+fn read_only_composite_and_diff_old_side_edit_rules(cx: &mut TestAppContext) {
+    init_settings(cx);
+    // 1. 只读组合文档拒绝编辑。
     let source = singleton("index.txt", "index 内容\n", cx);
-    let combined = cx.new(MultiBuffer::empty_tree_ordered_read_only);
-    cx.update_entity(&combined, |buffer, cx| {
+    let ro = cx.new(MultiBuffer::empty_tree_ordered_read_only);
+    ro.update(cx, |buffer, cx| {
         buffer.set_excerpts(vec![ExcerptRange::line_range(source, 0..1, cx)], cx);
         assert!(buffer.is_read_only());
-        let error = buffer
-            .edit(
-                vec![Edit::insert(ByteOffset::ZERO, "不能写入").unwrap()],
-                TransactionMetadata::default(),
-                cx,
-            )
-            .expect_err("只读组合文档必须拒绝编辑");
-        assert_eq!(error, TextError::Storage(StorageError::ReadOnly));
+        assert_eq!(
+            buffer
+                .edit(
+                    vec![Edit::insert(ByteOffset::ZERO, "不能写入").unwrap()],
+                    TransactionMetadata::default(),
+                    cx,
+                )
+                .unwrap_err(),
+            TextError::Storage(StorageError::ReadOnly)
+        );
     });
-}
 
-#[gpui::test]
-fn materialized_diff_old_side_is_selectable_but_only_new_side_is_editable(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    // 2. 物化的 diff 旧侧可选可定位但只读，新侧可编辑。
     let current = singleton("src/a.rs", "上下文\n新内容\n之后\n", cx);
-    let current_buffer = current.clone();
     let combined = cx.new(MultiBuffer::empty);
     combined.update(cx, |buffer, cx| {
-        let file = test_diff_file(current, "src/a.rs", "上下文\n旧内容\n之后\n", cx);
+        let file = test_diff_file(current.clone(), "src/a.rs", "上下文\n旧内容\n之后\n", cx);
         buffer.set_diff_hunks_expanded_by_default(true, cx);
         buffer.set_diff_files(vec![file], cx);
     });
     cx.run_until_parked();
 
-    cx.update_entity(&combined, |buffer, cx| {
+    combined.update(cx, |buffer, cx| {
         let snapshot = buffer.snapshot(cx);
         assert_eq!(
             String::from_utf8(snapshot.text_bytes()).unwrap(),
@@ -403,7 +245,7 @@ fn materialized_diff_old_side_is_selectable_but_only_new_side_is_editable(cx: &m
         assert_eq!(
             snapshot
                 .regions_for_path(Path::new("src/a.rs"))
-                .find(|region| region.diff_kind() == Some(ExcerptDiffKind::Deleted))
+                .find(|r| r.diff_kind() == Some(ExcerptDiffKind::Deleted))
                 .unwrap()
                 .source_line_for_output_line(1),
             None
@@ -413,23 +255,20 @@ fn materialized_diff_old_side_is_selectable_but_only_new_side_is_editable(cx: &m
         let old_offset = "上下文\n".len() + 1;
         let old_anchor = buffer.anchor_at(ByteOffset::new(old_offset), Affinity::After);
         assert_eq!(
-            buffer
-                .anchor_offset(&old_anchor)
-                .expect("旧侧锚点应能在当前投影中解析"),
+            buffer.anchor_offset(&old_anchor).unwrap(),
             Into::into(ByteOffset::new(old_offset))
         );
-    });
 
-    cx.update_entity(&combined, |buffer, cx| {
-        let old_error = buffer
-            .edit(
-                vec![Edit::insert(ByteOffset::new("上下文\n".len() + 1), "不能写").unwrap()],
-                TransactionMetadata::default(),
-                cx,
-            )
-            .expect_err("旧侧只允许选择和导航");
-        assert_eq!(old_error, TextError::Storage(StorageError::ReadOnly));
-
+        assert_eq!(
+            buffer
+                .edit(
+                    vec![Edit::insert(ByteOffset::new(old_offset), "不能写").unwrap()],
+                    TransactionMetadata::default(),
+                    cx,
+                )
+                .unwrap_err(),
+            TextError::Storage(StorageError::ReadOnly)
+        );
         buffer
             .edit(
                 vec![Edit::insert(ByteOffset::new("上下文\n旧内容\n".len()), "可写").unwrap()],
@@ -439,19 +278,9 @@ fn materialized_diff_old_side_is_selectable_but_only_new_side_is_editable(cx: &m
             .expect("新侧行首必须归属于可编辑片段");
     });
 
-    let current_text = cx.read_entity(&current_buffer, |buffer, _| {
-        let snapshot = buffer.text_snapshot();
-        snapshot
-            .slice_byte_range(ByteOffset::ZERO, snapshot.len_bytes())
-            .unwrap()
-            .as_str()
-            .to_owned()
-    });
-    assert_eq!(current_text, "上下文\n可写新内容\n之后\n");
-    cx.update_entity(&combined, |buffer, cx| {
-        assert_eq!(
-            String::from_utf8(buffer.snapshot(cx).text_bytes()).unwrap(),
-            "上下文\n旧内容\n可写新内容\n之后\n"
-        );
-    });
+    assert_eq!(read_source(&current, cx), "上下文\n可写新内容\n之后\n");
+    assert_eq!(
+        snapshot_text(&combined, cx),
+        "上下文\n旧内容\n可写新内容\n之后\n"
+    );
 }

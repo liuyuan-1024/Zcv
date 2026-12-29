@@ -1,48 +1,6 @@
-use super::*;
 use gpui::TestAppContext;
 
-/// UI 行高（=墨迹）必须容纳 UI 字体（含 CJK 回退）的真实墨迹：行盒 ⊇ 墨迹是裁剪容器不切字的前提。
-#[gpui::test]
-fn ui_line_covers_shaped_ink(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        set_base_typography(cx, None, Some(13.), None);
-        let line = ui_line(cx);
-        assert!(
-            line > ui_size(cx),
-            "行高应大于字号：ui_line={line}，ui_size={}",
-            ui_size(cx)
-        );
-        for probe in ["Ag中", "gpqyj_j", "汉字徽章"] {
-            let probe_ink = shaped_ink(cx, ui_font(), ui_size(cx), probe);
-            assert!(
-                line >= probe_ink,
-                "行盒应容纳墨迹：probe={probe}，ui_line={line}，墨迹={probe_ink}"
-            );
-        }
-    });
-}
-
-/// 内容行高同理容纳内容字体墨迹；且不低于墨迹下限（倍数调小也不裁剪的不变式）。
-#[gpui::test]
-fn content_line_covers_shaped_ink(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        // 故意把行高倍数调到小于墨迹比：content_line 的墨迹下限应兜底。
-        set_base_typography(cx, Some(16.), None, Some(1.1));
-        let line = content_line(cx);
-        assert!(
-            line > content_size(cx),
-            "行高应大于字号：content_line={line}，content_size={}",
-            content_size(cx)
-        );
-        for probe in ["Ag中", "gpqyj_j", "汉字徽章"] {
-            let probe_ink = shaped_ink(cx, content_font(), content_size(cx), probe);
-            assert!(
-                line >= probe_ink,
-                "行盒应容纳墨迹：probe={probe}，content_line={line}，墨迹={probe_ink}"
-            );
-        }
-    });
-}
+use super::*;
 
 /// probe 文本塑形后的墨迹高度（ascent + |descent|）；descent 符号跨平台不一致，取绝对值。
 fn shaped_ink(cx: &App, font: Font, font_size: Pixels, probe: &str) -> Pixels {
@@ -60,30 +18,42 @@ fn shaped_ink(cx: &App, font: Font, font_size: Pixels, probe: &str) -> Pixels {
     shaped.ascent + shaped.descent.abs()
 }
 
-/// 结构刻度的基准字号由 build.rs 从内置设置生成，必须与运行时解析结果一致。
-#[test]
-fn default_ui_size_matches_settings_file() {
-    assert_eq!(
-        crate::scale::DEFAULT_UI_SIZE,
-        defaults().ui_size,
-        "构建期生成的默认字号必须与设置文件解析结果一致"
-    );
+/// UI 与内容行高必须容纳字体（含 CJK 回退）的真实墨迹；内容行高倍数调小时由墨迹下限兜底。
+#[gpui::test]
+fn line_heights_cover_shaped_ink(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        set_base_typography(cx, Some(16.), Some(13.), Some(1.1));
+        for (label, line, size, font) in [
+            ("ui", ui_line(cx), ui_size(cx), ui_font()),
+            (
+                "content",
+                content_line(cx),
+                content_size(cx),
+                content_font(),
+            ),
+        ] {
+            assert!(line > size, "{label} 行高应大于字号：{line} vs {size}");
+            for probe in ["Ag中", "gpqyj_j", "汉字徽章"] {
+                let ink = shaped_ink(cx, font.clone(), size, probe);
+                assert!(
+                    line >= ink,
+                    "{label} 行盒应容纳墨迹：probe={probe}，line={line}，ink={ink}"
+                );
+            }
+        }
+    });
 }
 
-/// UI 排版阶梯保持整像素单调递增，并随基准字号缩放。
+/// 构建期基准字号与设置文件一致，UI 排版阶梯保持整像素单调递增并随基准字号缩放。
 #[test]
-fn ui_typography_scale_is_monotonic_and_integer() {
+fn ui_typography_scale_matches_defaults_and_scales_monotonically() {
+    assert_eq!(crate::scale::DEFAULT_UI_SIZE, defaults().ui_size);
+
     let base = px(crate::scale::DEFAULT_UI_SIZE);
-    let xs = ui_xs(base);
-    let sm = ui_sm(base);
-    let lg = ui_lg(base);
-    assert_eq!(xs, px(11.0));
-    assert_eq!(sm, px(12.0));
-    assert_eq!(lg, px(16.0));
+    let (xs, sm, lg) = (ui_xs(base), ui_sm(base), ui_lg(base));
+    assert_eq!((xs, sm, lg), (px(11.0), px(12.0), px(16.0)));
     assert!(xs < sm && sm < base && base < lg);
 
     let zoomed = px(crate::scale::DEFAULT_UI_SIZE * 2.0);
-    assert!(ui_xs(zoomed) > xs);
-    assert!(ui_sm(zoomed) > sm);
-    assert!(ui_lg(zoomed) > lg);
+    assert!(ui_xs(zoomed) > xs && ui_sm(zoomed) > sm && ui_lg(zoomed) > lg);
 }

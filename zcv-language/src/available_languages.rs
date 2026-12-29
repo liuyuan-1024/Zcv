@@ -17,130 +17,57 @@ fn first_line(pattern: &'static str) -> Option<regex::Regex> {
     Some(regex::Regex::new(pattern).expect("内置首行模式应有效"))
 }
 
-const COMMON_PAIRS: &[AutoClosePair] = &[
+const NOT_IN_STRING: &[&str] = &["string"];
+const NOT_IN_STR_COMMENT: &[&str] = &["string", "comment"];
+const NOT_IN_COMMENT_STR: &[&str] = &["comment", "string"];
+
+const fn pair(
+    start: &'static str,
+    end: &'static str,
+    close: bool,
+    newline: bool,
+    not_in: &'static [&'static str],
+) -> AutoClosePair {
     AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
+        start,
+        end,
+        close,
         surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "[",
-        end: "]",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &[],
-    },
-];
+        newline,
+        not_in,
+    }
+}
+
+const fn block_comment(
+    start: &'static str,
+    prefix: &'static str,
+    end: &'static str,
+    tab_size: usize,
+) -> BlockCommentConfig {
+    BlockCommentConfig {
+        start,
+        prefix,
+        end,
+        tab_size,
+    }
+}
 
 const DEFAULT_INPUT_FOLLOWERS: &str = ";:.,=}])>";
-const BIBTEX_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &["string"],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
-];
 const SHELL_INPUT_FOLLOWERS: &str = "}])";
 const JSON_INPUT_FOLLOWERS: &str = ",]}";
 const HTML_INPUT_FOLLOWERS: &str = ">})";
 
 const RUST_LINE_COMMENTS: &[&str] = &["// ", "/// ", "//! "];
-const SCRIPT_LINE_COMMENTS: &[&str] = &["// "];
+const SLASH_LINE_COMMENTS: &[&str] = &["// "];
 const HASH_LINE_COMMENTS: &[&str] = &["# "];
 const BATCH_LINE_COMMENTS: &[&str] = &["REM ", ":: "];
-const C_LINE_COMMENTS: &[&str] = &["// "];
-const CPP_LINE_COMMENTS: &[&str] = &["// ", "/// ", "//! "];
-const JSON_LINE_COMMENTS: &[&str] = &["// "];
 
-const RUST_BLOCK_COMMENT: BlockCommentConfig = BlockCommentConfig {
-    start: "/*",
-    prefix: "* ",
-    end: "*/",
-    tab_size: 1,
-};
-const SCRIPT_BLOCK_COMMENT: BlockCommentConfig = BlockCommentConfig {
-    start: "/*",
-    prefix: "* ",
-    end: "*/",
-    tab_size: 1,
-};
-const SCRIPT_DOC_COMMENT: BlockCommentConfig = BlockCommentConfig {
-    start: "/**",
-    prefix: "* ",
-    end: "*/",
-    tab_size: 1,
-};
-const MARKDOWN_BLOCK_COMMENT: BlockCommentConfig = BlockCommentConfig {
-    start: "<!--",
-    prefix: "",
-    end: "-->",
-    tab_size: 1,
-};
-const PYTHON_BLOCK_COMMENT: BlockCommentConfig = BlockCommentConfig {
-    start: "\"\"\"",
-    prefix: "",
-    end: "\"\"\"",
-    tab_size: 1,
-};
-const C_BLOCK_COMMENT: BlockCommentConfig = BlockCommentConfig {
-    start: "/*",
-    prefix: "",
-    end: "*/",
-    tab_size: 1,
-};
-const C_DOC_COMMENT: BlockCommentConfig = BlockCommentConfig {
-    start: "/*",
-    prefix: "* ",
-    end: "*/",
-    tab_size: 1,
-};
+const STAR_BLOCK_COMMENT: BlockCommentConfig = block_comment("/*", "* ", "*/", 1);
+const DOC_BLOCK_COMMENT: BlockCommentConfig = block_comment("/**", "* ", "*/", 1);
+const PLAIN_C_BLOCK_COMMENT: BlockCommentConfig = block_comment("/*", "", "*/", 1);
+const MARKDOWN_BLOCK_COMMENT: BlockCommentConfig = block_comment("<!--", "", "-->", 1);
+const HTML_BLOCK_COMMENT: BlockCommentConfig = block_comment("<!--", "", "-->", 0);
+const PYTHON_BLOCK_COMMENT: BlockCommentConfig = block_comment("\"\"\"", "", "\"\"\"", 1);
 
 const MARKDOWN_UNORDERED_LISTS: &[&str] = &["- ", "* ", "+ "];
 const MARKDOWN_ORDERED_LISTS: &[OrderedListConfig] = &[OrderedListConfig {
@@ -154,23 +81,18 @@ const MARKDOWN_TASK_LIST: TaskListConfig = TaskListConfig {
 
 const RUST_INPUT: LanguageInputConfig = LanguageInputConfig {
     line_comments: RUST_LINE_COMMENTS,
-    block_comment: Some(RUST_BLOCK_COMMENT),
-    documentation_comment: Some(RUST_BLOCK_COMMENT),
+    block_comment: Some(STAR_BLOCK_COMMENT),
+    documentation_comment: Some(STAR_BLOCK_COMMENT),
     ..LanguageInputConfig::empty()
 };
 const SCRIPT_INPUT: LanguageInputConfig = LanguageInputConfig {
-    line_comments: SCRIPT_LINE_COMMENTS,
-    block_comment: Some(SCRIPT_BLOCK_COMMENT),
-    documentation_comment: Some(SCRIPT_DOC_COMMENT),
+    line_comments: SLASH_LINE_COMMENTS,
+    block_comment: Some(STAR_BLOCK_COMMENT),
+    documentation_comment: Some(DOC_BLOCK_COMMENT),
     ..LanguageInputConfig::empty()
 };
 const JSX_INPUT: LanguageInputConfig = LanguageInputConfig {
-    element_block_comment: Some(BlockCommentConfig {
-        start: "{/*",
-        prefix: "",
-        end: "*/}",
-        tab_size: 1,
-    }),
+    element_block_comment: Some(block_comment("{/*", "", "*/}", 1)),
     ..SCRIPT_INPUT
 };
 const MARKDOWN_INPUT: LanguageInputConfig = LanguageInputConfig {
@@ -186,12 +108,7 @@ const HASH_INPUT: LanguageInputConfig = LanguageInputConfig {
 };
 const POWERSHELL_INPUT: LanguageInputConfig = LanguageInputConfig {
     line_comments: HASH_LINE_COMMENTS,
-    block_comment: Some(BlockCommentConfig {
-        start: "<#",
-        prefix: "",
-        end: "#>",
-        tab_size: 0,
-    }),
+    block_comment: Some(block_comment("<#", "", "#>", 0)),
     ..LanguageInputConfig::empty()
 };
 const BATCH_INPUT: LanguageInputConfig = LanguageInputConfig {
@@ -199,7 +116,7 @@ const BATCH_INPUT: LanguageInputConfig = LanguageInputConfig {
     ..LanguageInputConfig::empty()
 };
 const JSON_INPUT: LanguageInputConfig = LanguageInputConfig {
-    line_comments: JSON_LINE_COMMENTS,
+    line_comments: SLASH_LINE_COMMENTS,
     ..LanguageInputConfig::empty()
 };
 const PYTHON_INPUT: LanguageInputConfig = LanguageInputConfig {
@@ -208,32 +125,20 @@ const PYTHON_INPUT: LanguageInputConfig = LanguageInputConfig {
     ..LanguageInputConfig::empty()
 };
 const C_INPUT: LanguageInputConfig = LanguageInputConfig {
-    line_comments: C_LINE_COMMENTS,
-    block_comment: Some(C_BLOCK_COMMENT),
-    documentation_comment: Some(C_DOC_COMMENT),
+    line_comments: SLASH_LINE_COMMENTS,
+    block_comment: Some(PLAIN_C_BLOCK_COMMENT),
+    documentation_comment: Some(STAR_BLOCK_COMMENT),
     ..LanguageInputConfig::empty()
 };
 const CPP_INPUT: LanguageInputConfig = LanguageInputConfig {
-    line_comments: CPP_LINE_COMMENTS,
-    block_comment: Some(C_BLOCK_COMMENT),
-    documentation_comment: Some(C_DOC_COMMENT),
-    ..LanguageInputConfig::empty()
-};
-const GO_INPUT: LanguageInputConfig = LanguageInputConfig {
-    line_comments: SCRIPT_LINE_COMMENTS,
-    block_comment: Some(C_BLOCK_COMMENT),
-    documentation_comment: Some(C_DOC_COMMENT),
+    line_comments: RUST_LINE_COMMENTS,
+    block_comment: Some(PLAIN_C_BLOCK_COMMENT),
+    documentation_comment: Some(STAR_BLOCK_COMMENT),
     ..LanguageInputConfig::empty()
 };
 const CSS_INPUT: LanguageInputConfig = LanguageInputConfig {
-    block_comment: Some(SCRIPT_BLOCK_COMMENT),
+    block_comment: Some(STAR_BLOCK_COMMENT),
     ..LanguageInputConfig::empty()
-};
-const HTML_BLOCK_COMMENT: BlockCommentConfig = BlockCommentConfig {
-    start: "<!--",
-    prefix: "",
-    end: "-->",
-    tab_size: 0,
 };
 const HTML_INPUT: LanguageInputConfig = LanguageInputConfig {
     block_comment: Some(HTML_BLOCK_COMMENT),
@@ -251,945 +156,179 @@ const JAVASCRIPT_JSX_TAG_AUTO_CLOSE: JsxTagAutoCloseConfig = JsxTagAutoCloseConf
 
 /// TSX 的标签自动闭合节点配置；成员表达式标签名需要额外种类（对齐 `tsx/config.toml`）。
 const TSX_JSX_TAG_AUTO_CLOSE: JsxTagAutoCloseConfig = JsxTagAutoCloseConfig {
-    open_tag_node_name: "jsx_opening_element",
-    close_tag_node_name: "jsx_closing_element",
-    jsx_element_node_name: "jsx_element",
-    tag_name_node_name: "identifier",
     tag_name_node_alternates: &["member_expression"],
+    ..JAVASCRIPT_JSX_TAG_AUTO_CLOSE
 };
 
+const COMMON_PAIRS: &[AutoClosePair] = &[
+    pair("(", ")", true, true, &[]),
+    pair("[", "]", true, true, &[]),
+    pair("{", "}", true, true, &[]),
+    pair("\"", "\"", true, false, &[]),
+    pair("'", "'", true, false, &[]),
+];
+
+const BIBTEX_PAIRS: &[AutoClosePair] = &[
+    pair("{", "}", true, true, &[]),
+    pair("(", ")", true, true, NOT_IN_STRING),
+    pair("\"", "\"", true, false, NOT_IN_STRING),
+];
+
 const RUST_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "r###\"",
-        end: "\"###",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "r##\"",
-        end: "\"##",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "r#\"",
-        end: "\"#",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "[",
-        end: "]",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "<",
-        end: ">",
-        close: false,
-        surround: true,
-        newline: true,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
-    AutoClosePair {
-        start: "`",
-        end: "`",
-        close: false,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
-    AutoClosePair {
-        start: "/*",
-        end: " */",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
+    pair("{", "}", true, true, &[]),
+    pair("r###\"", "\"###", true, true, NOT_IN_STR_COMMENT),
+    pair("r##\"", "\"##", true, true, NOT_IN_STR_COMMENT),
+    pair("r#\"", "\"#", true, true, NOT_IN_STR_COMMENT),
+    pair("[", "]", true, true, &[]),
+    pair("(", ")", true, true, &[]),
+    pair("<", ">", false, true, NOT_IN_STR_COMMENT),
+    pair("\"", "\"", true, false, NOT_IN_STRING),
+    pair("`", "`", false, false, NOT_IN_STRING),
+    pair("/*", " */", true, false, NOT_IN_STR_COMMENT),
 ];
 
 const SCRIPT_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "[",
-        end: "]",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "<",
-        end: ">",
-        close: false,
-        surround: true,
-        newline: true,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "`",
-        end: "`",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "/*",
-        end: " */",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
+    pair("{", "}", true, true, &[]),
+    pair("[", "]", true, true, &[]),
+    pair("(", ")", true, true, &[]),
+    pair("<", ">", false, true, NOT_IN_STR_COMMENT),
+    pair("\"", "\"", true, false, NOT_IN_STR_COMMENT),
+    pair("'", "'", true, false, NOT_IN_STR_COMMENT),
+    pair("`", "`", true, false, NOT_IN_STR_COMMENT),
+    pair("/*", " */", true, false, NOT_IN_STR_COMMENT),
 ];
 
 const TS_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "[",
-        end: "]",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "<",
-        end: ">",
-        close: false,
-        surround: true,
-        newline: true,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
-    AutoClosePair {
-        start: "'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "`",
-        end: "`",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
-    AutoClosePair {
-        start: "/*",
-        end: " */",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
+    pair("{", "}", true, true, &[]),
+    pair("[", "]", true, true, &[]),
+    pair("(", ")", true, true, &[]),
+    pair("<", ">", false, true, NOT_IN_STR_COMMENT),
+    pair("\"", "\"", true, false, NOT_IN_STRING),
+    pair("'", "'", true, false, NOT_IN_STR_COMMENT),
+    pair("`", "`", true, false, NOT_IN_STRING),
+    pair("/*", " */", true, false, NOT_IN_STR_COMMENT),
 ];
 
-const C_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "[",
-        end: "]",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
-    AutoClosePair {
-        start: "`",
-        end: "`",
-        close: false,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
-    AutoClosePair {
-        start: "'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "/*",
-        end: " */",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-];
-
-const CPP_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "[",
-        end: "]",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
-    AutoClosePair {
-        start: "`",
-        end: "`",
-        close: false,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
-    AutoClosePair {
-        start: "'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "/*",
-        end: " */",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
+const C_LIKE_PAIRS: &[AutoClosePair] = &[
+    pair("{", "}", true, true, &[]),
+    pair("[", "]", true, true, &[]),
+    pair("(", ")", true, true, &[]),
+    pair("\"", "\"", true, false, NOT_IN_STRING),
+    pair("`", "`", false, false, NOT_IN_STRING),
+    pair("'", "'", true, false, NOT_IN_STR_COMMENT),
+    pair("/*", " */", true, false, NOT_IN_STR_COMMENT),
 ];
 
 const GO_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "[",
-        end: "]",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["comment", "string"],
-    },
-    AutoClosePair {
-        start: "'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["comment", "string"],
-    },
-    AutoClosePair {
-        start: "`",
-        end: "`",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["comment", "string"],
-    },
-    AutoClosePair {
-        start: "/*",
-        end: " */",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["comment", "string"],
-    },
+    pair("{", "}", true, true, &[]),
+    pair("[", "]", true, true, &[]),
+    pair("(", ")", true, true, &[]),
+    pair("\"", "\"", true, false, NOT_IN_COMMENT_STR),
+    pair("'", "'", true, false, NOT_IN_COMMENT_STR),
+    pair("`", "`", true, false, NOT_IN_COMMENT_STR),
+    pair("/*", " */", true, false, NOT_IN_COMMENT_STR),
 ];
 
 const PYTHON_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "f\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "f'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "b\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "b'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "u\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "u'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "r\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "r'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "rb\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "rb'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "t\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "t'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "\"\"\"",
-        end: "\"\"\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
-    AutoClosePair {
-        start: "'''",
-        end: "'''",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "[",
-        end: "]",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
-    AutoClosePair {
-        start: "'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
+    pair("f\"", "\"", true, false, NOT_IN_STR_COMMENT),
+    pair("f'", "'", true, false, NOT_IN_STR_COMMENT),
+    pair("b\"", "\"", true, false, NOT_IN_STR_COMMENT),
+    pair("b'", "'", true, false, NOT_IN_STR_COMMENT),
+    pair("u\"", "\"", true, false, NOT_IN_STR_COMMENT),
+    pair("u'", "'", true, false, NOT_IN_STR_COMMENT),
+    pair("r\"", "\"", true, false, NOT_IN_STR_COMMENT),
+    pair("r'", "'", true, false, NOT_IN_STR_COMMENT),
+    pair("rb\"", "\"", true, false, NOT_IN_STR_COMMENT),
+    pair("rb'", "'", true, false, NOT_IN_STR_COMMENT),
+    pair("t\"", "\"", true, false, NOT_IN_STR_COMMENT),
+    pair("t'", "'", true, false, NOT_IN_STR_COMMENT),
+    pair("\"\"\"", "\"\"\"", true, false, NOT_IN_STRING),
+    pair("'''", "'''", true, false, NOT_IN_STRING),
+    pair("{", "}", true, true, &[]),
+    pair("[", "]", true, true, &[]),
+    pair("(", ")", true, true, &[]),
+    pair("\"", "\"", true, false, NOT_IN_STRING),
+    pair("'", "'", true, false, NOT_IN_STRING),
 ];
 
 const SHELL_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "[",
-        end: "]",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["comment", "string"],
-    },
-    AutoClosePair {
-        start: "'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "do",
-        end: "done",
-        close: false,
-        surround: true,
-        newline: true,
-        not_in: &["comment", "string"],
-    },
-    AutoClosePair {
-        start: "then",
-        end: "fi",
-        close: false,
-        surround: true,
-        newline: true,
-        not_in: &["comment", "string"],
-    },
-    AutoClosePair {
-        start: "then",
-        end: "else",
-        close: false,
-        surround: true,
-        newline: true,
-        not_in: &["comment", "string"],
-    },
-    AutoClosePair {
-        start: "then",
-        end: "elif",
-        close: false,
-        surround: true,
-        newline: true,
-        not_in: &["comment", "string"],
-    },
-    AutoClosePair {
-        start: "in",
-        end: "esac",
-        close: false,
-        surround: true,
-        newline: true,
-        not_in: &["comment", "string"],
-    },
+    pair("[", "]", true, false, &[]),
+    pair("(", ")", true, true, &[]),
+    pair("{", "}", true, true, &[]),
+    pair("\"", "\"", true, false, NOT_IN_COMMENT_STR),
+    pair("'", "'", true, false, NOT_IN_STR_COMMENT),
+    pair("do", "done", false, true, NOT_IN_COMMENT_STR),
+    pair("then", "fi", false, true, NOT_IN_COMMENT_STR),
+    pair("then", "else", false, true, NOT_IN_COMMENT_STR),
+    pair("then", "elif", false, true, NOT_IN_COMMENT_STR),
+    pair("in", "esac", false, true, NOT_IN_COMMENT_STR),
 ];
 
 const POWERSHELL_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "[",
-        end: "]",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
+    pair("(", ")", true, true, &[]),
+    pair("[", "]", true, true, &[]),
+    pair("{", "}", true, true, &[]),
+    pair("\"", "\"", true, false, NOT_IN_STR_COMMENT),
+    pair("'", "'", true, false, NOT_IN_STR_COMMENT),
 ];
 
 const BATCH_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
+    pair("(", ")", true, true, &[]),
+    pair("\"", "\"", true, false, NOT_IN_STR_COMMENT),
 ];
 
 const JSON_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "[",
-        end: "]",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
+    pair("{", "}", true, true, &[]),
+    pair("[", "]", true, true, &[]),
+    pair("(", ")", true, false, &[]),
+    pair("\"", "\"", true, false, NOT_IN_STRING),
 ];
 
 const YAML_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "[",
-        end: "]",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
-    AutoClosePair {
-        start: "'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string"],
-    },
+    pair("{", "}", true, true, &[]),
+    pair("[", "]", true, true, &[]),
+    pair("\"", "\"", true, false, NOT_IN_STRING),
+    pair("'", "'", true, false, NOT_IN_STRING),
 ];
 
 const CSS_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "[",
-        end: "]",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
-    AutoClosePair {
-        start: "'",
-        end: "'",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["string", "comment"],
-    },
+    pair("{", "}", true, true, &[]),
+    pair("[", "]", true, true, &[]),
+    pair("(", ")", true, true, &[]),
+    pair("\"", "\"", true, false, NOT_IN_STR_COMMENT),
+    pair("'", "'", true, false, NOT_IN_STR_COMMENT),
 ];
 
 const HTML_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "[",
-        end: "]",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["comment", "string"],
-    },
-    AutoClosePair {
-        start: "<",
-        end: ">",
-        close: false,
-        surround: true,
-        newline: true,
-        not_in: &["comment", "string"],
-    },
-    AutoClosePair {
-        start: "!--",
-        end: " --",
-        close: true,
-        surround: true,
-        newline: false,
-        not_in: &["comment", "string"],
-    },
+    pair("{", "}", true, true, &[]),
+    pair("[", "]", true, true, &[]),
+    pair("(", ")", true, true, &[]),
+    pair("\"", "\"", true, false, NOT_IN_COMMENT_STR),
+    pair("<", ">", false, true, NOT_IN_COMMENT_STR),
+    pair("!--", " --", true, false, NOT_IN_COMMENT_STR),
 ];
 
 const MARKDOWN_PAIRS: &[AutoClosePair] = &[
-    AutoClosePair {
-        start: "{",
-        end: "}",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "[",
-        end: "]",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "(",
-        end: ")",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "<",
-        end: ">",
-        close: true,
-        surround: true,
-        newline: true,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "\"",
-        end: "\"",
-        close: false,
-        surround: true,
-        newline: false,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "'",
-        end: "'",
-        close: false,
-        surround: true,
-        newline: false,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "`",
-        end: "`",
-        close: false,
-        surround: true,
-        newline: false,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "*",
-        end: "*",
-        close: false,
-        surround: true,
-        newline: false,
-        not_in: &[],
-    },
-    AutoClosePair {
-        start: "~",
-        end: "~",
-        close: false,
-        surround: true,
-        newline: false,
-        not_in: &[],
-    },
+    pair("{", "}", true, true, &[]),
+    pair("[", "]", true, true, &[]),
+    pair("(", ")", true, true, &[]),
+    pair("<", ">", true, true, &[]),
+    pair("\"", "\"", false, false, &[]),
+    pair("'", "'", false, false, &[]),
+    pair("`", "`", false, false, &[]),
+    pair("*", "*", false, false, &[]),
+    pair("~", "~", false, false, &[]),
 ];
+
+fn matcher(
+    suffixes: &'static [&'static str],
+    first_line_pattern: Option<&'static str>,
+) -> LanguageMatcher {
+    LanguageMatcher {
+        suffixes,
+        first_line_pattern: first_line_pattern.and_then(first_line),
+    }
+}
 
 /// 所有内置语言规格。
 ///
@@ -1199,10 +338,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
     vec![
         LanguageSpec::tree_sitter(
             "Rust",
-            LanguageMatcher {
-                suffixes: &["rs", "rlib"],
-                first_line_pattern: None,
-            },
+            matcher(&["rs", "rlib"], None),
             "rust",
             "rust",
             None,
@@ -1212,54 +348,46 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         .with_input(RUST_INPUT),
         LanguageSpec::tree_sitter(
             "C",
-            LanguageMatcher {
-                suffixes: &["c"],
-                first_line_pattern: None,
-            },
+            matcher(&["c"], None),
             "c",
             "c",
             None,
-            C_PAIRS,
+            C_LIKE_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
         )
         .with_input(C_INPUT),
         LanguageSpec::tree_sitter(
             "C++",
-            LanguageMatcher {
-                suffixes: &[
+            matcher(
+                &[
                     "cc", "ccm", "hh", "cpp", "cppm", "h", "hpp", "cxx", "cxxm", "hxx", "c++",
                     "c++m", "h++", "hip", "ipp", "inl", "ino", "ixx", "cu", "cuh",
                 ],
-                first_line_pattern: first_line(r"^//.*-\*-\s*C\+\+\s*-\*-"),
-            },
+                Some(r"^//.*-\*-\s*C\+\+\s*-\*-"),
+            ),
             "cpp",
             "cpp",
             None,
-            CPP_PAIRS,
+            C_LIKE_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
         )
         .with_input(CPP_INPUT),
         LanguageSpec::tree_sitter(
             "Go",
-            LanguageMatcher {
-                suffixes: &["go"],
-                first_line_pattern: first_line(r"^//.*\bgo run\b"),
-            },
+            matcher(&["go"], Some(r"^//.*\bgo run\b")),
             "go",
             "go",
             Some("golang"),
             GO_PAIRS,
             DEFAULT_INPUT_FOLLOWERS,
         )
-        .with_input(GO_INPUT),
+        .with_input(C_INPUT),
         LanguageSpec::tree_sitter(
             "Python",
-            LanguageMatcher {
-                suffixes: &["py", "pyw", "pyx"],
-                first_line_pattern: first_line(
-                    r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?python[\d.]*",
-                ),
-            },
+            matcher(
+                &["py", "pyw", "pyx"],
+                Some(r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?python[\d.]*"),
+            ),
             "python",
             "python",
             None,
@@ -1269,12 +397,10 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         .with_input(PYTHON_INPUT),
         LanguageSpec::tree_sitter(
             "JavaScript",
-            LanguageMatcher {
-                suffixes: &["js", "mjs", "cjs"],
-                first_line_pattern: first_line(
-                    r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?(?:node|bun|deno)",
-                ),
-            },
+            matcher(
+                &["js", "mjs", "cjs"],
+                Some(r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?(?:node|bun|deno)"),
+            ),
             "tsx",
             "javascript",
             None,
@@ -1287,10 +413,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         .with_jsx_tag_auto_close(JAVASCRIPT_JSX_TAG_AUTO_CLOSE),
         LanguageSpec::tree_sitter(
             "JSX",
-            LanguageMatcher {
-                suffixes: &["jsx"],
-                first_line_pattern: None,
-            },
+            matcher(&["jsx"], None),
             "tsx",
             "jsx",
             None,
@@ -1303,10 +426,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         .with_jsx_tag_auto_close(JAVASCRIPT_JSX_TAG_AUTO_CLOSE),
         LanguageSpec::tree_sitter(
             "TypeScript",
-            LanguageMatcher {
-                suffixes: &["ts", "mts", "cts"],
-                first_line_pattern: None,
-            },
+            matcher(&["ts", "mts", "cts"], None),
             "typescript",
             "typescript",
             None,
@@ -1317,10 +437,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         .with_word_characters("$#"),
         LanguageSpec::tree_sitter(
             "TSX",
-            LanguageMatcher {
-                suffixes: &["tsx"],
-                first_line_pattern: None,
-            },
+            matcher(&["tsx"], None),
             "tsx",
             "tsx",
             None,
@@ -1332,10 +449,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         .with_jsx_tag_auto_close(TSX_JSX_TAG_AUTO_CLOSE),
         LanguageSpec::tree_sitter(
             "Java",
-            LanguageMatcher {
-                suffixes: &["java"],
-                first_line_pattern: None,
-            },
+            matcher(&["java"], None),
             "java",
             "java",
             None,
@@ -1344,12 +458,12 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         ),
         LanguageSpec::tree_sitter(
             "Shell",
-            LanguageMatcher {
-                suffixes: &["sh", "bash", "zsh", "ksh"],
-                first_line_pattern: first_line(
+            matcher(
+                &["sh", "bash", "zsh", "ksh"],
+                Some(
                     r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?(?:bash|sh|zsh|ksh|dash)",
                 ),
-            },
+            ),
             "bash",
             "bash",
             None,
@@ -1359,10 +473,10 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         .with_input(HASH_INPUT),
         LanguageSpec::tree_sitter(
             "PowerShell",
-            LanguageMatcher {
-                suffixes: &["ps1", "psm1", "psd1"],
-                first_line_pattern: first_line(r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?pwsh(?:\s|$)"),
-            },
+            matcher(
+                &["ps1", "psm1", "psd1"],
+                Some(r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?pwsh(?:\s|$)"),
+            ),
             "powershell",
             "powershell",
             Some("pwsh"),
@@ -1373,10 +487,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         .with_word_characters("$-"),
         LanguageSpec::tree_sitter(
             "Batch",
-            LanguageMatcher {
-                suffixes: &["bat", "cmd"],
-                first_line_pattern: None,
-            },
+            matcher(&["bat", "cmd"], None),
             "batch",
             "batch",
             None,
@@ -1387,12 +498,10 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         .with_word_characters("%!"),
         LanguageSpec::tree_sitter(
             "Lua",
-            LanguageMatcher {
-                suffixes: &["lua"],
-                first_line_pattern: first_line(
-                    r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?lua[\d.]*",
-                ),
-            },
+            matcher(
+                &["lua"],
+                Some(r"^#!\s*(?:/usr/bin/|/bin/|/usr/local/bin/)?(?:env\s+)?lua[\d.]*"),
+            ),
             "lua",
             "lua",
             None,
@@ -1401,10 +510,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         ),
         LanguageSpec::tree_sitter(
             "SQL",
-            LanguageMatcher {
-                suffixes: &["sql"],
-                first_line_pattern: None,
-            },
+            matcher(&["sql"], None),
             "sql",
             "sql",
             None,
@@ -1413,10 +519,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         ),
         LanguageSpec::tree_sitter(
             "TOML",
-            LanguageMatcher {
-                suffixes: &["toml"],
-                first_line_pattern: None,
-            },
+            matcher(&["toml"], None),
             "toml",
             "toml",
             None,
@@ -1426,10 +529,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         .with_input(HASH_INPUT),
         LanguageSpec::tree_sitter(
             "JSON",
-            LanguageMatcher {
-                suffixes: &["json", "jsonc"],
-                first_line_pattern: None,
-            },
+            matcher(&["json", "jsonc"], None),
             "json",
             "json",
             None,
@@ -1440,10 +540,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         .with_word_characters("#"),
         LanguageSpec::tree_sitter(
             "YAML",
-            LanguageMatcher {
-                suffixes: &["yaml", "yml"],
-                first_line_pattern: None,
-            },
+            matcher(&["yaml", "yml"], None),
             "yaml",
             "yaml",
             None,
@@ -1453,10 +550,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         .with_input(HASH_INPUT),
         LanguageSpec::tree_sitter(
             "LaTeX",
-            LanguageMatcher {
-                suffixes: &["tex"],
-                first_line_pattern: None,
-            },
+            matcher(&["tex"], None),
             "latex",
             "latex",
             None,
@@ -1469,10 +563,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         }),
         LanguageSpec::tree_sitter(
             "BibTeX",
-            LanguageMatcher {
-                suffixes: &["bib"],
-                first_line_pattern: None,
-            },
+            matcher(&["bib"], None),
             "bibtex",
             "bibtex",
             None,
@@ -1481,10 +572,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         ),
         LanguageSpec::tree_sitter(
             "Markdown",
-            LanguageMatcher {
-                suffixes: &["md", "markdown"],
-                first_line_pattern: None,
-            },
+            matcher(&["md", "markdown"], None),
             "markdown",
             "markdown",
             None,
@@ -1494,10 +582,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         .with_input(MARKDOWN_INPUT),
         LanguageSpec::tree_sitter(
             "Markdown Inline",
-            LanguageMatcher {
-                suffixes: &[],
-                first_line_pattern: None,
-            },
+            matcher(&[], None),
             "markdown_inline",
             "markdown_inline",
             Some("markdown_inline"),
@@ -1506,10 +591,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         ),
         LanguageSpec::tree_sitter(
             "HTML",
-            LanguageMatcher {
-                suffixes: &["html", "htm", "xhtml"],
-                first_line_pattern: None,
-            },
+            matcher(&["html", "htm", "xhtml"], None),
             "html",
             "html",
             None,
@@ -1519,10 +601,7 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         .with_input(HTML_INPUT),
         LanguageSpec::tree_sitter(
             "CSS",
-            LanguageMatcher {
-                suffixes: &["css", "scss", "less", "sass"],
-                first_line_pattern: None,
-            },
+            matcher(&["css", "scss", "less", "sass"], None),
             "css",
             "css",
             None,
@@ -1531,12 +610,6 @@ pub(crate) fn builtin_languages() -> Vec<LanguageSpec> {
         )
         .with_input(CSS_INPUT)
         .with_word_characters("#"),
-        LanguageSpec::plain_text(
-            "纯文本",
-            LanguageMatcher {
-                suffixes: &["txt", "text"],
-                first_line_pattern: None,
-            },
-        ),
+        LanguageSpec::plain_text("纯文本", matcher(&["txt", "text"], None)),
     ]
 }

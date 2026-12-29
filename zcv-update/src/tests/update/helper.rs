@@ -18,18 +18,6 @@ use crate::{
     update_result_path,
 };
 
-#[test]
-fn required_arguments_are_parsed() {
-    let args = parse_helper_args(
-        ["--transaction", "/tmp/pending.json", "--parent-pid", "42"]
-            .into_iter()
-            .map(OsString::from),
-    )
-    .unwrap();
-    assert_eq!(args.transaction_path, PathBuf::from("/tmp/pending.json"));
-    assert_eq!(args.parent_pid, 42);
-}
-
 struct FakeProcess {
     exited: bool,
 }
@@ -38,17 +26,15 @@ impl StartedProcess for FakeProcess {
     fn exit_status(&mut self) -> Result<Option<String>> {
         Ok(self.exited.then(|| "已退出".to_owned()))
     }
-
     fn kill(&mut self) {
         self.exited = true;
     }
-
     fn wait(&mut self) {
         self.exited = true;
     }
 }
 
-/// 记录状态转移并可控成功/失败/确认超时的平台后端替身。
+/// 记录状态转移并可控切换失败或确认超时的平台后端替身。
 struct FakeBackend {
     switch_fails: bool,
     ack_timeout: bool,
@@ -66,19 +52,19 @@ impl FakeBackend {
         }
     }
 
-    fn events(&self) -> Vec<&'static str> {
-        self.events.borrow().clone()
+    fn record(&self, event: &'static str) {
+        self.events.borrow_mut().push(event);
     }
 }
 
 impl ApplyBackend for FakeBackend {
     fn wait_for_process_exit(&self, _pid: u32) -> Result<()> {
-        self.events.borrow_mut().push("wait");
+        self.record("wait");
         Ok(())
     }
 
     fn stage(&self, _transaction: &UpdateTransaction) -> Result<StagedUpdate> {
-        self.events.borrow_mut().push("stage");
+        self.record("stage");
         Ok(StagedUpdate {
             candidate_path: self.candidate.clone(),
             previous_path: self.candidate.clone(),
@@ -86,7 +72,7 @@ impl ApplyBackend for FakeBackend {
     }
 
     fn switch(&self, _transaction: &UpdateTransaction, _staged: &StagedUpdate) -> Result<()> {
-        self.events.borrow_mut().push("switch");
+        self.record("switch");
         if self.switch_fails {
             bail!("切换失败");
         }
@@ -94,12 +80,12 @@ impl ApplyBackend for FakeBackend {
     }
 
     fn rollback(&self, _transaction: &UpdateTransaction, _staged: &StagedUpdate) -> Result<()> {
-        self.events.borrow_mut().push("rollback");
+        self.record("rollback");
         Ok(())
     }
 
     fn cleanup(&self, _transaction: &UpdateTransaction, _staged: &StagedUpdate) {
-        self.events.borrow_mut().push("cleanup");
+        self.record("cleanup");
     }
 
     fn launch(
@@ -107,7 +93,7 @@ impl ApplyBackend for FakeBackend {
         _app: &Path,
         update: Option<(&str, &Path)>,
     ) -> Result<Box<dyn StartedProcess>> {
-        self.events.borrow_mut().push("launch");
+        self.record("launch");
         if let Some((_, ack_path)) = update
             && !self.ack_timeout
         {
@@ -127,11 +113,11 @@ impl ApplyBackend for FakeBackend {
 
 fn transaction(root: &Path) -> UpdateTransaction {
     let updates = root.join("updates");
-    fs::create_dir_all(&updates).unwrap();
     let install = root.join(APP_DIRECTORY_NAME);
-    fs::create_dir_all(&install).unwrap();
     let staged = root.join("staged").join(APP_DIRECTORY_NAME);
-    fs::create_dir_all(&staged).unwrap();
+    for dir in [&updates, &install, &staged] {
+        fs::create_dir_all(dir).unwrap();
+    }
     UpdateTransaction::new(
         "1.0.0".parse().unwrap(),
         "1.0.1".parse().unwrap(),
@@ -143,43 +129,44 @@ fn transaction(root: &Path) -> UpdateTransaction {
 }
 
 #[test]
-fn successful_transaction_cleans_up_after_startup_ack() {
-    let root = tempfile::tempdir().unwrap();
-    let transaction = transaction(root.path());
-    let backend = FakeBackend::new(root.path(), false, false);
-
-    run_apply(&transaction, &backend).unwrap();
-
-    assert_eq!(
-        backend.events(),
-        vec!["stage", "switch", "launch", "cleanup"]
-    );
-    let ack_path =
-        crate::acknowledgement_path(root.path().join("updates").as_path(), &transaction.id);
-    assert!(!ack_path.exists(), "启动确认应已被清理");
+fn required_arguments_are_parsed() {
+    let args = parse_helper_args(
+        ["--transaction", "/tmp/pending.json", "--parent-pid", "42"]
+            .into_iter()
+            .map(OsString::from),
+    )
+    .unwrap();
+    assert_eq!(args.transaction_path, PathBuf::from("/tmp/pending.json"));
+    assert_eq!(args.parent_pid, 42);
 }
 
 #[test]
-fn switch_failure_cleans_up_without_launching() {
-    let root = tempfile::tempdir().unwrap();
-    let transaction = transaction(root.path());
-    let backend = FakeBackend::new(root.path(), true, false);
+fn apply_transaction_state_transitions() {
+    let cases = [
+        (
+            false,
+            false,
+            true,
+            &["stage", "switch", "launch", "cleanup"][..],
+        ),
+        (true, false, false, &["stage", "switch", "cleanup"][..]),
+        (
+            false,
+            true,
+            false,
+            &["stage", "switch", "launch", "rollback", "cleanup"][..],
+        ),
+    ];
+    for (switch_fails, ack_timeout, expected_ok, expected_events) in cases {
+        let root = tempfile::tempdir().unwrap();
+        let tx = transaction(root.path());
+        let backend = FakeBackend::new(root.path(), switch_fails, ack_timeout);
 
-    assert!(run_apply(&transaction, &backend).is_err());
-
-    assert_eq!(backend.events(), vec!["stage", "switch", "cleanup"]);
-}
-
-#[test]
-fn startup_ack_timeout_rolls_back_and_cleans_up() {
-    let root = tempfile::tempdir().unwrap();
-    let transaction = transaction(root.path());
-    let backend = FakeBackend::new(root.path(), false, true);
-
-    assert!(run_apply(&transaction, &backend).is_err());
-
-    assert_eq!(
-        backend.events(),
-        vec!["stage", "switch", "launch", "rollback", "cleanup"]
-    );
+        assert_eq!(run_apply(&tx, &backend).is_ok(), expected_ok);
+        assert_eq!(backend.events.borrow().as_slice(), expected_events);
+        if expected_ok {
+            let ack_path = crate::acknowledgement_path(&root.path().join("updates"), &tx.id);
+            assert!(!ack_path.exists(), "启动确认应已被清理");
+        }
+    }
 }

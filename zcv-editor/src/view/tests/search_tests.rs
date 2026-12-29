@@ -1,27 +1,39 @@
 //! 文件内搜索：SearchableItem 实现（搜索/跳转/替换/编辑后自动重搜）。
 
+use std::{iter, ops::Range, path::PathBuf, sync::Arc};
+
+use gpui::{AppContext, Entity, Rgba, TestAppContext, VisualTestContext};
 use zcv_language::{LanguageBuffer, LanguageRegistry};
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferOffset, MultiBufferRange};
-
-use gpui::{AppContext, Rgba, TestAppContext, VisualTestContext};
+use zcv_settings::{SettingsStore, UserSettings};
 use zcv_text::{Buffer, BufferConfig, ByteOffset, SearchQuery, TextRange};
 use zcv_theme::color;
 use zcv_workspace::{Direction, SearchableItem};
 
-use super::test_support::{test_buffer, test_file};
-use super::*;
-use crate::display_map::{
-    ChunkSource, ChunkText, DisplayRow, HighlightStyles, WrapChunks,
-    test_support::{WrapRowKind, project_display_snapshot, projected_line_text},
+use super::{
+    Editor,
+    test_support::{test_buffer, test_file},
 };
-use crate::test_support::test_registry;
-use std::{iter, sync::Arc};
-use zcv_settings::{SettingsStore, UserSettings};
+use crate::{
+    display_map::{
+        ChunkSource, ChunkText, DisplayRow, HighlightStyles, WrapChunks,
+        test_support::{WrapRowKind, project_display_snapshot, projected_line_text},
+    },
+    selection::{Selection, SelectionSet},
+    test_support::test_registry,
+};
+
+fn ensure_default_settings(cx: &mut TestAppContext) {
+    if !cx.update(|cx| cx.has_global::<SettingsStore>()) {
+        cx.set_global(SettingsStore::new(UserSettings::default()));
+    }
+}
 
 fn editor_with_text<'a>(
     cx: &'a mut TestAppContext,
     text: &str,
 ) -> (Entity<Editor>, &'a mut VisualTestContext) {
+    ensure_default_settings(cx);
     let buffer = test_buffer(cx, text);
     cx.add_window_view(move |_, cx| Editor::for_language_buffer(buffer, cx))
 }
@@ -42,28 +54,140 @@ fn query(text: &str) -> SearchQuery {
     }
 }
 
+/// 统计当前搜索命中在显示投影所有行上实际渲染出的背景 chunk 数量。
+fn count_search_background_chunks(
+    editor: &Entity<Editor>,
+    cx: &mut VisualTestContext,
+    with_syntax: bool,
+) -> (usize, usize) {
+    cx.update(|_, cx| {
+        let snapshot = editor.read(cx).text_snapshot(cx);
+        let display = project_display_snapshot(cx, snapshot);
+        let line_count = display.line_count();
+        let search_highlights = editor.read(cx).search_highlights().unwrap();
+        let colors = color::current(cx);
+        let backgrounds: Vec<(Range<usize>, Rgba)> = search_highlights
+            .0
+            .iter()
+            .enumerate()
+            .map(|(index, m)| {
+                (
+                    m.start().get()..m.end().get(),
+                    if index == search_highlights.1 {
+                        colors.search_active_match_background
+                    } else {
+                        colors.search_match_background
+                    },
+                )
+            })
+            .collect();
+        let mut cursor = display.rows(DisplayRow::new(0), line_count);
+        let viewport: Vec<_> = iter::from_fn(|| cursor.next()).collect();
+        let syntax_spans = if with_syntax {
+            let source_ranges = display
+                .rows(DisplayRow::new(0), line_count)
+                .source_line_ranges();
+            let spans = display.highlighted_spans_for_source_ranges(source_ranges);
+            assert!(!spans.is_empty(), "带语法的搜索结果应保留语法高亮");
+            spans
+        } else {
+            Arc::from([])
+        };
+        let highlight_styles = display.highlight_styles(cx);
+        let mut with_bg = 0usize;
+        for row in &viewport {
+            let WrapRowKind::Text {
+                byte_range,
+                content_range,
+                projected_line,
+                ..
+            } = row.text_kind().expect("显示行应为文本行");
+            let text = projected_line_text(&display, *projected_line).expect("显示行文本应可解析");
+            let tab_width = display.tab_width_at(row.index()).get();
+            let rendered = WrapChunks::new(
+                ChunkSource {
+                    text: ChunkText::Borrowed(text.as_ref()),
+                    projected_len: text.len(),
+                    global_byte_start: content_range.start.get(),
+                    segments: None,
+                },
+                tab_width,
+                HighlightStyles {
+                    spans: &syntax_spans,
+                    styles: if with_syntax { &highlight_styles } else { &[] },
+                    backgrounds: &backgrounds,
+                    marked: &[],
+                },
+                byte_range.clone(),
+                usize::MAX,
+            );
+            with_bg += rendered.filter(|c| c.background.is_some()).count();
+        }
+        (backgrounds.len(), with_bg)
+    })
+}
+
 #[gpui::test]
-fn search_finds_all_matches_and_reports_count(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+fn search_options_and_clearing_behavior(cx: &mut TestAppContext) {
+    // 基础匹配、空查询清空、clear_search 清空
     let (editor, cx) = editor_with_text(cx, "abc abc abc");
     cx.update(|window, cx| {
         editor.update(cx, |editor, cx| {
             editor.search(&query("abc"), window, cx);
             assert_eq!(editor.search_count(cx), (3, Some(0)));
-            let matches = editor.search_highlights().unwrap().0;
             assert_eq!(
-                matches[0],
-                MultiBufferRange::new(MultiBufferOffset::new(0), MultiBufferOffset::new(3),)
+                editor.search_highlights().unwrap().0[0],
+                MultiBufferRange::new(MultiBufferOffset::ZERO, MultiBufferOffset::new(3)).unwrap()
+            );
+            editor.search(&query(""), window, cx);
+            assert_eq!(editor.search_count(cx), (0, None));
+            assert!(editor.search_highlights().is_none());
+
+            editor.search(&query("abc"), window, cx);
+            assert!(editor.search_highlights().is_some());
+            editor.clear_search(window, cx);
+            assert_eq!(editor.search_count(cx), (0, None));
+            assert!(editor.search_highlights().is_none());
+        });
+    });
+
+    // 大小写与整词选项
+    let (editor, cx) = editor_with_text(cx, "Cat catalog cat");
+    cx.update(|window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.search(&query("cat"), window, cx);
+            assert_eq!(editor.search_count(cx), (3, Some(0)));
+            let mut sensitive = query("cat");
+            sensitive.case_sensitive = true;
+            editor.search(&sensitive, window, cx);
+            assert_eq!(editor.search_count(cx), (2, Some(0)));
+            let mut whole_word = query("cat");
+            whole_word.whole_word = true;
+            editor.search(&whole_word, window, cx);
+            assert_eq!(editor.search_count(cx), (2, Some(0)));
+        });
+    });
+
+    // 正则匹配
+    let (editor, cx) = editor_with_text(cx, "a1 b22 c333");
+    cx.update(|window, cx| {
+        editor.update(cx, |editor, cx| {
+            let mut regex = query(r"\d+");
+            regex.regex = true;
+            editor.search(&regex, window, cx);
+            assert_eq!(editor.search_count(cx), (3, Some(0)));
+            assert_eq!(
+                editor.search_highlights().unwrap().0[2],
+                MultiBufferRange::new(MultiBufferOffset::new(8), MultiBufferOffset::new(11))
                     .unwrap()
             );
-            assert!(editor.search_highlights().is_some());
         });
     });
 }
 
 #[gpui::test]
 fn external_search_ranges_append_without_resetting_active_match(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    ensure_default_settings(cx);
     let source = |path: &str, cx: &mut TestAppContext| {
         cx.new(|cx| {
             LanguageBuffer::new(
@@ -106,117 +230,40 @@ fn external_search_ranges_append_without_resetting_active_match(cx: &mut TestApp
         editor.update(cx, |editor, cx| {
             editor.append_search_ranges(query("abc"), second_append, cx);
             assert_eq!(editor.search_count(cx), (2, Some(0)));
-            assert_eq!(
-                editor
-                    .search_highlights()
-                    .unwrap()
-                    .0
-                    .iter()
-                    .map(|range| range.start().get())
-                    .collect::<Vec<_>>(),
-                vec![0, 5]
-            );
+            let starts: Vec<_> = editor
+                .search_highlights()
+                .unwrap()
+                .0
+                .iter()
+                .map(|range| range.start().get())
+                .collect();
+            assert_eq!(starts, vec![0, 5]);
         });
     });
 }
 
 #[gpui::test]
-fn search_respects_case_and_whole_word_options(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, cx) = editor_with_text(cx, "Cat catalog cat");
-    cx.update(|window, cx| {
-        editor.update(cx, |editor, cx| {
-            // 大小写不敏感（默认）：3 处。
-            editor.search(&query("cat"), window, cx);
-            assert_eq!(editor.search_count(cx), (3, Some(0)));
-            // 大小写敏感：只有小写 "cat" 2 处。
-            let mut sensitive = query("cat");
-            sensitive.case_sensitive = true;
-            editor.search(&sensitive, window, cx);
-            assert_eq!(editor.search_count(cx), (2, Some(0)));
-            // 整词：排除 "catalog"，"Cat" 与 "cat" 都是独立词 → 2 处。
-            let mut whole_word = query("cat");
-            whole_word.whole_word = true;
-            editor.search(&whole_word, window, cx);
-            assert_eq!(editor.search_count(cx), (2, Some(0)));
-        });
-    });
-}
-
-#[gpui::test]
-fn search_regex_matches_pattern(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, cx) = editor_with_text(cx, "a1 b22 c333");
-    cx.update(|window, cx| {
-        editor.update(cx, |editor, cx| {
-            let mut regex = query(r"\d+");
-            regex.regex = true;
-            editor.search(&regex, window, cx);
-            assert_eq!(editor.search_count(cx), (3, Some(0)));
-            let matches = editor.search_highlights().unwrap().0;
-            assert_eq!(
-                matches[2],
-                MultiBufferRange::new(MultiBufferOffset::new(8), MultiBufferOffset::new(11),)
-                    .unwrap()
-            );
-        });
-    });
-}
-
-#[gpui::test]
-fn empty_query_clears_search(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, cx) = editor_with_text(cx, "abc");
-    cx.update(|window, cx| {
-        editor.update(cx, |editor, cx| {
-            editor.search(&query("abc"), window, cx);
-            assert_eq!(editor.search_count(cx), (1, Some(0)));
-            // 空 query 视为无搜索。
-            editor.search(&query(""), window, cx);
-            assert_eq!(editor.search_count(cx), (0, None));
-            assert!(editor.search_highlights().is_none());
-        });
-    });
-}
-
-#[gpui::test]
-fn activate_match_moves_in_direction_and_wraps(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+fn activate_match_wraps_and_respects_manual_cursor(cx: &mut TestAppContext) {
     let (editor, cx) = editor_with_text(cx, "abc abc abc");
     cx.update(|window, cx| {
         editor.update(cx, |editor, cx| {
             editor.search(&query("abc"), window, cx);
             assert_eq!(editor.search_count(cx), (3, Some(0)));
-            // Next 循环：0 → 1 → 2 → 0。
-            editor.activate_match_in_direction(Direction::Next, 1, window, cx);
-            assert_eq!(editor.search_count(cx), (3, Some(1)));
-            editor.activate_match_in_direction(Direction::Next, 1, window, cx);
-            assert_eq!(editor.search_count(cx), (3, Some(2)));
-            editor.activate_match_in_direction(Direction::Next, 1, window, cx);
-            assert_eq!(editor.search_count(cx), (3, Some(0)));
-            // Prev 循环：0 → 2。
-            editor.activate_match_in_direction(Direction::Prev, 1, window, cx);
-            assert_eq!(editor.search_count(cx), (3, Some(2)));
-            // 跳转会移动选区到匹配位置（选区 head 指向匹配终点）。
+            for (dir, expected) in [
+                (Direction::Next, 1),
+                (Direction::Next, 2),
+                (Direction::Next, 0),
+                (Direction::Prev, 2),
+            ] {
+                editor.activate_match_in_direction(dir, 1, window, cx);
+                assert_eq!(editor.search_count(cx), (3, Some(expected)));
+            }
             assert_eq!(
-                editor.selections(cx).primary().head(),
-                MultiBufferOffset::new(11)
+                editor.selections(cx).primary().range(),
+                (MultiBufferOffset::new(8)..MultiBufferOffset::new(11)).into()
             );
-            assert_eq!(
-                editor.selections(cx).primary().start(),
-                MultiBufferOffset::new(8)
-            );
-        });
-    });
-}
 
-#[gpui::test]
-fn activate_match_uses_the_cursor_after_manual_navigation(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, cx) = editor_with_text(cx, "abc abc abc");
-    cx.update(|window, cx| {
-        editor.update(cx, |editor, cx| {
-            editor.search(&query("abc"), window, cx);
+            // 手动移动光标后按光标位置跳转
             editor.select_byte_range(7..7, cx);
             editor.activate_match_in_direction(Direction::Next, 1, window, cx);
             assert_eq!(editor.search_count(cx), (3, Some(2)));
@@ -238,14 +285,13 @@ fn activate_match_uses_the_cursor_after_manual_navigation(cx: &mut TestAppContex
 
 #[gpui::test]
 fn activate_match_handles_adjacent_and_zero_width_matches(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     for (text, pattern, regex) in [("abcabcabc", "abc", false), ("a\nb\nc", "(?m)$", true)] {
         let (editor, cx) = editor_with_text(cx, text);
         cx.update(|window, cx| {
             editor.update(cx, |editor, cx| {
-                let mut query = query(pattern);
-                query.regex = regex;
-                editor.search(&query, window, cx);
+                let mut q = query(pattern);
+                q.regex = regex;
+                editor.search(&q, window, cx);
                 for (direction, count, expected_index) in [
                     (Direction::Next, 1, 1),
                     (Direction::Next, 1, 2),
@@ -268,8 +314,8 @@ fn activate_match_handles_adjacent_and_zero_width_matches(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn replace_current_replaces_active_match_only(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+fn replace_current_and_replace_all_research_after_edit(cx: &mut TestAppContext) {
+    // 替换当前：仅替换首个活动匹配并自动重搜
     let (editor, cx) = editor_with_text(cx, "abc abc abc");
     cx.update(|window, cx| {
         editor.update(cx, |editor, cx| {
@@ -277,45 +323,40 @@ fn replace_current_replaces_active_match_only(cx: &mut TestAppContext) {
             assert!(editor.replace_current("X", window, cx));
         });
     });
-    // 只替换活动匹配（第一个）。
     assert_eq!(editor_text(&editor, cx), "X abc abc");
-}
+    cx.read_entity(&editor, |editor, cx| {
+        assert_eq!(editor.search_count(cx), (2, Some(0)));
+    });
 
-#[gpui::test]
-fn replace_all_replaces_every_match(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    // 全部替换：替换所有匹配并清空过时高亮
     let (editor, cx) = editor_with_text(cx, "abc abc abc");
     cx.update(|window, cx| {
         editor.update(cx, |editor, cx| {
             editor.search(&query("abc"), window, cx);
-            let replaced = editor.replace_all("X", window, cx);
-            assert_eq!(replaced, 3);
+            assert_eq!(editor.replace_all("X", window, cx), 3);
         });
     });
     assert_eq!(editor_text(&editor, cx), "X X X");
+    cx.read_entity(&editor, |editor, cx| {
+        assert_eq!(editor.search_count(cx), (0, None));
+        assert!(editor.search_highlights().is_none());
+    });
 }
 
 #[gpui::test]
-fn editing_researches_and_keeps_active_match(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+fn editing_undo_and_redo_recompute_matches(cx: &mut TestAppContext) {
     let (editor, cx) = editor_with_text(cx, "foo bar foo");
     cx.update(|window, cx| {
         editor.update(cx, |editor, cx| {
             editor.search(&query("foo"), window, cx);
             assert_eq!(editor.search_count(cx), (2, Some(0)));
-            // 经 Editor 编辑入口修改文本（触发事务 → research_after_edit）。
             editor.set_text("foo baz foo foo", cx);
         });
     });
     cx.read_entity(&editor, |editor, cx| {
-        // 重搜后匹配更新（3 处），活动匹配保持原序号 0。
         assert_eq!(editor.search_count(cx), (3, Some(0)));
     });
-}
 
-#[gpui::test]
-fn undo_and_redo_recompute_matches_from_current_snapshot(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     let (editor, cx) = editor_with_text(cx, "foo");
     cx.update(|window, cx| {
         editor.update(cx, |editor, cx| {
@@ -327,12 +368,10 @@ fn undo_and_redo_recompute_matches_from_current_snapshot(cx: &mut TestAppContext
     cx.read_entity(&editor, |editor, cx| {
         assert_eq!(editor.search_count(cx), (0, None));
     });
-
     cx.update_entity(&editor, |editor, cx| editor.undo(cx));
     cx.read_entity(&editor, |editor, cx| {
         assert_eq!(editor.search_count(cx), (1, Some(0)));
     });
-
     cx.update_entity(&editor, |editor, cx| editor.redo(cx));
     cx.read_entity(&editor, |editor, cx| {
         assert_eq!(editor.search_count(cx), (0, None));
@@ -340,69 +379,13 @@ fn undo_and_redo_recompute_matches_from_current_snapshot(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn clear_search_removes_state_and_highlights(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, cx) = editor_with_text(cx, "abc");
-    cx.update(|window, cx| {
-        editor.update(cx, |editor, cx| {
-            editor.search(&query("abc"), window, cx);
-            assert!(editor.search_highlights().is_some());
-            editor.clear_search(window, cx);
-            assert!(editor.search_highlights().is_none());
-            assert_eq!(editor.search_count(cx), (0, None));
-        });
-    });
-}
-
-#[gpui::test]
-fn replace_all_researches_and_clears_stale_result(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, cx) = editor_with_text(cx, "abc abc abc");
-    cx.update(|window, cx| {
-        editor.update(cx, |editor, cx| {
-            editor.search(&query("abc"), window, cx);
-            assert_eq!(editor.search_count(cx), (3, Some(0)));
-            let replaced = editor.replace_all("X", window, cx);
-            assert_eq!(replaced, 3);
-        });
-    });
-    // 替换后自动重搜：query 已无匹配，高亮与计数清空。
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(editor.search_count(cx), (0, None));
-        assert!(editor.search_highlights().is_none());
-    });
-    assert_eq!(editor_text(&editor, cx), "X X X");
-}
-
-#[gpui::test]
-fn replace_current_researches_and_keeps_remaining_matches(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (editor, cx) = editor_with_text(cx, "abc abc abc");
-    cx.update(|window, cx| {
-        editor.update(cx, |editor, cx| {
-            editor.search(&query("abc"), window, cx);
-            assert!(editor.replace_current("X", window, cx));
-        });
-    });
-    // 替换当前后自动重搜：剩 2 个匹配，活动匹配保持序号 0。
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(editor.search_count(cx), (2, Some(0)));
-    });
-    assert_eq!(editor_text(&editor, cx), "X abc abc");
-}
-
-#[gpui::test]
 fn replace_keeps_syntax_snapshot_in_sync(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    use std::path::PathBuf;
-
-    use zcv_text::{Buffer, BufferConfig};
-
-    // 带语言的 Buffer：替换必须通知 LanguageBuffer 同步语法树并重新解析，
-    // 否则语法快照停留在旧版本，渲染层按版本闸门清空全部高亮。
-    let text = "fn main() {\n    let x = 1;\n}\n";
-    let buffer =
-        Buffer::from_text(text.to_owned(), BufferConfig::default()).expect("测试 Buffer 应能创建");
+    ensure_default_settings(cx);
+    let buffer = Buffer::from_text(
+        "fn main() {\n    let x = 1;\n}\n".to_owned(),
+        BufferConfig::default(),
+    )
+    .expect("测试 Buffer 应能创建");
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
@@ -421,13 +404,10 @@ fn replace_keeps_syntax_snapshot_in_sync(cx: &mut TestAppContext) {
         });
     });
     cx.run_until_parked();
-    let buffer_version = cx.read_entity(&language_buffer, |language_buffer, _| {
-        language_buffer.version()
-    });
-    cx.read_entity(&language_buffer, |language_buffer, _| {
+    cx.read_entity(&language_buffer, |lb, _| {
         assert_eq!(
-            language_buffer.snapshot().syntax.version(),
-            buffer_version,
+            lb.snapshot().syntax.version(),
+            lb.version(),
             "替换后语法快照必须与文本版本同步"
         );
     });
@@ -435,8 +415,7 @@ fn replace_keeps_syntax_snapshot_in_sync(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn replace_capability_follows_editor_read_only_state(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-
+    ensure_default_settings(cx);
     let source = test_buffer(cx, "只读内容\n");
     let combined = cx.new(MultiBuffer::empty_tree_ordered_read_only);
     cx.update_entity(&combined, |buffer, cx| {
@@ -445,173 +424,40 @@ fn replace_capability_follows_editor_read_only_state(cx: &mut TestAppContext) {
 
     let (editable, cx) = editor_with_text(cx, "alpha");
     cx.read_entity(&editable, |editor, cx| {
-        assert!(editor.supports_replace(cx), "可编辑文档应支持替换");
+        assert!(editor.supports_replace(cx));
     });
-
     let (read_only, cx) = cx.add_window_view(move |_, cx| Editor::for_multi_buffer(combined, cx));
     cx.read_entity(&read_only, |editor, cx| {
         assert!(editor.is_read_only(cx));
-        assert!(!editor.supports_replace(cx), "只读文档不应支持替换");
+        assert!(!editor.supports_replace(cx));
     });
 }
 
 #[gpui::test]
-fn element_style_pipeline_backgrounds_all_matches(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    use std::ops::Range;
-
+fn search_backgrounds_render_for_single_line_multiline_and_syntax_markdown(
+    cx: &mut TestAppContext,
+) {
+    // 单行多匹配
     let (editor, cx) = editor_with_text(cx, "abc abc abc");
-    cx.update(|window, cx| {
-        editor.update(cx, |editor, cx| {
-            editor.search(&query("abc"), window, cx);
-        });
-        let engine_snapshot = editor.read(cx).text_snapshot(cx);
-        let display = project_display_snapshot(cx, engine_snapshot.clone());
-        let mut cursor = display.rows(DisplayRow::new(0), 1);
-        let viewport: Vec<_> = iter::from_fn(|| cursor.next()).collect();
-        // 与 element.rs 相同的背景层构建。
-        let search_highlights = editor.read(cx).search_highlights().unwrap();
-        let colors = color::current(cx);
-        let search_backgrounds: Vec<(Range<usize>, Rgba)> = search_highlights
-            .0
-            .iter()
-            .enumerate()
-            .map(|(index, m)| {
-                (
-                    m.start().get()..m.end().get(),
-                    if index == search_highlights.1 {
-                        colors.search_active_match_background
-                    } else {
-                        colors.search_match_background
-                    },
-                )
-            })
-            .collect();
-        assert_eq!(search_backgrounds.len(), 3, "三个匹配都应进入背景层");
-        let row = viewport.first().expect("未找到文本行");
-        let WrapRowKind::Text {
-            byte_range,
-            content_range,
-            projected_line,
-            ..
-        } = row.text_kind().expect("首行应为文本行");
-        let text = projected_line_text(&display, *projected_line).expect("显示行文本应可解析");
-        let tab_width = display.tab_width_at(row.index()).get();
-        let rendered: Vec<_> = WrapChunks::new(
-            ChunkSource {
-                text: ChunkText::Borrowed(text.as_ref()),
-                projected_len: text.len(),
-                global_byte_start: content_range.start.get(),
-                segments: None,
-            },
-            tab_width,
-            HighlightStyles {
-                spans: &[],
-                styles: &[],
-                backgrounds: &search_backgrounds,
-                marked: &[],
-            },
-            byte_range.clone(),
-            usize::MAX,
-        )
-        .collect();
-        let with_bg = rendered.iter().filter(|c| c.background.is_some()).count();
-        assert!(with_bg >= 2, "同一行多个匹配都应带背景，实际 {with_bg}");
-    });
-}
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.search(&query("abc"), window, cx)));
+    let (bg_count, with_bg) = count_search_background_chunks(&editor, cx, false);
+    assert_eq!(bg_count, 3);
+    assert!(with_bg >= 2);
 
-#[gpui::test]
-fn backgrounds_render_across_multiple_lines(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    // 跨多行匹配
     let (editor, cx) = editor_with_text(cx, "abc\nxxx\nabc\nabc");
-    cx.update(|window, cx| {
-        editor.update(cx, |editor, cx| {
-            editor.search(&query("abc"), window, cx);
-        });
-        let engine_snapshot = editor.read(cx).text_snapshot(cx);
-        let display = project_display_snapshot(cx, engine_snapshot.clone());
-        // 渲染全部 4 行，统计带背景的 chunk。
-        let search_highlights = editor.read(cx).search_highlights().unwrap();
-        let colors = color::current(cx);
-        let search_backgrounds: Vec<(Range<usize>, Rgba)> = search_highlights
-            .0
-            .iter()
-            .enumerate()
-            .map(|(index, m)| {
-                (
-                    m.start().get()..m.end().get(),
-                    if index == search_highlights.1 {
-                        colors.search_active_match_background
-                    } else {
-                        colors.search_match_background
-                    },
-                )
-            })
-            .collect();
-        let mut cursor = display.rows(DisplayRow::new(0), 4);
-        let viewport: Vec<_> = iter::from_fn(|| cursor.next()).collect();
-        let mut with_bg = 0usize;
-        for row in &viewport {
-            let WrapRowKind::Text {
-                byte_range,
-                content_range,
-                projected_line,
-                ..
-            } = row.text_kind().expect("显示行应为文本行");
-            let text = projected_line_text(&display, *projected_line).expect("显示行文本应可解析");
-            {
-                let tab_width = display.tab_width_at(row.index()).get();
-                let rendered: Vec<_> = WrapChunks::new(
-                    ChunkSource {
-                        text: ChunkText::Borrowed(text.as_ref()),
-                        projected_len: text.len(),
-                        global_byte_start: content_range.start.get(),
-                        segments: None,
-                    },
-                    tab_width,
-                    HighlightStyles {
-                        spans: &[],
-                        styles: &[],
-                        backgrounds: &search_backgrounds,
-                        marked: &[],
-                    },
-                    byte_range.clone(),
-                    usize::MAX,
-                )
-                .collect();
-                with_bg += rendered.iter().filter(|c| c.background.is_some()).count();
-            }
-        }
-        assert_eq!(with_bg, 3, "三行的匹配都应带背景，实际 {with_bg}");
-    });
-}
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.search(&query("abc"), window, cx)));
+    let (_, with_bg) = count_search_background_chunks(&editor, cx, false);
+    assert_eq!(with_bg, 3);
 
-/// 真实场景：带语法高亮的 Markdown 搜索 "zcv"，匹配行必须渲染背景（spans 与背景层共存）。
-#[gpui::test]
-fn markdown_with_syntax_highlights_backgrounds_matches(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let text = r#"# zcv editor
-
-- **zcv** search
-- `zcv` highlighting
-- [zcv](https://example.com/zcv)
-
-## zcv rendering
-
-> zcv backgrounds coexist with *zcv syntax spans*.
-
-```text
-zcv active
-zcv inactive
-zcv final
-```
-"#;
-    let expected = text.matches("zcv").count();
-    let buffer = Buffer::from_text(text.to_owned(), Default::default()).unwrap();
+    // 带语法高亮的 Markdown：spans 与搜索背景共存
+    let md = "# zcv editor\n\n- **zcv** search\n- `zcv` highlighting\n- [zcv](https://example.com/zcv)\n\n## zcv rendering\n\n> zcv backgrounds coexist with *zcv syntax spans*.\n\n```text\nzcv active\nzcv inactive\nzcv final\n```\n";
+    let expected = md.matches("zcv").count();
+    let buffer = Buffer::from_text(md.to_owned(), Default::default()).unwrap();
     let language_buffer = cx.new(|cx| {
         LanguageBuffer::new(
             buffer,
-            Some(test_file(std::path::PathBuf::from("search_fixture.md"))),
+            Some(test_file(PathBuf::from("search_fixture.md"))),
             test_registry(),
             cx,
         )
@@ -619,91 +465,16 @@ zcv final
     cx.run_until_parked();
     let (editor, cx) =
         cx.add_window_view(move |_, cx| Editor::for_language_buffer(language_buffer, cx));
-
-    cx.update(|window, cx| {
-        editor.update(cx, |editor, cx| {
-            editor.search(&query("zcv"), window, cx);
-        });
-        // 用 zcv-text 快照构造 DisplayMap（与 element 渲染相同路径）。
-        let snapshot = editor.read(cx).text_snapshot(cx);
-        let display = project_display_snapshot(cx, snapshot.clone());
-        let line_count = display.line_count();
-        let search_highlights = editor.read(cx).search_highlights().unwrap();
-        assert_eq!(
-            search_highlights.0.len(),
-            expected,
-            "Markdown 夹具中的 zcv 应全部匹配"
-        );
-        let colors = color::current(cx);
-        let search_backgrounds: Vec<(Range<usize>, Rgba)> = search_highlights
-            .0
-            .iter()
-            .enumerate()
-            .map(|(index, m)| {
-                (
-                    m.start().get()..m.end().get(),
-                    if index == search_highlights.1 {
-                        colors.search_active_match_background
-                    } else {
-                        colors.search_match_background
-                    },
-                )
-            })
-            .collect();
-        // 渲染全部行，统计带背景的 chunk（应与匹配数一致）。
-        let mut cursor = display.rows(DisplayRow::new(0), line_count);
-        let viewport: Vec<_> = iter::from_fn(|| cursor.next()).collect();
-        let source_ranges = display
-            .rows(DisplayRow::new(0), line_count)
-            .source_line_ranges();
-        let syntax_spans = display.highlighted_spans_for_source_ranges(source_ranges);
-        assert!(!syntax_spans.is_empty(), "Markdown 搜索结果应保留语法高亮");
-        let mut with_bg = 0usize;
-        for row in &viewport {
-            let WrapRowKind::Text {
-                byte_range,
-                content_range,
-                projected_line,
-                ..
-            } = row.text_kind().expect("显示行应为文本行");
-            let text = projected_line_text(&display, *projected_line).expect("显示行文本应可解析");
-            {
-                let tab_width = display.tab_width_at(row.index()).get();
-                let highlight_styles = display.highlight_styles(cx);
-                let rendered: Vec<_> = WrapChunks::new(
-                    ChunkSource {
-                        text: ChunkText::Borrowed(text.as_ref()),
-                        projected_len: text.len(),
-                        global_byte_start: content_range.start.get(),
-                        segments: None,
-                    },
-                    tab_width,
-                    HighlightStyles {
-                        // 与 element 相同：语法高亮 spans + 搜索背景层共存。
-                        spans: &syntax_spans,
-                        styles: &highlight_styles,
-                        backgrounds: &search_backgrounds,
-                        marked: &[],
-                    },
-                    byte_range.clone(),
-                    usize::MAX,
-                )
-                .collect();
-                with_bg += rendered.iter().filter(|c| c.background.is_some()).count();
-            }
-        }
-        assert_eq!(
-            with_bg, expected,
-            "{expected} 处 zcv 匹配都应带背景，实际 {with_bg}"
-        );
-    });
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.search(&query("zcv"), window, cx)));
+    let (bg_count, with_bg) = count_search_background_chunks(&editor, cx, true);
+    assert_eq!(bg_count, expected);
+    assert_eq!(with_bg, expected);
 }
 
 #[gpui::test]
-fn query_suggestion_seeds_search_from_selection(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+fn query_suggestion_seeds_search_from_single_and_composite_selections(cx: &mut TestAppContext) {
     let (editor, cx) = editor_with_text(cx, "hello world");
-    cx.update(|_window, cx| {
+    cx.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             editor.set_selections(
                 SelectionSet::new(vec![Selection::new(
@@ -712,33 +483,16 @@ fn query_suggestion_seeds_search_from_selection(cx: &mut TestAppContext) {
                 )]),
                 cx,
             );
-            assert_eq!(
-                editor.query_suggestion(cx),
-                Some("world".to_string()),
-                "非空主选区应返回选中文本"
-            );
-
+            assert_eq!(editor.query_suggestion(cx).as_deref(), Some("world"));
             editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(3)), cx);
-            assert_eq!(
-                editor.query_suggestion(cx),
-                None,
-                "空选区（仅光标）不应产生查询建议"
-            );
+            assert_eq!(editor.query_suggestion(cx), None);
         });
     });
-}
 
-#[gpui::test]
-fn query_suggestion_seeds_search_from_composite_selection(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     let first = test_buffer(cx, "alpha\n");
-    first.update(cx, |buffer, cx| {
-        buffer.file_updated(test_file("a.rs".into()), cx)
-    });
+    first.update(cx, |b, cx| b.file_updated(test_file("a.rs".into()), cx));
     let second = test_buffer(cx, "beta\n");
-    second.update(cx, |buffer, cx| {
-        buffer.file_updated(test_file("b.rs".into()), cx)
-    });
+    second.update(cx, |b, cx| b.file_updated(test_file("b.rs".into()), cx));
     let combined = cx.new(MultiBuffer::empty_tree_ordered_read_only);
     combined.update(cx, |buffer, cx| {
         buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(first, 0..1, cx)], cx);
@@ -761,23 +515,16 @@ fn query_suggestion_seeds_search_from_composite_selection(cx: &mut TestAppContex
 
 #[gpui::test]
 fn activating_a_match_after_an_external_edit_stays_in_bounds(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    // 同一共享文本的另一个编辑者先缩短文档；第一个 Editor 的搜索结果在推进前是过期的。
-    // 激活必须先推进快照再取当次范围，不能把旧范围交给 select_byte_range。
+    ensure_default_settings(cx);
     let buffer = test_buffer(cx, "abc abc abc");
     let (first, cx) = cx.add_window_view({
         let buffer = buffer.clone();
         move |_, cx| Editor::for_language_buffer(buffer, cx)
     });
-    let second = cx.new({
-        let buffer = buffer.clone();
-        move |cx| Editor::for_language_buffer(buffer, cx)
-    });
+    let second = cx.new(move |cx| Editor::for_language_buffer(buffer, cx));
     cx.update(|window, cx| {
         first.update(cx, |editor, cx| {
             editor.search(&query("abc"), window, cx);
-            assert_eq!(editor.search_count(cx), (3, Some(0)));
-            // 移到最后一个匹配，使旧范围临近文档末尾。
             editor.activate_match_in_direction(Direction::Next, 2, window, cx);
             assert_eq!(editor.search_count(cx), (3, Some(2)));
         });
@@ -790,67 +537,50 @@ fn activating_a_match_after_an_external_edit_stays_in_bounds(cx: &mut TestAppCon
     });
     cx.read_entity(&first, |editor, cx| {
         let len = editor.display_snapshot(cx).buffer_snapshot().len_bytes();
-        let head = editor.selections(cx).primary().head();
-        assert!(head <= len, "激活后的选区必须落在当前文档范围内");
+        assert!(editor.selections(cx).primary().head() <= len);
     });
 }
 
 #[gpui::test]
 fn editing_external_search_results_keeps_them_external(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     let (editor, cx) = editor_with_text(cx, "abc xyz abc");
-    cx.update(|_window, cx| {
+    cx.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             editor.set_search_ranges(
                 query("abc"),
                 vec![
                     MultiBufferRange::new(MultiBufferOffset::ZERO, MultiBufferOffset::new(3))
-                        .expect("范围应合法"),
+                        .unwrap(),
                     MultiBufferRange::new(MultiBufferOffset::new(8), MultiBufferOffset::new(11))
-                        .expect("范围应合法"),
+                        .unwrap(),
                 ],
                 cx,
             );
             assert!(editor.search_result_is_external());
         });
     });
-    // 结果编辑器内编辑：外部派生结果集由所有者拥有，不得被改写成当前文档上的 Query 重搜。
     cx.update_entity(&editor, |editor, cx| editor.set_text("abc xyz abc abc", cx));
     cx.read_entity(&editor, |editor, _| {
-        assert!(
-            editor.search_result_is_external(),
-            "外部搜索结果在编辑后必须保持 External"
-        );
+        assert!(editor.search_result_is_external());
     });
 }
 
 #[gpui::test]
 fn search_state_change_reaches_display_decorations_without_a_text_change(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
     let (editor, cx) = editor_with_text(cx, "abc abc abc");
     cx.update(|window, cx| {
         editor.update(cx, |editor, cx| {
             editor.search(&query("abc"), window, cx);
-            let search = editor
-                .display_snapshot(cx)
-                .search_decorations()
-                .expect("搜索后必须把命中注入显示装饰");
+            let search = editor.display_snapshot(cx).search_decorations().unwrap();
             assert_eq!(search.visible_ranges(0..11).count(), 3);
             assert!(search.is_active(0));
 
-            // 仅查询变化、文本与显示拓扑不变，装饰输入仍必须拥有独立推进入口。
             editor.search(&query("abc abc abc"), window, cx);
-            let search = editor
-                .display_snapshot(cx)
-                .search_decorations()
-                .expect("查询变化后显示装饰必须更新");
+            let search = editor.display_snapshot(cx).search_decorations().unwrap();
             assert_eq!(search.visible_ranges(0..11).count(), 1);
 
             editor.clear_search(window, cx);
-            assert!(
-                editor.display_snapshot(cx).search_decorations().is_none(),
-                "清空搜索后显示装饰必须同步移除"
-            );
+            assert!(editor.display_snapshot(cx).search_decorations().is_none());
         });
     });
 }

@@ -191,79 +191,35 @@ fn unfolding_outer_fold_reveals_the_nested_transform() {
 }
 
 #[test]
-fn inline_edit_inside_a_fold_keeps_a_local_edit() {
-    let mut buffer =
-        Buffer::from_text("anchor\nhidden\nafter".to_string(), BufferConfig::default()).unwrap();
-    let (mut map, _) = FoldMap::new(buffer.snapshot().into());
-    map.fold_text_range(6, 13).unwrap();
-    let folded = map.snapshot.clone();
-    let subscription = buffer.subscribe();
-    buffer
-        .edit(
-            [Edit::insert(MultiBufferOffset::new(9).into(), "!").unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
+fn inline_and_newline_edits_inside_a_fold_remeasure_only_merged_row() {
+    for (inserted, check_logical_lines) in [("!", false), ("new\n", true)] {
+        let mut buffer =
+            Buffer::from_text("anchor\nhidden\nafter".to_string(), BufferConfig::default())
+                .unwrap();
+        let (mut map, _) = FoldMap::new(buffer.snapshot().into());
+        map.fold_text_range(6, 13).unwrap();
+        let folded = map.snapshot.clone();
+        let subscription = buffer.subscribe();
+        buffer
+            .edit(
+                [Edit::insert(MultiBufferOffset::new(9).into(), inserted).unwrap()],
+                TransactionMetadata::default(),
+            )
+            .unwrap();
 
-    let (snapshot, edits) = map.read_test(&buffer, &subscription);
-    assert_eq!(snapshot.folds.summary().count, 1);
-    assert_eq!(snapshot.line_count(), 2);
-    // 折叠内部插入不改变投影行：失效区间新旧相等（合并行就地重排）。
-    assert!(edits.iter().all(|edit| {
-        let (old_rows, new_rows) = edit_row_ranges(edit, &folded, &snapshot);
-        old_rows == new_rows
-    }));
-}
-
-#[test]
-fn editing_inside_a_fold_remeasures_only_the_merged_row() {
-    let mut buffer =
-        Buffer::from_text("anchor\nhidden\nafter".to_string(), BufferConfig::default()).unwrap();
-    let (mut map, _) = FoldMap::new(buffer.snapshot().into());
-    map.fold_text_range(6, 13).unwrap();
-    let folded = map.snapshot.clone();
-    let subscription = buffer.subscribe();
-    buffer
-        .edit(
-            [Edit::insert(MultiBufferOffset::new(9).into(), "new\n").unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-
-    let (snapshot, edits) = map.read_test(&buffer, &subscription);
-    // 折叠内部插入整行：隐藏行数随之变化，投影行数不变；只有合并行需要重排。
-    assert_eq!(snapshot.line_count(), 2);
-    // 占位符输出不跨行：字节编辑映射到合并行内的空区间，缓存失效由改变行覆盖。
-    let (old_rows, new_rows) = edit_row_ranges(&edits[0], &folded, &snapshot);
-    assert_eq!(old_rows, 0..0);
-    assert_eq!(new_rows, 0..0);
-}
-
-#[test]
-fn newline_edit_inside_a_fold_keeps_logical_lines_consistent() {
-    let mut buffer =
-        Buffer::from_text("anchor\nhidden\nafter".to_string(), BufferConfig::default()).unwrap();
-    let (mut map, _) = FoldMap::new(buffer.snapshot().into());
-    map.fold_text_range(6, 13).unwrap();
-    let folded = map.snapshot.clone();
-    let subscription = buffer.subscribe();
-    buffer
-        .edit(
-            [Edit::insert(MultiBufferOffset::new(9).into(), "new\n").unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-
-    let (snapshot, edits) = map.read_test(&buffer, &subscription);
-    assert_eq!(
-        snapshot.logical_line_count(),
-        buffer.snapshot().line_count()
-    );
-    // fold 变换树已重建，但投影行数未变，发出的编辑只覆盖合并行。
-    assert_eq!(snapshot.line_count(), 2);
-    let (old_rows, new_rows) = edit_row_ranges(&edits[0], &folded, &snapshot);
-    assert_eq!(old_rows, 0..0);
-    assert_eq!(new_rows, 0..0);
+        let (snapshot, edits) = map.read_test(&buffer, &subscription);
+        assert_eq!(snapshot.folds.summary().count, 1);
+        assert_eq!(snapshot.line_count(), 2);
+        if check_logical_lines {
+            assert_eq!(
+                snapshot.logical_line_count(),
+                buffer.snapshot().line_count()
+            );
+        }
+        let (old_rows, new_rows) = edit_row_ranges(&edits[0], &folded, &snapshot);
+        assert_eq!(old_rows, 0..0);
+        assert_eq!(new_rows, 0..0);
+    }
 }
 
 #[test]
@@ -470,27 +426,6 @@ fn fold_boundary_insertions_remain_visible() {
     assert_eq!(moved.start().get(), 7);
     let text = snapshot.row_text(ProjectedLineIndex::new(0)).unwrap();
     assert_eq!(text.as_ref(), "anchorX⋯\n");
-}
-
-#[test]
-fn edits_on_folded_lines_map_to_anchor_row() {
-    let mut buffer =
-        Buffer::from_text("anchor\nhidden\nafter".to_string(), BufferConfig::default()).unwrap();
-    let (mut map, _) = FoldMap::new(buffer.snapshot().into());
-    map.fold_text_range(6, 13).unwrap();
-    let folded = map.snapshot.clone();
-    // 编辑落在隐藏行（行 1）：投影失效区间覆盖 anchor 行的合并行（行 0）。
-    let subscription = buffer.subscribe();
-    buffer
-        .edit(
-            [Edit::insert(MultiBufferOffset::new(9).into(), "X").unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    let (snapshot, edits) = map.read_test(&buffer, &subscription);
-    let (old_rows, new_rows) = edit_row_ranges(&edits[0], &folded, &snapshot);
-    assert_eq!(old_rows, 0..0);
-    assert_eq!(new_rows, 0..0);
 }
 
 #[test]

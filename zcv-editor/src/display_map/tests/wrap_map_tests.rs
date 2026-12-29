@@ -1,5 +1,5 @@
 use super::{
-    super::{DisplayBias, DisplayMap},
+    super::{DisplayBias, DisplayMap, DisplaySnapshot},
     MultiBufferOffset, WrapEdit, WrapMap, WrapPatch,
 };
 use std::{ops::Range, sync::Arc};
@@ -20,8 +20,19 @@ fn reflow_fixture(cx: &mut TestAppContext) -> (Buffer, Entity<DisplayMap>, Entit
     (buffer, display, wrap)
 }
 
+fn empty_multi_display(cx: &mut TestAppContext) -> (Entity<MultiBuffer>, Entity<DisplayMap>) {
+    let buffer = cx.new(MultiBuffer::empty);
+    let (subscription, snapshot) = buffer.update(cx, MultiBuffer::subscribe_and_snapshot);
+    let display = cx.new(|cx| {
+        let mut map = DisplayMap::new(snapshot, cx);
+        map.set_multi_buffer(buffer.clone(), subscription, cx);
+        map
+    });
+    (buffer, display)
+}
+
 fn configure(cx: &mut TestAppContext, display: &Entity<DisplayMap>, width: Option<f32>) {
-    cx.update_entity(display, |display, cx| {
+    display.update(cx, |display, cx| {
         display.set_wrap_width(
             width.map(px),
             font("Helvetica"),
@@ -32,19 +43,17 @@ fn configure(cx: &mut TestAppContext, display: &Entity<DisplayMap>, width: Optio
     });
 }
 
+fn snap(cx: &mut TestAppContext, display: &Entity<DisplayMap>) -> DisplaySnapshot {
+    display.update(cx, |map, cx| map.snapshot(cx))
+}
+
 #[gpui::test]
 fn async_rewrap_empty_composite_keeps_one_text_row(cx: &mut TestAppContext) {
     cx.background_executor.set_block_on_ticks(0..=0);
-    let buffer = cx.new(MultiBuffer::empty);
-    let (subscription, snapshot) =
-        cx.update_entity(&buffer, |buffer, cx| buffer.subscribe_and_snapshot(cx));
-    let display = cx.new(|cx| DisplayMap::new(snapshot, cx));
-    cx.update_entity(&display, |map, cx| {
-        map.set_multi_buffer(buffer, subscription, cx);
-    });
+    let (_, display) = empty_multi_display(cx);
     configure(cx, &display, Some(120.));
     cx.run_until_parked();
-    let snapshot = cx.update_entity(&display, |map, cx| map.snapshot(cx));
+    let snapshot = snap(cx, &display);
     assert_eq!(snapshot.line_count(), 1);
     let point = snapshot
         .offset_to_display_point_with_bias(MultiBufferOffset::ZERO, DisplayBias::Right)
@@ -66,7 +75,7 @@ fn soft_wrap_equal_total_rows_still_invalidates_decoration_geometry(cx: &mut Tes
     let display = cx.new(|cx| DisplayMap::new(buffer.snapshot(), cx));
     configure(cx, &display, Some(120.));
     cx.run_until_parked();
-    let before = display.update(cx, |map, cx| map.snapshot(cx));
+    let before = snap(cx, &display);
     let before_second_row = before.line_to_display_row(Line::new(1)).unwrap();
     let cached = before.diff_decorations();
     buffer
@@ -84,7 +93,7 @@ fn soft_wrap_equal_total_rows_still_invalidates_decoration_geometry(cx: &mut Tes
         map.sync(buffer.snapshot(), changes.consume(), cx)
     });
     cx.run_until_parked();
-    let after = display.update(cx, |map, cx| map.snapshot(cx));
+    let after = snap(cx, &display);
     assert_eq!(before.line_count(), after.line_count());
     assert_ne!(
         before_second_row,
@@ -103,14 +112,7 @@ fn async_rewrap_startup_loads_multibyte_excerpts_before_empty_task_finishes(
 ) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     cx.background_executor.set_block_on_ticks(0..=0);
-    let buffer = cx.new(MultiBuffer::empty);
-    let (subscription, snapshot) =
-        cx.update_entity(&buffer, |buffer, cx| buffer.subscribe_and_snapshot(cx));
-    let display = cx.new(|cx| {
-        let mut map = DisplayMap::new(snapshot, cx);
-        map.set_multi_buffer(buffer.clone(), subscription, cx);
-        map
-    });
+    let (buffer, display) = empty_multi_display(cx);
     configure(cx, &display, Some(120.));
     for file in 0..2 {
         let text = (0..130)
@@ -124,13 +126,13 @@ fn async_rewrap_startup_loads_multibyte_excerpts_before_empty_task_finishes(
                 cx,
             )
         });
-        cx.update_entity(&buffer, |buffer, cx| {
+        buffer.update(cx, |buffer, cx| {
             buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(source, 0..130, cx)], cx);
         });
-        cx.update_entity(&display, |map, cx| map.snapshot(cx));
+        snap(cx, &display);
     }
     cx.run_until_parked();
-    let snapshot = cx.update_entity(&display, |map, cx| map.snapshot(cx));
+    let snapshot = snap(cx, &display);
     assert!(snapshot.line_count() > 260);
     for row in [0, 1, 50, 130, 259] {
         let offset = snapshot
@@ -153,44 +155,37 @@ fn async_rewrap_preserves_edits_and_anchors_through_width_replacement(cx: &mut T
         .snapshot()
         .anchor_with_affinity(ByteOffset::new(10), Affinity::After);
     configure(cx, &display, Some(120.));
-    for text in ["前缀\n", "又一行\n"] {
+    let insert_head = |buffer: &mut Buffer, cx: &mut TestAppContext, text: &str| {
         buffer
             .edit(
                 [Edit::insert(ByteOffset::ZERO, text).unwrap()],
                 TransactionMetadata::default(),
             )
             .unwrap();
-        cx.update_entity(&display, |map, cx| {
+        display.update(cx, |map, cx| {
             map.sync(buffer.snapshot(), changes.consume(), cx)
         });
+    };
+    for text in ["前缀\n", "又一行\n"] {
+        insert_head(&mut buffer, cx, text);
     }
     let before = cx.read_entity(&wrap, |map, _| map.snapshot.version);
-    let old_display = cx.update_entity(&display, |map, cx| map.snapshot(cx));
+    let old_display = snap(cx, &display);
+    let anchor_off = anchor.resolve_in(&buffer.snapshot()).unwrap().get();
     let old_point = old_display
-        .offset_to_display_point_with_bias(
-            MultiBufferOffset::new(anchor.resolve_in(&buffer.snapshot()).unwrap().get()),
-            DisplayBias::Right,
-        )
+        .offset_to_display_point_with_bias(MultiBufferOffset::new(anchor_off), DisplayBias::Right)
         .unwrap();
     assert_eq!(
         old_display
             .display_point_to_offset(old_point)
             .unwrap()
             .get(),
-        anchor.resolve_in(&buffer.snapshot()).unwrap().get()
+        anchor_off
     );
     configure(cx, &display, Some(210.));
-    buffer
-        .edit(
-            [Edit::insert(ByteOffset::ZERO, "最后一行\n").unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    cx.update_entity(&display, |map, cx| {
-        map.sync(buffer.snapshot(), changes.consume(), cx)
-    });
+    insert_head(&mut buffer, cx, "最后一行\n");
     cx.run_until_parked();
-    let after = cx.update_entity(&display, |map, cx| map.snapshot(cx));
+    let after = snap(cx, &display);
     cx.read_entity(&wrap, |map, _| {
         assert!(!map.snapshot.interpolated);
         assert!(map.background_task.is_none());
@@ -200,7 +195,7 @@ fn async_rewrap_preserves_edits_and_anchors_through_width_replacement(cx: &mut T
     let expected = cx.new(|cx| DisplayMap::new(buffer.snapshot(), cx));
     configure(cx, &expected, Some(210.));
     cx.run_until_parked();
-    let expected = cx.update_entity(&expected, |map, cx| map.snapshot(cx));
+    let expected = snap(cx, &expected);
     assert_eq!(after.line_count(), expected.line_count());
     for row in [0, 3, 100, 222] {
         let offset = after
@@ -229,15 +224,14 @@ fn async_rewrap_empty_frames_keep_one_pending_snapshot(cx: &mut TestAppContext) 
     let (_, display, wrap) = reflow_fixture(cx);
     configure(cx, &display, Some(120.));
     for _ in 0..1_000 {
-        cx.update_entity(&display, |map, cx| map.snapshot(cx));
+        snap(cx, &display);
     }
     cx.read_entity(&wrap, |map, _| {
         assert!(map.background_task.is_some());
         assert_eq!(map.pending_edits.len(), 1, "空帧不能重复保留同版本快照");
     });
     cx.run_until_parked();
-    let settled = cx.update_entity(&display, |map, cx| map.snapshot(cx));
-    assert!(settled.line_count() > 220);
+    assert!(snap(cx, &display).line_count() > 220);
     cx.read_entity(&wrap, |map, _| assert!(map.pending_edits.is_empty()));
 }
 
@@ -246,12 +240,15 @@ fn async_rewrap_cancellation_and_close_release_measurement_resources(cx: &mut Te
     cx.background_executor.set_block_on_ticks(0..=0);
     let text_system = cx.update(|app| app.text_system().clone());
     let (_, display, wrap) = reflow_fixture(cx);
-    for width in [120., 180., 90., 210.] {
-        configure(cx, &display, Some(width));
-    }
-    configure(cx, &display, None);
-    cx.run_until_parked();
-    let snapshot = cx.update_entity(&display, |map, cx| map.snapshot(cx));
+    let cycle_widths = |cx: &mut TestAppContext| {
+        for width in [120., 180., 90., 210.] {
+            configure(cx, &display, Some(width));
+        }
+        configure(cx, &display, None);
+        cx.run_until_parked();
+    };
+    cycle_widths(cx);
+    let snapshot = snap(cx, &display);
     assert_eq!(
         snapshot.line_count(),
         snapshot.buffer_snapshot().line_count()
@@ -263,11 +260,7 @@ fn async_rewrap_cancellation_and_close_release_measurement_resources(cx: &mut Te
     });
     // GPUI 按字体复用 LineWrapper；取消任务会把测量器归还池，保留字符宽度缓存。
     let pooled_baseline = Arc::strong_count(&text_system);
-    for width in [120., 180., 90., 210.] {
-        configure(cx, &display, Some(width));
-    }
-    configure(cx, &display, None);
-    cx.run_until_parked();
+    cycle_widths(cx);
     assert_eq!(
         Arc::strong_count(&text_system),
         pooled_baseline,
@@ -301,7 +294,6 @@ fn async_rewrap_cancellation_and_close_release_measurement_resources(cx: &mut Te
     let weak = wrap.downgrade();
     drop(wrap);
     drop(display);
-    // App 的事件周期回收已释放的实体，随后执行器销毁取消的任务。
     cx.update(|_| {});
     cx.run_until_parked();
     assert!(weak.upgrade().is_none());
@@ -320,7 +312,7 @@ fn async_rewrap_config_change_preserves_unconsumed_net_patch(cx: &mut TestAppCon
     configure(cx, &display, Some(120.));
     cx.run_until_parked();
     // 后台净编辑尚未被 DisplayMap 消费，配置入口必须继续组合，不能清空它。
-    cx.update_entity(&wrap, |map, cx| {
+    wrap.update(cx, |map, cx| {
         map.set_wrap_width(
             Some(px(210.)),
             font("Helvetica"),
@@ -330,7 +322,7 @@ fn async_rewrap_config_change_preserves_unconsumed_net_patch(cx: &mut TestAppCon
         );
     });
     cx.run_until_parked();
-    cx.update_entity(&wrap, |map, cx| {
+    wrap.update(cx, |map, cx| {
         let (snapshot, edits) = map.sync(map.snapshot.tab_snapshot.clone(), &[], cx);
         assert_eq!(edits, vec![edit(0..original, 0..snapshot.line_count())]);
     });
@@ -340,41 +332,34 @@ fn edit(old: Range<usize>, new: Range<usize>) -> WrapEdit {
     WrapEdit::from_indices(old, new)
 }
 
-fn compose(old: Vec<WrapEdit>, next: Vec<WrapEdit>) -> Vec<WrapEdit> {
-    WrapPatch { edits: old }.compose(next).into_inner()
-}
-
 #[test]
-fn compose_disjoint_before() {
-    assert_eq!(
-        compose(vec![edit(1..3, 1..4)], vec![edit(0..0, 0..4)]),
-        vec![edit(0..0, 0..4), edit(1..3, 5..8)],
-    );
-}
-
-#[test]
-fn compose_disjoint_after() {
-    assert_eq!(
-        compose(vec![edit(1..3, 1..4)], vec![edit(5..9, 5..7)]),
-        vec![edit(1..3, 1..4), edit(4..8, 5..7)],
-    );
-}
-
-#[test]
-fn compose_overlapping() {
-    assert_eq!(
-        compose(vec![edit(1..3, 1..4)], vec![edit(3..5, 3..6)]),
-        vec![edit(1..4, 1..6)],
-    );
-}
-
-#[test]
-fn compose_two_disjoint_and_overlapping() {
-    assert_eq!(
-        compose(
+fn compose_wrap_patches() {
+    let cases = [
+        (
+            vec![edit(1..3, 1..4)],
+            vec![edit(0..0, 0..4)],
+            vec![edit(0..0, 0..4), edit(1..3, 5..8)],
+        ),
+        (
+            vec![edit(1..3, 1..4)],
+            vec![edit(5..9, 5..7)],
+            vec![edit(1..3, 1..4), edit(4..8, 5..7)],
+        ),
+        (
+            vec![edit(1..3, 1..4)],
+            vec![edit(3..5, 3..6)],
+            vec![edit(1..4, 1..6)],
+        ),
+        (
             vec![edit(1..3, 1..4), edit(8..12, 9..11)],
             vec![edit(0..0, 0..4), edit(3..10, 7..9)],
+            vec![edit(0..0, 0..4), edit(1..12, 5..10)],
         ),
-        vec![edit(0..0, 0..4), edit(1..12, 5..10)],
-    );
+    ];
+    for (old, next, expected) in cases {
+        assert_eq!(
+            WrapPatch { edits: old }.compose(next).into_inner(),
+            expected
+        );
+    }
 }

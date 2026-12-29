@@ -1,24 +1,27 @@
-//! 结构查询的跨语言行为测试。
-//!
-//! 测试通过公开的 `SyntaxSnapshot` 查询验证坐标、注入层、作用域和折叠边界，不依赖各模块的内部实现细节。
+use zcv_text::Snapshot;
 
-use crate::{HighlightCache, test_support::parsed_syntax};
+use crate::{HighlightCache, OutlineItem, test_support::parsed_syntax};
 
-#[test]
-fn outline_preserves_nested_same_named_unicode_definitions() {
-    let source = "mod 数据 {\n    struct Item {\n        value: i32,\n    }\n    fn build() {\n        let value = 1;\n    }\n}\nfn build() {}\n";
-    let (buffer, syntax) = parsed_syntax("outline.rs", source);
+fn outline_for(path: &str, source: &str) -> (Snapshot, Vec<OutlineItem>) {
+    let (buffer, syntax) = parsed_syntax(path, source);
     let snapshot = buffer.snapshot();
-    let item_start = source.find("Item").unwrap();
     let items = syntax.snapshot().outline(
         0..snapshot.len_bytes().get(),
         &snapshot,
         &HighlightCache::new(),
     );
+    (snapshot, items)
+}
 
-    let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+#[test]
+fn outline_preserves_nested_unicode_and_relative_highlights() {
+    let source = "mod 数据 {\n    struct Item {\n        value: i32,\n    }\n    fn build() {\n        let value = 1;\n    }\n}\nfn build() {}\n";
+    let (snapshot, items) = outline_for("outline.rs", source);
+    let item_start = source.find("Item").unwrap();
+
+    let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
     assert!(names.contains(&"数据"));
-    assert!(names.iter().filter(|name| **name == "build").count() == 2);
+    assert_eq!(names.iter().filter(|n| **n == "build").count(), 2);
     assert!(items.iter().any(|item| {
         item.name == "Item"
             && item.depth > 0
@@ -28,8 +31,30 @@ fn outline_preserves_nested_same_named_unicode_definitions() {
     assert!(
         items
             .iter()
-            .all(|item| { item.name_range.start.version() == snapshot.version() })
+            .all(|i| i.name_range.start.version() == snapshot.version())
     );
+
+    let struct_src = "pub struct DockData {\n    pub visible: bool,\n}\n";
+    let (_, items) = outline_for("outline.rs", struct_src);
+    let item = items
+        .into_iter()
+        .find(|i| i.name == "DockData")
+        .expect("结构体应出现在大纲中");
+    assert!(item.text.contains("DockData"));
+    assert!(
+        item.name_ranges
+            .iter()
+            .any(|r| &item.text[r.clone()] == "DockData")
+    );
+    assert!(item.highlight_ranges.iter().all(|(r, _)| {
+        item.text.is_char_boundary(r.start) && item.text.is_char_boundary(r.end)
+    }));
+    assert_eq!(
+        &struct_src[item.name_range.start.offset().get()..item.name_range.end.offset().get()],
+        "DockData"
+    );
+
+    assert!(outline_for("notes.txt", "标题\n").1.is_empty());
 }
 
 #[test]
@@ -48,13 +73,7 @@ fn latex_outline_preserves_section_hierarchy_and_title_locations() {
 \section*{参考文献}
 \end{document}
 ";
-    let (buffer, syntax) = parsed_syntax("report.tex", source);
-    let snapshot = buffer.snapshot();
-    let items = syntax.snapshot().outline(
-        0..snapshot.len_bytes().get(),
-        &snapshot,
-        &HighlightCache::new(),
-    );
+    let (snapshot, items) = outline_for("report.tex", source);
     let expected = [
         ("{上篇}", 0),
         ("{第一章}", 1),
@@ -77,87 +96,44 @@ fn latex_outline_preserves_section_hierarchy_and_title_locations() {
         assert!(
             item.highlight_ranges
                 .iter()
-                .any(|(range, capture)| range.start == 0 && capture.as_ref() == "text.title"),
+                .any(|(r, c)| r.start == 0 && c.as_ref() == "text.title"),
             "{title} 应使用标题高亮"
         );
     }
-    let formatted_title = &items[2];
+    let formatted = &items[2];
     assert!(
-        formatted_title
+        formatted
             .highlight_ranges
             .iter()
-            .any(|(range, capture)| {
-                capture.as_ref() == "function" && &formatted_title.text[range.clone()] == r"\textbf"
-            })
-    );
-}
-
-#[test]
-fn outline_text_captures_relative_name_and_highlights() {
-    let source = "pub struct DockData {\n    pub visible: bool,\n}\n";
-    let (buffer, syntax) = parsed_syntax("outline.rs", source);
-    let snapshot = buffer.snapshot();
-    let item = syntax
-        .snapshot()
-        .outline(
-            0..snapshot.len_bytes().get(),
-            &snapshot,
-            &HighlightCache::new(),
-        )
-        .into_iter()
-        .find(|item| item.name == "DockData")
-        .expect("结构体应出现在大纲中");
-
-    assert!(item.text.contains("DockData"));
-    assert!(
-        item.name_ranges
-            .iter()
-            .any(|range| &item.text[range.clone()] == "DockData")
-    );
-    assert!(item.highlight_ranges.iter().all(|(range, _)| {
-        item.text.is_char_boundary(range.start) && item.text.is_char_boundary(range.end)
-    }));
-    assert_eq!(
-        &source[item.name_range.start.offset().get()..item.name_range.end.offset().get()],
-        "DockData"
+            .any(|(r, c)| c.as_ref() == "function" && &formatted.text[r.clone()] == r"\textbf")
     );
 }
 
 #[test]
 fn outline_covers_markdown_and_html_injection_layers_in_source_coordinates() {
     let markdown = "# 文档\n\n```rust\nfn 初始化() {}\n```\n\n## 子节\n";
-    let (buffer, syntax) = parsed_syntax("README.md", markdown);
-    let snapshot = buffer.snapshot();
-    let items = syntax.snapshot().outline(
-        0..snapshot.len_bytes().get(),
-        &snapshot,
-        &HighlightCache::new(),
-    );
+    let (_, items) = outline_for("README.md", markdown);
     assert!(
         items
             .iter()
-            .any(|item| item.name == "文档" && item.language == "Markdown")
+            .any(|i| i.name == "文档" && i.language == "Markdown")
     );
-    let function_start = markdown.find("初始化").unwrap();
     let function = items
         .iter()
-        .find(|item| item.name == "初始化")
+        .find(|i| i.name == "初始化")
         .expect("围栏内 Rust 函数应出现在大纲中");
     assert_eq!(function.language, "Rust");
-    assert_eq!(function.name_range.start.offset().get(), function_start);
+    assert_eq!(
+        function.name_range.start.offset().get(),
+        markdown.find("初始化").unwrap()
+    );
     assert!(function.depth > 0);
 
     let html = "<main><section><h1>标题</h1></section></main>";
-    let (buffer, syntax) = parsed_syntax("index.html", html);
-    let snapshot = buffer.snapshot();
-    let items = syntax.snapshot().outline(
-        0..snapshot.len_bytes().get(),
-        &snapshot,
-        &HighlightCache::new(),
-    );
+    let (_, items) = outline_for("index.html", html);
     let section = items
         .iter()
-        .find(|item| item.name == "section")
+        .find(|i| i.name == "section")
         .expect("HTML 元素应出现在大纲中");
     assert_eq!(
         &html[section.name_range.start.offset().get()..section.name_range.end.offset().get()],
@@ -166,22 +142,6 @@ fn outline_covers_markdown_and_html_injection_layers_in_source_coordinates() {
     assert!(
         items
             .iter()
-            .any(|item| item.name == "h1" && item.depth > section.depth)
-    );
-}
-
-#[test]
-fn outline_is_empty_without_declared_query() {
-    let (buffer, syntax) = parsed_syntax("notes.txt", "标题\n");
-    let snapshot = buffer.snapshot();
-    assert!(
-        syntax
-            .snapshot()
-            .outline(
-                0..snapshot.len_bytes().get(),
-                &snapshot,
-                &HighlightCache::new()
-            )
-            .is_empty()
+            .any(|i| i.name == "h1" && i.depth > section.depth)
     );
 }

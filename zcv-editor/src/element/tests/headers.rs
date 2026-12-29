@@ -6,10 +6,9 @@ use std::{
 
 use gpui::{AppContext, Empty, MouseButton, TestAppContext};
 
-use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
+use zcv_language::LanguageRegistry;
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferOffset, MultiBufferRange};
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_text::{Buffer, BufferConfig};
 
 use super::{super::*, support::*};
 use crate::{
@@ -21,27 +20,15 @@ use crate::{
     view::EditorPresentation,
 };
 
-#[gpui::test]
-fn multibuffer_header_can_start_above_viewport(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let text = "引擎\n";
-    let source_text =
-        Buffer::from_text(text.to_owned(), BufferConfig::default()).expect("应创建源 Buffer");
-    let source = cx.new({
-        move |cx| {
-            LanguageBuffer::new(
-                source_text,
-                Some(FileHandle::new(
-                    PathBuf::from("文档/引擎.md"),
-                    FileDiskState::Historic,
-                )),
-                Arc::new(LanguageRegistry::new()),
-                cx,
-            )
-        }
-    });
+fn single_excerpt_multi(
+    abs_path: PathBuf,
+    display_path: PathBuf,
+    text: &str,
+    cx: &mut TestAppContext,
+) -> gpui::Entity<MultiBuffer> {
+    let source = lang_buffer(Some(abs_path), text, Arc::new(LanguageRegistry::new()), cx);
     let combined = cx.new(MultiBuffer::empty);
-    cx.update_entity(&combined, |combined, cx| {
+    combined.update(cx, |combined, cx| {
         combined.set_excerpts_for_path(
             vec![
                 ExcerptRange::new(
@@ -50,20 +37,27 @@ fn multibuffer_header_can_start_above_viewport(cx: &mut TestAppContext) {
                         MultiBufferOffset::ZERO,
                         MultiBufferOffset::new(text.len()),
                     )
-                    .expect("片段范围应有效")
+                    .unwrap()
                     .into(),
                     Vec::new(),
                 )
-                .with_display_path(PathBuf::from("文档/引擎.md")),
+                .with_display_path(display_path),
             ],
             cx,
         );
     });
     cx.run_until_parked();
+    combined
+}
 
-    let multi_snapshot = cx.update_entity(&combined, |combined, cx| combined.snapshot(cx));
-    let text_snapshot = multi_snapshot.clone();
-    let display_snapshot = project_display_snapshot(cx, multi_snapshot);
+#[gpui::test]
+fn multibuffer_header_can_start_above_viewport(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    let path = PathBuf::from("文档/引擎.md");
+    let combined = single_excerpt_multi(path.clone(), path, "引擎\n", cx);
+    let multi_snapshot = combined.update(cx, |combined, cx| combined.snapshot(cx));
+    let display_snapshot = project_display_snapshot(cx, multi_snapshot.clone());
+
     let window = cx.add_window(|_, _| Empty);
     window
         .update(cx, |_, window, cx| {
@@ -75,12 +69,11 @@ fn multibuffer_header_can_start_above_viewport(cx: &mut TestAppContext) {
                 margin: px(3.),
             };
             let gutter_bounds = Bounds::new(point(px(0.), px(0.)), size(dimensions.width, px(80.)));
-            // 文件标题占两行。视口从标题的第二行开始时，标题真实起点在
-            // viewport 上方一行；这是合法的负布局偏移，不能用 usize 相减。
+            // 视口从两行文件标题的第二行开始：起点位于 viewport 上方一行（合法负偏移）。
             let layout = layout_visible_lines(
                 display_snapshot,
                 None,
-                EditorPresentation::new(&text_snapshot, None),
+                EditorPresentation::new(&multi_snapshot, None),
                 None,
                 VisibleLineLayoutParams {
                     geometry: EditorGeometry {
@@ -115,38 +108,16 @@ fn multibuffer_header_can_start_above_viewport(cx: &mut TestAppContext) {
 #[gpui::test]
 fn sticky_buffer_header_follows_visible_excerpts(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let first_text = "a0\na1\na2\na3\na4\na5\na6\na7\n";
-    let first_buffer = Buffer::from_text(first_text.to_owned(), BufferConfig::default())
-        .expect("应创建第一个源 Buffer");
-    let first = cx.new(move |cx| {
-        LanguageBuffer::new(
-            first_buffer,
-            Some(FileHandle::new(
-                PathBuf::from("src/a.rs"),
-                FileDiskState::Historic,
-            )),
-            Arc::new(LanguageRegistry::new()),
-            cx,
-        )
-    });
-
-    let second_text = "b0\nb1\n";
-    let second_buffer = Buffer::from_text(second_text.to_owned(), BufferConfig::default())
-        .expect("应创建第二个源 Buffer");
-    let second = cx.new(move |cx| {
-        LanguageBuffer::new(
-            second_buffer,
-            Some(FileHandle::new(
-                PathBuf::from("src/b.rs"),
-                FileDiskState::Historic,
-            )),
-            Arc::new(LanguageRegistry::new()),
-            cx,
-        )
-    });
-
+    let registry = Arc::new(LanguageRegistry::new());
+    let first = lang_buffer(
+        Some(PathBuf::from("src/a.rs")),
+        "a0\na1\na2\na3\na4\na5\na6\na7\n",
+        registry.clone(),
+        cx,
+    );
+    let second = lang_buffer(Some(PathBuf::from("src/b.rs")), "b0\nb1\n", registry, cx);
     let combined = cx.new(MultiBuffer::empty);
-    cx.update_entity(&combined, |combined, cx| {
+    combined.update(cx, |combined, cx| {
         combined.set_excerpts_for_path(
             vec![
                 ExcerptRange::line_range(first.clone(), 0..2, cx),
@@ -158,12 +129,10 @@ fn sticky_buffer_header_follows_visible_excerpts(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
 
-    let snapshot = cx.update_entity(&combined, |combined, cx| combined.snapshot(cx));
-    let display = project_display_snapshot(cx, snapshot);
+    let snap = combined.update(cx, |c, cx| c.snapshot(cx));
+    let display = project_display_snapshot(cx, snap);
     let mut cursor = display.rows(DisplayRow::ZERO, display.line_count());
-    let rows: Vec<_> = iter::from_fn(|| cursor.next()).collect();
-    let blocks = rows
-        .iter()
+    let blocks: Vec<_> = iter::from_fn(|| cursor.next())
         .filter_map(|row| {
             row.block().map(|block| {
                 (
@@ -173,7 +142,7 @@ fn sticky_buffer_header_follows_visible_excerpts(cx: &mut TestAppContext) {
                 )
             })
         })
-        .collect::<Vec<_>>();
+        .collect();
     assert_eq!(
         blocks.iter().map(|(_, kind, _)| *kind).collect::<Vec<_>>(),
         vec![
@@ -236,37 +205,12 @@ fn file_header_right_click_opens_context_menu_and_copies_paths(cx: &mut TestAppC
     let abs_path = PathBuf::from(r"C:\workspace\src\main.rs");
     #[cfg(unix)]
     let abs_path = PathBuf::from("/workspace/src/main.rs");
-    let rel_path = PathBuf::from("src/main.rs");
-    let source_text = Buffer::from_text("fn main() {}\n".to_owned(), BufferConfig::default())
-        .expect("应创建源 Buffer");
-    let source = cx.new({
-        let abs_path = abs_path.clone();
-        move |cx| {
-            LanguageBuffer::new(
-                source_text,
-                Some(FileHandle::new(abs_path, FileDiskState::Historic)),
-                Arc::new(LanguageRegistry::new()),
-                cx,
-            )
-        }
-    });
-    let combined = cx.new(MultiBuffer::empty);
-    cx.update_entity(&combined, |combined, cx| {
-        combined.set_excerpts_for_path(
-            vec![
-                ExcerptRange::new(
-                    source,
-                    MultiBufferRange::new(MultiBufferOffset::ZERO, MultiBufferOffset::new(13))
-                        .expect("片段范围应有效")
-                        .into(),
-                    Vec::new(),
-                )
-                .with_display_path(rel_path.clone()),
-            ],
-            cx,
-        );
-    });
-    cx.run_until_parked();
+    let combined = single_excerpt_multi(
+        abs_path.clone(),
+        PathBuf::from("src/main.rs"),
+        "fn main() {}\n",
+        cx,
+    );
 
     let (_editor, cx) = cx.add_window_view(|_, cx| Editor::for_multi_buffer(combined, cx));
     cx.run_until_parked();
@@ -280,31 +224,27 @@ fn file_header_right_click_opens_context_menu_and_copies_paths(cx: &mut TestAppC
         gpui::Modifiers::default(),
     );
     cx.run_until_parked();
-
     assert!(
         cx.update(|_, cx| cx.read_from_clipboard()).is_none(),
         "右键文件头只应部署菜单，不应直接写入剪贴板"
     );
 
     // 菜单顺序：0=打开文件，1=复制绝对路径，2=复制相对路径，3=在系统文件管理器中打开。
-    cx.dispatch_action(zcv_actions::menu::SelectNext);
-    cx.dispatch_action(zcv_actions::menu::SelectNext);
-    cx.dispatch_action(zcv_actions::menu::Confirm);
-    cx.run_until_parked();
-    let copied_abs = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
-    assert_eq!(copied_abs.as_deref(), abs_path.to_str());
-
-    cx.simulate_mouse_down(
-        header_bounds.center(),
-        MouseButton::Right,
-        gpui::Modifiers::default(),
-    );
-    cx.run_until_parked();
-    cx.dispatch_action(zcv_actions::menu::SelectNext);
-    cx.dispatch_action(zcv_actions::menu::SelectNext);
-    cx.dispatch_action(zcv_actions::menu::SelectNext);
-    cx.dispatch_action(zcv_actions::menu::Confirm);
-    cx.run_until_parked();
-    let copied_rel = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
-    assert_eq!(copied_rel.as_deref(), Some("src/main.rs"));
+    for (steps, expected) in [(2, abs_path.to_str()), (3, Some("src/main.rs"))] {
+        if steps > 2 {
+            cx.simulate_mouse_down(
+                header_bounds.center(),
+                MouseButton::Right,
+                gpui::Modifiers::default(),
+            );
+            cx.run_until_parked();
+        }
+        for _ in 0..steps {
+            cx.dispatch_action(zcv_actions::menu::SelectNext);
+        }
+        cx.dispatch_action(zcv_actions::menu::Confirm);
+        cx.run_until_parked();
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(copied.as_deref(), expected);
+    }
 }

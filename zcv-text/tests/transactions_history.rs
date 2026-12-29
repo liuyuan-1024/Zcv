@@ -19,358 +19,103 @@ fn merge_metadata(description: &str) -> TransactionMetadata {
     metadata(description).with_merge_policy(TransactionMergePolicy::MergeWithPrevious)
 }
 
+fn insert(buf: &mut Buffer, offset: usize, text: &str, meta: TransactionMetadata) {
+    buf.edit([Edit::insert(b(offset), text).unwrap()], meta)
+        .unwrap();
+}
+
 #[test]
 fn edit_should_publish_position_map_and_subscription_patch() {
-    let mut buffer = buffer("abc def");
-    let subscription = buffer.subscribe();
-    let base = buffer.version();
-    buffer
-        .edit(
-            [
-                Edit::insert(b(3), "!".to_string()).unwrap(),
-                Edit::replace(range(4, 7), "XYZ".to_string()),
-            ],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    let changes = subscription.consume();
-
-    assert_eq!(buffer_text(&buffer), "abc! XYZ");
-    assert_eq!(changes.old_version(), Some(base));
-    assert_eq!(changes.new_version(), Some(buffer.version()));
-    assert_eq!(changes.patch().edits().len(), 2);
-    assert_eq!(changes.patch().edits()[0].old_range(), range(3, 3));
-    assert_eq!(changes.patch().edits()[0].new_range(), range(3, 4));
-    assert_eq!(changes.patch().edits()[1].old_range(), range(4, 7));
-    assert_eq!(changes.patch().edits()[1].new_range(), range(5, 8));
-}
-
-#[test]
-fn anchor_follows_continuous_edits_without_reinterpreting_coordinates() {
-    let mut buffer = buffer("abcd");
-    let mut anchor = Anchor::new(buffer.version(), b(2)).with_affinity(Affinity::After);
-
-    buffer
-        .edit(
-            [Edit::insert(b(2), "XY".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    anchor = Anchor::new(
-        buffer.version(),
-        anchor.resolve_in(&buffer.snapshot()).unwrap(),
+    let mut buf = buffer("abc def");
+    let sub = buf.subscribe();
+    let base = buf.version();
+    buf.edit(
+        [
+            Edit::insert(b(3), "!").unwrap(),
+            Edit::replace(range(4, 7), "XYZ"),
+        ],
+        TransactionMetadata::default(),
     )
-    .with_affinity(Affinity::After);
+    .unwrap();
+    let changes = sub.consume();
+
+    assert_eq!(buffer_text(&buf), "abc! XYZ");
+    assert_eq!(changes.old_version(), Some(base));
+    assert_eq!(changes.new_version(), Some(buf.version()));
+    let edits = changes.patch().edits();
+    assert_eq!(edits.len(), 2);
+    assert_eq!(
+        (edits[0].old_range(), edits[0].new_range()),
+        (range(3, 3), range(3, 4))
+    );
+    assert_eq!(
+        (edits[1].old_range(), edits[1].new_range()),
+        (range(4, 7), range(5, 8))
+    );
+}
+
+#[test]
+fn anchors_follow_continuous_and_multi_edit_transactions_with_affinity() {
+    // 连续编辑
+    let mut buf = buffer("abcd");
+    let mut anchor = Anchor::new(buf.version(), b(2)).with_affinity(Affinity::After);
+    insert(&mut buf, 2, "XY", TransactionMetadata::default());
+    anchor = Anchor::new(buf.version(), anchor.resolve_in(&buf.snapshot()).unwrap())
+        .with_affinity(Affinity::After);
     assert_eq!(anchor.offset(), b(4));
+    insert(&mut buf, 4, "!", TransactionMetadata::default());
+    assert_eq!(anchor.resolve_in(&buf.snapshot()).unwrap(), b(5));
+    assert_eq!(buf.version(), buf.snapshot().version());
+    assert_eq!(buffer_text(&buf), "abXY!cd");
 
-    buffer
-        .edit(
-            [Edit::insert(b(4), "!".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    let resolved = anchor.resolve_in(&buffer.snapshot()).unwrap();
-    assert_eq!(resolved, b(5));
-    assert_eq!(buffer.version(), buffer.snapshot().version());
-    assert_eq!(buffer_text(&buffer), "abXY!cd");
-}
-
-#[test]
-fn anchors_map_through_a_multi_edit_transaction_with_their_affinity() {
-    let mut buffer = buffer("abcdef");
-    let version = buffer.version();
-    let mut before_insert = Anchor::new(version, b(1)).with_affinity(Affinity::Before);
-    let mut after_insert = Anchor::new(version, b(1)).with_affinity(Affinity::After);
-    let mut before_replace = Anchor::new(version, b(3)).with_affinity(Affinity::Before);
-    let mut after_replace = Anchor::new(version, b(5)).with_affinity(Affinity::After);
-
-    buffer
-        .edit(
-            [
-                Edit::insert(b(1), "XY".to_string()).unwrap(),
-                Edit::replace(range(3, 5), "Z".to_string()),
-            ],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    let snapshot = buffer.snapshot();
-
-    for anchor in [
-        &mut before_insert,
-        &mut after_insert,
-        &mut before_replace,
-        &mut after_replace,
-    ] {
-        *anchor = Anchor::new(snapshot.version(), anchor.resolve_in(&snapshot).unwrap())
+    // 单事务多编辑 + 亲和度
+    let mut buf = buffer("abcdef");
+    let v = buf.version();
+    let mut anchors = [
+        (Anchor::new(v, b(1)).with_affinity(Affinity::Before), b(1)),
+        (Anchor::new(v, b(1)).with_affinity(Affinity::After), b(3)),
+        (Anchor::new(v, b(3)).with_affinity(Affinity::Before), b(5)),
+        (Anchor::new(v, b(5)).with_affinity(Affinity::After), b(6)),
+    ];
+    buf.edit(
+        [
+            Edit::insert(b(1), "XY").unwrap(),
+            Edit::replace(range(3, 5), "Z"),
+        ],
+        TransactionMetadata::default(),
+    )
+    .unwrap();
+    let snap = buf.snapshot();
+    assert_eq!(buffer_text(&buf), "aXYbcZf");
+    for (anchor, expected) in &mut anchors {
+        *anchor = Anchor::new(snap.version(), anchor.resolve_in(&snap).unwrap())
             .with_affinity(anchor.affinity());
-        assert_eq!(anchor.version(), snapshot.version());
+        assert_eq!(anchor.version(), snap.version());
+        assert_eq!(anchor.offset(), *expected);
     }
-
-    assert_eq!(buffer_text(&buffer), "aXYbcZf");
-    assert_eq!(before_insert.offset(), b(1), "贴前插入的锚点不跟随插入");
-    assert_eq!(after_insert.offset(), b(3), "贴后插入的锚点跟随插入");
-    assert_eq!(
-        before_replace.offset(),
-        b(5),
-        "替换起点前的锚点落在替换文本前"
-    );
-    assert_eq!(
-        after_replace.offset(),
-        b(6),
-        "替换终点后的锚点落在替换文本后"
-    );
 }
 
 #[test]
-fn failed_multi_edit_boundary_should_keep_transaction_atomic() {
-    let mut buffer = buffer("a🙂b");
-    let text = buffer_text(&buffer);
-    let version = buffer.version();
-    let err = buffer
+fn failed_multi_edit_boundary_and_large_transaction_reject_stay_atomic() {
+    // 非法 UTF-8 边界保证事务原子性
+    let mut buf = buffer("a🙂b");
+    let (text, version) = (buffer_text(&buf), buf.version());
+    let err = buf
         .edit(
             [
-                Edit::insert(buffer.len_bytes(), "!".to_string()).unwrap(),
-                Edit::insert(b(2), "x".to_string()).unwrap(),
+                Edit::insert(buf.len_bytes(), "!").unwrap(),
+                Edit::insert(b(2), "x").unwrap(),
             ],
             TransactionMetadata::default(),
         )
         .unwrap_err();
+    assert!(
+        matches!(err, TextError::Edit(EditError::RangeOutOfBounds { range }) if range.start() == b(2))
+    );
+    assert_eq!((buffer_text(&buf), buf.version()), (text, version));
 
-    assert!(matches!(
-        err,
-        TextError::Edit(EditError::RangeOutOfBounds { range }) if range.start() == b(2)
-    ));
-    assert_eq!(buffer_text(&buffer), text);
-    assert_eq!(buffer.version(), version);
-}
-
-#[test]
-fn undo_redo_should_restore_text_and_dirty_state_and_return_history_identity() {
-    let mut buffer = buffer("abc");
-    buffer
-        .edit([Edit::insert(b(1), "X").unwrap()], metadata("insert"))
-        .unwrap();
-    let selection_transaction_id = buffer
-        .current_history_transaction_id()
-        .expect("记录历史的事务应返回当前历史事务身份");
-    let saved_version = buffer.version();
-    buffer
-        .edit(
-            [Edit::insert(b(4), "!").unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-
-    assert_eq!(buffer_text(&buffer), "aXbc!");
-    assert!(buffer.snapshot().has_edits_since(saved_version).unwrap());
-    assert!(buffer.can_undo());
-
-    let undo = buffer.undo().unwrap().unwrap();
-    assert_eq!(buffer_text(&buffer), "aXbc");
-    assert!(!buffer.snapshot().has_edits_since(saved_version).unwrap());
-    assert_ne!(undo.transaction_id(), selection_transaction_id);
-
-    let redo = buffer.redo().unwrap().unwrap();
-    assert_eq!(buffer_text(&buffer), "aXbc!");
-    assert!(buffer.snapshot().has_edits_since(saved_version).unwrap());
-    assert_eq!(redo.transaction_id(), undo.transaction_id());
-}
-
-#[test]
-fn explicit_history_merge_should_return_one_canonical_identity_for_editor_selection_history() {
-    let mut buffer = buffer("");
-    let mut canonical_transaction_id = None;
-
-    for (index, text) in ["a", "b", "c"].into_iter().enumerate() {
-        let metadata = if index == 0 {
-            metadata("insert")
-        } else {
-            merge_metadata("insert")
-        };
-        buffer
-            .edit([Edit::insert(buffer.len_bytes(), text).unwrap()], metadata)
-            .unwrap();
-        let history_transaction_id = buffer
-            .current_history_transaction_id()
-            .expect("记录历史的事务应返回当前历史事务身份");
-        if let Some(expected) = canonical_transaction_id {
-            assert_eq!(history_transaction_id, expected);
-        } else {
-            canonical_transaction_id = Some(history_transaction_id);
-        }
-    }
-
-    assert_eq!(buffer_text(&buffer), "abc");
-    assert!(buffer.can_undo());
-
-    let undo = buffer.undo().unwrap().unwrap();
-    assert_eq!(buffer_text(&buffer), "");
-    assert_eq!(undo.transaction_id(), canonical_transaction_id.unwrap());
-
-    let redo = buffer.redo().unwrap().unwrap();
-    assert_eq!(buffer_text(&buffer), "abc");
-    assert_eq!(redo.transaction_id(), canonical_transaction_id.unwrap());
-}
-
-#[test]
-fn merged_transaction_undo_publishes_one_composed_change_batch() {
-    let mut buffer = buffer("ab");
-    let changes = buffer.subscribe();
-
-    buffer
-        .edit(
-            [Edit::insert(b(1), "z").unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    changes.consume();
-    for (range, replacement) in [(range(1, 2), "zh"), (range(1, 3), "中")] {
-        buffer
-            .edit(
-                [Edit::replace(range, replacement)],
-                TransactionMetadata::new(TransactionSource::Programmatic)
-                    .with_merge_policy(TransactionMergePolicy::MergeWithPrevious),
-            )
-            .unwrap();
-        changes.consume();
-    }
-
-    buffer.undo().unwrap().expect("合并事务应可撤销");
-    let undo_changes = changes.consume();
-
-    assert_eq!(buffer_text(&buffer), "ab");
-    assert_eq!(undo_changes.old_version(), Some(BufferVersion::new(3)));
-    assert_eq!(undo_changes.new_version(), Some(BufferVersion::new(6)));
-    assert_eq!(undo_changes.patch().edits().len(), 1);
-    assert_eq!(undo_changes.patch().edits()[0].old_range(), range(1, 4));
-    assert_eq!(undo_changes.patch().edits()[0].new_range(), range(1, 1));
-}
-
-#[test]
-fn merge_with_previous_after_undo_and_redo_replays_the_whole_node() {
-    let mut buffer = buffer("abc");
-    buffer
-        .edit([Edit::insert(b(3), "A").unwrap()], metadata("A"))
-        .unwrap();
-    buffer.undo().unwrap().expect("首次撤销应成功");
-    assert_eq!(buffer_text(&buffer), "abc");
-    buffer.redo().unwrap().expect("重做应成功");
-    assert_eq!(buffer_text(&buffer), "abcA");
-
-    // undo/redo 回放产生的编辑日志条目也必须保留逆编辑，才能参与后续合并；
-    // 否则合并节点会跨越没有逆编辑的区间，undo 将在回放时报 InvariantViolation。
-    buffer
-        .edit([Edit::insert(b(4), "B").unwrap()], merge_metadata("B"))
-        .unwrap();
-    assert_eq!(buffer_text(&buffer), "abcAB");
-
-    buffer
-        .undo()
-        .unwrap()
-        .expect("跨越回放区间的合并节点应可撤销");
-    assert_eq!(buffer_text(&buffer), "abc");
-}
-
-#[test]
-fn merge_with_previous_does_not_span_a_history_skipping_transaction() {
-    let mut buffer = buffer("abc");
-    buffer
-        .edit([Edit::insert(b(3), "A").unwrap()], metadata("A"))
-        .unwrap();
-    buffer
-        .edit(
-            [Edit::insert(b(4), "B").unwrap()],
-            TransactionMetadata::new(TransactionSource::Programmatic).without_history(),
-        )
-        .unwrap();
-
-    // 放弃历史的事务没有逆编辑；MergeWithPrevious 不能把它卷入历史节点。
-    buffer
-        .edit([Edit::insert(b(5), "C").unwrap()], merge_metadata("C"))
-        .unwrap();
-    assert_eq!(buffer_text(&buffer), "abcABC");
-
-    buffer
-        .undo()
-        .unwrap()
-        .expect("跨放弃历史区间的合并必须被拒绝，undo 只回退 C");
-    assert_eq!(buffer_text(&buffer), "abcAB");
-}
-
-#[test]
-fn default_transactions_should_stay_separate() {
-    let mut buffer = buffer("");
-    buffer
-        .edit(
-            [Edit::insert(ByteOffset::ZERO, "a").unwrap()],
-            metadata("insert"),
-        )
-        .unwrap();
-    buffer
-        .edit([Edit::delete(range(0, 1))], metadata("delete"))
-        .unwrap();
-
-    assert_eq!(buffer_text(&buffer), "");
-    assert!(buffer.can_undo());
-
-    buffer.undo().unwrap().unwrap();
-    assert_eq!(buffer_text(&buffer), "a");
-
-    buffer.undo().unwrap().unwrap();
-    assert_eq!(buffer_text(&buffer), "");
-}
-
-#[test]
-fn transaction_should_not_report_history_identity_when_history_is_disabled() {
-    let mut buffer = Buffer::from_text(
-        String::new(),
-        BufferConfig {
-            large_file: LargeFilePolicy {
-                max_undo_history: 0,
-                ..LargeFilePolicy::default()
-            },
-        },
-    )
-    .unwrap();
-
-    buffer
-        .edit(
-            [Edit::insert(ByteOffset::ZERO, "a").unwrap()],
-            metadata("insert"),
-        )
-        .unwrap();
-
-    assert!(buffer.current_history_transaction_id().is_none());
-    assert!(!buffer.can_undo());
-}
-
-#[test]
-fn editing_after_undo_creates_a_new_branch_and_redo_follows_the_latest_one() {
-    let mut buffer = buffer("a");
-
-    buffer
-        .edit(
-            [Edit::insert(b(1), "b").unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    buffer.undo().unwrap().unwrap();
-    buffer
-        .edit(
-            [Edit::insert(b(1), "c").unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    buffer.undo().unwrap().unwrap();
-
-    // 撤销后重新编辑形成分支；redo 沿最近创建的默认分支回放。
-    buffer.redo().unwrap().expect("应可 redo 默认分支");
-    assert_eq!(buffer_text(&buffer), "ac");
-}
-
-#[test]
-fn large_transaction_reject_policy_should_preserve_history_and_state() {
-    let mut buffer = Buffer::from_text(
+    // 大事务拒绝策略保留历史与状态
+    let mut buf = Buffer::from_text(
         "abc".to_string(),
         BufferConfig {
             large_file: LargeFilePolicy {
@@ -381,20 +126,153 @@ fn large_transaction_reject_policy_should_preserve_history_and_state() {
         },
     )
     .unwrap();
-    let version = buffer.version();
-
-    let err = buffer
+    let version = buf.version();
+    let err = buf
         .edit(
             [Edit::insert(b(3), "long").unwrap()],
             TransactionMetadata::default(),
         )
         .unwrap_err();
+    assert!(
+        matches!(err, TextError::Edit(EditError::PayloadTooLarge { size, limit }) if size > limit)
+    );
+    assert_eq!(
+        (buffer_text(&buf), buf.version(), buf.can_undo()),
+        ("abc".to_string(), version, false)
+    );
+}
 
-    assert!(matches!(
-        err,
-        TextError::Edit(EditError::PayloadTooLarge { size, limit }) if size > limit
-    ));
-    assert_eq!(buffer_text(&buffer), "abc");
-    assert_eq!(buffer.version(), version);
-    assert!(!buffer.can_undo());
+#[test]
+fn undo_redo_history_identity_branching_and_disabled_history() {
+    // 基本 undo/redo、脏状态与历史事务身份
+    let mut buf = buffer("abc");
+    insert(&mut buf, 1, "X", metadata("insert"));
+    let first_id = buf.current_history_transaction_id().unwrap();
+    let saved = buf.version();
+    insert(&mut buf, 4, "!", TransactionMetadata::default());
+    assert_eq!(buffer_text(&buf), "aXbc!");
+    assert!(buf.snapshot().has_edits_since(saved).unwrap());
+    assert!(buf.can_undo());
+
+    let undo = buf.undo().unwrap().unwrap();
+    assert_eq!(buffer_text(&buf), "aXbc");
+    assert!(!buf.snapshot().has_edits_since(saved).unwrap());
+    assert_ne!(undo.transaction_id(), first_id);
+
+    let redo = buf.redo().unwrap().unwrap();
+    assert_eq!(buffer_text(&buf), "aXbc!");
+    assert!(buf.snapshot().has_edits_since(saved).unwrap());
+    assert_eq!(redo.transaction_id(), undo.transaction_id());
+
+    // 默认事务各自独立
+    let mut buf = buffer("");
+    insert(&mut buf, 0, "a", metadata("insert"));
+    buf.edit([Edit::delete(range(0, 1))], metadata("delete"))
+        .unwrap();
+    assert_eq!(buffer_text(&buf), "");
+    buf.undo().unwrap().unwrap();
+    assert_eq!(buffer_text(&buf), "a");
+    buf.undo().unwrap().unwrap();
+    assert_eq!(buffer_text(&buf), "");
+
+    // 撤销后新编辑形成分支，redo 沿最新默认分支回放
+    let mut buf = buffer("a");
+    insert(&mut buf, 1, "b", TransactionMetadata::default());
+    buf.undo().unwrap().unwrap();
+    insert(&mut buf, 1, "c", TransactionMetadata::default());
+    buf.undo().unwrap().unwrap();
+    buf.redo().unwrap().unwrap();
+    assert_eq!(buffer_text(&buf), "ac");
+
+    // 禁用历史时不报告历史身份
+    let mut buf = Buffer::from_text(
+        String::new(),
+        BufferConfig {
+            large_file: LargeFilePolicy {
+                max_undo_history: 0,
+                ..LargeFilePolicy::default()
+            },
+        },
+    )
+    .unwrap();
+    insert(&mut buf, 0, "a", metadata("insert"));
+    assert!(buf.current_history_transaction_id().is_none());
+    assert!(!buf.can_undo());
+}
+
+#[test]
+fn explicit_history_merge_identity_and_composed_undo_batch() {
+    // 合并事务共享唯一历史身份
+    let mut buf = buffer("");
+    let mut canonical_id = None;
+    for (i, text) in ["a", "b", "c"].into_iter().enumerate() {
+        let meta = if i == 0 {
+            metadata("insert")
+        } else {
+            merge_metadata("insert")
+        };
+        let len = buf.len_bytes().get();
+        insert(&mut buf, len, text, meta);
+        let id = buf.current_history_transaction_id().unwrap();
+        assert_eq!(*canonical_id.get_or_insert(id), id);
+    }
+    assert_eq!(buffer_text(&buf), "abc");
+    assert_eq!(
+        buf.undo().unwrap().unwrap().transaction_id(),
+        canonical_id.unwrap()
+    );
+    assert_eq!(buffer_text(&buf), "");
+    assert_eq!(
+        buf.redo().unwrap().unwrap().transaction_id(),
+        canonical_id.unwrap()
+    );
+    assert_eq!(buffer_text(&buf), "abc");
+
+    // 合并事务 undo 发布单批组合变更
+    let mut buf = buffer("ab");
+    let changes = buf.subscribe();
+    insert(&mut buf, 1, "z", TransactionMetadata::default());
+    changes.consume();
+    for (r, repl) in [(range(1, 2), "zh"), (range(1, 3), "中")] {
+        buf.edit([Edit::replace(r, repl)], merge_metadata("ime"))
+            .unwrap();
+        changes.consume();
+    }
+    buf.undo().unwrap().unwrap();
+    let undo_changes = changes.consume();
+    assert_eq!(buffer_text(&buf), "ab");
+    assert_eq!(undo_changes.old_version(), Some(BufferVersion::new(3)));
+    assert_eq!(undo_changes.new_version(), Some(BufferVersion::new(6)));
+    assert_eq!(undo_changes.patch().edits().len(), 1);
+    assert_eq!(undo_changes.patch().edits()[0].old_range(), range(1, 4));
+    assert_eq!(undo_changes.patch().edits()[0].new_range(), range(1, 1));
+}
+
+#[test]
+fn merge_with_previous_across_replay_and_history_skipping_boundaries() {
+    // undo/redo 回放后的合并节点仍可整体撤销
+    let mut buf = buffer("abc");
+    insert(&mut buf, 3, "A", metadata("A"));
+    buf.undo().unwrap().unwrap();
+    assert_eq!(buffer_text(&buf), "abc");
+    buf.redo().unwrap().unwrap();
+    assert_eq!(buffer_text(&buf), "abcA");
+    insert(&mut buf, 4, "B", merge_metadata("B"));
+    assert_eq!(buffer_text(&buf), "abcAB");
+    buf.undo().unwrap().unwrap();
+    assert_eq!(buffer_text(&buf), "abc");
+
+    // MergeWithPrevious 不能跨越 without_history 事务
+    let mut buf = buffer("abc");
+    insert(&mut buf, 3, "A", metadata("A"));
+    insert(
+        &mut buf,
+        4,
+        "B",
+        TransactionMetadata::new(TransactionSource::Programmatic).without_history(),
+    );
+    insert(&mut buf, 5, "C", merge_metadata("C"));
+    assert_eq!(buffer_text(&buf), "abcABC");
+    buf.undo().unwrap().unwrap();
+    assert_eq!(buffer_text(&buf), "abcAB");
 }

@@ -1,15 +1,16 @@
 use std::collections::BTreeSet;
 
 use crate::{
+    HighlightSpan, SyntaxSnapshot,
     highlight_cache::HighlightCache,
     test_support::{parsed_syntax, rust_buffer},
 };
+use zcv_text::Snapshot;
 
-fn capture_names_for(path: &str, source: &str) -> BTreeSet<String> {
+fn highlights_for(path: &str, source: &str) -> (Snapshot, SyntaxSnapshot, Vec<HighlightSpan>) {
     let (buffer, syntax) = parsed_syntax(path, source);
     let snapshot = buffer.snapshot();
     let syntax = syntax.snapshot();
-    let names = syntax.capture_names();
     let spans = syntax.highlights(
         0..snapshot.len_bytes().get(),
         &snapshot,
@@ -21,35 +22,56 @@ fn capture_names_for(path: &str, source: &str) -> BTreeSet<String> {
             "{path} 的相邻高亮 span 不应重叠"
         );
     }
+    (snapshot, syntax, spans)
+}
+
+fn named_spans<'a>(
+    source: &'a str,
+    names: &'a [std::sync::Arc<str>],
+    spans: &[HighlightSpan],
+) -> Vec<(&'a str, &'a str)> {
+    spans
+        .iter()
+        .map(|span| {
+            (
+                names[span.capture as usize].as_ref(),
+                &source[span.range.clone()],
+            )
+        })
+        .collect()
+}
+
+fn capture_names_for(path: &str, source: &str) -> BTreeSet<String> {
+    let (_, syntax, spans) = highlights_for(path, source);
+    let names = syntax.capture_names();
     spans
         .iter()
         .map(|span| names[span.capture as usize].to_string())
         .collect()
 }
 
+fn assert_char_boundaries(source: &str, spans: &[HighlightSpan]) {
+    for span in spans {
+        assert!(source.is_char_boundary(span.range.start), "{span:?}");
+        assert!(source.is_char_boundary(span.range.end), "{span:?}");
+    }
+}
+
 #[test]
-fn latex_highlights_counter_and_length_arguments() {
-    let source = r"\ctexset{section={number=\chinese{section},indent=0pt}}
+fn latex_highlights_arguments_references_and_titles() {
+    let args_src = r"\ctexset{section={number=\chinese{section},indent=0pt}}
 \arabic{subsection}
 \setcounter{secnumdepth}{3}
 \setlength{\parindent}{2em}
 正文中的 2em 与 a=b
 \other{indent=0pt}
 ";
-    let (buffer, syntax) = parsed_syntax("report.tex", source);
-    let snapshot = buffer.snapshot();
-    let syntax = syntax.snapshot();
+    let (_, syntax, spans) = highlights_for("report.tex", args_src);
     let names = syntax.capture_names();
-    let spans = syntax.highlights(0..source.len(), &snapshot, &HighlightCache::new());
-    let arguments: Vec<_> = spans
-        .iter()
-        .filter_map(|span| {
-            let capture = names[span.capture as usize].as_ref();
-            matches!(capture, "variable.parameter" | "number" | "property")
-                .then(|| (capture, &source[span.range.clone()]))
-        })
+    let arguments: Vec<_> = named_spans(args_src, &names, &spans)
+        .into_iter()
+        .filter(|(c, _)| matches!(*c, "variable.parameter" | "number" | "property"))
         .collect();
-
     assert_eq!(
         arguments,
         [
@@ -65,11 +87,8 @@ fn latex_highlights_counter_and_length_arguments() {
             ("number", "2em"),
         ]
     );
-}
 
-#[test]
-fn latex_highlights_common_reference_and_declaration_arguments() {
-    let source = r"\documentclass{ctexart}
+    let refs_src = r"\documentclass{ctexart}
 \usepackage[margin=2cm]{geometry,hyperref}
 \title{开题报告}
 \newcommand{\mycmd}[1]{#1}
@@ -85,28 +104,12 @@ literal()
 \end{verbatim}
 \end{document}
 ";
-    let (buffer, syntax) = parsed_syntax("report.tex", source);
-    let snapshot = buffer.snapshot();
-    let syntax = syntax.snapshot();
+    let (_, syntax, spans) = highlights_for("report.tex", refs_src);
     let names = syntax.capture_names();
-    let spans = syntax.highlights(
-        0..snapshot.len_bytes().get(),
-        &snapshot,
-        &HighlightCache::new(),
-    );
-    let captures: Vec<_> = spans
-        .iter()
-        .map(|span| {
-            (
-                names[span.capture as usize].as_ref(),
-                &source[span.range.clone()],
-            )
-        })
-        .collect();
-
+    let captures = named_spans(refs_src, &names, &spans);
     let references: Vec<_> = captures
         .iter()
-        .filter_map(|&(capture, text)| (capture == "text.reference").then_some(text))
+        .filter_map(|&(c, t)| (c == "text.reference").then_some(t))
         .collect();
     assert_eq!(
         references,
@@ -137,133 +140,81 @@ literal()
     assert!(
         captures
             .iter()
-            .any(|&(capture, text)| { capture == "text.literal" && text.trim() == "literal()" })
+            .any(|&(c, t)| c == "text.literal" && t.trim() == "literal()")
     );
-    let body = source.find("正文").unwrap();
+    let body = refs_src.find("正文").unwrap();
     assert!(spans.iter().all(|span| !span.range.contains(&body)));
-}
 
-#[test]
-fn latex_title_highlights_stop_at_the_title_argument() {
-    let source = r"\section{选题依据}
+    let title_src = r"\section{选题依据}
 
 \subsection{研究背景、目的和意义}
 
 可见光通信（VLC）通过调制 LED 发射光强传递信息\citep{komine2004vlc}。
 ";
-    let (buffer, syntax) = parsed_syntax("report.tex", source);
-    let snapshot = buffer.snapshot();
-    let syntax = syntax.snapshot();
+    let (_, syntax, spans) = highlights_for("report.tex", title_src);
     let names = syntax.capture_names();
-    let spans = syntax.highlights(
-        0..snapshot.len_bytes().get(),
-        &snapshot,
-        &HighlightCache::new(),
-    );
-    let headings: Vec<_> = spans
-        .iter()
-        .filter(|span| names[span.capture as usize].as_ref() == "text.title")
-        .map(|span| &source[span.range.clone()])
+    let headings: Vec<_> = named_spans(title_src, &names, &spans)
+        .into_iter()
+        .filter_map(|(c, t)| (c == "text.title").then_some(t))
         .collect();
-
     assert_eq!(headings, ["{选题依据}", "{研究背景、目的和意义}"]);
 }
 
 #[test]
-fn jsonc_reference_parses_comments_before_and_inside_root() {
-    let source = "// 配置参考\n{\n  // 用户可覆盖\n  \"theme\": \"system\"\n}\n";
-    let (buffer, syntax) = parsed_syntax("settings.reference.jsonc", source);
-    let snapshot = buffer.snapshot();
-    let syntax = syntax.snapshot();
+fn jsonc_and_single_node_capture_rules() {
+    let jsonc = "// 配置参考\n{\n  // 用户可覆盖\n  \"theme\": \"system\"\n}\n";
+    let (_, syntax, spans) = highlights_for("settings.reference.jsonc", jsonc);
     assert!(!syntax.root_tree().unwrap().root_node().has_error());
     let names = syntax.capture_names();
     assert!(
-        syntax
-            .highlights(
-                0..snapshot.len_bytes().get(),
-                &snapshot,
-                &HighlightCache::new()
-            )
+        named_spans(jsonc, &names, &spans)
             .iter()
-            .any(|span| names[span.capture as usize].as_ref() == "comment")
-    );
-}
-
-#[test]
-fn double_capture_on_same_node_resolves_to_the_inner_span() {
-    // 同一节点命中多个 pattern（function_item 与 identifier 都覆盖函数名）：
-    // 归并扫描必须稳定产出内层 capture，且相邻 spans 不重叠。
-    let source = "fn main() {}\n";
-    let (buffer, syntax) = rust_buffer(source);
-    let snapshot = buffer.snapshot();
-    let syntax_snapshot = syntax.snapshot();
-    let names = syntax_snapshot.capture_names();
-    let spans = syntax_snapshot.highlights(
-        0..snapshot.len_bytes().get(),
-        &snapshot,
-        &HighlightCache::new(),
+            .any(|(c, _)| *c == "comment")
     );
 
-    let main = source.find("main").unwrap();
-    let covering = spans
-        .iter()
-        .filter(|span| span.range.start <= main && main < span.range.end)
-        .collect::<Vec<_>>();
+    // 同一节点命中多个 pattern（function_item 与 identifier 都覆盖函数名）：归并扫描须产出内层 capture。
+    let rust = "fn main() {}\n";
+    let (_, syntax, spans) = highlights_for("main.rs", rust);
+    let main = rust.find("main").unwrap();
+    let covering: Vec<_> = spans.iter().filter(|s| s.range.contains(&main)).collect();
     assert_eq!(covering.len(), 1, "函数名区间只应被一个 span 覆盖");
     assert_eq!(
-        names[covering[0].capture as usize].as_ref(),
-        "function.definition",
-        "同节点双捕获应解析为函数名 capture"
+        syntax.capture_names()[covering[0].capture as usize].as_ref(),
+        "function.definition"
     );
-    // 相邻 spans 无重叠（含同偏移 End/Start 邻接）。
-    for pair in spans.windows(2) {
-        assert!(
-            pair[0].range.end <= pair[1].range.start,
-            "相邻高亮 spans 不应重叠"
-        );
+
+    let unicode = "fn 问候() { let 文本 = \"你好\"; }\n";
+    let (snapshot, syntax, spans) = highlights_for("main.rs", unicode);
+    let names = syntax.capture_names();
+    let captures = named_spans(unicode, &names, &spans);
+    for expected in ["keyword", "function.definition", "string"] {
+        assert!(captures.iter().any(|(c, _)| *c == expected));
     }
-}
-
-#[test]
-fn highlights_rust_captures_in_unicode_text() {
-    let (buffer, syntax) = rust_buffer("fn 问候() { let 文本 = \"你好\"; }\n");
-    let snapshot = buffer.snapshot();
-    let syntax_snapshot = syntax.snapshot();
-    let names = syntax_snapshot.capture_names();
-    let spans = syntax_snapshot.highlights(
-        0..snapshot.len_bytes().get(),
-        &snapshot,
-        &HighlightCache::new(),
-    );
-
-    assert!(
-        spans
-            .iter()
-            .any(|span| names[span.capture as usize].as_ref() == "keyword")
-    );
-    assert!(
-        spans
-            .iter()
-            .any(|span| names[span.capture as usize].as_ref() == "function.definition")
-    );
-    assert!(
-        spans
-            .iter()
-            .any(|span| names[span.capture as usize].as_ref() == "string")
-    );
     assert!(
         spans
             .iter()
             .all(|span| span.range.end <= snapshot.len_bytes().get())
     );
+
+    let html = "<main><UserCard data-id=\"1\">你好</UserCard></main>\n";
+    let (_, syntax, spans) = highlights_for("index.html", html);
+    let component_start = "<main><".len();
+    assert!(
+        spans.iter().any(|span| {
+            syntax.capture_names()[span.capture as usize].as_ref() == "tag.component"
+                && span.range.contains(&component_start)
+        }),
+        "大写开头的 HTML 标签应识别为组件"
+    );
 }
 
 #[test]
-fn markdown_heading_at_fixed_byte_boundary_keeps_utf8_highlights() {
-    let source = format!("{}\n## 测试\n", "x".repeat(4091));
-    let heading = source.find("测试").unwrap();
+fn highlights_preserve_utf8_boundaries_across_chunks() {
+    // 跨固定字节边界（4095）的 Markdown 标题高亮与大纲范围。
+    let boundary_src = format!("{}\n## 测试\n", "x".repeat(4091));
+    let heading = boundary_src.find("测试").unwrap();
     assert_eq!(heading, 4095);
-    let (buffer, syntax) = parsed_syntax("README.md", &source);
+    let (buffer, syntax) = parsed_syntax("README.md", &boundary_src);
     let snapshot = buffer.snapshot();
     let syntax = syntax.snapshot();
     let cache = HighlightCache::new();
@@ -272,63 +223,46 @@ fn markdown_heading_at_fixed_byte_boundary_keeps_utf8_highlights() {
         .into_iter()
         .find(|item| item.name == "测试")
         .expect("跨字节边界的标题应进入大纲");
-
     for _ in 0..2 {
         let spans = syntax.highlights(heading..heading + "测试".len(), &snapshot, &cache);
         assert!(!spans.is_empty());
-        for span in spans {
-            assert!(source.is_char_boundary(span.range.start), "{span:?}");
-            assert!(source.is_char_boundary(span.range.end), "{span:?}");
-        }
+        assert_char_boundaries(&boundary_src, &spans);
         for (range, _) in &item.highlight_ranges {
             assert!(item.text.is_char_boundary(range.start), "{range:?}");
             assert!(item.text.is_char_boundary(range.end), "{range:?}");
         }
     }
-}
 
-#[test]
-fn highlights_span_adjacent_row_chunks() {
-    let source = format!("{}## 甲\n## 乙\n", "x\n".repeat(49));
-    let first = source.find('甲').unwrap();
-    let second = source.find('乙').unwrap();
-    let (buffer, syntax) = parsed_syntax("README.md", &source);
+    // 跨相邻行块查询保留两侧标题高亮。
+    let row_chunk_src = format!("{}## 甲\n## 乙\n", "x\n".repeat(49));
+    let first = row_chunk_src.find('甲').unwrap();
+    let second = row_chunk_src.find('乙').unwrap();
+    let (buffer, syntax) = parsed_syntax("README.md", &row_chunk_src);
     let snapshot = buffer.snapshot();
     let spans = syntax.snapshot().highlights(
         first..second + '乙'.len_utf8(),
         &snapshot,
         &HighlightCache::new(),
     );
-
     for name in [first, second] {
         assert!(
-            spans
-                .iter()
-                .any(|span| span.range.start <= name && name < span.range.end),
+            spans.iter().any(|s| s.range.contains(&name)),
             "跨行块查询应保留两侧标题的高亮"
         );
     }
-    for span in spans {
-        assert!(source.is_char_boundary(span.range.start));
-        assert!(source.is_char_boundary(span.range.end));
-    }
-}
+    assert_char_boundaries(&row_chunk_src, &spans);
 
-#[test]
-fn long_row_chunk_highlights_requested_rust_symbol() {
-    let source = format!("// {}\nfn 测试() {{}}\n", "x".repeat(70 * 1024));
-    let name = source.find("测试").unwrap();
-    let (buffer, syntax) = rust_buffer(&source);
+    // 超长单行后的 Rust 符号高亮。
+    let long_src = format!("// {}\nfn 测试() {{}}\n", "x".repeat(70 * 1024));
+    let name = long_src.find("测试").unwrap();
+    let (buffer, syntax) = rust_buffer(&long_src);
     let snapshot = buffer.snapshot();
     let spans =
         syntax
             .snapshot()
             .highlights(name..name + "测试".len(), &snapshot, &HighlightCache::new());
-
     assert!(spans.iter().any(|span| span.range.start == name));
-    assert!(spans.iter().all(|span| {
-        source.is_char_boundary(span.range.start) && source.is_char_boundary(span.range.end)
-    }));
+    assert_char_boundaries(&long_src, &spans);
 }
 
 #[test]
@@ -427,6 +361,11 @@ fn project_queries_highlight_representative_language_constructs() {
             &["comment", "keyword", "function", "variable", "number"],
         ),
         (
+            "script.ps1",
+            "$values = @(1, \"a\")\n",
+            &["array", "number", "string"],
+        ),
+        (
             "build.cmd",
             "@echo off\nREM 创建目录\nset \"OUT=dist\"\nif not exist \"%OUT%\" (\n  mkdir \"%OUT%\"\n)\n",
             &["comment", "keyword", "function", "variable", "string"],
@@ -490,164 +429,70 @@ fn project_queries_highlight_representative_language_constructs() {
 }
 
 #[test]
-fn powershell_array_assignment_keeps_nested_literal_captures() {
-    let captures = capture_names_for("script.ps1", "$values = @(1, \"a\")\n");
-    for expected in ["array", "number", "string"] {
-        assert!(
-            captures.contains(expected),
-            "PowerShell 数组赋值应产生 `{expected}`，实际为 {captures:?}"
-        );
-    }
-}
-
-#[test]
-fn markdown_inline_layer_overrides_block_highlights() {
-    let (buffer, syntax) = parsed_syntax("README.md", "普通 *强调* 和 **加粗**\n");
-    let snapshot = buffer.snapshot();
-    let syntax = syntax.snapshot();
-    assert!(
-        syntax
-            .layers_for_range(&snapshot, &(0..snapshot.len_bytes().get()))
-            .any(|layer| layer.language.name() == "Markdown Inline")
-    );
-    let names = syntax.capture_names();
-    let spans = syntax.highlights(
-        0..snapshot.len_bytes().get(),
-        &snapshot,
-        &HighlightCache::new(),
-    );
-    assert!(
-        spans
-            .iter()
-            .any(|span| names[span.capture as usize].as_ref() == "text.emphasis")
-    );
-    assert!(
-        spans
-            .iter()
-            .any(|span| names[span.capture as usize].as_ref() == "text.strong")
-    );
-}
-
-#[test]
-fn html_injects_css_and_javascript_layers() {
-    let source = "<style>.item { color: red; }</style><script>let value = 1;</script>";
-    let (buffer, syntax) = parsed_syntax("index.html", source);
-    let snapshot = buffer.snapshot();
-    let syntax = syntax.snapshot();
-    assert!(
-        syntax
-            .layers_for_range(&snapshot, &(0..snapshot.len_bytes().get()))
-            .any(|layer| layer.language.name() == "CSS")
-    );
-    assert!(
-        syntax
-            .layers_for_range(&snapshot, &(0..snapshot.len_bytes().get()))
-            .any(|layer| layer.language.name() == "JavaScript")
-    );
-    let names = syntax.capture_names();
-    let spans = syntax.highlights(
-        0..snapshot.len_bytes().get(),
-        &snapshot,
-        &HighlightCache::new(),
-    );
-    assert!(
-        spans
-            .iter()
-            .any(|span| names[span.capture as usize].as_ref() == "property")
-    );
-    assert!(
-        spans
-            .iter()
-            .any(|span| names[span.capture as usize].as_ref() == "keyword.declaration")
-    );
-}
-
-#[test]
-fn html_custom_components_have_component_highlights() {
-    let (buffer, syntax) = parsed_syntax(
-        "index.html",
-        "<main><UserCard data-id=\"1\">你好</UserCard></main>\n",
-    );
-    let snapshot = buffer.snapshot();
-    let syntax = syntax.snapshot();
-    let names = syntax.capture_names();
-    let spans = syntax.highlights(
-        0..snapshot.len_bytes().get(),
-        &snapshot,
-        &HighlightCache::new(),
-    );
-
-    let component_start = "<main><".len();
-    assert!(
-        spans.iter().any(|span| {
-            names[span.capture as usize].as_ref() == "tag.component"
-                && span.range.start <= component_start
-                && component_start < span.range.end
-        }),
-        "大写开头的 HTML 标签应识别为组件"
-    );
-}
-
-#[test]
-fn baseline_languages_inject_registered_nested_languages() {
-    for (path, source, expected) in [
-        ("main.c", "#define VALUE (1 + 2)\n", "C"),
+fn nested_language_injections_produce_layers_and_captures() {
+    let cases: &[(&str, &str, &[&str], &[&str])] = &[
+        (
+            "README.md",
+            "普通 *强调* 和 **加粗**\n",
+            &["Markdown Inline"],
+            &["text.emphasis", "text.strong"],
+        ),
+        (
+            "index.html",
+            "<style>.item { color: red; }</style><script>let value = 1;</script>",
+            &["CSS", "JavaScript"],
+            &["property", "keyword.declaration"],
+        ),
+        (
+            "styles.js",
+            "const styles = css`.item { color: red; }`;\n",
+            &["CSS"],
+            &["property"],
+        ),
+        ("main.c", "#define VALUE (1 + 2)\n", &["C"], &[]),
         (
             "main.cpp",
             "const char *query = R\"sql(SELECT name FROM users)sql\";\n",
-            "SQL",
+            &["SQL"],
+            &[],
         ),
         (
             "init.lua",
             "ffi.cdef[[int add(int left, int right);]]\n",
-            "C",
+            &["C"],
+            &[],
         ),
-    ] {
-        let (buffer, syntax) = parsed_syntax(path, source);
-        let snapshot = buffer.snapshot();
-        assert!(
-            syntax
-                .snapshot()
-                .layers_for_range(&snapshot, &(0..snapshot.len_bytes().get()))
-                .any(|layer| layer.language.name() == expected),
-            "{path} 应注入 {expected}"
-        );
-    }
-}
+    ];
 
-#[test]
-fn javascript_tagged_template_injects_css_highlights() {
-    let source = "const styles = css`.item { color: red; }`;\n";
-    let (buffer, syntax) = parsed_syntax("styles.js", source);
-    let snapshot = buffer.snapshot();
-    let syntax = syntax.snapshot();
-    assert!(
-        syntax
-            .layers_for_range(&snapshot, &(0..snapshot.len_bytes().get()))
-            .any(|layer| layer.language.name() == "CSS")
-    );
-    let names = syntax.capture_names();
-    let spans = syntax.highlights(
-        0..snapshot.len_bytes().get(),
-        &snapshot,
-        &HighlightCache::new(),
-    );
-    assert!(
-        spans
-            .iter()
-            .any(|span| names[span.capture as usize].as_ref() == "property")
-    );
+    for (path, source, expected_layers, expected_captures) in cases {
+        let (snapshot, syntax, spans) = highlights_for(path, source);
+        let full = 0..snapshot.len_bytes().get();
+        for layer in *expected_layers {
+            assert!(
+                syntax
+                    .layers_for_range(&snapshot, &full)
+                    .any(|l| l.language.name() == *layer),
+                "{path} 应注入 {layer}"
+            );
+        }
+        let names = syntax.capture_names();
+        for capture in *expected_captures {
+            assert!(
+                spans
+                    .iter()
+                    .any(|s| names[s.capture as usize].as_ref() == *capture),
+                "{path} 注入层应产生 `{capture}`"
+            );
+        }
+    }
 }
 
 #[test]
 fn bibtex_highlights_fields_and_recovers_from_an_incomplete_entry() {
     let fixture = include_str!("../../tests/fixtures/references.bib");
     for source in [fixture, fixture.trim_end_matches(['\n', ')'])] {
-        let (buffer, syntax) = parsed_syntax("references.bib", source);
-        let text = buffer.snapshot();
-        let syntax = syntax.snapshot();
+        let (_, syntax, spans) = highlights_for("references.bib", source);
         let names = syntax.capture_names();
-        let spans = syntax.highlights(0..source.len(), &text, &HighlightCache::new());
         for (fragment, capture) in [
             ("@article", "keyword"),
             ("zhang2026", "label"),

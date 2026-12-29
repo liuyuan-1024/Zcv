@@ -1,7 +1,6 @@
 use super::*;
 use std::{fs, thread};
 
-/// 测试语义只关心路径层级；
 /// 将简写路径锚定到当前目录，避免把 Unix 根路径误当作 Windows 上的绝对路径。
 fn test_absolute_path(path: &str) -> PathBuf {
     let path = PathBuf::from(path);
@@ -18,75 +17,91 @@ fn test_absolute_path(path: &str) -> PathBuf {
     }
 }
 
-fn rescan(path: &str) -> PathEvent {
+fn event(path: &str, kind: PathEventKind) -> PathEvent {
     PathEvent {
         path: absolute_event_path(test_absolute_path(path)),
-        kind: Some(PathEventKind::Rescan),
+        kind: Some(kind),
     }
+}
+
+fn rescan(path: &str) -> PathEvent {
+    event(path, PathEventKind::Rescan)
 }
 
 fn changed(path: &str) -> PathEvent {
-    PathEvent {
-        path: absolute_event_path(test_absolute_path(path)),
-        kind: Some(PathEventKind::Changed),
-    }
+    event(path, PathEventKind::Changed)
+}
+
+fn os_watch_users(path: &Path) -> Option<usize> {
+    let canonical = canonical_watch_path(path);
+    let case_sensitive = platform::path_case_sensitive(&canonical).unwrap();
+    let owner_key = WatchKey::for_path(&canonical, !case_sensitive);
+    global_watcher()
+        .state
+        .lock()
+        .unwrap()
+        .path_registrations
+        .0
+        .get(&owner_key)
+        .map(|registration| registration.os_watch_users)
+}
+
+fn canonical_tempdir() -> (tempfile::TempDir, PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = AbsolutePathBuf::canonicalize(temp.path())
+        .unwrap()
+        .into_path_buf();
+    (temp, root)
+}
+
+fn block_on_with_timeout<T>(
+    future: impl std::future::Future<Output = Option<T>>,
+    timeout: Duration,
+) -> Option<T> {
+    futures::executor::block_on(async {
+        let future = std::pin::pin!(future);
+        let timer = std::pin::pin!(sleep_async(timeout));
+        match futures::future::select(future, timer).await {
+            futures::future::Either::Left((value, _)) => value,
+            futures::future::Either::Right(((), _)) => None,
+        }
+    })
 }
 
 #[test]
-fn test_watch_key_exact_vs_folded() {
+fn watch_key_and_path_matching() {
     let mixed = Path::new("/Repo/Proj");
     let lower = Path::new("/repo/proj");
 
-    // Folded 键忽略大小写
     assert_eq!(WatchKey::folded(mixed), WatchKey::folded(lower));
-    // Exact 键区分大小写
     assert_ne!(WatchKey::exact(mixed), WatchKey::exact(lower));
-    // Exact 和 Folded 是不同的键空间
     assert_ne!(WatchKey::exact(mixed), WatchKey::folded(mixed));
-}
-
-#[test]
-fn path_event_rejects_relative_paths() {
-    assert!(PathEvent::new(PathBuf::from("relative/file.txt"), None).is_err());
-}
-
-#[test]
-fn test_folded_path_preserves_component_boundaries() {
-    assert_eq!(
-        WatchKey::folded(Path::new("/Repo/Proj")),
-        WatchKey::folded(Path::new("/repo/proj"))
-    );
     assert_ne!(
-        WatchKey::folded(Path::new("/repo/proj")),
+        WatchKey::folded(lower),
         WatchKey::folded(Path::new("/repo/project"))
     );
     assert_ne!(
-        WatchKey::folded(Path::new("/repo/proj")),
+        WatchKey::folded(lower),
         WatchKey::folded(Path::new("/repo/proj-child"))
     );
-}
+    assert!(PathEvent::new(PathBuf::from("relative/file.txt"), None).is_err());
 
-#[test]
-fn test_case_insensitive_event_path_uses_watched_root_spelling() {
-    let root = Path::new("/Repo/Proj");
     let event_path = Path::new("/repo/proj/src/Main.rs");
-
     assert_eq!(
-        path_relative_to_root(event_path, root, true),
+        path_relative_to_root(event_path, mixed, true),
         Some(PathBuf::from("/Repo/Proj/src/Main.rs"))
     );
-    assert_eq!(path_relative_to_root(event_path, root, false), None);
+    assert_eq!(path_relative_to_root(event_path, mixed, false), None);
 }
 
 #[test]
 fn rescan_event_keeps_affected_subtree_and_pathless_rescans_cover_root() {
     let root = test_absolute_path("/watch-root");
-    let subtree = root.join("nested");
     let (signal_tx, _) = async_channel::unbounded();
     let pending = Arc::new(Mutex::new(Vec::new()));
 
     let scoped = notify::Event::new(EventKind::Other)
-        .add_path(subtree.clone())
+        .add_path(root.join("nested"))
         .set_flag(notify::event::Flag::Rescan);
     push_notify_event(&signal_tx, &pending, &root, false, &scoped);
     assert_eq!(
@@ -103,63 +118,54 @@ fn rescan_event_keeps_affected_subtree_and_pathless_rescans_cover_root() {
 }
 
 #[test]
-fn test_coalesce_rescans() {
-    // 子路径 Rescan 被 pending 中的祖先覆盖
-    let mut pending = vec![rescan("/root")];
-    let mut events = vec![rescan("/root/child"), rescan("/root/child/grandchild")];
-    coalesce_pending_rescans(&mut pending, &mut events);
-    assert_eq!(pending, vec![rescan("/root")]);
-    assert!(events.is_empty());
-
-    // 新祖先 Rescan 替换 pending 中的子 Rescan
-    let mut pending = vec![changed("/other"), rescan("/root/child")];
-    let mut events = vec![rescan("/root")];
-    coalesce_pending_rescans(&mut pending, &mut events);
-    assert_eq!(pending, vec![changed("/other")]);
-    assert_eq!(events, vec![rescan("/root")]);
+fn coalesce_pending_rescans_cases() {
+    let cases = [
+        // 子路径 Rescan 被 pending 中的祖先覆盖
+        (
+            vec![rescan("/root")],
+            vec![rescan("/root/child"), rescan("/root/child/grandchild")],
+            vec![rescan("/root")],
+            vec![],
+        ),
+        // 新祖先 Rescan 替换 pending 中的子 Rescan
+        (
+            vec![changed("/other"), rescan("/root/child")],
+            vec![rescan("/root")],
+            vec![changed("/other")],
+            vec![rescan("/root")],
+        ),
+        // 同一 batch 内祖先覆盖子路径
+        (
+            vec![],
+            vec![rescan("/root/child"), rescan("/root")],
+            vec![],
+            vec![rescan("/root")],
+        ),
+        // 不相交 Rescan 各自保留
+        (
+            vec![rescan("/root-a")],
+            vec![rescan("/root-b")],
+            vec![rescan("/root-a")],
+            vec![rescan("/root-b")],
+        ),
+    ];
+    for (mut pending, mut events, expected_pending, expected_events) in cases {
+        coalesce_pending_rescans(&mut pending, &mut events);
+        assert_eq!(pending, expected_pending);
+        assert_eq!(events, expected_events);
+    }
 }
 
 #[test]
-fn test_ancestor_rescan_replaces_descendant_in_batch() {
-    // 同一 batch 内先后出现的 Rescan，祖先应覆盖子路径
-    let mut pending = vec![];
-    let mut events = vec![rescan("/root/child"), rescan("/root")];
-    coalesce_pending_rescans(&mut pending, &mut events);
-    assert_eq!(events, vec![rescan("/root")]);
-}
-
-#[test]
-fn test_unrelated_rescans_are_preserved() {
-    let mut pending = vec![rescan("/root-a")];
-    let mut events = vec![rescan("/root-b")];
-    coalesce_pending_rescans(&mut pending, &mut events);
-    assert_eq!(pending, vec![rescan("/root-a")]);
-    assert_eq!(events, vec![rescan("/root-b")]);
-}
-
-#[test]
-fn test_extend_sorted_dedup() {
+fn extend_sorted_dedups_and_preserves_structural_and_rescan_hints() {
     let mut dst = vec![changed("/a"), changed("/c")];
-    let new = vec![changed("/b"), changed("/c")];
-    extend_sorted(&mut dst, new);
+    extend_sorted(&mut dst, vec![changed("/b"), changed("/c")]);
     assert_eq!(dst, vec![changed("/a"), changed("/b"), changed("/c")]);
-}
 
-#[test]
-fn test_extend_sorted_keeps_entries_after_replaced_path() {
-    let mut dst = vec![changed("/a"), changed("/b"), changed("/c")];
-    let new = vec![changed("/b")];
-    extend_sorted(&mut dst, new);
+    extend_sorted(&mut dst, vec![changed("/b")]);
     assert_eq!(dst, vec![changed("/a"), changed("/b"), changed("/c")]);
-}
 
-#[test]
-fn coalescing_preserves_structural_and_rescan_hints() {
-    let created = PathEvent::new(
-        test_absolute_path("/root/batch.txt"),
-        Some(PathEventKind::Created),
-    )
-    .unwrap();
+    let created = event("/root/batch.txt", PathEventKind::Created);
     let mut same_batch = Vec::new();
     extend_sorted(
         &mut same_batch,
@@ -167,13 +173,7 @@ fn coalescing_preserves_structural_and_rescan_hints() {
     );
     assert_eq!(same_batch, vec![created]);
 
-    let mut pending = vec![
-        PathEvent::new(
-            test_absolute_path("/root/new.txt"),
-            Some(PathEventKind::Created),
-        )
-        .unwrap(),
-    ];
+    let mut pending = vec![event("/root/new.txt", PathEventKind::Created)];
     extend_sorted(&mut pending, vec![changed("/root/new.txt")]);
     assert_eq!(pending[0].kind, Some(PathEventKind::Created));
 
@@ -181,24 +181,12 @@ fn coalescing_preserves_structural_and_rescan_hints() {
     extend_sorted(&mut pending, vec![changed("/root/new.txt")]);
     assert_eq!(pending[0].kind, Some(PathEventKind::Rescan));
 
-    let mut pending = vec![
-        PathEvent::new(
-            test_absolute_path("/root/replaced.txt"),
-            Some(PathEventKind::Removed),
-        )
-        .unwrap(),
-    ];
+    let mut replaced = vec![event("/root/replaced.txt", PathEventKind::Removed)];
     extend_sorted(
-        &mut pending,
-        vec![
-            PathEvent::new(
-                test_absolute_path("/root/replaced.txt"),
-                Some(PathEventKind::Created),
-            )
-            .unwrap(),
-        ],
+        &mut replaced,
+        vec![event("/root/replaced.txt", PathEventKind::Created)],
     );
-    assert_eq!(pending[0].kind, Some(PathEventKind::Rescan));
+    assert_eq!(replaced[0].kind, Some(PathEventKind::Rescan));
 }
 
 #[test]
@@ -207,7 +195,7 @@ fn path_case_sensitivity_matches_existing_directory() {
     let first = temp.path().join("ZcvCaseProbe");
     fs::create_dir(&first).unwrap();
     let second = temp.path().join("zcvcaseprobe");
-    let expected_case_sensitive = match fs::create_dir(&second) {
+    let expected = match fs::create_dir(&second) {
         Ok(()) => {
             fs::remove_dir(&second).unwrap();
             true
@@ -217,45 +205,83 @@ fn path_case_sensitivity_matches_existing_directory() {
     };
     fs::remove_dir(&first).unwrap();
 
-    let case_sensitive = platform::path_case_sensitive(temp.path()).unwrap();
-    assert_eq!(case_sensitive, expected_case_sensitive);
+    assert_eq!(
+        platform::path_case_sensitive(temp.path()).unwrap(),
+        expected
+    );
 }
 
 #[test]
-fn test_fs_watcher_basic_lifecycle() {
-    let watcher = FsWatcher::new();
+fn fs_watcher_lifecycle_pending_path_and_canonical_registration() {
     let temp = tempfile::tempdir().unwrap();
+    let watcher = FsWatcher::new();
 
-    // add/remove 一个存在的目录
-    assert!(watcher.add(temp.path()).is_ok());
-    assert!(watcher.remove(temp.path()).is_ok());
+    // 存在的目录应以规范化路径注册
+    watcher.add(temp.path()).unwrap();
+    let canonical = canonical_watch_path(temp.path());
+    {
+        let registrations = watcher.registrations.lock().unwrap();
+        let has = |path: &Path| {
+            registrations.contains_key(&WatchKey::exact(path))
+                || registrations.contains_key(&WatchKey::folded(path))
+        };
+        assert!(has(&canonical));
+        if canonical != temp.path() {
+            assert!(!has(temp.path()), "非规范路径不应成为注册键");
+        }
+    }
+    watcher.remove(temp.path()).unwrap();
+
+    // 不存在的路径进入 pending 轮询并可立即取消
+    let nonexistent = temp.path().join("nonexistent");
+    watcher.add(&nonexistent).unwrap();
+    watcher.remove(&nonexistent).unwrap();
+
+    // 释放 watcher 后关闭事件流
+    let mut events = watcher.watch(Duration::ZERO);
+    drop(watcher);
+    assert!(futures::executor::block_on(events.next()).is_none());
 }
 
 #[test]
-fn child_registration_survives_removal_of_parent_in_same_watcher() {
+fn parent_os_watch_survives_until_last_child_registration_leaves() {
     let temp = tempfile::tempdir().unwrap();
     let child = temp.path().join("child");
     fs::create_dir(&child).unwrap();
-    let watcher = FsWatcher::new();
 
+    // 同一 watcher 内移除父目录，子路径仍保留父目录的 OS 监听
+    let watcher = FsWatcher::new();
     watcher.add(temp.path()).unwrap();
     watcher.add(&child).unwrap();
     assert_eq!(watcher.registrations.lock().unwrap().len(), 2);
     watcher.remove(temp.path()).unwrap();
     assert_eq!(watcher.registrations.lock().unwrap().len(), 1);
-
-    let canonical_parent = canonical_watch_path(temp.path());
-    let case_sensitive = platform::path_case_sensitive(&canonical_parent).unwrap();
-    let owner_key = WatchKey::for_path(&canonical_parent, !case_sensitive);
-    let state = global_watcher().state.lock().unwrap();
     assert_eq!(
-        state
-            .path_registrations
-            .0
-            .get(&owner_key)
-            .map(|registration| registration.os_watch_users),
+        os_watch_users(temp.path()),
         Some(1),
         "子路径的逻辑注册必须保留父目录的 OS 监听"
+    );
+    drop(watcher);
+
+    // 跨 watcher 交叠订阅，直到最后一个子订阅释放才撤销 OS 监听
+    let parent_watcher = FsWatcher::new();
+    let child_watcher = FsWatcher::new();
+    parent_watcher.add(temp.path()).unwrap();
+    child_watcher.add(&child).unwrap();
+    assert_eq!(os_watch_users(temp.path()), Some(2));
+
+    drop(parent_watcher);
+    assert_eq!(
+        os_watch_users(temp.path()),
+        Some(1),
+        "子项目仍借用父目录的 OS 监听"
+    );
+
+    drop(child_watcher);
+    assert_eq!(
+        os_watch_users(temp.path()),
+        None,
+        "最后一个订阅释放后撤销 OS 监听"
     );
 }
 
@@ -265,17 +291,15 @@ fn concurrent_add_of_same_path_keeps_one_registration() {
     let root = temp.path().to_path_buf();
     let watcher = Arc::new(FsWatcher::new());
     let start = Arc::new(std::sync::Barrier::new(8));
-    let threads = (0..8)
+    let threads: Vec<_> = (0..8)
         .map(|_| {
-            let watcher = watcher.clone();
-            let root = root.clone();
-            let start = start.clone();
+            let (watcher, root, start) = (watcher.clone(), root.clone(), start.clone());
             thread::spawn(move || {
                 start.wait();
                 watcher.add(&root).unwrap();
             })
         })
-        .collect::<Vec<_>>();
+        .collect();
     for thread in threads {
         thread.join().unwrap();
     }
@@ -297,43 +321,34 @@ fn concurrent_add_of_same_path_keeps_one_registration() {
 }
 
 #[test]
-fn overlapping_watchers_keep_parent_os_watch_until_last_child_closes() {
-    let temp = tempfile::tempdir().unwrap();
-    let child = temp.path().join("child");
-    fs::create_dir(&child).unwrap();
-    let parent_watcher = FsWatcher::new();
-    let child_watcher = FsWatcher::new();
-    parent_watcher.add(temp.path()).unwrap();
-    child_watcher.add(&child).unwrap();
-
-    let canonical_parent = canonical_watch_path(temp.path());
-    let case_sensitive = platform::path_case_sensitive(&canonical_parent).unwrap();
-    let owner_key = WatchKey::for_path(&canonical_parent, !case_sensitive);
-    let users = || {
-        let state = global_watcher().state.lock().unwrap();
-        state
-            .path_registrations
-            .0
-            .get(&owner_key)
-            .map(|registration| registration.os_watch_users)
-    };
-    assert_eq!(users(), Some(2));
-
-    drop(parent_watcher);
-    assert_eq!(users(), Some(1), "子项目仍借用父目录的 OS 监听");
-
-    drop(child_watcher);
-    assert_eq!(users(), None, "最后一个订阅释放后撤销 OS 监听");
+fn watch_stream_delivery_and_latency_coalescing() {
+    let cases = [
+        (
+            Duration::ZERO,
+            vec![vec![changed("/root/settings.json")]],
+            vec![changed("/root/settings.json")],
+        ),
+        (
+            Duration::from_millis(10),
+            vec![vec![changed("/root/a.json")], vec![changed("/root/b.json")]],
+            vec![changed("/root/a.json"), changed("/root/b.json")],
+        ),
+    ];
+    for (latency, batches, expected) in cases {
+        let watcher = FsWatcher::new();
+        let mut events = watcher.watch(latency);
+        for batch in batches {
+            enqueue_path_events(&watcher.signal_tx, &watcher.pending_path_events, batch);
+        }
+        assert_eq!(futures::executor::block_on(events.next()), Some(expected));
+    }
 }
 
 // 真实 OS 事件依赖宿主权限与调度；单独运行以验证交叠项目的监听生命周期。
 #[test]
 #[ignore]
 fn child_watcher_receives_changes_after_parent_watcher_closes() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = AbsolutePathBuf::canonicalize(temp.path())
-        .unwrap()
-        .into_path_buf();
+    let (_temp, root) = canonical_tempdir();
     let child = root.join("child");
     fs::create_dir(&child).unwrap();
     let parent_watcher = FsWatcher::new();
@@ -355,10 +370,7 @@ fn child_watcher_receives_changes_after_parent_watcher_closes() {
 #[test]
 #[ignore]
 fn real_file_change_reaches_registered_watcher() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = AbsolutePathBuf::canonicalize(temp.path())
-        .unwrap()
-        .into_path_buf();
+    let (_temp, root) = canonical_tempdir();
     let nested = root.join("nested");
     fs::create_dir(&nested).unwrap();
     let watcher = FsWatcher::new();
@@ -377,11 +389,8 @@ fn real_file_change_reaches_registered_watcher() {
 #[test]
 #[ignore]
 fn pending_directory_receives_native_changes_after_creation() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = AbsolutePathBuf::canonicalize(temp.path())
-        .unwrap()
-        .into_path_buf()
-        .join("pending");
+    let (_temp, root) = canonical_tempdir();
+    let root = root.join("pending");
     let watcher = FsWatcher::new();
     let mut events = watcher.watch(Duration::ZERO);
     watcher.add(&root).unwrap();
@@ -405,105 +414,4 @@ fn pending_directory_receives_native_changes_after_creation() {
         Duration::from_secs(8),
     )
     .expect("等待路径出现或后续原生文件事件超时");
-}
-
-#[test]
-fn test_fs_watcher_pending_path() {
-    let watcher = FsWatcher::new();
-    let temp = tempfile::tempdir().unwrap();
-    let nonexistent = temp.path().join("nonexistent");
-
-    // 添加不存在的路径——应启动 pending 轮询
-    assert!(watcher.add(&nonexistent).is_ok());
-
-    // 立刻移除——应取消 pending
-    assert!(watcher.remove(&nonexistent).is_ok());
-}
-
-#[test]
-fn test_fs_watcher_closes_event_stream_on_drop() {
-    let watcher = FsWatcher::new();
-    let mut events = watcher.watch(Duration::ZERO);
-
-    drop(watcher);
-
-    assert!(futures::executor::block_on(events.next()).is_none());
-}
-
-fn block_on_with_timeout<T>(
-    future: impl std::future::Future<Output = Option<T>>,
-    timeout: Duration,
-) -> Option<T> {
-    futures::executor::block_on(async {
-        let future = std::pin::pin!(future);
-        let timer = std::pin::pin!(sleep_async(timeout));
-        match futures::future::select(future, timer).await {
-            futures::future::Either::Left((value, _)) => value,
-            futures::future::Either::Right(((), _)) => None,
-        }
-    })
-}
-
-/// latency 窗口内到达的事件因缓冲非空不再发信号，应合并为同一批次。
-#[test]
-fn watch_stream_coalesces_events_within_latency() {
-    let watcher = FsWatcher::new();
-    let mut events = watcher.watch(Duration::from_millis(10));
-
-    enqueue_path_events(
-        &watcher.signal_tx,
-        &watcher.pending_path_events,
-        vec![changed("/root/a.json")],
-    );
-    enqueue_path_events(
-        &watcher.signal_tx,
-        &watcher.pending_path_events,
-        vec![changed("/root/b.json")],
-    );
-
-    assert_eq!(
-        futures::executor::block_on(events.next()),
-        Some(vec![changed("/root/a.json"), changed("/root/b.json")])
-    );
-}
-
-/// 事件入队后，订阅应立即交付包含该事件的批次（latency 为零表示不合并）。
-#[test]
-fn watch_stream_delivers_enqueued_batch() {
-    let watcher = FsWatcher::new();
-    let mut events = watcher.watch(Duration::ZERO);
-
-    enqueue_path_events(
-        &watcher.signal_tx,
-        &watcher.pending_path_events,
-        vec![changed("/root/settings.json")],
-    );
-
-    assert_eq!(
-        futures::executor::block_on(events.next()),
-        Some(vec![changed("/root/settings.json")])
-    );
-}
-
-/// 注册路径必须规范化，否则 macOS 等后端返回的规范化事件路径无法通过前缀过滤。
-#[test]
-fn add_registers_canonical_watch_root() {
-    let temp = tempfile::tempdir().unwrap();
-    let watcher = FsWatcher::new();
-    watcher.add(temp.path()).unwrap();
-
-    let canonical = canonical_watch_path(temp.path());
-    let (has_canonical, has_original) = {
-        let registrations = watcher.registrations.lock().unwrap();
-        (
-            registrations.contains_key(&WatchKey::exact(&canonical))
-                || registrations.contains_key(&WatchKey::folded(&canonical)),
-            registrations.contains_key(&WatchKey::exact(temp.path()))
-                || registrations.contains_key(&WatchKey::folded(temp.path())),
-        )
-    };
-    assert!(has_canonical);
-    if canonical != temp.path() {
-        assert!(!has_original, "非规范路径不应成为注册键");
-    }
 }

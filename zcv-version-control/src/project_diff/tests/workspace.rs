@@ -6,79 +6,23 @@ use serde_json::json;
 use zcv_actions::DeployDocumentFind;
 use zcv_editor::DiffHunkDelegate;
 use zcv_find::FindToolbar;
-use zcv_settings::{SettingsStore, UserSettings};
 use zcv_workspace::{PaneToolbarItemEvent, PaneToolbarItemView, Panel, PanelEvent};
 
 use super::{super::*, support::*};
 use crate::{VersionControlPanel, test_support::test_project};
 
-fn assert_project_diff_find_seeds_query_from_editor_selection(
-    kind: ProjectDiffKind,
-    cx: &mut TestAppContext,
-) {
-    let (directory, root) = repository_with_files(&[("a.rs", b""), ("b.rs", b"")]);
-    for (name, text) in [("a.rs", "alpha\n"), ("b.rs", "beta\n")] {
-        fs::write(root.join(name), text).unwrap();
-    }
-    if kind == ProjectDiffKind::Staged {
-        run_in(&root, &["git", "add", "."]);
-    }
-    let project = test_project(root, cx);
-    let (host, cx) = cx.add_window_view(move |_, cx| DiffFindHost {
-        view: cx.new(|cx| DiffView::new(kind, project, cx)),
-        controls: cx.new(FindToolbar::<DiffView>::new),
-    });
-    let (view, controls) = host.read_with(cx, |host, _| (host.view.clone(), host.controls.clone()));
-    let _directory = directory;
-    cx.refresh().unwrap();
-    cx.run_until_parked();
-    view.update(cx, |view, cx| {
-        view.editor.update(cx, |editor, cx| {
-            assert!(<Editor as Item>::navigate_to_byte_range(editor, 7..11, cx));
-        });
-    });
-    cx.update(|window, cx| {
-        controls.update(cx, |controls, cx| {
-            controls.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
-        });
-        window.focus(&view.read(cx).editor.read(cx).focus_handle(), cx);
-    });
-    cx.refresh().unwrap();
-    cx.dispatch_action(DeployDocumentFind);
-    let query = view.read_with(cx, |view, cx| view.find_bar.read(cx).query_text(cx));
-    assert_eq!(query, "beta");
-
-    view.update(cx, |view, cx| {
-        view.editor.update(cx, |editor, cx| {
-            assert!(<Editor as Item>::navigate_to_byte_range(editor, 0..5, cx));
-        });
-    });
-    cx.dispatch_action(DeployDocumentFind);
-    let query = view.read_with(cx, |view, cx| view.find_bar.read(cx).query_text(cx));
-    assert_eq!(query, "alpha");
-
-    view.update(cx, |view, cx| {
-        view.editor.update(cx, |editor, cx| {
-            assert!(<Editor as Item>::navigate_to_byte_range(editor, 0..0, cx));
-        });
-    });
-    cx.dispatch_action(DeployDocumentFind);
-    let query = view.read_with(cx, |view, cx| view.find_bar.read(cx).query_text(cx));
-    assert_eq!(query, "alpha");
-}
-
 /// 活动 Item 是非空差异视图时工具栏显示在右侧；空差异视图或其他 Item 时隐藏。
 #[gpui::test]
 fn project_diff_controls_follow_active_item(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init_settings(cx);
     let empty_dir = tempfile::tempdir().expect("应创建临时项目目录");
     let empty_project = test_project(empty_dir.path().to_path_buf(), cx);
     let controls = cx.new(FindToolbar::<DiffView>::new);
     let (empty_view, cx) =
         cx.add_window_view(move |_, cx| DiffView::new(ProjectDiffKind::Staged, empty_project, cx));
     cx.update(|window, cx| {
-        let location = controls.update(cx, |controls, cx| {
-            controls.set_active_pane_item(Some(&empty_view as &dyn ItemHandle), window, cx)
+        let location = controls.update(cx, |c, cx| {
+            c.set_active_pane_item(Some(&empty_view as &dyn ItemHandle), window, cx)
         });
         assert_eq!(location, PaneToolbarItemLocation::Hidden);
         let target = empty_view
@@ -86,10 +30,10 @@ fn project_diff_controls_follow_active_item(cx: &mut TestAppContext) {
             .as_searchable(&empty_view, cx)
             .expect("空集合保留搜索入口");
         assert!(!target.supports_search(cx), "无文本来源时搜索能力不可用");
-
-        let handle: &dyn ItemHandle = &empty_view;
         assert!(
-            handle.act_as::<Editor>(cx).is_none(),
+            (&empty_view as &dyn ItemHandle)
+                .act_as::<Editor>(cx)
+                .is_none(),
             "空视图不暴露隐藏编辑器"
         );
     });
@@ -98,12 +42,12 @@ fn project_diff_controls_follow_active_item(cx: &mut TestAppContext) {
     fs::write(root.join("a.rs"), "new\n").unwrap();
     run_in(&root, &["git", "add", "."]);
     let project = test_project(root.clone(), cx);
-    let store = project.read_with(cx, |project, _| project.git_store());
+    let store = project.read_with(cx, |p, _| p.git_store());
     let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Staged, project, cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
-        let location = controls.update(cx, |controls, cx| {
-            controls.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
+        let location = controls.update(cx, |c, cx| {
+            c.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
         });
         assert_eq!(location, PaneToolbarItemLocation::PrimaryRight);
     });
@@ -120,36 +64,63 @@ fn project_diff_controls_follow_active_item(cx: &mut TestAppContext) {
         ("add", PaneToolbarItemLocation::PrimaryRight),
     ] {
         run_in(&root, &["git", command, "--", "a.rs"]);
-        store.update(&mut *cx, |store, cx| {
-            store.refresh_statuses_for_paths(&[root.join(".git/index")], cx);
+        store.update(&mut *cx, |s, cx| {
+            s.refresh_statuses_for_paths(&[root.join(".git/index")], cx)
         });
         cx.run_until_parked();
         assert_eq!(last_location.take(), Some(expected));
     }
     cx.update(|window, cx| {
-        let hidden = controls.update(cx, |controls, cx| {
-            controls.set_active_pane_item(None, window, cx)
-        });
+        let hidden = controls.update(cx, |c, cx| c.set_active_pane_item(None, window, cx));
         assert_eq!(hidden, PaneToolbarItemLocation::Hidden);
     });
 }
 
 #[gpui::test]
-fn unstaged_project_diff_find_seeds_query_from_editor_selection(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    assert_project_diff_find_seeds_query_from_editor_selection(ProjectDiffKind::Unstaged, cx);
-}
+fn project_diff_find_seeds_query_from_editor_selection(cx: &mut TestAppContext) {
+    init_settings(cx);
+    for kind in [ProjectDiffKind::Unstaged, ProjectDiffKind::Staged] {
+        let (_directory, root) = repository_with_files(&[("a.rs", b""), ("b.rs", b"")]);
+        for (name, text) in [("a.rs", "alpha\n"), ("b.rs", "beta\n")] {
+            fs::write(root.join(name), text).unwrap();
+        }
+        if kind == ProjectDiffKind::Staged {
+            run_in(&root, &["git", "add", "."]);
+        }
+        let project = test_project(root, cx);
+        let (host, visual) = cx.add_window_view(move |_, cx| DiffFindHost {
+            view: cx.new(|cx| DiffView::new(kind, project, cx)),
+            controls: cx.new(FindToolbar::<DiffView>::new),
+        });
+        let (view, controls) = host.read_with(visual, |h, _| (h.view.clone(), h.controls.clone()));
+        visual.refresh().unwrap();
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            controls.update(cx, |c, cx| {
+                c.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx)
+            });
+            window.focus(&view.read(cx).editor.read(cx).focus_handle(), cx);
+        });
+        visual.refresh().unwrap();
 
-#[gpui::test]
-fn staged_project_diff_find_seeds_query_from_editor_selection(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    assert_project_diff_find_seeds_query_from_editor_selection(ProjectDiffKind::Staged, cx);
+        for (range, expected) in [(7..11, "beta"), (0..5, "alpha"), (0..0, "alpha")] {
+            view.update(&mut *visual, |view, cx| {
+                view.editor.update(cx, |e, cx| {
+                    assert!(<Editor as Item>::navigate_to_byte_range(e, range, cx));
+                });
+            });
+            visual.dispatch_action(DeployDocumentFind);
+            assert_eq!(
+                view.read_with(visual, |v, cx| v.find_bar.read(cx).query_text(cx)),
+                expected
+            );
+        }
+    }
 }
 
 #[gpui::test]
 fn diff_view_scroll_keeps_host_quiet_and_folding_notifies(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-
+    init_settings(cx);
     let base = "old\n".repeat(100);
     let (_directory, root) =
         repository_with_files(&[("0.rs", base.as_bytes()), ("1.rs", base.as_bytes())]);
@@ -177,19 +148,15 @@ fn diff_view_scroll_keeps_host_quiet_and_folding_notifies(cx: &mut TestAppContex
     }
     assert_eq!(notifications.get(), 0, "滚动重绘不得通知宿主重建工具栏");
     let editor = visual.read_entity(&view, |view, _| view.editor.clone());
-    editor.update(&mut *visual, |editor, cx| {
-        editor.set_all_buffers_folded(true, cx)
-    });
+    editor.update(&mut *visual, |e, cx| e.set_all_buffers_folded(true, cx));
     visual.run_until_parked();
     assert!(notifications.get() > 0, "文件折叠语义变化必须刷新宿主");
-    assert!(!visual.read_entity(&view, |view, cx| {
-        view.editor.read(cx).has_expanded_buffers(cx)
-    }));
+    assert!(!visual.read_entity(&view, |v, cx| v.editor.read(cx).has_expanded_buffers(cx)));
 }
 
 #[gpui::test]
 fn notice_controls_keep_collection_find_session_and_focus(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init_settings(cx);
     let (_directory, root) = notice_repository();
     let path = root.join("text.txt");
     fs::write(&path, "changed\n").unwrap();
@@ -200,22 +167,22 @@ fn notice_controls_keep_collection_find_session_and_focus(cx: &mut TestAppContex
         controls: cx.new(FindToolbar::<DiffView>::new),
     });
     visual.run_until_parked();
-    let (view, controls) =
-        host.read_with(visual, |host, _| (host.view.clone(), host.controls.clone()));
-    view.update(&mut *visual, |view, cx| view.move_to_path(path.clone(), cx));
+    let (view, controls) = host.read_with(visual, |h, _| (h.view.clone(), h.controls.clone()));
+    view.update(&mut *visual, |v, cx| v.move_to_path(path.clone(), cx));
     visual.update(|window, cx| {
-        controls.update(cx, |controls, cx| {
-            controls.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx);
+        controls.update(cx, |c, cx| {
+            c.set_active_pane_item(Some(&view as &dyn ItemHandle), window, cx);
         });
         let bar = view.read(cx).find_bar.clone();
         bar.update(cx, |bar, cx| bar.deploy(Some("changed".into()), window, cx));
         window.focus(&view.read(cx).editor.read(cx).focus_handle(), cx);
     });
-    view.update(&mut *visual, |view, cx| {
-        view.move_to_path(root.join("binary.dat"), cx)
+    view.update(&mut *visual, |v, cx| {
+        v.move_to_path(root.join("binary.dat"), cx)
     });
     visual.run_until_parked();
     visual.refresh().unwrap();
+
     let tools = visual
         .debug_bounds("project-diff-file-tools")
         .expect("应显示集合工具栏");
@@ -224,22 +191,10 @@ fn notice_controls_keep_collection_find_session_and_focus(cx: &mut TestAppContex
         .expect("应显示搜索区域");
     assert!(
         search.size.width > tools.size.width / 2.,
-        "搜索区域应占用工具栏剩余空间，不能收缩到按钮宽度"
+        "搜索区域应占用工具栏剩余空间"
     );
-    visual.update(|window, cx| {
-        assert!(
-            view.read(cx)
-                .editor
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
-        )
-    });
+    visual.update(|w, cx| assert!(view.read(cx).editor.read(cx).focus_handle().is_focused(w)));
     assert!(visual.debug_bounds("unsupported-file-content").is_some());
-    assert!(
-        visual.debug_bounds("project-diff-file-tools").is_some(),
-        "选中非文本文件时文件工具栏仍须显示"
-    );
     visual.update(|window, cx| {
         let delegate = ProjectDiffHunkDelegate {
             view: view.downgrade(),
@@ -253,7 +208,7 @@ fn notice_controls_keep_collection_find_session_and_focus(cx: &mut TestAppContex
                     0,
                     &editor,
                     window,
-                    cx,
+                    cx
                 )
                 .is_some(),
             "非文本文件头必须具有文件级暂存控件"
@@ -275,10 +230,10 @@ fn notice_controls_keep_collection_find_session_and_focus(cx: &mut TestAppContex
         let bar = view.read(cx).find_bar.clone();
         bar.update(cx, |bar, cx| bar.find_next(window, cx));
     });
-    view.read_with(visual, |view, cx| {
-        assert_eq!(view.active_path(cx), Some(path.clone()))
+    view.read_with(visual, |v, cx| {
+        assert_eq!(v.active_path(cx), Some(path.clone()))
     });
-    view.update(&mut *visual, |view, cx| view.move_to_path(path, cx));
+    view.update(&mut *visual, |v, cx| v.move_to_path(path, cx));
     visual.run_until_parked();
     visual.refresh().unwrap();
     assert!(visual.debug_bounds("collection-find-region").is_some());
@@ -289,23 +244,15 @@ fn notice_controls_keep_collection_find_session_and_focus(cx: &mut TestAppContex
         notice_header.size.height, text_header.size.height,
         "两种内容使用相同文件头布局契约"
     );
-    view.read_with(visual, |view, cx| {
-        assert_eq!(view.find_bar.read(cx).query_text(cx), "changed")
+    view.read_with(visual, |v, cx| {
+        assert_eq!(v.find_bar.read(cx).query_text(cx), "changed")
     });
-    visual.update(|window, cx| {
-        assert!(
-            view.read(cx)
-                .editor
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
-        )
-    });
+    visual.update(|w, cx| assert!(view.read(cx).editor.read(cx).focus_handle().is_focused(w)));
 }
 
 #[gpui::test]
 fn panel_layout_restores_shared_grouping_before_opening_diff(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init_settings(cx);
     cx.update(|cx| zcv_editor::init(cx, Arc::new(zcv_language::LanguageRegistry::new())));
     let (_dir, root) = repository_with_files(&[("a.md", b"old\n"), ("z.rs", b"old\n")]);
     for name in ["a.md", "z.rs"] {
@@ -317,7 +264,7 @@ fn panel_layout_restores_shared_grouping_before_opening_diff(cx: &mut TestAppCon
             cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
         visual.run_until_parked();
         visual.refresh().unwrap();
-        let tree = panel.read_with(visual, |panel, cx| panel.serialized_state(cx).unwrap());
+        let tree = panel.read_with(visual, |p, cx| p.serialized_state(cx).unwrap());
         let changed = Rc::new(Cell::new(false));
         let captured = changed.clone();
         let _subscription = visual.update(|_, cx| {
@@ -333,7 +280,7 @@ fn panel_layout_restores_shared_grouping_before_opening_diff(cx: &mut TestAppCon
         visual.simulate_click(button.center(), Modifiers::default());
         visual.run_until_parked();
         assert!(changed.get(), "切换分组应通知工作区保存布局");
-        let role = panel.read_with(visual, |panel, cx| panel.serialized_state(cx).unwrap());
+        let role = panel.read_with(visual, |p, cx| p.serialized_state(cx).unwrap());
         assert_eq!(role, json!({"grouping":"role"}));
         (tree, role)
     };
@@ -342,17 +289,14 @@ fn panel_layout_restores_shared_grouping_before_opening_diff(cx: &mut TestAppCon
     let (panel, visual) =
         cx.add_window_view(move |window, cx| VersionControlPanel::new(owner, window, cx));
     let restore = |state, visual: &mut VisualTestContext| {
-        visual.update(|window, cx| {
-            panel.update(cx, |panel, cx| panel.restore_state(state, window, cx))
-        })
+        visual.update(|w, cx| panel.update(cx, |p, cx| p.restore_state(state, w, cx)))
     };
     restore(role, visual).unwrap();
     let view = visual.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
     let paths = |visual: &mut VisualTestContext| {
         visual.run_until_parked();
         view.update(visual, |view, cx| {
-            view.multi_buffer
-                .update(cx, |buffer, cx| buffer.snapshot(cx))
+            view_snapshot(view, cx)
                 .excerpts()
                 .map(|e| e.path().to_path_buf())
                 .collect::<Vec<_>>()

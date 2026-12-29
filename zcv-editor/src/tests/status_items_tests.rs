@@ -3,7 +3,7 @@ use gpui::{
     AnyEntity, App, Context, EventEmitter, FocusHandle, Focusable, SharedString, TestAppContext,
     Window,
 };
-use std::{any::TypeId, sync::Arc, time::Duration};
+use std::{any::TypeId, sync::Arc};
 use zcv_language::LanguageRegistry;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_workspace::{Item, PreviewItem, PreviewItemHandle};
@@ -68,61 +68,6 @@ impl PreviewItem for SourcePreview {
     }
 }
 
-#[gpui::test]
-fn status_items_start_without_projection(cx: &mut TestAppContext) {
-    let cursor = cx.new(|_| CursorPosition::default());
-    let language = cx.new(|_| ActiveBufferLanguage::default());
-    cx.read_entity(&cursor, |item, _| assert!(item.cursor_text.is_empty()));
-    cx.read_entity(&language, |item, _| assert!(item.language.is_empty()));
-}
-
-#[gpui::test]
-fn preview_clears_source_status_items(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    cx.update(|cx| crate::init(cx, Arc::new(LanguageRegistry::new())));
-    let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
-    let preview = cx.new(|cx| SourcePreview {
-        focus: cx.focus_handle(),
-        source: editor.clone(),
-    });
-    let settings = cx.new(|cx| BufferSettings::new(None, cx));
-    settings.update(cx, |settings, cx| {
-        settings.set_active_pane_item(Some(&editor), cx);
-        assert!(settings.active_buffer(cx).is_some());
-        settings.set_active_pane_item(Some(&preview), cx);
-        assert!(settings.active_buffer(cx).is_none());
-    });
-    let preview: Box<dyn ItemHandle> = Box::new(preview);
-    let cursor = cx.new(|_| CursorPosition::default());
-    let language = cx.new(|_| ActiveBufferLanguage::default());
-    cursor.update(cx, |cursor, cx| {
-        cursor.set_active_pane_item(Some(&editor), cx);
-        assert!(!cursor.cursor_text.is_empty());
-        cursor.set_active_pane_item(Some(preview.as_ref()), cx)
-    });
-    language.update(cx, |language, cx| {
-        language.set_active_pane_item(Some(preview.as_ref()), cx)
-    });
-    cx.read_entity(&cursor, |cursor, _| {
-        assert!(cursor.cursor_text.is_empty());
-        assert!(!cursor.can_navigate);
-        assert!(cursor._subscription.is_none());
-    });
-    cx.read_entity(&language, |language, _| {
-        assert!(language.language.is_empty());
-        assert!(language._subscription.is_none());
-    });
-    let editor: Box<dyn ItemHandle> = Box::new(editor);
-    cursor.update(cx, |cursor, cx| {
-        cursor.set_active_pane_item(Some(editor.as_ref()), cx)
-    });
-    cx.read_entity(&cursor, |cursor, _| {
-        assert!(!cursor.cursor_text.is_empty());
-        assert!(cursor.can_navigate);
-        assert!(cursor._subscription.is_some());
-    });
-}
-
 struct SettingsTestHost {
     editor: Entity<Editor>,
     settings: Entity<BufferSettings>,
@@ -138,6 +83,11 @@ impl Render for SettingsTestHost {
     }
 }
 
+fn init_editor_env(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+    cx.update(|cx| crate::init(cx, Arc::new(LanguageRegistry::new())));
+}
+
 fn open_indentation_settings(
     cx: &mut TestAppContext,
 ) -> (
@@ -145,16 +95,11 @@ fn open_indentation_settings(
     Entity<BufferSettings>,
     &mut gpui::VisualTestContext,
 ) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    cx.update(|cx| {
-        crate::init(cx, Arc::new(LanguageRegistry::new()));
-        cx.bind_keys([gpui::KeyBinding::new("escape", zcv_actions::Cancel, None)]);
-    });
+    init_editor_env(cx);
+    cx.update(|cx| cx.bind_keys([gpui::KeyBinding::new("escape", zcv_actions::Cancel, None)]));
     let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
     let settings = cx.new(|cx| BufferSettings::new(None, cx));
-    settings.update(cx, |settings, cx| {
-        settings.set_active_pane_item(Some(&editor), cx)
-    });
+    settings.update(cx, |s, cx| s.set_active_pane_item(Some(&editor), cx));
     let (_, visual) = cx.add_window_view(|_, _| SettingsTestHost {
         editor: editor.clone(),
         settings: settings.clone(),
@@ -162,7 +107,7 @@ fn open_indentation_settings(
     visual.update(|window, cx| {
         window.activate_window();
         window.focus(&editor.read(cx).focus_handle(), cx);
-        settings.update(cx, |settings, cx| settings.toggle_indentation(window, cx));
+        settings.update(cx, |s, cx| s.toggle_indentation(window, cx));
     });
     visual.run_until_parked();
     (editor, settings, visual)
@@ -182,10 +127,89 @@ fn tab_size(editor: &Entity<Editor>, visual: &gpui::VisualTestContext) -> usize 
     })
 }
 
+fn is_indent_open(settings: &Entity<BufferSettings>, visual: &gpui::VisualTestContext) -> bool {
+    settings.read_with(visual, |s, _| s.indentation.is_open())
+}
+
 fn click_debug(visual: &mut gpui::VisualTestContext, selector: &'static str) {
     let bounds = visual.debug_bounds(selector).unwrap();
     visual.simulate_click(bounds.center(), gpui::Modifiers::default());
     visual.run_until_parked();
+}
+
+fn readonly_buffer(
+    text: &str,
+    path: Option<std::path::PathBuf>,
+    cx: &mut TestAppContext,
+) -> Entity<LanguageBuffer> {
+    let mut config = zcv_text::BufferConfig::default();
+    config.large_file.large_file_threshold_bytes = 1;
+    config.large_file.auto_read_only_on_large_file = true;
+    cx.new(|cx| {
+        LanguageBuffer::new(
+            zcv_text::Buffer::from_text(text.into(), config).unwrap(),
+            path.map(|p| zcv_language::FileHandle::new(p, zcv_language::FileDiskState::Historic)),
+            Arc::new(LanguageRegistry::new()),
+            cx,
+        )
+    })
+}
+
+#[gpui::test]
+fn status_items_projection_lifecycle(cx: &mut TestAppContext) {
+    // 1. 初始无投影。
+    let cursor = cx.new(|_| CursorPosition::default());
+    let language = cx.new(|_| ActiveBufferLanguage::default());
+    cx.read_entity(&cursor, |item, _| assert!(item.cursor_text.is_empty()));
+    cx.read_entity(&language, |item, _| assert!(item.language.is_empty()));
+
+    // 2. 预览项清空源状态项，切回编辑器后恢复。
+    init_editor_env(cx);
+    let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
+    let preview = cx.new(|cx| SourcePreview {
+        focus: cx.focus_handle(),
+        source: editor.clone(),
+    });
+    let settings = cx.new(|cx| BufferSettings::new(None, cx));
+    settings.update(cx, |s, cx| {
+        s.set_active_pane_item(Some(&editor), cx);
+        assert!(s.active_buffer(cx).is_some());
+        s.set_active_pane_item(Some(&preview), cx);
+        assert!(s.active_buffer(cx).is_none());
+        s.set_active_pane_item(Some(&editor), cx);
+        assert!(s.active_buffer(cx).is_some());
+        s.set_active_pane_item(None, cx);
+        assert!(s.active_buffer(cx).is_none());
+    });
+
+    let preview_handle: Box<dyn ItemHandle> = Box::new(preview);
+    cursor.update(cx, |c, cx| {
+        c.set_active_pane_item(Some(&editor), cx);
+        assert!(!c.cursor_text.is_empty());
+        c.set_active_pane_item(Some(preview_handle.as_ref()), cx);
+    });
+    language.update(cx, |l, cx| {
+        l.set_active_pane_item(Some(preview_handle.as_ref()), cx)
+    });
+    cx.read_entity(&cursor, |c, _| {
+        assert!(c.cursor_text.is_empty());
+        assert!(!c.can_navigate);
+        assert!(c._subscription.is_none());
+    });
+    cx.read_entity(&language, |l, _| {
+        assert!(l.language.is_empty());
+        assert!(l._subscription.is_none());
+    });
+
+    let editor_handle: Box<dyn ItemHandle> = Box::new(editor);
+    cursor.update(cx, |c, cx| {
+        c.set_active_pane_item(Some(editor_handle.as_ref()), cx)
+    });
+    cx.read_entity(&cursor, |c, _| {
+        assert!(!c.cursor_text.is_empty());
+        assert!(c.can_navigate);
+        assert!(c._subscription.is_some());
+    });
 }
 
 #[gpui::test]
@@ -194,11 +218,9 @@ fn status_settings_menu_changes_document_and_restores_editor_focus(cx: &mut Test
     for _ in 0..2 {
         click_debug(visual, "stepper-decrease");
     }
-    settings.update(visual, |settings, cx| {
-        settings.set_active_pane_item(Some(&editor), cx)
-    });
+    settings.update(visual, |s, cx| s.set_active_pane_item(Some(&editor), cx));
     assert!(
-        settings.read_with(visual, |settings, _| settings.indentation.is_open()),
+        is_indent_open(&settings, visual),
         "同一活动编辑器的重复通知不能关闭浮层"
     );
     visual.simulate_keystrokes("escape");
@@ -207,7 +229,7 @@ fn status_settings_menu_changes_document_and_restores_editor_focus(cx: &mut Test
     visual.update(|window, cx| {
         assert!(editor.read(cx).focus_handle().is_focused(window));
         assert!(!settings.read(cx).indentation.is_open());
-        settings.update(cx, |settings, cx| settings.deploy_line_ending(window, cx));
+        settings.update(cx, |s, cx| s.deploy_line_ending(window, cx));
     });
     visual.dispatch_action(zcv_actions::menu::SelectNext);
     visual.dispatch_action(zcv_actions::menu::Confirm);
@@ -219,7 +241,7 @@ fn status_settings_menu_changes_document_and_restores_editor_focus(cx: &mut Test
     });
     visual.update(|window, cx| {
         assert!(editor.read(cx).focus_handle().is_focused(window));
-        settings.update(cx, |settings, cx| settings.toggle_indentation(window, cx));
+        settings.update(cx, |s, cx| s.toggle_indentation(window, cx));
     });
     visual.dispatch_action(zcv_actions::Cancel);
     visual.run_until_parked();
@@ -227,61 +249,32 @@ fn status_settings_menu_changes_document_and_restores_editor_focus(cx: &mut Test
 }
 
 #[gpui::test]
-fn status_settings_release_source_when_active_item_is_cleared(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    cx.update(|cx| crate::init(cx, Arc::new(LanguageRegistry::new())));
-    let editor = cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx));
-    let settings = cx.new(|cx| BufferSettings::new(None, cx));
-    settings.update(cx, |settings, cx| {
-        settings.set_active_pane_item(Some(&editor), cx);
-        assert!(settings.active_buffer(cx).is_some());
-        settings.set_active_pane_item(None, cx);
-        assert!(settings.active_buffer(cx).is_none());
-    });
-}
+fn read_only_source_menu_and_encoding_permissions(cx: &mut TestAppContext) {
+    init_editor_env(cx);
 
-#[gpui::test]
-fn read_only_source_cannot_deploy_status_settings_menu(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    cx.update(|cx| crate::init(cx, Arc::new(LanguageRegistry::new())));
-    let mut config = zcv_text::BufferConfig::default();
-    config.large_file.large_file_threshold_bytes = 1;
-    config.large_file.auto_read_only_on_large_file = true;
-    let source = cx.new(|cx| {
-        LanguageBuffer::new(
-            zcv_text::Buffer::from_text("只读\n".into(), config).unwrap(),
-            None,
-            Arc::new(LanguageRegistry::new()),
-            cx,
-        )
-    });
+    // 1. 无磁盘文件的只读源：所有状态栏设置浮层均不可展开。
+    let source = readonly_buffer("只读\n", None, cx);
     let multi = cx.new(|cx| zcv_multi_buffer::MultiBuffer::singleton(source.clone(), cx));
     let editor = cx.new(|cx| Editor::for_multi_buffer(multi, cx));
     let settings = cx.new(|cx| BufferSettings::new(None, cx));
-    settings.update(cx, |settings, cx| {
-        settings.set_active_pane_item(Some(&editor), cx)
-    });
+    settings.update(cx, |s, cx| s.set_active_pane_item(Some(&editor), cx));
     let (_, visual) = cx.add_window_view(|_, _| SettingsTestHost {
         editor,
         settings: settings.clone(),
     });
     visual.update(|window, cx| {
-        settings.update(cx, |settings, cx| {
-            settings.toggle_indentation(window, cx);
-            assert!(!settings.indentation.is_open());
-            settings.toggle_encoding(window, cx);
-            assert!(settings.encoding.is_none());
-            settings.deploy_line_ending(window, cx);
-            assert!(!settings.menu.is_open());
+        settings.update(cx, |s, cx| {
+            s.toggle_indentation(window, cx);
+            assert!(!s.indentation.is_open());
+            s.toggle_encoding(window, cx);
+            assert!(s.encoding.is_none());
+            s.deploy_line_ending(window, cx);
+            assert!(!s.menu.is_open());
         })
     });
-    assert!(!source.read_with(visual, |source, _| source.is_dirty()));
-}
+    assert!(!source.read_with(visual, |s, _| s.is_dirty()));
 
-#[gpui::test]
-fn read_only_file_buffer_allows_reopen_encoding_but_disables_save(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    cx.update(|cx| crate::init(cx, Arc::new(LanguageRegistry::new())));
+    // 2. 关联磁盘文件的只读源：禁止通过编码保存，允许按编码重新打开。
     let dir = tempfile::tempdir().unwrap();
     let root = zcv_path::AbsolutePathBuf::canonicalize(dir.path())
         .unwrap()
@@ -297,26 +290,11 @@ fn read_only_file_buffer_allows_reopen_encoding_but_disables_save(cx: &mut TestA
         )
         .unwrap()
     });
-    let mut config = zcv_text::BufferConfig::default();
-    config.large_file.large_file_threshold_bytes = 1;
-    config.large_file.auto_read_only_on_large_file = true;
-    let source = cx.new(|cx| {
-        LanguageBuffer::new(
-            zcv_text::Buffer::from_text("hello world".into(), config).unwrap(),
-            Some(zcv_language::FileHandle::new(
-                path,
-                zcv_language::FileDiskState::Historic,
-            )),
-            Arc::new(LanguageRegistry::new()),
-            cx,
-        )
-    });
+    let source = readonly_buffer("hello world", Some(path), cx);
     let multi = cx.new(|cx| zcv_multi_buffer::MultiBuffer::singleton(source.clone(), cx));
     let editor = cx.new(|cx| Editor::for_multi_buffer(multi, cx));
     let settings = cx.new(|cx| BufferSettings::new(Some(project.downgrade()), cx));
-    settings.update(cx, |settings, cx| {
-        settings.set_active_pane_item(Some(&editor), cx)
-    });
+    settings.update(cx, |s, cx| s.set_active_pane_item(Some(&editor), cx));
     let (_, visual) = cx.add_window_view(|_, _| SettingsTestHost {
         editor,
         settings: settings.clone(),
@@ -325,144 +303,89 @@ fn read_only_file_buffer_allows_reopen_encoding_but_disables_save(cx: &mut TestA
         let delegate = EncodingPickerDelegate::new(source, Some(project.downgrade()), cx);
         assert!(!delegate.can_save(cx), "只读文件不得通过编码保存");
         assert!(delegate.can_reopen(cx), "只读文件应允许按编码重新打开");
-        settings.update(cx, |settings, cx| {
-            settings.toggle_encoding(window, cx);
-            assert!(
-                settings.encoding.is_some(),
-                "只读文件关联磁盘文件时应允许打开编码选择器"
-            );
+        settings.update(cx, |s, cx| {
+            s.toggle_encoding(window, cx);
+            assert!(s.encoding.is_some());
         });
     });
 }
 
 #[gpui::test]
-fn indentation_popover_supports_direct_input_validation_and_cancel(cx: &mut TestAppContext) {
+fn indentation_popover_direct_input_validation_and_inherit_toggle(cx: &mut TestAppContext) {
     let (editor, settings, visual) = open_indentation_settings(cx);
+
+    // 继承勾选切换与恢复默认宽度。
+    let is_inherited = |visual: &gpui::VisualTestContext| {
+        editor.read_with(visual, |editor, cx| {
+            editor
+                .active_buffer(cx)
+                .unwrap()
+                .0
+                .read(cx)
+                .tab_override()
+                .is_none()
+        })
+    };
+    assert!(is_inherited(visual));
+    click_debug(visual, "indent-inherit");
+    assert!(!is_inherited(visual));
+    click_debug(visual, "stepper-decrease");
+    assert_eq!(tab_size(&editor, visual), 3);
+    click_debug(visual, "indent-inherit");
+    assert!(is_inherited(visual));
+    assert_eq!(tab_size(&editor, visual), 4);
+
+    // 直接输入、草稿步进、越界校验、两次 Esc 分别取消草稿与浮层。
     click_debug(visual, "stepper-value");
-    assert!(
-        visual.debug_bounds("stepper-input").is_some(),
-        "点击数值应进入编辑状态"
-    );
+    assert!(visual.debug_bounds("stepper-input").is_some());
     visual.simulate_input("6");
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     assert_eq!(tab_size(&editor, visual), 6);
-    assert!(
-        settings.read_with(visual, |settings, _| settings.indentation.is_open()),
-        "提交宽度后浮层保持打开"
-    );
+    assert!(is_indent_open(&settings, visual));
+
     click_debug(visual, "stepper-value");
     visual.simulate_input("5");
     click_debug(visual, "stepper-increase");
-    assert_eq!(
-        tab_size(&editor, visual),
-        6,
-        "加号应作用于草稿 5，而不是旧值 6"
-    );
+    assert_eq!(tab_size(&editor, visual), 6, "加号应作用于草稿 5");
+
     click_debug(visual, "stepper-value");
     visual.simulate_input("0");
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     assert_eq!(tab_size(&editor, visual), 6);
-    assert!(
-        visual.debug_bounds("stepper-error").is_some(),
-        "越界输入应明确提示"
-    );
+    assert!(visual.debug_bounds("stepper-error").is_some());
+
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    assert!(
-        settings.read_with(visual, |settings, _| settings.indentation.is_open()),
-        "首次 Esc 仅取消输入草稿"
-    );
+    assert!(is_indent_open(&settings, visual), "首次 Esc 仅取消输入草稿");
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    assert!(!settings.read_with(visual, |settings, _| settings.indentation.is_open()));
+    assert!(!is_indent_open(&settings, visual));
 }
 
 #[gpui::test]
-fn indentation_input_commits_on_blur_and_does_not_rewrite_source_text(cx: &mut TestAppContext) {
+fn indentation_input_commits_on_blur_and_outside_click(cx: &mut TestAppContext) {
+    // 1. 失焦到编辑器时提交草稿且不改写正文。
     let (editor, settings, visual) = open_indentation_settings(cx);
     click_debug(visual, "stepper-value");
     visual.simulate_input("3");
     visual.run_until_parked();
-    assert!(
-        visual.debug_bounds("stepper-input").is_some(),
-        "失焦前输入草稿仍然存在"
-    );
+    assert!(visual.debug_bounds("stepper-input").is_some());
     visual.update(|window, cx| {
-        assert!(
-            !editor.read(cx).focus_handle().is_focused(window),
-            "输入焦点应在步进器内"
-        );
+        assert!(!editor.read(cx).focus_handle().is_focused(window));
         window.focus(&editor.read(cx).focus_handle(), cx);
         let _ = window.draw(cx);
     });
     visual.run_until_parked();
     assert_eq!(tab_size(&editor, visual), 3);
     editor.read_with(visual, |editor, cx| {
-        let source = editor.active_buffer(cx).unwrap().0;
-        assert!(!source.read(cx).is_dirty());
+        assert!(!editor.active_buffer(cx).unwrap().0.read(cx).is_dirty());
         assert!(editor.text(cx).is_empty());
     });
-    assert!(!settings.read_with(visual, |settings, _| settings.indentation.is_open()));
-}
+    assert!(!is_indent_open(&settings, visual));
 
-#[gpui::test]
-fn indentation_popover_traps_tab_and_shift_tab_focus(cx: &mut TestAppContext) {
-    let (_editor, settings, visual) = open_indentation_settings(cx);
-    let panel_focus = settings.read_with(visual, |settings, cx| {
-        settings
-            .indentation_panel
-            .as_ref()
-            .expect("缩进浮层应已打开")
-            .0
-            .read(cx)
-            .focus
-            .clone()
-    });
-
-    for _ in 0..12 {
-        visual.simulate_keystrokes("tab");
-        visual.update(|window, cx| {
-            assert!(
-                panel_focus.contains_focused(window, cx),
-                "Tab 焦点不应逃逸到缩进浮层之外（如状态栏缩进按钮）"
-            );
-        });
-    }
-    for _ in 0..12 {
-        visual.simulate_keystrokes("shift-tab");
-        visual.update(|window, cx| {
-            assert!(
-                panel_focus.contains_focused(window, cx),
-                "Shift+Tab 焦点不应逃逸到缩进浮层之外"
-            );
-        });
-    }
-}
-
-#[gpui::test]
-fn indentation_popover_closes_on_workspace_cancel_escape_binding(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        cx.bind_keys([gpui::KeyBinding::new(
-            "escape",
-            zcv_actions::Cancel,
-            Some("Workspace"),
-        )]);
-    });
-    let (_editor, settings, visual) = open_indentation_settings(cx);
-    assert!(settings.read_with(visual, |settings, _| settings.indentation.is_open()));
-    visual.simulate_keystrokes("tab");
-    visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
-    assert!(
-        !settings.read_with(visual, |settings, _| settings.indentation.is_open()),
-        "在加载 Workspace Cancel 快捷键时，按 Escape 必须关闭缩进浮层"
-    );
-}
-
-#[gpui::test]
-fn indentation_input_commits_on_outside_click_and_closes_popover(cx: &mut TestAppContext) {
+    // 2. 点击浮层外部同样提交草稿、关闭浮层并归还焦点。
     let (editor, settings, visual) = open_indentation_settings(cx);
     click_debug(visual, "stepper-value");
     visual.simulate_input("3");
@@ -476,100 +399,86 @@ fn indentation_input_commits_on_outside_click_and_closes_popover(cx: &mut TestAp
     visual.run_until_parked();
     assert_eq!(tab_size(&editor, visual), 3);
     editor.read_with(visual, |editor, cx| {
-        let source = editor.active_buffer(cx).unwrap().0;
-        assert!(!source.read(cx).is_dirty());
+        assert!(!editor.active_buffer(cx).unwrap().0.read(cx).is_dirty());
         assert!(editor.text(cx).is_empty());
     });
-    assert!(!settings.read_with(visual, |settings, _| settings.indentation.is_open()));
+    assert!(!is_indent_open(&settings, visual));
     visual.update(|window, cx| assert!(editor.read(cx).focus_handle().is_focused(window)));
 }
 
 #[gpui::test]
-fn indentation_popover_closes_when_active_editor_changes(cx: &mut TestAppContext) {
+fn indentation_popover_focus_trap_and_editor_switch(cx: &mut TestAppContext) {
     let (first, settings, visual) = open_indentation_settings(cx);
+    let panel_focus = settings.read_with(visual, |s, cx| {
+        s.indentation_panel
+            .as_ref()
+            .expect("缩进浮层应已打开")
+            .0
+            .read(cx)
+            .focus
+            .clone()
+    });
+    for key in ["tab", "shift-tab"] {
+        for _ in 0..12 {
+            visual.simulate_keystrokes(key);
+            visual.update(|window, cx| {
+                assert!(
+                    panel_focus.contains_focused(window, cx),
+                    "{key} 焦点不应逃逸到缩进浮层之外"
+                );
+            });
+        }
+    }
+
+    // 同一编辑器重复通知保持打开；切换编辑器关闭并释放旧浮层。
     let second = visual
         .update(|_, cx| cx.new(|cx| Editor::single_line(Arc::new(LanguageRegistry::new()), cx)));
-    assert!(settings.read_with(visual, |settings, _| settings.indentation.is_open()));
-    // 同一编辑器重复通知保持打开。
-    settings.update(visual, |settings, cx| {
-        settings.set_active_pane_item(Some(&first), cx)
-    });
-    assert!(settings.read_with(visual, |settings, _| settings.indentation.is_open()));
-    // 切换到另一个编辑器时关闭并释放旧浮层。
-    settings.update(visual, |settings, cx| {
-        settings.set_active_pane_item(Some(&second), cx)
-    });
-    assert!(!settings.read_with(visual, |settings, _| settings.indentation.is_open()));
-    assert!(settings.read_with(visual, |settings, _| settings.indentation_panel.is_none()));
+    settings.update(visual, |s, cx| s.set_active_pane_item(Some(&first), cx));
+    assert!(is_indent_open(&settings, visual));
+    settings.update(visual, |s, cx| s.set_active_pane_item(Some(&second), cx));
+    assert!(!is_indent_open(&settings, visual));
+    assert!(settings.read_with(visual, |s, _| s.indentation_panel.is_none()));
 }
 
 #[gpui::test]
-fn indentation_inherit_checkbox_toggles_override(cx: &mut TestAppContext) {
-    let (editor, _, visual) = open_indentation_settings(cx);
-    let is_inherited = |visual: &gpui::VisualTestContext| {
-        editor.read_with(visual, |editor, cx| {
-            editor
-                .active_buffer(cx)
-                .unwrap()
-                .0
-                .read(cx)
-                .tab_override()
-                .is_none()
-        })
-    };
-    assert!(is_inherited(visual));
-    // 主动取消勾选，固化为文档覆盖。
-    click_debug(visual, "indent-inherit");
-    assert!(!is_inherited(visual));
-    // 调整宽度后再次勾选，清除覆盖并恢复默认宽度。
-    click_debug(visual, "stepper-decrease");
-    assert_eq!(tab_size(&editor, visual), 3);
-    click_debug(visual, "indent-inherit");
-    assert!(is_inherited(visual));
-    assert_eq!(tab_size(&editor, visual), 4);
-}
-
-struct TestWatcher;
-
-impl zcv_fs_watch::Watcher for TestWatcher {
-    fn add(&self, _path: &std::path::Path) -> anyhow::Result<()> {
-        Ok(())
-    }
-
-    fn remove(&self, _path: &std::path::Path) -> anyhow::Result<()> {
-        Ok(())
-    }
-
-    fn watch(&self, _latency: Duration) -> zcv_fs_watch::FsEventStream {
-        Box::pin(futures::stream::pending())
-    }
+fn indentation_popover_closes_on_workspace_cancel_escape_binding(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.bind_keys([gpui::KeyBinding::new(
+            "escape",
+            zcv_actions::Cancel,
+            Some("Workspace"),
+        )]);
+    });
+    let (_editor, settings, visual) = open_indentation_settings(cx);
+    assert!(is_indent_open(&settings, visual));
+    visual.simulate_keystrokes("tab");
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(!is_indent_open(&settings, visual));
 }
 
 #[gpui::test]
 fn encoding_picker_searches_and_supports_save_and_reopen_in_footer(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    cx.update(|cx| crate::init(cx, Arc::new(LanguageRegistry::new())));
+    init_editor_env(cx);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("sample.txt");
     std::fs::write(&path, "你好\n").unwrap();
     let project = cx.new(|cx| {
         Project::new_with_watcher(
             vec![dir.path().to_path_buf()],
-            Arc::new(TestWatcher),
+            Arc::new(crate::test_support::TestWatcher),
             Arc::new(LanguageRegistry::new()),
             cx,
         )
         .unwrap()
     });
     let source = project
-        .update(cx, |project, cx| project.open_buffer(&path, cx))
+        .update(cx, |p, cx| p.open_buffer(&path, cx))
         .unwrap();
     let multi = cx.new(|cx| zcv_multi_buffer::MultiBuffer::singleton(source.clone(), cx));
     let editor = cx.new(|cx| Editor::for_multi_buffer(multi, cx));
     let settings = cx.new(|cx| BufferSettings::new(Some(project.downgrade()), cx));
-    settings.update(cx, |settings, cx| {
-        settings.set_active_pane_item(Some(&editor), cx)
-    });
+    settings.update(cx, |s, cx| s.set_active_pane_item(Some(&editor), cx));
     let (_, visual) = cx.add_window_view(|_, _| SettingsTestHost {
         editor: editor.clone(),
         settings: settings.clone(),
@@ -577,14 +486,11 @@ fn encoding_picker_searches_and_supports_save_and_reopen_in_footer(cx: &mut Test
     visual.update(|window, cx| {
         window.activate_window();
         window.focus(&editor.read(cx).focus_handle(), cx);
-        settings.update(cx, |settings, cx| settings.toggle_encoding(window, cx));
+        settings.update(cx, |s, cx| s.toggle_encoding(window, cx));
     });
     visual.run_until_parked();
-    assert!(settings.read_with(visual, |settings, _| {
-        settings
-            .encoding
-            .as_ref()
-            .is_some_and(PickerPopover::is_open)
+    assert!(settings.read_with(visual, |s, _| {
+        s.encoding.as_ref().is_some_and(PickerPopover::is_open)
     }));
     assert!(visual.debug_bounds("picker-footer").is_some());
 
@@ -592,34 +498,32 @@ fn encoding_picker_searches_and_supports_save_and_reopen_in_footer(cx: &mut Test
     visual.simulate_input("gbk");
     visual.run_until_parked();
     click_debug(visual, "encoding-save");
-    assert!(settings.read_with(visual, |settings, _| settings.encoding.is_none()));
-    source.read_with(visual, |source, _| {
-        assert_eq!(source.encoding(), TextEncoding::Gb18030);
-        assert!(source.is_dirty());
+    assert!(settings.read_with(visual, |s, _| s.encoding.is_none()));
+    source.read_with(visual, |s, _| {
+        assert_eq!(s.encoding(), TextEncoding::Gb18030);
+        assert!(s.is_dirty());
     });
     visual.update(|window, cx| assert!(editor.read(cx).focus_handle().is_focused(window)));
 
-    // 落盘后再次打开编码选择器，搜索 latin1 并用 Shift+Enter（picker::SecondaryConfirm）重新打开。
+    // 落盘后再次打开编码选择器，搜索 latin1 并用 Shift+Enter 重新打开。
     project
-        .update(visual, |project, cx| {
-            project.save_file_buffers(
+        .update(visual, |p, cx| {
+            p.save_file_buffers(
                 vec![(source.clone(), path.clone())],
                 zcv_project::FileSaveConflictPolicy::Reject,
                 cx,
             )
         })
         .unwrap();
-    visual.update(|window, cx| {
-        settings.update(cx, |settings, cx| settings.toggle_encoding(window, cx));
-    });
+    visual.update(|window, cx| settings.update(cx, |s, cx| s.toggle_encoding(window, cx)));
     visual.run_until_parked();
     visual.simulate_input("latin1");
     visual.run_until_parked();
     visual.dispatch_action(zcv_actions::picker::SecondaryConfirm);
     visual.run_until_parked();
-    assert!(settings.read_with(visual, |settings, _| settings.encoding.is_none()));
-    source.read_with(visual, |source, _| {
-        assert_eq!(source.encoding(), TextEncoding::Windows1252);
-        assert!(!source.is_dirty());
+    assert!(settings.read_with(visual, |s, _| s.encoding.is_none()));
+    source.read_with(visual, |s, _| {
+        assert_eq!(s.encoding(), TextEncoding::Windows1252);
+        assert!(!s.is_dirty());
     });
 }

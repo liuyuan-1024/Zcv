@@ -1,6 +1,5 @@
 use super::*;
 
-/// 测试行模型：key 唯一；selectable=false 模拟不可选行（如分组头）。
 #[derive(Clone)]
 struct TestRow {
     key: usize,
@@ -32,7 +31,21 @@ fn row(key: usize, selectable: bool) -> TestRow {
     }
 }
 
-/// 构造 [Header0, Entry1, Header2, Entry3, Entry4] 形状的行集。
+fn dir(key: usize, depth: usize, expanded: bool) -> TestRow {
+    TestRow {
+        key,
+        selectable: true,
+        is_dir: true,
+        depth,
+        expanded,
+    }
+}
+
+fn selectable_rows(keys: &[usize]) -> Vec<TestRow> {
+    keys.iter().map(|&k| row(k, true)).collect()
+}
+
+/// 形状：[Header0, Entry1, Header2, Entry3, Entry4]。
 fn sample_rows() -> Vec<TestRow> {
     vec![
         row(0, false),
@@ -50,156 +63,97 @@ fn test_state(rows: Vec<TestRow>) -> TreeState<usize, TestRow> {
 }
 
 #[test]
-fn select_up_without_selection_moves_to_last_selectable_row() {
+fn navigation_skips_unselectable_rows_and_clamps_bounds() {
     let mut state = test_state(sample_rows());
     state.select_up();
-    assert_eq!(state.selected, Some(4));
-}
+    assert_eq!(state.selected, Some(4), "无选中上移应落到末个可选行");
 
-#[test]
-fn select_up_skips_unselectable_rows() {
-    let mut state = test_state(sample_rows());
     state.select(3);
     state.select_up();
-    assert_eq!(state.selected, Some(1));
-}
+    assert_eq!(state.selected, Some(1), "上移跳过不可选行");
 
-#[test]
-fn select_down_without_selection_moves_to_first_selectable_row() {
     let mut state = test_state(sample_rows());
     state.select_down();
-    assert_eq!(state.selected, Some(1));
-}
+    assert_eq!(state.selected, Some(1), "无选中下移应落到首个可选行");
 
-#[test]
-fn select_down_skips_unselectable_rows() {
-    let mut state = test_state(sample_rows());
-    state.select(1);
     state.select_down();
-    assert_eq!(state.selected, Some(3));
-}
+    assert_eq!(state.selected, Some(3), "下移跳过不可选行");
 
-#[test]
-fn select_down_at_last_row_stays_put() {
-    let mut state = test_state(sample_rows());
     state.select(4);
     state.select_down();
-    assert_eq!(state.selected, Some(4));
-}
+    assert_eq!(state.selected, Some(4), "末行下移保持不动");
 
-#[test]
-fn replace_rows_moves_selection_to_adjacent_row_when_row_disappears() {
-    let mut state = test_state(sample_rows());
-    state.select(3);
-    state.replace_rows(vec![row(0, false), row(1, true)]);
-    assert_eq!(state.selected, Some(1));
-    state.replace_rows(sample_rows());
-    assert_eq!(state.selected, Some(1));
-}
-
-#[test]
-fn replace_rows_prefers_surviving_row_below_when_rows_reorder() {
-    let mut state = test_state(vec![row(1, true), row(2, true), row(3, true)]);
-    state.select(2);
-    // 模拟选中目录移动到上方分组后，原选中项下面的行仍然存在。
-    state.replace_rows(vec![row(4, true), row(3, true), row(1, true)]);
-    assert_eq!(state.selected, Some(3));
-}
-
-#[test]
-fn replace_rows_skips_disappeared_directory_children() {
-    let mut state = test_state(vec![
-        row(1, true),
-        row(2, true),
-        row(20, true),
-        row(3, true),
-    ]);
-    state.select(2);
-    // 目录及其子文件移动到上方分组后，应继续选择原目录子树之后的兄弟行。
-    state.replace_rows(vec![row(10, true), row(200, true), row(3, true)]);
-    assert_eq!(state.selected, Some(3));
-}
-
-#[test]
-fn replace_rows_keeps_selection_when_row_survives() {
-    let mut state = test_state(sample_rows());
-    state.select(3);
-    state.replace_rows(vec![row(2, false), row(3, true)]);
-    assert_eq!(state.selected, Some(3));
-}
-
-#[test]
-fn ensure_selected_picks_first_selectable_row() {
     let mut state = test_state(sample_rows());
     state.ensure_selected();
     assert_eq!(state.selected, Some(1));
 }
 
 #[test]
-fn collapse_expanded_directory_returns_rebuild() {
-    let mut state = TreeState::new(|r: &TestRow| r.selectable.then_some(r.key));
-    state.replace_rows(vec![TestRow {
-        key: 0,
-        selectable: true,
-        is_dir: true,
-        depth: 0,
-        expanded: true,
-    }]);
-    state.select(0);
-    state.expanded.insert(0);
-    assert!(state.collapse_selection());
-    assert!(!state.expanded.contains(&0));
-}
-
-#[test]
-fn collapse_leaf_moves_selection_to_ancestor_directory() {
-    let mut state = TreeState::new(|r: &TestRow| r.selectable.then_some(r.key));
-    state.replace_rows(vec![
-        TestRow {
-            key: 0,
-            selectable: true,
-            is_dir: true,
-            depth: 0,
-            expanded: true,
-        },
-        TestRow {
-            key: 1,
-            selectable: true,
-            is_dir: false,
-            depth: 1,
-            expanded: false,
-        },
-    ]);
-    state.select(1);
-    assert!(!state.collapse_selection());
-    assert_eq!(state.selected, Some(0));
-}
-
-#[test]
-fn expand_folded_directory_returns_rebuild() {
-    let mut state = TreeState::new(|r: &TestRow| r.selectable.then_some(r.key));
-    state.replace_rows(vec![TestRow {
-        key: 0,
-        selectable: true,
-        is_dir: true,
-        depth: 0,
-        expanded: false,
-    }]);
-    state.select(0);
-    assert!(state.expand_selection());
-    assert!(state.expanded.contains(&0));
-}
-
-#[test]
-fn expand_leaf_moves_selection_down() {
+fn replace_rows_preserves_or_recovers_selection_and_prunes_set() {
+    // 原选中行消失时落到相邻可选行。
     let mut state = test_state(sample_rows());
+    state.select(3);
+    state.replace_rows(vec![row(0, false), row(1, true)]);
+    assert_eq!(state.selected, Some(1));
+    state.replace_rows(sample_rows());
+    assert_eq!(state.selected, Some(1));
+
+    // 原选中行幸存时保持不变。
+    state.select(3);
+    state.replace_rows(vec![row(2, false), row(3, true)]);
+    assert_eq!(state.selected, Some(3));
+
+    // 行重排且原选中消失时，优先选择原选中下方幸存行。
+    let mut state = test_state(selectable_rows(&[1, 2, 3]));
+    state.select(2);
+    state.replace_rows(selectable_rows(&[4, 3, 1]));
+    assert_eq!(state.selected, Some(3));
+
+    // 目录及其子树消失时，跳过已消失子节点落到后续兄弟行。
+    let mut state = test_state(selectable_rows(&[1, 2, 20, 3]));
+    state.select(2);
+    state.replace_rows(selectable_rows(&[10, 200, 3]));
+    assert_eq!(state.selected, Some(3));
+
+    // replace_rows 剔除消失键并清空已消失锚点。
+    let mut state = test_state(selectable_rows(&[1, 2, 3]));
     state.select(1);
-    assert!(!state.expand_selection());
+    state.extend_to(&3);
+    state.replace_rows(selectable_rows(&[2, 3]));
+    assert_eq!(state.selected_set(), &HashSet::from([2, 3]));
+    assert_eq!(state.anchor, None);
     assert_eq!(state.selected, Some(3));
 }
 
 #[test]
-fn toggle_expand_flips_marker() {
+fn expand_and_collapse_handle_directories_and_leaves() {
+    let mut state = test_state(vec![dir(0, 0, true)]);
+    state.select(0);
+    state.expanded.insert(0);
+    assert!(state.collapse_selection());
+    assert!(!state.expanded.contains(&0));
+
+    let mut state = test_state(vec![
+        dir(0, 0, true),
+        TestRow {
+            depth: 1,
+            ..row(1, true)
+        },
+    ]);
+    state.select(1);
+    assert!(!state.collapse_selection());
+    assert_eq!(state.selected, Some(0), "叶子折叠应回到祖先目录");
+
+    let mut state = test_state(vec![dir(0, 0, false)]);
+    state.select(0);
+    assert!(state.expand_selection());
+    assert!(state.expanded.contains(&0));
+
+    let mut state = test_state(sample_rows());
+    state.select(1);
+    assert!(!state.expand_selection());
+    assert_eq!(state.selected, Some(3), "叶子展开应下移游标");
+
     let mut state = test_state(Vec::new());
     state.toggle_expand(&1);
     assert!(state.expanded.contains(&1));
@@ -208,115 +162,72 @@ fn toggle_expand_flips_marker() {
 }
 
 #[test]
-fn extend_to_recomputes_range_from_immutable_anchor() {
-    let mut state = test_state(vec![row(1, true), row(2, true), row(3, true), row(4, true)]);
+fn range_extension_recomputes_from_anchor_and_clamps_bounds() {
+    let mut state = test_state(selectable_rows(&[1, 2, 3, 4]));
     state.select(1);
     state.extend_to(&3);
     assert_eq!(state.selected_set(), &HashSet::from([1, 2, 3]));
     assert_eq!(state.selected, Some(3));
-    // 再扩展到 2：区间按锚点 1 整体重算为 {1, 2}，锚点不动。
     state.extend_to(&2);
     assert_eq!(state.selected_set(), &HashSet::from([1, 2]));
-    assert_eq!(state.selected, Some(2));
-    assert_eq!(state.anchor, Some(1));
-}
+    assert_eq!((state.selected, state.anchor), (Some(2), Some(1)));
 
-#[test]
-fn extend_to_supports_backward_range() {
-    let mut state = test_state(vec![row(1, true), row(2, true), row(3, true)]);
+    // 反向区间扩展。
+    let mut state = test_state(selectable_rows(&[1, 2, 3]));
     state.select(3);
     state.extend_to(&1);
     assert_eq!(state.selected_set(), &HashSet::from([1, 2, 3]));
-    assert_eq!(state.selected, Some(1));
-    assert_eq!(state.anchor, Some(3));
-}
+    assert_eq!((state.selected, state.anchor), (Some(1), Some(3)));
 
-#[test]
-fn extend_down_then_extend_up_shrinks_range() {
-    let mut state = test_state(vec![row(1, true), row(2, true), row(3, true)]);
+    // 向下扩展再向上收缩。
+    let mut state = test_state(selectable_rows(&[1, 2, 3]));
     state.select(1);
     assert!(state.extend_down());
     assert_eq!(state.selected_set(), &HashSet::from([1, 2]));
     assert!(state.extend_down());
     assert_eq!(state.selected_set(), &HashSet::from([1, 2, 3]));
-    // 上移一步：区间收缩回 {1, 2}，锚点仍为 1。
     assert!(state.extend_up());
     assert_eq!(state.selected_set(), &HashSet::from([1, 2]));
-    assert_eq!(state.selected, Some(2));
-    assert_eq!(state.anchor, Some(1));
-}
+    assert_eq!((state.selected, state.anchor), (Some(2), Some(1)));
 
-#[test]
-fn extend_up_at_first_row_keeps_cursor_and_range() {
-    let mut state = test_state(vec![row(1, true), row(2, true), row(3, true)]);
+    // 游标已在首行时 extend_up 返回 false 且不改状态。
+    let mut state = test_state(selectable_rows(&[1, 2, 3]));
     state.select(2);
     state.extend_up();
     assert_eq!(state.selected_set(), &HashSet::from([1, 2]));
-    // 游标已在首行：上移返回 false，游标与集合均保持不变。
     assert!(!state.extend_up());
     assert_eq!(state.selected, Some(1));
     assert_eq!(state.selected_set(), &HashSet::from([1, 2]));
 }
 
 #[test]
-fn toggle_selection_adds_then_removes_and_keeps_cursor_on_row() {
-    let mut state = test_state(vec![row(1, true), row(2, true), row(3, true)]);
+fn toggle_selection_and_effective_selection_interact_with_navigation() {
+    let mut state = test_state(selectable_rows(&[1, 2, 3]));
     state.select(1);
     state.toggle_selection(&3);
-    // 首次打标记把当前游标行（1）一并入集合：多选集与实际选中感知一致，
-    // 从首项发起多选拖拽/批量操作才不会退化为单项。
+    // 首次打标记将当前游标行一并入集合。
     assert_eq!(state.selected_set(), &HashSet::from([1, 3]));
     assert_eq!(state.selected, Some(3));
     state.toggle_selection(&3);
-    assert_eq!(
-        state.selected_set(),
-        &HashSet::from([1]),
-        "再次 toggle 应仅移除目标行标记，并入的游标行保留"
-    );
-    assert_eq!(state.selected, Some(3), "toggle 移除后游标仍在该行");
-    assert_eq!(state.anchor, Some(1), "toggle 不动锚点");
-}
+    assert_eq!(state.selected_set(), &HashSet::from([1]));
+    assert_eq!((state.selected, state.anchor), (Some(3), Some(1)));
 
-#[test]
-fn select_and_navigation_reset_anchor_and_selection_set() {
-    let mut state = test_state(vec![row(1, true), row(2, true), row(3, true)]);
+    // 普通导航与 select 清空多选集合并重置锚点。
     state.select(1);
     state.extend_to(&3);
     assert!(!state.selected_set().is_empty());
     state.select_up();
-    assert!(state.selected_set().is_empty(), "普通导航应清空多选集合");
-    assert_eq!(state.anchor, state.selected, "锚点应重置为游标");
+    assert!(state.selected_set().is_empty());
+    assert_eq!(state.anchor, state.selected);
 
-    // toggle 后再 select：同样重置为单选态。
     state.toggle_selection(&1);
     state.select(2);
     assert!(state.selected_set().is_empty());
     assert_eq!(state.anchor, Some(2));
-}
 
-#[test]
-fn replace_rows_prunes_selection_set_and_anchor() {
-    let mut state = test_state(vec![row(1, true), row(2, true), row(3, true)]);
-    state.select(1);
-    state.extend_to(&3);
-    state.replace_rows(vec![row(2, true), row(3, true)]);
-    assert_eq!(
-        state.selected_set(),
-        &HashSet::from([2, 3]),
-        "消失键应剔除、幸存键应保留"
-    );
-    assert_eq!(state.anchor, None, "锚点消失应置空");
-    assert_eq!(state.selected, Some(3));
-}
-
-#[test]
-fn effective_selection_falls_back_to_cursor_when_set_empty() {
-    let mut state = test_state(vec![row(1, true), row(2, true), row(3, true)]);
-    state.select(2);
+    // 集合为空时回退到游标，非空时按可见行序返回集合元素。
     assert_eq!(state.effective_selection(), vec![2]);
-    // 集合非空：按可见行序返回集合元素（首次标记已并入游标行 2）。
     state.toggle_selection(&3);
     assert_eq!(state.effective_selection(), vec![2, 3]);
-    assert!(state.is_in_selection_set(&3));
-    assert!(state.is_in_selection_set(&2));
+    assert!(state.is_in_selection_set(&2) && state.is_in_selection_set(&3));
 }

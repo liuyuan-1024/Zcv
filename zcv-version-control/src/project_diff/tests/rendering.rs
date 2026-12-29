@@ -2,7 +2,6 @@ use std::{fs, time::Instant};
 
 use gpui::{AvailableSpace, Context, Modifiers, Pixels, TestAppContext, point, px, size};
 use zcv_editor::{DiffHunkDelegate, HunkControlTarget};
-use zcv_settings::{SettingsStore, UserSettings};
 
 use super::{super::*, support::*};
 use crate::test_support::test_project;
@@ -24,33 +23,30 @@ impl Render for HunkControlProbe {
 }
 
 /// 单独测量真实宿主委托的控件构建与控件绘制，排除文档文本布局。
-/// 固定每文件 1536 行、48 个修改块，30 组预热后的样本；耗时只用于人工比较。
 #[gpui::test]
 #[ignore]
 fn project_diff_control_render_cost(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-
+    init_settings(cx);
     for kind in [ProjectDiffKind::Staged, ProjectDiffKind::Unstaged] {
         for file_count in [2, 16] {
-            let base = (0..1536)
-                .map(|line| format!("let line_{line} = original_value;\n"))
-                .collect::<String>();
-            let working = (0..1536)
-                .map(|line| {
-                    if line % 32 < 8 {
-                        format!("let line_{line} = changed_value;\n")
+            let base: String = (0..1536)
+                .map(|l| format!("let line_{l} = original_value;\n"))
+                .collect();
+            let working: String = (0..1536)
+                .map(|l| {
+                    let val = if l % 32 < 8 {
+                        "changed_value"
                     } else {
-                        format!("let line_{line} = original_value;\n")
-                    }
+                        "original_value"
+                    };
+                    format!("let line_{l} = {val};\n")
                 })
-                .collect::<String>();
-            let names = (0..file_count)
-                .map(|index| format!("file_{index:02}.rs"))
-                .collect::<Vec<_>>();
-            let initial_files = names
+                .collect();
+            let names: Vec<_> = (0..file_count).map(|i| format!("file_{i:02}.rs")).collect();
+            let initial_files: Vec<_> = names
                 .iter()
-                .map(|name| (name.as_str(), base.as_bytes()))
-                .collect::<Vec<_>>();
+                .map(|n| (n.as_str(), base.as_bytes()))
+                .collect();
             let (_directory, root) = repository_with_files(&initial_files);
             for name in &names {
                 fs::write(root.join(name), &working).unwrap();
@@ -58,13 +54,9 @@ fn project_diff_control_render_cost(cx: &mut TestAppContext) {
             if kind == ProjectDiffKind::Staged {
                 run_in(&root, &["git", "add", "."]);
             }
-            let project = test_project(root, cx);
-            let view = cx.new(|cx| DiffView::new(kind, project, cx));
-            cx.run_until_parked();
-            let hunk = cx.update_entity(&view, |view, cx| {
-                let snapshot = view
-                    .multi_buffer
-                    .update(cx, |buffer, cx| buffer.snapshot(cx));
+            let (_project, view) = open_diff(kind, root, cx);
+            let hunk = view.update(cx, |view, cx| {
+                let snapshot = view_snapshot(view, cx);
                 snapshot
                     .diff_hunks_in_lines(
                         snapshot.line_count().saturating_sub(20)..snapshot.line_count(),
@@ -74,7 +66,7 @@ fn project_diff_control_render_cost(cx: &mut TestAppContext) {
                     .1
                     .source
             });
-            let editor = cx.read_entity(&view, |view, _| view.editor.clone());
+            let editor = view.read_with(cx, |v, _| v.editor.clone());
             let (probe, visual) = cx.add_window_view(|_, _| HunkControlProbe {
                 delegate: ProjectDiffHunkDelegate {
                     view: view.downgrade(),
@@ -112,7 +104,7 @@ fn project_diff_control_render_cost(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn hunk_actions_fit_one_code_line(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init_settings(cx);
     for kind in [ProjectDiffKind::Unstaged, ProjectDiffKind::Staged] {
         let (_directory, root) = repository_with_files(&[("demo.rs", b"old\n")]);
         fs::write(root.join("demo.rs"), "new\n").unwrap();
@@ -124,8 +116,8 @@ fn hunk_actions_fit_one_code_line(cx: &mut TestAppContext) {
         visual.run_until_parked();
         visual.refresh().unwrap();
         let header = visual.debug_bounds("file-header").unwrap();
-        let line = visual
-            .update(|window, cx| zcv_workspace::typography_for_window(window, cx).content_line());
+        let line =
+            visual.update(|w, cx| zcv_workspace::typography_for_window(w, cx).content_line());
         visual.simulate_mouse_move(
             point(header.center().x, header.bottom() + line / 2.),
             None,
@@ -135,41 +127,29 @@ fn hunk_actions_fit_one_code_line(cx: &mut TestAppContext) {
         let bar = visual
             .debug_bounds("project-diff-hunk-actions")
             .expect("悬停应显示差异块操作条");
-        assert!(
-            bar.top() == header.bottom() && bar.size.height == line,
-            "操作条应与首行等高且对齐，标题 {header:?}，行高 {line:?}，操作条 {bar:?}"
-        );
+        assert!(bar.top() == header.bottom() && bar.size.height == line);
     }
 }
 
 #[gpui::test]
 fn hunk_actions_follow_editor_line_height_instead_of_window_line_height(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-
+    init_settings(cx);
     let (_directory, root) = repository_with_files(&[("demo.rs", b"old\n")]);
     fs::write(root.join("demo.rs"), "new\n").unwrap();
-    let project = test_project(root, cx);
-    let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
-    cx.run_until_parked();
-    let hunk = cx.update_entity(&view, |view, cx| {
-        let snapshot = view
-            .multi_buffer
-            .update(cx, |buffer, cx| buffer.snapshot(cx));
+    let (_project, view) = open_diff(ProjectDiffKind::Unstaged, root, cx);
+    let hunk = view.update(cx, |view, cx| {
+        let snapshot = view_snapshot(view, cx);
         snapshot
             .diff_hunks_in_lines(0..snapshot.line_count())
             .pop()
-            .expect("应有可见 hunk")
+            .unwrap()
             .1
             .source
     });
-    let editor = cx.read_entity(&view, |view, _| view.editor.clone());
+    let editor = view.read_with(cx, |v, _| v.editor.clone());
     let custom_line_height = px(28.);
     let (probe, visual) = cx.add_window_view(|window, _| {
-        assert_ne!(
-            window.line_height(),
-            custom_line_height,
-            "测试应使用不同于窗口默认行高的编辑器行高"
-        );
+        assert_ne!(window.line_height(), custom_line_height);
         HunkControlProbe {
             delegate: ProjectDiffHunkDelegate {
                 view: view.downgrade(),
@@ -187,8 +167,5 @@ fn hunk_actions_follow_editor_line_height_instead_of_window_line_height(cx: &mut
     let bar = visual
         .debug_bounds("project-diff-hunk-actions")
         .expect("应渲染差异块操作条");
-    assert_eq!(
-        bar.size.height, custom_line_height,
-        "操作条高度应严格等于传入的编辑器行高"
-    );
+    assert_eq!(bar.size.height, custom_line_height);
 }

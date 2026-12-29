@@ -1,9 +1,8 @@
-use std::fs;
+use std::{fs, iter};
 
-use gpui::TestAppContext;
+use gpui::{Modifiers, TestAppContext, point, px};
 use zcv_editor::ExcerptGap;
-use zcv_settings::{SettingsStore, UserSettings};
-use zcv_text::{Edit, TransactionMetadata};
+use zcv_text::{ByteOffset, Edit, TransactionMetadata};
 
 use super::{
     super::{
@@ -19,8 +18,7 @@ fn wait_for_diff_ready(view: &Entity<DiffView>, cx: &mut TestAppContext) {
         cx.run_until_parked();
         let ready = view.read_with(cx, |view, cx| {
             let files = view.document.file_list().files.len();
-            let calculated = view.document.calculated_paths(cx).len();
-            files > 0 && calculated == files
+            files > 0 && view.document.calculated_paths(cx).len() == files
         });
         if ready {
             break;
@@ -28,13 +26,9 @@ fn wait_for_diff_ready(view: &Entity<DiffView>, cx: &mut TestAppContext) {
     }
 }
 
-/// 构造包含单个文件、两个互相分离的变更块的仓库。
+/// 构造包含单个文件、两个互相分离的变更块的仓库（中间恰好隐藏 gap 行）。
 fn two_hunk_repository(gap: usize) -> (tempfile::TempDir, PathBuf, PathBuf) {
-    // 首段覆盖 4 行，末段覆盖 5 行，中间恰好隐藏 gap 行。
-    let mut base_lines = Vec::new();
-    for i in 1..=gap + 9 {
-        base_lines.push(format!("line {i}"));
-    }
+    let base_lines: Vec<_> = (1..=gap + 9).map(|i| format!("line {i}")).collect();
     let base_text = format!("{}\n", base_lines.join("\n"));
 
     let mut working_lines = base_lines;
@@ -44,23 +38,34 @@ fn two_hunk_repository(gap: usize) -> (tempfile::TempDir, PathBuf, PathBuf) {
 
     let (dir, root) = repository_with_files(&[("demo.rs", base_text.as_bytes())]);
     let file_path = root.join("demo.rs");
-    fs::write(&file_path, working_text).expect("应写入包含两个变更块的工作区内容");
+    fs::write(&file_path, working_text).unwrap();
     (dir, root, file_path)
+}
+
+fn switch_grouping(view: &Entity<DiffView>, grouped: bool, cx: &mut TestAppContext) {
+    let grouping = view.read_with(cx, |v, cx| {
+        v.project.read(cx).git_store().read(cx).diff_grouping()
+    });
+    grouping.update(cx, |mode, cx| {
+        *mode = if grouped {
+            DiffGrouping::Role
+        } else {
+            DiffGrouping::Tree
+        };
+        cx.notify();
+    });
 }
 
 #[gpui::test]
 fn hunk_navigation_unfolds_target_file(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init_settings(cx);
     let (_dir, root, file_path) = two_hunk_repository(10);
     let project = test_project(root, cx);
     let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
     wait_for_diff_ready(&view, cx);
 
     let hunk_lines = view.update(cx, |view, cx| {
-        let snapshot = view
-            .multi_buffer
-            .update(cx, |buffer, cx| buffer.snapshot(cx));
-        let hunks = snapshot.resolved_diff_hunks();
+        let hunks = view_snapshot(view, cx).resolved_diff_hunks();
         assert_eq!(hunks.len(), 2);
         hunks
             .iter()
@@ -73,13 +78,10 @@ fn hunk_navigation_unfolds_target_file(cx: &mut TestAppContext) {
         assert_eq!(view.current_cursor_line(cx), Some(hunk_lines[0]));
         assert!(view.navigate_hunk(true, cx));
         assert_eq!(view.current_cursor_line(cx), Some(hunk_lines[1]));
-    });
 
-    // 折叠文件后，向上导航到变更块应自动展开文件。
-    view.update(cx, |view, cx| {
-        view.editor.update(cx, |editor, cx| {
-            editor.set_file_folded(&file_path, true, cx)
-        });
+        // 折叠文件后，向上导航到变更块应自动展开文件。
+        view.editor
+            .update(cx, |e, cx| e.set_file_folded(&file_path, true, cx));
         assert!(view.editor.read(cx).is_file_folded(&file_path, cx));
         assert!(view.navigate_hunk(false, cx));
         assert!(!view.editor.read(cx).is_file_folded(&file_path, cx));
@@ -88,34 +90,49 @@ fn hunk_navigation_unfolds_target_file(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn clicking_ten_line_gap_joins_both_windows(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (_dir, root, _) = two_hunk_repository(10);
-    let project = test_project(root, cx);
-    let (view, visual) =
-        cx.add_window_view(move |_, cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
-    visual.run_until_parked();
-    visual.refresh().unwrap();
-    let bar = visual
-        .debug_bounds("excerpt-context-controls")
-        .expect("中间间隙应显示单个展开按钮");
-    visual.simulate_click(bar.center(), gpui::Modifiers::default());
-    visual.run_until_parked();
-    visual.refresh().unwrap();
-    view.update(&mut *visual, |view, cx| {
-        let snapshot = view
-            .multi_buffer
-            .update(cx, |buffer, cx| buffer.snapshot(cx));
-        assert_eq!(snapshot.excerpts().count(), 1);
-        assert_eq!(snapshot.resolved_diff_hunks().len(), 2);
-    });
-    assert!(visual.debug_bounds("excerpt-context-controls").is_none());
+fn gap_controls_join_ten_line_gap_and_step_eleven_line_gap(cx: &mut TestAppContext) {
+    init_settings(cx);
+    for (gap, click_left_step, expected_windows, expect_bar_gone) in [
+        (10, false, iter::once(0..19).collect(), true),
+        (11, true, vec![0..14, 15..20], false),
+    ] {
+        let (_dir, root, _) = two_hunk_repository(gap);
+        let project = test_project(root, cx);
+        let (view, visual) =
+            cx.add_window_view(move |_, cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+        let bar = visual
+            .debug_bounds("excerpt-context-controls")
+            .expect("中间间隙应显示展开按钮");
+        let click_at = if click_left_step {
+            point(bar.origin.x + px(20.), bar.center().y)
+        } else {
+            bar.center()
+        };
+        visual.simulate_click(click_at, Modifiers::default());
+        visual.run_until_parked();
+        visual.refresh().unwrap();
+        view.update(&mut *visual, |view, cx| {
+            let snapshot = view_snapshot(view, cx);
+            let windows: Vec<_> = snapshot
+                .excerpts()
+                .map(|e| snapshot.excerpt_lines(&e).0)
+                .collect();
+            assert_eq!(windows, expected_windows);
+            assert_eq!(snapshot.resolved_diff_hunks().len(), 2);
+        });
+        assert_eq!(
+            visual.debug_bounds("excerpt-context-controls").is_none(),
+            expect_bar_gone
+        );
+    }
 }
 
 #[gpui::test]
 fn scope_without_definition_expands_ten_lines(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let base = (0..100).map(|n| format!("line {n}\n")).collect::<String>();
+    init_settings(cx);
+    let base: String = (0..100).map(|n| format!("line {n}\n")).collect();
     let (_dir, root) = repository_with_files(&[("demo.txt", base.as_bytes())]);
     fs::write(
         root.join("demo.txt"),
@@ -126,9 +143,7 @@ fn scope_without_definition_expands_ten_lines(cx: &mut TestAppContext) {
     let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
     wait_for_diff_ready(&view, cx);
     view.update(cx, |view, cx| {
-        let snapshot = view
-            .multi_buffer
-            .update(cx, |buffer, cx| buffer.snapshot(cx));
+        let snapshot = view_snapshot(view, cx);
         let excerpt = snapshot.excerpts().next().unwrap();
         let (lines, total) = snapshot.excerpt_lines(&excerpt);
         assert_eq!(
@@ -156,16 +171,14 @@ fn scope_without_definition_expands_ten_lines(cx: &mut TestAppContext) {
             (53..63, false)
         );
         view.document.expand(&excerpt, 38..63, true, cx);
-        let after = view
-            .multi_buffer
-            .update(cx, |buffer, cx| buffer.snapshot(cx));
+        let after = view_snapshot(view, cx);
         assert_eq!(
             after.excerpt_lines(&after.excerpts().next().unwrap()).0,
             38..63
         );
     });
-    let working = view.read_with(cx, |view, cx| {
-        view.document
+    let working = view.read_with(cx, |v, cx| {
+        v.document
             .diffs()
             .next()
             .unwrap()
@@ -175,7 +188,7 @@ fn scope_without_definition_expands_ten_lines(cx: &mut TestAppContext) {
             .clone()
     });
     working.update(cx, |buffer, cx| {
-        let edit = Edit::insert(zcv_text::ByteOffset::new(0), "新增首行\n").unwrap();
+        let edit = Edit::insert(ByteOffset::ZERO, "新增首行\n").unwrap();
         buffer
             .edit([edit], TransactionMetadata::default(), cx)
             .unwrap();
@@ -196,40 +209,13 @@ fn scope_without_definition_expands_ten_lines(cx: &mut TestAppContext) {
                 .working(),
             &working
         );
-        let snapshot = view
-            .multi_buffer
-            .update(cx, |buffer, cx| buffer.snapshot(cx));
+        let snapshot = view_snapshot(view, cx);
         let last = snapshot.last_excerpt().unwrap();
         assert_eq!(
             snapshot.excerpt_lines(&last).0,
             39..64,
-            "新增首行后，原窗口应随源锚点整体移动"
+            "新增首行后原窗口应随源锚点整体移动"
         );
-    });
-}
-
-#[gpui::test]
-fn eleven_line_gap_offers_a_ten_line_step(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let (_dir, root, _) = two_hunk_repository(11);
-    let project = test_project(root, cx);
-    let (view, visual) =
-        cx.add_window_view(move |_, cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
-    visual.run_until_parked();
-    visual.refresh().unwrap();
-    let bar = visual.debug_bounds("excerpt-context-controls").unwrap();
-    let down = gpui::point(bar.origin.x + gpui::px(20.), bar.center().y);
-    visual.simulate_click(down, gpui::Modifiers::default());
-    visual.run_until_parked();
-    view.update(&mut *visual, |view, cx| {
-        let snapshot = view
-            .multi_buffer
-            .update(cx, |buffer, cx| buffer.snapshot(cx));
-        let windows = snapshot
-            .excerpts()
-            .map(|excerpt| snapshot.excerpt_lines(&excerpt).0)
-            .collect::<Vec<_>>();
-        assert_eq!(windows, vec![0..14, 15..20], "向下展开后应剩余一行间隙");
     });
 }
 
@@ -266,7 +252,7 @@ fn review_classification_uses_explicit_components_and_precedence() {
 
 #[gpui::test]
 fn grouping_respects_manual_unfold(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init_settings(cx);
     let tree = ["Cargo.lock", "README.md", "unit_test.rs", "z.rs"];
     let (_dir, root) = repository_with_files(&tree.map(|name| (name, b"before\n".as_slice())));
     for name in tree {
@@ -281,7 +267,7 @@ fn grouping_respects_manual_unfold(cx: &mut TestAppContext) {
         assert!(view.editor.read(cx).is_file_folded(&lock, cx));
         assert!(!view.editor.read(cx).is_file_folded(&root.join("z.rs"), cx));
         view.editor
-            .update(cx, |editor, cx| editor.set_file_folded(&lock, false, cx));
+            .update(cx, |e, cx| e.set_file_folded(&lock, false, cx));
     });
     view.update(cx, |view, cx| {
         view.refresh_files(cx);
@@ -297,28 +283,23 @@ fn grouping_respects_manual_unfold(cx: &mut TestAppContext) {
                 tree
             }
             .map(|name| root.join(name));
-            let snapshot = view
-                .multi_buffer
-                .update(cx, |buffer, cx| buffer.snapshot(cx));
-            assert_eq!(
-                snapshot
-                    .excerpts()
-                    .map(|e| e.path().to_path_buf())
-                    .collect::<Vec<_>>(),
-                expected
-            );
-            assert_eq!(
-                view.document
-                    .display_entries(cx)
-                    .into_iter()
-                    .map(|e| e.path)
-                    .collect::<Vec<_>>(),
-                expected
-            );
+            let snapshot = view_snapshot(view, cx);
+            let excerpt_paths: Vec<_> = snapshot
+                .excerpts()
+                .map(|e| e.path().to_path_buf())
+                .collect();
+            let entry_paths: Vec<_> = view
+                .document
+                .display_entries(cx)
+                .into_iter()
+                .map(|e| e.path)
+                .collect();
+            assert_eq!(excerpt_paths, expected);
+            assert_eq!(entry_paths, expected);
             assert!(!view.editor.read(cx).is_file_folded(&lock, cx));
             if grouped {
-                view.editor.update(cx, |editor, cx| {
-                    <Editor as Item>::navigate_to_byte_range(editor, 0..0, cx)
+                view.editor.update(cx, |e, cx| {
+                    <Editor as Item>::navigate_to_byte_range(e, 0..0, cx)
                 });
                 let hunks = snapshot.resolved_diff_hunks();
                 assert_eq!(hunks.len(), 4);
@@ -332,18 +313,4 @@ fn grouping_respects_manual_unfold(cx: &mut TestAppContext) {
             }
         });
     }
-}
-
-fn switch_grouping(view: &Entity<DiffView>, grouped: bool, cx: &mut TestAppContext) {
-    let grouping = view.read_with(cx, |view, cx| {
-        view.project.read(cx).git_store().read(cx).diff_grouping()
-    });
-    grouping.update(cx, |mode, cx| {
-        *mode = if grouped {
-            DiffGrouping::Role
-        } else {
-            DiffGrouping::Tree
-        };
-        cx.notify();
-    });
 }

@@ -13,193 +13,108 @@ use buffer::buffer;
 use byte_range::{b, range};
 use full_text::buffer_text;
 
-#[test]
-fn session_groups_multiple_edits_into_one_undo_step() {
-    let mut buffer = buffer("hello");
-    buffer.start_transaction().unwrap().expect("应开启会话");
-    buffer
-        .edit(
-            [Edit::insert(b(5), " world".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    // 第二次编辑的偏移基于第一次编辑后的文本（"hello world" = 11 字节）。
-    let second = Edit::insert(b(11), "!".to_string()).unwrap();
-    buffer
-        .edit([second], TransactionMetadata::default())
-        .unwrap();
-    buffer.end_transaction().unwrap().expect("会话应提交");
-
-    assert_eq!(buffer_text(&buffer), "hello world!");
-    assert!(buffer.can_undo(), "会话内两次编辑应合并为一个撤销步");
-    buffer.undo().unwrap().expect("应可撤销整个会话");
-    assert_eq!(buffer_text(&buffer), "hello");
+fn insert(buf: &mut Buffer, offset: usize, text: &str) {
+    buf.edit(
+        [Edit::insert(b(offset), text).unwrap()],
+        TransactionMetadata::default(),
+    )
+    .unwrap();
 }
 
 #[test]
-fn session_edits_share_the_session_transaction_id() {
-    let mut buffer = buffer("hello");
-    let session_id = buffer.start_transaction().unwrap().expect("应开启会话");
-    buffer
-        .edit(
-            [Edit::insert(b(0), "A".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    buffer
-        .edit(
-            [Edit::insert(b(1), "B".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    let ended = buffer.end_transaction().unwrap().expect("会话应提交");
-    assert_eq!(ended, session_id, "会话节点沿用开启时分配的事务身份");
+fn session_groups_edits_shares_id_and_supports_undo_redo() {
+    // 多次编辑合并为一个撤销步，且沿用开启时分配的事务身份。
+    let mut buf = buffer("hello");
+    let session_id = buf.start_transaction().unwrap().expect("应开启会话");
+    insert(&mut buf, 5, " world");
+    insert(&mut buf, 11, "!");
+    assert_eq!(buf.end_transaction().unwrap(), Some(session_id));
 
-    let undone = buffer.undo().unwrap().expect("应可撤销");
-    assert_eq!(
-        undone.transaction_id(),
-        session_id,
-        "撤销返回被回放会话的事务身份"
-    );
+    assert_eq!(buffer_text(&buf), "hello world!");
+    assert!(buf.can_undo());
+    let undone = buf.undo().unwrap().expect("应可撤销整个会话");
+    assert_eq!(undone.transaction_id(), session_id);
+    assert_eq!(buffer_text(&buf), "hello");
+
+    buf.redo().unwrap().expect("应可重做会话");
+    assert_eq!(buffer_text(&buf), "hello world!");
 }
 
 #[test]
-fn empty_session_produces_no_history() {
-    let mut buffer = buffer("hello");
-    buffer.start_transaction().unwrap().expect("应开启会话");
+fn empty_session_and_nested_start_transaction() {
+    let mut buf = buffer("hello");
+    buf.start_transaction().unwrap().expect("首次开启应成功");
     assert_eq!(
-        buffer.end_transaction().unwrap(),
+        buf.start_transaction().unwrap(),
         None,
-        "空会话不产生历史节点"
+        "重复 start 应幂等返回 None"
     );
-    assert!(!buffer.can_undo());
+    assert_eq!(buf.end_transaction().unwrap(), None, "空会话不产生历史节点");
+    assert!(!buf.can_undo());
 }
 
 #[test]
-fn nested_start_transaction_is_idempotent() {
-    let mut buffer = buffer("hello");
-    buffer.start_transaction().unwrap().expect("首次开启应成功");
-    assert_eq!(
-        buffer.start_transaction().unwrap(),
-        None,
-        "会话已开启时重复 start 应幂等返回 None"
-    );
-    buffer.end_transaction().unwrap();
-}
+fn session_with_merge_policy_and_replace_text() {
+    // 会话内带 MergeWithPrevious：整个会话合并到前一个节点。
+    let mut buf = buffer("hello");
+    insert(&mut buf, 5, "!");
+    buf.start_transaction().unwrap();
+    buf.edit(
+        [Edit::insert(b(6), "a").unwrap()],
+        TransactionMetadata::new(TransactionSource::Programmatic)
+            .with_merge_policy(TransactionMergePolicy::MergeWithPrevious),
+    )
+    .unwrap();
+    buf.end_transaction().unwrap().expect("会话应提交");
+    buf.undo().unwrap().expect("应可撤销合并节点与会话");
+    assert_eq!(buffer_text(&buf), "hello");
 
-#[test]
-fn session_with_merge_policy_merges_into_previous_node() {
-    let mut buffer = buffer("hello");
-    buffer
-        .edit(
-            [Edit::insert(b(5), "!".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    assert!(buffer.can_undo());
-
-    // 会话内的编辑带 MergeWithPrevious：整个会话合并到前一个节点，undo 深度不增加。
-    buffer.start_transaction().unwrap();
-    buffer
-        .edit(
-            [Edit::insert(b(6), "a".to_string()).unwrap()],
-            TransactionMetadata::new(TransactionSource::Programmatic)
-                .with_merge_policy(TransactionMergePolicy::MergeWithPrevious),
-        )
-        .unwrap();
-    buffer.end_transaction().unwrap().expect("会话应提交");
-    assert!(buffer.can_undo(), "MergeWithPrevious 会话应合并入前节点");
-
-    // 一次撤销回退两个编辑（合并节点 + 会话文本）。
-    buffer.undo().unwrap().expect("应可撤销");
-    assert_eq!(buffer_text(&buffer), "hello");
+    // replace_text 作为普通编辑加入活跃会话。
+    let mut buf = buffer("hello");
+    let session_id = buf.start_transaction().unwrap().expect("应开启会话");
+    insert(&mut buf, 5, " world");
+    buf.replace_text("replacement".to_owned()).unwrap();
+    assert_eq!(buffer_text(&buf), "replacement");
+    assert_eq!(buf.end_transaction().unwrap(), Some(session_id));
+    assert!(buf.can_undo());
+    assert!(!buf.can_redo());
+    buf.undo().unwrap().expect("会话应可撤销");
+    assert_eq!(buffer_text(&buf), "hello");
 }
 
 #[test]
 fn skip_history_edit_discards_whole_session_history() {
-    let mut buffer = buffer("hello");
-    buffer.start_transaction().unwrap();
-    buffer
-        .edit(
-            [Edit::insert(b(5), " world".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    buffer
-        .edit(
-            [Edit::insert(b(11), "!".to_string()).unwrap()],
+    // 无论 without_history 出现在会话末尾还是中间，整个会话都不入历史。
+    for trailing_edit in [false, true] {
+        let mut buf = buffer("hello");
+        buf.start_transaction().unwrap().expect("应开启会话");
+        insert(&mut buf, 5, " world");
+        buf.edit(
+            [Edit::insert(b(11), "!").unwrap()],
             TransactionMetadata::new(TransactionSource::Programmatic).without_history(),
         )
         .unwrap();
-    assert_eq!(
-        buffer.end_transaction().unwrap(),
-        None,
-        "会话内出现放弃历史的编辑时整个会话不入历史"
-    );
-    assert_eq!(buffer_text(&buffer), "hello world!");
-    assert!(!buffer.can_undo(), "会话被放弃历史后不可撤销");
-}
-
-#[test]
-fn session_with_a_skipped_history_edit_produces_no_history_node() {
-    let mut buffer = buffer("hello");
-    buffer.start_transaction().unwrap().expect("应开启会话");
-
-    buffer
-        .edit(
-            [Edit::insert(b(5), " world".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-
-    // 会话内出现放弃历史的编辑：整个会话不产生历史节点。
-    buffer
-        .edit(
-            [Edit::insert(b(11), "!".to_string()).unwrap()],
-            TransactionMetadata::new(TransactionSource::Programmatic).without_history(),
-        )
-        .unwrap();
-    buffer
-        .edit(
-            [Edit::insert(b(12), "?".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-
-    assert_eq!(buffer.end_transaction().unwrap(), None);
-    assert!(!buffer.can_undo());
-    assert_eq!(buffer_text(&buffer), "hello world!?");
-}
-
-#[test]
-fn replace_text_joins_the_active_session_as_a_normal_edit() {
-    let mut buffer = buffer("hello");
-    let session_id = buffer.start_transaction().unwrap().expect("应开启会话");
-    buffer
-        .edit(
-            [Edit::insert(b(5), " world".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-
-    buffer
-        .replace_text("replacement".to_owned())
-        .expect("外部重载应成功");
-
-    assert_eq!(buffer_text(&buffer), "replacement");
-    assert_eq!(buffer.end_transaction().unwrap(), Some(session_id));
-    assert!(buffer.can_undo());
-    assert!(!buffer.can_redo());
-    buffer.undo().unwrap().expect("会话应可撤销");
-    assert_eq!(buffer_text(&buffer), "hello");
+        if trailing_edit {
+            insert(&mut buf, 12, "?");
+        }
+        assert_eq!(buf.end_transaction().unwrap(), None);
+        assert!(!buf.can_undo());
+        assert_eq!(
+            buffer_text(&buf),
+            if trailing_edit {
+                "hello world!?"
+            } else {
+                "hello world!"
+            }
+        );
+    }
 }
 
 #[test]
 fn session_survives_across_edit_failures() {
-    let mut buffer = buffer("hello");
-    buffer.start_transaction().unwrap();
-    // 越界编辑失败：会话保持开启，后续编辑仍归入同一会话。
-    let err = buffer
+    let mut buf = buffer("hello");
+    buf.start_transaction().unwrap();
+    let err = buf
         .edit(
             [Edit::replace(range(1, 99), "x")],
             TransactionMetadata::default(),
@@ -209,32 +124,9 @@ fn session_survives_across_edit_failures() {
         err,
         TextError::Edit(EditError::RangeOutOfBounds { .. })
     ));
-    buffer
-        .edit(
-            [Edit::insert(b(5), "!".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    buffer.end_transaction().unwrap().expect("会话应提交");
-    assert_eq!(buffer_text(&buffer), "hello!");
-    buffer.undo().unwrap().expect("应可撤销");
-    assert_eq!(buffer_text(&buffer), "hello");
-}
-
-#[test]
-fn undo_redo_across_a_session_boundary() {
-    let mut buffer = buffer("hello");
-    buffer.start_transaction().unwrap();
-    buffer
-        .edit(
-            [Edit::insert(b(5), "!".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    buffer.end_transaction().unwrap().expect("会话应提交");
-
-    buffer.undo().unwrap().expect("应可撤销会话");
-    assert_eq!(buffer_text(&buffer), "hello");
-    buffer.redo().unwrap().expect("应可重做会话");
-    assert_eq!(buffer_text(&buffer), "hello!");
+    insert(&mut buf, 5, "!");
+    buf.end_transaction().unwrap().expect("会话应提交");
+    assert_eq!(buffer_text(&buf), "hello!");
+    buf.undo().unwrap().expect("应可撤销");
+    assert_eq!(buffer_text(&buf), "hello");
 }

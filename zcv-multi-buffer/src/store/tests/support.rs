@@ -4,12 +4,140 @@ use gpui::{AppContext as _, Context, Entity, TestAppContext};
 
 use zcv_buffer_diff::{BufferDiff, BufferDiffInput, DiffOperations};
 use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
-use zcv_text::{Buffer, BufferConfig, ByteOffset, Line, TextSummary};
+use zcv_settings::{SettingsStore, UserSettings};
+use zcv_text::{
+    Buffer, BufferConfig, ByteOffset, Edit, Line, TextRange, TextSummary, TransactionMetadata,
+};
 
 use super::super::*;
 use crate::{DiffFile, DisplayHunk};
 
-/// 测试用：走生产渲染路径（快照 `resolved_diff_hunks`）解析 diff 视图。
+pub(super) fn init_settings(cx: &mut TestAppContext) {
+    cx.set_global(SettingsStore::new(UserSettings::default()));
+}
+
+pub(super) fn byte_range(start: usize, end: usize) -> TextRange {
+    TextRange::new(ByteOffset::new(start), ByteOffset::new(end)).unwrap()
+}
+
+pub(super) fn byte_excerpt(source: Entity<LanguageBuffer>, range: Range<usize>) -> ExcerptRange {
+    ExcerptRange::new(source, byte_range(range.start, range.end), Vec::new())
+}
+
+pub(super) fn matched_excerpt(
+    source: Entity<LanguageBuffer>,
+    range: Range<usize>,
+    matched: Range<usize>,
+) -> ExcerptRange {
+    ExcerptRange::new(
+        source,
+        byte_range(range.start, range.end),
+        vec![byte_range(matched.start, matched.end)],
+    )
+}
+
+pub(super) fn composite_lines(
+    items: &[(Entity<LanguageBuffer>, Range<usize>)],
+    cx: &mut TestAppContext,
+) -> Entity<MultiBuffer> {
+    let combined = cx.new(MultiBuffer::empty);
+    combined.update(cx, |buffer, cx| {
+        let excerpts = items
+            .iter()
+            .map(|(source, lines)| ExcerptRange::line_range(source.clone(), lines.clone(), cx))
+            .collect();
+        buffer.set_excerpts(excerpts, cx);
+    });
+    combined
+}
+
+pub(super) fn edit_source(
+    source: &Entity<LanguageBuffer>,
+    edits: impl IntoIterator<Item = Edit>,
+    cx: &mut TestAppContext,
+) {
+    source.update(cx, |source, cx| {
+        source
+            .edit(edits, TransactionMetadata::default(), cx)
+            .unwrap();
+    });
+}
+
+pub(super) fn insert_source(
+    source: &Entity<LanguageBuffer>,
+    at: usize,
+    text: &str,
+    cx: &mut TestAppContext,
+) {
+    edit_source(
+        source,
+        [Edit::insert(ByteOffset::new(at), text).unwrap()],
+        cx,
+    );
+}
+
+pub(super) fn replace_source(
+    source: &Entity<LanguageBuffer>,
+    range: Range<usize>,
+    text: &str,
+    cx: &mut TestAppContext,
+) {
+    edit_source(
+        source,
+        [Edit::replace(byte_range(range.start, range.end), text)],
+        cx,
+    );
+}
+
+pub(super) fn read_source(source: &Entity<LanguageBuffer>, cx: &TestAppContext) -> String {
+    source.read_with(cx, |source, _| {
+        let snapshot = source.text_snapshot();
+        snapshot
+            .slice_byte_range(ByteOffset::ZERO, snapshot.len_bytes())
+            .unwrap()
+            .as_str()
+            .to_owned()
+    })
+}
+
+pub(super) fn snapshot_of(
+    buffer: &Entity<MultiBuffer>,
+    cx: &mut TestAppContext,
+) -> MultiBufferSnapshot {
+    buffer.update(cx, |buffer, cx| buffer.snapshot(cx))
+}
+
+pub(super) fn snapshot_text(buffer: &Entity<MultiBuffer>, cx: &mut TestAppContext) -> String {
+    String::from_utf8(snapshot_of(buffer, cx).text_bytes()).expect("组合文本必须是 UTF-8")
+}
+
+pub(super) fn excerpt_paths(snapshot: &MultiBufferSnapshot) -> Vec<PathBuf> {
+    snapshot
+        .excerpts()
+        .map(|excerpt| excerpt.path().to_path_buf())
+        .collect()
+}
+
+pub(super) fn singleton_with_diff(
+    path: &str,
+    working: &str,
+    base: &str,
+    expanded: bool,
+    cx: &mut TestAppContext,
+) -> (Entity<LanguageBuffer>, Entity<MultiBuffer>) {
+    let source = singleton(path, working, cx);
+    let combined = cx.new(|cx| MultiBuffer::singleton(source.clone(), cx));
+    combined.update(cx, |buffer, cx| {
+        if expanded {
+            buffer.set_diff_hunks_expanded_by_default(true, cx);
+        }
+        buffer.inject_diffs(Some(vec![test_diff(source.clone(), path, base)]), cx);
+    });
+    cx.run_until_parked();
+    (source, combined)
+}
+
+/// 走生产渲染路径（快照 `resolved_diff_hunks`）解析 diff 视图。
 pub(super) fn resolved_hunks(
     buffer: &mut MultiBuffer,
     cx: &mut Context<MultiBuffer>,
@@ -47,7 +175,7 @@ pub(super) fn diff_hunk_old_ranges(
         .collect()
 }
 
-/// 测试辅助：按路径分组写入，替代已删除的整篇 set_excerpts 入口。
+/// 按路径分组写入，替代已删除的整篇 set_excerpts 入口。
 pub(super) trait SetExcerptsByPath {
     fn set_excerpts(&mut self, excerpts: Vec<ExcerptRange>, cx: &mut Context<Self>)
     where
@@ -78,7 +206,31 @@ pub(super) fn group_excerpts_by_path(
     groups.into_iter().map(|(_, group)| group).collect()
 }
 
-/// 测试辅助：按可选 base/index 文本建立独立 diff 实体（供直接读取快照的测试使用）。
+fn new_diff_entity(
+    working: Entity<LanguageBuffer>,
+    path: PathBuf,
+    base_text: Option<Arc<str>>,
+    index_text: Option<Arc<str>>,
+    operations: Option<Arc<dyn DiffOperations>>,
+    cx: &mut impl gpui::AppContext,
+) -> Entity<BufferDiff> {
+    cx.new(|cx| {
+        BufferDiff::new(
+            BufferDiffInput {
+                language_registry: working.read(cx).language_registry(),
+                working,
+                path,
+                base_text,
+                index_text,
+                key: 0,
+                operations,
+            },
+            cx,
+        )
+    })
+}
+
+/// 按可选 base/index 文本建立独立 diff 实体（供直接读取快照的测试使用）。
 pub(super) fn test_diff_entity(
     working: Entity<LanguageBuffer>,
     path: &str,
@@ -86,21 +238,14 @@ pub(super) fn test_diff_entity(
     index: Option<&str>,
     cx: &mut impl gpui::AppContext,
 ) -> Entity<BufferDiff> {
-    let native_path = PathBuf::from(path);
-    cx.new(|cx| {
-        BufferDiff::new(
-            BufferDiffInput {
-                language_registry: working.read(cx).language_registry(),
-                working,
-                path: native_path,
-                base_text: base.map(Arc::from),
-                index_text: index.map(Arc::from),
-                key: 0,
-                operations: None,
-            },
-            cx,
-        )
-    })
+    new_diff_entity(
+        working,
+        PathBuf::from(path),
+        base.map(Arc::from),
+        index.map(Arc::from),
+        None,
+        cx,
+    )
 }
 
 /// 测试用的 diff 注入描述；由 `inject_diffs` 转成预创建的 `DiffFile`。
@@ -114,7 +259,7 @@ pub(super) struct TestDiff {
 }
 
 impl MultiBuffer {
-    /// 测试辅助：按描述预创建 `BufferDiff`，再以 `DiffFile` 注入。
+    /// 按描述预创建 `BufferDiff`，再以 `DiffFile` 注入。
     pub(super) fn inject_diffs(
         &mut self,
         files: Option<Vec<TestDiff>>,
@@ -126,20 +271,14 @@ impl MultiBuffer {
         let files = files
             .into_iter()
             .map(|file| DiffFile {
-                diff: cx.new(|cx| {
-                    BufferDiff::new(
-                        BufferDiffInput {
-                            language_registry: file.working.read(cx).language_registry(),
-                            working: file.working,
-                            path: file.path,
-                            base_text: file.base_text,
-                            index_text: file.index_text,
-                            key: 0,
-                            operations: file.operations,
-                        },
-                        cx,
-                    )
-                }),
+                diff: new_diff_entity(
+                    file.working,
+                    file.path,
+                    file.base_text,
+                    file.index_text,
+                    file.operations,
+                    cx,
+                ),
                 display_path: file.display_path,
                 excerpt_ranges: DiffExcerptRanges::FullFile,
             })
@@ -148,41 +287,34 @@ impl MultiBuffer {
     }
 }
 
-/// 测试辅助：构造一个注入用 diff 描述。
-pub(super) fn test_diff(working: Entity<LanguageBuffer>, path: &str, base: &str) -> TestDiff {
+pub(super) fn test_diff_with(
+    working: Entity<LanguageBuffer>,
+    path: &str,
+    base: Option<&str>,
+    index: Option<&str>,
+) -> TestDiff {
     TestDiff {
         working,
         path: PathBuf::from(path),
-        base_text: Some(Arc::from(base)),
-        index_text: None,
+        base_text: base.map(Arc::from),
+        index_text: index.map(Arc::from),
         operations: None,
         display_path: PathBuf::from(path),
     }
 }
 
-/// 测试辅助：构造一个可直接 add_diff 的 DiffFile。
+pub(super) fn test_diff(working: Entity<LanguageBuffer>, path: &str, base: &str) -> TestDiff {
+    test_diff_with(working, path, Some(base), None)
+}
+
 pub(super) fn test_diff_file(
     working: Entity<LanguageBuffer>,
     path: &str,
     base: &str,
     cx: &mut Context<MultiBuffer>,
 ) -> DiffFile {
-    let native_path = PathBuf::from(path);
     DiffFile {
-        diff: cx.new(|cx| {
-            BufferDiff::new(
-                BufferDiffInput {
-                    language_registry: working.read(cx).language_registry(),
-                    working,
-                    path: native_path,
-                    base_text: Some(Arc::from(base)),
-                    index_text: None,
-                    key: 0,
-                    operations: None,
-                },
-                cx,
-            )
-        }),
+        diff: test_diff_entity(working, path, Some(base), None, cx),
         display_path: PathBuf::from(path),
         excerpt_ranges: DiffExcerptRanges::FullFile,
     }

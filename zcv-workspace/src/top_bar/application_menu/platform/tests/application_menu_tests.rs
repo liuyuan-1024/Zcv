@@ -1,15 +1,14 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Context, FocusHandle, IntoElement, Modifiers, Render, TestAppContext, VisualTestContext,
-    Window, point, px, size,
+    Action, Context, FocusHandle, IntoElement, Modifiers, Render, TestAppContext,
+    VisualTestContext, Window, point, px, size,
 };
 use zcv_actions::{About, CheckForUpdates, Undo, menu};
 use zcv_theme::color;
 
 use super::*;
 
-/// 把菜单视图挂进窗口根节点，使菜单面板参与真实布局。
 struct MenuHost {
     menu: Entity<ApplicationMenuView>,
 }
@@ -24,6 +23,15 @@ impl Render for MenuHost {
     }
 }
 
+fn sub_action(label: &str, action: impl Action, disabled: bool) -> AppSubmenuItem {
+    AppSubmenuItem::Action {
+        label: label.to_owned().into(),
+        action: action.boxed_clone(),
+        checked: false,
+        disabled,
+    }
+}
+
 fn install_menus(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::set_application_menu(
@@ -32,19 +40,9 @@ fn install_menus(cx: &mut TestAppContext) {
                     label: "分类一".into(),
                     disabled: false,
                     items: vec![
-                        AppSubmenuItem::Action {
-                            label: "关于".into(),
-                            action: Box::new(About),
-                            checked: false,
-                            disabled: false,
-                        },
+                        sub_action("关于", About, false),
                         AppSubmenuItem::Separator,
-                        AppSubmenuItem::Action {
-                            label: "撤销".into(),
-                            action: Box::new(Undo),
-                            checked: false,
-                            disabled: false,
-                        },
+                        sub_action("撤销", Undo, false),
                     ]
                     .into(),
                 },
@@ -52,19 +50,9 @@ fn install_menus(cx: &mut TestAppContext) {
                     label: "帮助".into(),
                     disabled: false,
                     items: vec![
-                        AppSubmenuItem::Action {
-                            label: "不可用".into(),
-                            action: Box::new(About),
-                            checked: false,
-                            disabled: true,
-                        },
+                        sub_action("不可用", About, true),
                         AppSubmenuItem::Separator,
-                        AppSubmenuItem::Action {
-                            label: "帮助信息".into(),
-                            action: Box::new(About),
-                            checked: false,
-                            disabled: false,
-                        },
+                        sub_action("帮助信息", About, false),
                     ]
                     .into(),
                 },
@@ -77,7 +65,6 @@ fn install_menus(cx: &mut TestAppContext) {
     });
 }
 
-/// 安装应用菜单并点击顶栏按钮，返回菜单视图与窗口级上下文。
 fn open_application_menu(
     cx: &mut TestAppContext,
 ) -> (
@@ -86,9 +73,8 @@ fn open_application_menu(
     FocusHandle,
 ) {
     install_menus(cx);
-    let (host, visual) = cx.add_window_view(|_, cx| {
-        let menu = cx.new(|cx| ApplicationMenuView::new(PopoverLayer::default(), cx));
-        MenuHost { menu }
+    let (host, visual) = cx.add_window_view(|_, cx| MenuHost {
+        menu: cx.new(|cx| ApplicationMenuView::new(PopoverLayer::default(), cx)),
     });
     let window = *visual.windows().last().expect("窗口应已创建");
     visual.simulate_window_resize(window, size(px(720.0), px(600.0)));
@@ -104,19 +90,24 @@ fn open_application_menu(
     (menu, visual, previous)
 }
 
-/// 菜单关闭后焦点归还打开前的位置。
+/// 取消恢复焦点、悬停切换子菜单、跳过禁用项/分隔线、键盘与鼠标确认及根级命令派发。
 #[gpui::test]
-fn application_menu_restores_focus_after_close(cx: &mut TestAppContext) {
+fn application_menu_navigation_hover_and_dispatch(cx: &mut TestAppContext) {
+    let about_invoked = Rc::new(Cell::new(false));
+    let update_invoked = Rc::new(Cell::new(false));
+    cx.update(|cx| {
+        let (a, u) = (about_invoked.clone(), update_invoked.clone());
+        cx.on_action(move |_: &About, _| a.set(true));
+        cx.on_action(move |_: &CheckForUpdates, _| u.set(true));
+    });
+
+    // 1. 取消后焦点归还打开前的位置。
     let (_, visual, previous) = open_application_menu(cx);
     visual.dispatch_action(menu::Cancel);
     visual.run_until_parked();
-
     visual.update(|window, _| assert!(previous.is_focused(window)));
-}
 
-/// 悬停切换顶层菜单：面板重建为对应菜单，禁用项不可被键盘选中。
-#[gpui::test]
-fn application_menu_switches_on_hover(cx: &mut TestAppContext) {
+    // 2. 悬停切换子菜单，键盘跳过禁用项与分隔线。
     let (_, visual, _) = open_application_menu(cx);
     let root = visual.debug_bounds("context-menu").unwrap();
     let trigger = visual.debug_bounds("application-menu-trigger").unwrap();
@@ -144,17 +135,8 @@ fn application_menu_switches_on_hover(cx: &mut TestAppContext) {
             "键盘应跳过禁用项与分隔线"
         );
     });
-}
 
-/// 确认菜单项：派发 action 并关闭浮层会话。
-#[gpui::test]
-fn application_menu_dispatches_confirmed_action(cx: &mut TestAppContext) {
-    let invoked = Rc::new(Cell::new(false));
-    let invoked_by_action = invoked.clone();
-    cx.update(|cx| {
-        cx.on_action(move |_: &About, _| invoked_by_action.set(true));
-    });
-
+    // 3. 键盘展开/收起子菜单并确认派发 action，关闭浮层会话。
     let (menu, visual, _) = open_application_menu(cx);
     visual.dispatch_action(menu::OpenSubmenu);
     visual.run_until_parked();
@@ -163,27 +145,14 @@ fn application_menu_dispatches_confirmed_action(cx: &mut TestAppContext) {
     visual.run_until_parked();
     assert!(visual.debug_bounds("submenu-panel").is_none());
     visual.dispatch_action(menu::Confirm);
-    assert!(!invoked.get());
+    assert!(!about_invoked.get());
     visual.dispatch_action(menu::Confirm);
     visual.run_until_parked();
+    assert!(about_invoked.replace(false));
+    assert!(visual.debug_bounds("overlay-panel").is_none());
+    menu.update_in(visual, |menu, _, _| assert!(!menu.host.is_open()));
 
-    assert!(invoked.get(), "确认应派发菜单项 action");
-    assert!(
-        visual.debug_bounds("overlay-panel").is_none(),
-        "确认后面板应消失"
-    );
-    menu.update_in(visual, |menu, _, _| {
-        assert!(!menu.host.is_open(), "确认后浮层会话应关闭");
-    });
-}
-
-#[gpui::test]
-fn application_menu_clicks_inside_child_and_outside_session(cx: &mut TestAppContext) {
-    let invoked = Rc::new(Cell::new(false));
-    let action = invoked.clone();
-    cx.update(|cx| {
-        cx.on_action(move |_: &About, _| action.set(true));
-    });
+    // 4. 鼠标点击子菜单项及点击外部关闭会话。
     let (_, visual, _) = open_application_menu(cx);
     let row = visual.debug_bounds("context-menu-item-0").unwrap();
     visual.simulate_mouse_move(row.center(), None, Modifiers::default());
@@ -191,8 +160,9 @@ fn application_menu_clicks_inside_child_and_outside_session(cx: &mut TestAppCont
     let child = visual.debug_bounds("submenu-item-0").unwrap();
     visual.simulate_click(child.center(), Modifiers::default());
     visual.run_until_parked();
-    assert!(invoked.get());
+    assert!(about_invoked.replace(false));
     assert!(visual.debug_bounds("overlay-panel").is_none());
+
     let trigger = visual.debug_bounds("application-menu-trigger").unwrap();
     visual.simulate_click(trigger.center(), Modifiers::default());
     visual.run_until_parked();
@@ -200,20 +170,13 @@ fn application_menu_clicks_inside_child_and_outside_session(cx: &mut TestAppCont
     visual.simulate_click(point(px(680.), px(550.)), Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("overlay-panel").is_none());
-}
 
-#[gpui::test]
-fn application_menu_exposes_update_at_root(cx: &mut TestAppContext) {
-    let invoked = Rc::new(Cell::new(false));
-    let action = invoked.clone();
-    cx.update(|cx| {
-        cx.on_action(move |_: &CheckForUpdates, _| action.set(true));
-    });
+    // 5. 根级「检查更新」命令可直接选中并派发。
     let (_, visual, _) = open_application_menu(cx);
     visual.dispatch_action(menu::SelectLast);
     visual.dispatch_action(menu::Confirm);
     visual.run_until_parked();
-    assert!(invoked.get());
+    assert!(update_invoked.get());
 }
 
 #[gpui::test]
@@ -246,20 +209,15 @@ fn application_menu_dispatches_edit_action_to_previous_focus_chain(cx: &mut Test
         }
     }
 
-    let (host, visual) = cx.add_window_view(|_, cx| {
-        let menu = cx.new(|cx| ApplicationMenuView::new(PopoverLayer::default(), cx));
-        FocusChainMenuHost {
-            menu,
-            target_focus: cx.focus_handle(),
-            undo_count: undo_count.clone(),
-        }
+    let (host, visual) = cx.add_window_view(|_, cx| FocusChainMenuHost {
+        menu: cx.new(|cx| ApplicationMenuView::new(PopoverLayer::default(), cx)),
+        target_focus: cx.focus_handle(),
+        undo_count: undo_count.clone(),
     });
     let window = *visual.windows().last().expect("窗口应已创建");
     visual.simulate_window_resize(window, size(px(720.0), px(600.0)));
     let target_focus = visual.read_entity(&host, |host, _| host.target_focus.clone());
-    visual.update(|window, cx| {
-        window.focus(&target_focus, cx);
-    });
+    visual.update(|window, cx| window.focus(&target_focus, cx));
 
     let trigger = visual.debug_bounds("application-menu-trigger").unwrap();
     visual.simulate_click(trigger.center(), Modifiers::default());

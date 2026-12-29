@@ -1,9 +1,9 @@
 use gpui::{Context, Entity, Render, TestAppContext, Window, div};
 use zcv_multi_buffer::ExcerptRange;
-
-use super::test_support::{test_buffer, test_file};
-use super::*;
 use zcv_settings::{SettingsStore, UserSettings};
+
+use super::test_support::{test_buffer, test_file_buffer};
+use super::*;
 
 struct TwoEditors {
     focused: Entity<Editor>,
@@ -20,165 +20,96 @@ impl Render for TwoEditors {
 }
 
 #[gpui::test]
-fn focused_editor_stops_blinking_when_window_deactivates(cx: &mut TestAppContext) {
+fn cursor_blinking_and_active_line_follow_focus_and_window_activation(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "光标测试");
-    let (editor, cx) = cx.add_window_view(move |window, cx| {
-        let editor = Editor::for_language_buffer(buffer, cx);
-        let focus = editor.focus_handle();
+    let buffer = test_buffer(cx, "第一行\n第二行\n");
+    let (view, visual) = cx.add_window_view(move |window, cx| {
+        let focused = cx.new(|cx| Editor::for_language_buffer(buffer.clone(), cx));
+        let unfocused = cx.new(|cx| Editor::for_language_buffer(buffer, cx));
+        let focus = focused.read(cx).focus_handle();
         window.focus(&focus, cx);
-        editor
+        TwoEditors { focused, unfocused }
     });
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    visual.update(|w, _| w.activate_window());
+    visual.run_until_parked();
 
-    cx.update(|window, cx| {
+    let (focused, unfocused) =
+        visual.read_entity(&view, |v, _| (v.focused.clone(), v.unfocused.clone()));
+    let visible = Some(Line::new(0)..Line::new(2));
+
+    // 窗口激活时：仅聚焦编辑器闪烁光标并高亮当前行。
+    visual.update(|window, cx| {
         assert!(window.is_window_active());
-        assert!(editor.read(cx).focus.is_focused(window));
-        assert!(editor.read(cx).blink_manager.read(cx).enabled());
+        let (f, u) = (focused.read(cx), unfocused.read(cx));
+        assert!(f.focus.is_focused(window));
+        assert!(f.blink_manager.read(cx).enabled());
+        assert!(!u.blink_manager.read(cx).enabled());
+        let (fs, us) = (f.snapshot(window, cx), u.snapshot(window, cx));
+        assert!(fs.has_cursor());
+        assert_eq!(
+            fs.active_lines_in_range(&f.selections(cx), visible.as_ref()),
+            BTreeSet::from([Line::ZERO])
+        );
+        assert!(!us.has_cursor());
+        assert!(
+            us.active_lines_in_range(&u.selections(cx), visible.as_ref())
+                .is_empty()
+        );
     });
 
-    cx.deactivate_window();
-    cx.run_until_parked();
-    cx.update(|window, cx| {
+    // 窗口失活时：光标停止闪烁、隐藏光标与当前行背景（焦点句柄本身保留）。
+    visual.deactivate_window();
+    visual.run_until_parked();
+    visual.update(|window, cx| {
         assert!(!window.is_window_active());
-        assert!(editor.read(cx).focus.is_focused(window));
-        assert!(!editor.read(cx).blink_manager.read(cx).enabled());
-        let snapshot = editor.read(cx).snapshot(window, cx);
-        assert!(!snapshot.has_cursor());
-        assert!(!snapshot.show_cursor());
+        let (f, u) = (focused.read(cx), unfocused.read(cx));
+        assert!(f.focus.is_focused(window));
+        assert!(!f.blink_manager.read(cx).enabled());
+        assert!(!u.blink_manager.read(cx).enabled());
+        let fs = f.snapshot(window, cx);
+        assert!(!fs.has_cursor());
+        assert!(!fs.show_cursor());
+        assert!(
+            fs.active_lines_in_range(&f.selections(cx), visible.as_ref())
+                .is_empty()
+        );
     });
 
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    cx.update(|window, cx| {
+    // 窗口重新激活时：只恢复聚焦编辑器的光标闪烁。
+    visual.update(|w, _| w.activate_window());
+    visual.run_until_parked();
+    visual.update(|window, cx| {
         assert!(window.is_window_active());
-        assert!(editor.read(cx).blink_manager.read(cx).enabled());
+        assert!(focused.read(cx).blink_manager.read(cx).enabled());
+        assert!(!unfocused.read(cx).blink_manager.read(cx).enabled());
     });
 }
 
 #[gpui::test]
-fn focused_read_only_editor_keeps_editor_selection_and_shows_a_steady_caret(
-    cx: &mut TestAppContext,
-) {
+fn focused_read_only_editor_keeps_selection_and_shows_steady_caret(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let source = test_buffer(cx, "已暂存内容\n");
-    cx.update_entity(&source, |buffer, cx| {
-        buffer.file_updated(test_file("staged.rs".into()), cx)
-    });
+    let source = test_file_buffer(cx, "staged.rs", "已暂存内容\n");
     let combined = cx.new(MultiBuffer::empty_tree_ordered_read_only);
-    cx.update_entity(&combined, |buffer, cx| {
-        buffer.set_excerpts_for_path(vec![ExcerptRange::line_range(source, 0..1, cx)], cx)
+    combined.update(cx, |mb, cx| {
+        mb.set_excerpts_for_path(vec![ExcerptRange::line_range(source, 0..1, cx)], cx)
     });
-    let (editor, cx) = cx.add_window_view(move |window, cx| {
+    let (editor, visual) = cx.add_window_view(move |window, cx| {
         let editor = Editor::for_multi_buffer(combined, cx);
         let focus = editor.focus_handle();
         window.focus(&focus, cx);
         editor
     });
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    visual.update(|w, _| w.activate_window());
+    visual.run_until_parked();
 
-    cx.update(|window, cx| {
-        let editor = editor.read(cx);
-        assert!(editor.is_read_only(cx));
-        assert!(editor.focus.is_focused(window));
-        assert!(!editor.blink_manager.read(cx).enabled());
-        let snapshot = editor.snapshot(window, cx);
-        assert!(snapshot.has_cursor());
-        assert!(snapshot.show_cursor());
-        assert!(editor.resolved_selections(cx).primary().is_caret());
-    });
-}
-
-#[gpui::test]
-fn window_reactivation_only_resumes_the_focused_editor(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "双编辑器光标测试");
-    let (view, cx) = cx.add_window_view(move |window, cx| {
-        let focused = cx.new(|cx| Editor::for_language_buffer(buffer.clone(), cx));
-        let unfocused = cx.new(|cx| Editor::for_language_buffer(buffer, cx));
-        let focus = focused.read(cx).focus_handle();
-        window.focus(&focus, cx);
-        TwoEditors { focused, unfocused }
-    });
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-
-    let editors = cx.read_entity(&view, |view, _| {
-        (view.focused.clone(), view.unfocused.clone())
-    });
-    cx.update(|_window, cx| {
-        assert!(editors.0.read(cx).blink_manager.read(cx).enabled());
-        assert!(!editors.1.read(cx).blink_manager.read(cx).enabled());
-    });
-
-    cx.deactivate_window();
-    cx.run_until_parked();
-    cx.update(|_window, cx| {
-        assert!(!editors.0.read(cx).blink_manager.read(cx).enabled());
-        assert!(!editors.1.read(cx).blink_manager.read(cx).enabled());
-    });
-
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    cx.update(|_window, cx| {
-        assert!(editors.0.read(cx).blink_manager.read(cx).enabled());
-        assert!(!editors.1.read(cx).blink_manager.read(cx).enabled());
-    });
-}
-
-#[gpui::test]
-fn active_lines_hide_when_editor_loses_focus_or_window_deactivates(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer = test_buffer(cx, "第一行\n第二行\n");
-    let (view, cx) = cx.add_window_view(move |window, cx| {
-        let focused = cx.new(|cx| Editor::for_language_buffer(buffer.clone(), cx));
-        let unfocused = cx.new(|cx| Editor::for_language_buffer(buffer, cx));
-        let focus = focused.read(cx).focus_handle();
-        window.focus(&focus, cx);
-        TwoEditors { focused, unfocused }
-    });
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-
-    let (focused, unfocused) = cx.read_entity(&view, |view, _| {
-        (view.focused.clone(), view.unfocused.clone())
-    });
-    let visible = Some(Line::new(0)..Line::new(2));
-
-    cx.update(|window, cx| {
-        let focused_editor = focused.read(cx);
-        let unfocused_editor = unfocused.read(cx);
-        let focused_snapshot = focused_editor.snapshot(window, cx);
-        let unfocused_snapshot = unfocused_editor.snapshot(window, cx);
-        assert!(focused_snapshot.has_cursor());
-        assert_eq!(
-            focused_snapshot
-                .active_lines_in_range(&focused_editor.selections(cx), visible.as_ref()),
-            BTreeSet::from([Line::ZERO]),
-            "聚焦的编辑器应高亮光标所在行"
-        );
-        assert!(!unfocused_snapshot.has_cursor());
-        assert!(
-            unfocused_snapshot
-                .active_lines_in_range(&unfocused_editor.selections(cx), visible.as_ref())
-                .is_empty(),
-            "未聚焦的编辑器不应显示当前行背景"
-        );
-    });
-
-    cx.deactivate_window();
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        let focused_editor = focused.read(cx);
-        let focused_snapshot = focused_editor.snapshot(window, cx);
-        assert!(!focused_snapshot.has_cursor());
-        assert!(
-            focused_snapshot
-                .active_lines_in_range(&focused_editor.selections(cx), visible.as_ref())
-                .is_empty(),
-            "窗口失活导致光标隐藏时，当前行背景也应同步隐藏"
-        );
+    visual.update(|window, cx| {
+        let e = editor.read(cx);
+        assert!(e.is_read_only(cx));
+        assert!(e.focus.is_focused(window));
+        assert!(!e.blink_manager.read(cx).enabled());
+        let snap = e.snapshot(window, cx);
+        assert!(snap.has_cursor());
+        assert!(snap.show_cursor());
+        assert!(e.resolved_selections(cx).primary().is_caret());
     });
 }

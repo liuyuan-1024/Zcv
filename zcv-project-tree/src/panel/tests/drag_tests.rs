@@ -7,13 +7,11 @@ fn abs(path: impl Into<PathBuf>) -> AbsolutePathBuf {
     let path = if path.is_absolute() {
         path
     } else {
-        let relative = path
+        let rel = path
             .to_string_lossy()
             .trim_start_matches(&['/', '\\'][..])
             .to_owned();
-        std::env::current_dir()
-            .expect("测试应能取得当前目录")
-            .join(relative)
+        std::env::current_dir().unwrap().join(rel)
     };
     AbsolutePathBuf::new(path).expect("测试树路径必须是绝对路径")
 }
@@ -35,182 +33,98 @@ fn drag_preview_cards_follow_window_zoom(cx: &mut gpui::TestAppContext) {
         });
         visual.run_until_parked();
         visual.update(|window, cx| {
-            let background = color::current(cx).elevated.into();
+            let bg = color::current(cx).elevated.into();
             let card_height = row_height(window, cx).scale(window.scale_factor());
-            // 圆角背景可能拆成多个绘制片段，同一张卡片的片段共享完整边界。
             let mut cards = Vec::new();
             for quad in window.painted_quads() {
-                if quad.background == background && !cards.contains(&quad.bounds) {
+                if quad.background == bg && !cards.contains(&quad.bounds) {
                     cards.push(quad.bounds);
                 }
             }
             assert_eq!(cards.len(), 2, "前景和后景应各绘制一张卡片");
-            assert!(
-                cards.iter().all(|card| card.size.height == card_height),
-                "拖影卡片高度应与树行高一致并跟随窗口字号"
-            );
+            assert!(cards.iter().all(|c| c.size.height == card_height));
         });
     }
 }
 
 #[test]
-fn items_follows_active_membership_in_marked_snapshot() {
+fn drag_items_and_drop_target_dir_rules() {
     let root = abs("/proj");
-    let a = abs(root.join("a.txt"));
-    let b = abs(root.join("b.txt"));
-    // 被拖行在标记集内：整个标记集参与拖拽。
-    let drag = TreeDrag {
+    let (a, b) = (abs(root.join("a.txt")), abs(root.join("b.txt")));
+    let drag_in = TreeDrag {
         active_selection: a.clone(),
         marked_selections: vec![a.clone(), b.clone()].into(),
         preview_name: "a.txt".into(),
     };
-    assert_eq!(drag.items(), vec![a.clone(), b.clone()]);
-    // 被拖行不在标记集内（集合外行拖起）：仅被拖行参与。
-    let drag = TreeDrag {
+    assert_eq!(drag_in.items(), vec![a.clone(), b.clone()]);
+    let drag_out = TreeDrag {
         active_selection: a.clone(),
-        marked_selections: vec![b.clone()].into(),
+        marked_selections: vec![b].into(),
         preview_name: "a.txt".into(),
     };
-    assert_eq!(drag.items(), vec![a]);
-}
+    assert_eq!(drag_out.items(), vec![a.clone()]);
 
-#[test]
-fn drop_target_of_directory_row_is_itself() {
-    let root = abs("/proj");
-    // 目录行 → 自身路径。
-    assert_eq!(
-        drop_target_dir(&abs(root.join("src")), true),
-        Some(abs(root.join("src")))
-    );
-    // 根行（项目根目录行）→ 项目根。
+    let src = abs(root.join("src"));
+    assert_eq!(drop_target_dir(&src, true), Some(src.clone()));
     assert_eq!(drop_target_dir(&root, true), Some(root.clone()));
+    assert_eq!(drop_target_dir(&abs(src.join("main.rs")), false), Some(src));
+    assert_eq!(drop_target_dir(&a, false), Some(root));
 }
 
 #[test]
-fn drop_target_of_file_row_is_its_parent_directory() {
-    let root = abs("/proj");
-    // 普通文件行 → 父目录。
-    assert_eq!(
-        drop_target_dir(&abs(root.join("src").join("main.rs")), false),
-        Some(abs(root.join("src")))
-    );
-    // 根级文件行 → 项目根。
-    assert_eq!(
-        drop_target_dir(&abs(root.join("a.txt")), false),
-        Some(root.clone())
-    );
-}
-
-#[test]
-fn moving_directory_into_own_subtree_is_rejected() {
+fn filter_movable_sources_and_internal_drop_resolution() {
     let root = abs("/proj");
     let src = abs(root.join("src"));
     let sub = abs(src.join("sub"));
-    // 目标是源的后代：拒绝。
-    assert_eq!(
-        filter_movable_sources(slice::from_ref(&src), &sub),
-        Vec::<AbsolutePathBuf>::new()
-    );
-    // 目标是源本身（目录拖回自己身上）：拒绝。
-    assert_eq!(
-        filter_movable_sources(slice::from_ref(&src), &src),
-        Vec::<AbsolutePathBuf>::new()
-    );
-}
-
-#[test]
-fn moving_into_own_ancestor_directory_is_rejected() {
-    let root = abs("/proj");
-    // 移动结果由「落点目录 + 源的最后组件名」拼出：源 /proj/a/b/a/c/a 拖到 /proj/a/b 上，
-    // 结果 /proj/a/b/a 恰好是源的祖先目录，覆盖移动会摧毁源数据，必须拒绝（与 move_path 的对称守卫一致）。
-    let source = abs(root.join("a").join("b").join("a").join("c").join("a"));
-    let ancestor_target = abs(root.join("a").join("b"));
-    assert_eq!(
-        filter_movable_sources(slice::from_ref(&source), &ancestor_target),
-        Vec::<AbsolutePathBuf>::new()
-    );
-    // 落点是无关的兄弟目录时照常放行。
-    let sibling = abs(root.join("other"));
-    assert_eq!(
-        filter_movable_sources(slice::from_ref(&source), &sibling),
-        vec![source]
-    );
-}
-
-#[test]
-fn moving_into_same_directory_is_filtered_as_noop() {
-    let root = abs("/proj");
-    let file = abs(root.join("a.txt"));
-    // 落回源所在目录：目标与源相同，剔除。
-    assert_eq!(
-        filter_movable_sources(slice::from_ref(&file), &root),
-        Vec::<AbsolutePathBuf>::new()
-    );
-}
-
-#[test]
-fn moving_into_sibling_directory_is_allowed() {
-    let root = abs("/proj");
-    let file = abs(root.join("a.txt"));
-    let dst = abs(root.join("dst"));
-    assert_eq!(
-        filter_movable_sources(slice::from_ref(&file), &dst),
-        vec![file]
-    );
-}
-
-#[test]
-fn multi_select_drag_filters_each_source_independently() {
-    let root = abs("/proj");
-    let src = abs(root.join("src"));
     let inner = abs(src.join("inner.txt"));
-    let other = abs(root.join("other.txt"));
-    // 纯移动过滤器逐项判断来源；树内落点解析会先取消放到载荷成员上的整次拖拽。
-    let kept = filter_movable_sources(&[src.clone(), inner, other.clone()], &src);
-    assert_eq!(kept, vec![other]);
-}
-
-#[test]
-fn dropping_on_any_dragged_row_has_no_target() {
-    let root = abs("/proj");
-    let directory = abs(root.join("dst"));
     let file = abs(root.join("a.txt"));
+    let other = abs(root.join("other.txt"));
+    let dst = abs(root.join("dst"));
+    let deep = abs(root.join("a/b/a/c/a"));
+    let ancestor = abs(root.join("a/b"));
+
+    // 过滤规则：后代/自身/祖先冲突/同目录/根路径均拒绝，兄弟目录放行，多选逐项过滤
+    let cases: [(&[AbsolutePathBuf], &AbsolutePathBuf, Vec<AbsolutePathBuf>); 8] = [
+        (slice::from_ref(&src), &sub, vec![]),
+        (slice::from_ref(&src), &src, vec![]),
+        (slice::from_ref(&deep), &ancestor, vec![]),
+        (
+            slice::from_ref(&deep),
+            &abs(root.join("other")),
+            vec![deep.clone()],
+        ),
+        (slice::from_ref(&file), &root, vec![]),
+        (slice::from_ref(&file), &dst, vec![file.clone()]),
+        (&[src.clone(), inner, other.clone()], &src, vec![other]),
+        (slice::from_ref(&root), &dst, vec![]),
+    ];
+    for (sources, target, expected) in cases {
+        assert_eq!(filter_movable_sources(sources, target), expected);
+    }
+
+    // 落到任意被拖行或当前根目录无有效目标
     let drag = TreeDrag {
-        active_selection: directory.clone(),
-        marked_selections: vec![directory.clone(), file.clone()].into(),
+        active_selection: dst.clone(),
+        marked_selections: vec![dst.clone(), file.clone()].into(),
         preview_name: "dst".into(),
     };
-    assert!(resolve_internal_drop(&drag, &directory, true, slice::from_ref(&root)).is_none());
+    assert!(resolve_internal_drop(&drag, &dst, true, slice::from_ref(&root)).is_none());
     assert!(resolve_internal_drop(&drag, &file, false, slice::from_ref(&root)).is_none());
-    // 根目录也不是有效目标：两项都已位于根目录。
     assert!(resolve_internal_drop(&drag, &root, true, slice::from_ref(&root)).is_none());
-}
 
-#[test]
-fn drop_candidate_uses_the_same_project_selection_as_file_actions() {
-    let first_root = abs("/first");
-    let second_root = abs("/second");
-    let directory = abs(first_root.join("src"));
-    let nested = abs(directory.join("main.rs"));
+    // 跨根拖拽复用与文件操作一致的项目选区净化（去后代/外部/根）
+    let (first_root, second_root) = (abs("/first"), abs("/second"));
+    let dir = abs(first_root.join("src"));
+    let nested = abs(dir.join("main.rs"));
     let outside = abs("/outside/file.txt");
     let target = abs(second_root.join("dst"));
     let drag = TreeDrag {
-        active_selection: directory.clone(),
-        marked_selections: vec![directory.clone(), nested, outside, first_root.clone()].into(),
+        active_selection: dir.clone(),
+        marked_selections: vec![dir.clone(), nested, outside, first_root.clone()].into(),
         preview_name: "src".into(),
     };
     let candidate = resolve_internal_drop(&drag, &target, true, &[first_root, second_root])
         .expect("另一项目根下的目录应可作为目标");
     assert_eq!(candidate.target_dir, target);
-    assert_eq!(candidate.sources, vec![directory]);
-}
-
-#[test]
-fn project_root_row_is_not_movable() {
-    let root = abs("/proj");
-    // 根路径无文件名，视为不可移动。
-    assert_eq!(
-        filter_movable_sources(slice::from_ref(&root), &abs(root.join("dst"))),
-        Vec::<AbsolutePathBuf>::new()
-    );
+    assert_eq!(candidate.sources, vec![dir]);
 }

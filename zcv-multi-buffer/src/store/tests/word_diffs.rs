@@ -1,10 +1,7 @@
-use std::{path::PathBuf, sync::Arc};
-
 use gpui::{AppContext as _, Context, TestAppContext};
 
 use zcv_buffer_diff::DiffHunkKind;
-use zcv_settings::{SettingsStore, UserSettings};
-use zcv_text::{ByteOffset, Edit, Line, TextRange, TransactionMetadata};
+use zcv_text::Line;
 
 use super::{super::*, support::*};
 
@@ -15,132 +12,46 @@ fn diff_hunk_word_diffs(buffer: &mut MultiBuffer, cx: &mut Context<MultiBuffer>)
         .collect()
 }
 
-/// 新增块没有旧侧内容，不参与展开/折叠：整行背景只由展开策略默认值决定。
-/// 普通文档默认折叠（只保留 gutter 竖条），差异审阅视图默认展开展示背景色。
+/// 新增块无旧侧内容，整行背景由展开策略默认值决定；展开修改块词级范围落在组合坐标且跟随 working 编辑。
 #[gpui::test]
-fn added_hunk_background_follows_view_expansion_policy(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let source = singleton("src/a.rs", "a\nb\nc\n", cx);
-    let combined = cx.new(|cx| MultiBuffer::singleton(source.clone(), cx));
-    cx.update_entity(&combined, |buffer, cx| {
-        buffer.inject_diffs(
-            Some(vec![TestDiff {
-                operations: None,
-                working: source.clone(),
-                // base 缺少 b：派生一个纯新增 hunk。
-                base_text: Some(Arc::from("a\nc\n")),
-                index_text: None,
-                path: PathBuf::from("src/a.rs"),
-                display_path: PathBuf::from("src/a.rs"),
-            }]),
-            cx,
-        );
-    });
-    cx.run_until_parked();
-    assert_eq!(
-        cx.update_entity(&combined, |buffer, cx| diff_hunks(buffer, cx).len()),
-        1
-    );
-    // 普通文档默认折叠：不整行着色。
-    assert_eq!(cx.update_entity(&combined, diff_hunk_expanded), vec![false]);
-    // 差异审阅视图默认展开：显示整行背景。
-    cx.update_entity(&combined, |buffer, cx| {
-        buffer.set_diff_hunks_expanded_by_default(true, cx)
-    });
-    assert_eq!(cx.update_entity(&combined, diff_hunk_expanded), vec![true]);
-}
+fn word_diffs_cover_expansion_policy_composite_coords_and_live_tracking(cx: &mut TestAppContext) {
+    init_settings(cx);
+    // 1. 纯新增 hunk 展开状态跟随默认策略（普通文档默认折叠，差异视图默认展开）。
+    let (_, added) = singleton_with_diff("src/a.rs", "a\nb\nc\n", "a\nc\n", false, cx);
+    assert_eq!(added.update(cx, |b, cx| diff_hunks(b, cx).len()), 1);
+    assert_eq!(added.update(cx, diff_hunk_expanded), vec![false]);
+    added.update(cx, |b, cx| b.set_diff_hunks_expanded_by_default(true, cx));
+    assert_eq!(added.update(cx, diff_hunk_expanded), vec![true]);
 
-/// 展开的修改块词级范围必须落在组合文档坐标：旧侧指针指向 base 文本，新侧指针指向 working 文本。
-#[gpui::test]
-fn expanded_modified_hunk_exposes_word_diffs_in_composite_coordinates(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let source = singleton("src/a.rs", "let x = 2;\n", cx);
-    let combined = cx.new(|cx| MultiBuffer::singleton(source.clone(), cx));
-    cx.update_entity(&combined, |buffer, cx| {
-        buffer.inject_diffs(
-            Some(vec![TestDiff {
-                operations: None,
-                working: source.clone(),
-                base_text: Some(Arc::from("let x = 1;\n")),
-                index_text: None,
-                path: PathBuf::from("src/a.rs"),
-                display_path: PathBuf::from("src/a.rs"),
-            }]),
-            cx,
-        );
-        buffer.set_diff_hunks_expanded_by_default(true, cx);
-    });
-    cx.run_until_parked();
-
-    let (text, word_diffs) = cx.update_entity(&combined, |buffer, cx| {
-        let text =
-            String::from_utf8(buffer.snapshot(cx).text_bytes()).expect("组合文本必须是 UTF-8");
-        (text, diff_hunk_word_diffs(buffer, cx))
-    });
-    assert_eq!(word_diffs.len(), 1, "应有一个显示 hunk");
+    // 2. 展开的修改块词级范围分别指向 base 与 working 变化词。
+    let (source, combined) =
+        singleton_with_diff("src/a.rs", "let x = 2;\n", "let x = 1;\n", true, cx);
+    let text = snapshot_text(&combined, cx);
+    let word_diffs = combined.update(cx, diff_hunk_word_diffs);
+    assert_eq!(word_diffs.len(), 1);
     let diffs = &word_diffs[0];
-    assert_eq!(diffs.len(), 2, "修改块应同时给出旧侧与新侧词级范围");
+    assert_eq!(diffs.len(), 2);
     assert_eq!(diffs[0].0, DiffHunkKind::Deleted);
-    assert_eq!(
-        &text[diffs[0].1.clone()],
-        "1",
-        "旧侧词级范围应指向 base 中的变化词"
-    );
+    assert_eq!(&text[diffs[0].1.clone()], "1");
     assert_eq!(diffs[1].0, DiffHunkKind::Added);
-    assert_eq!(
-        &text[diffs[1].1.clone()],
-        "2",
-        "新侧词级范围应指向 working 中的变化词"
-    );
-}
+    assert_eq!(&text[diffs[1].1.clone()], "2");
 
-#[gpui::test]
-fn word_diffs_track_the_working_source_before_the_diff_recompute(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let source = singleton("src/a.rs", "let x = 2;\n", cx);
-    let combined = cx.new(|cx| MultiBuffer::singleton(source.clone(), cx));
-    cx.update_entity(&combined, |buffer, cx| {
-        buffer.inject_diffs(
-            Some(vec![test_diff(source.clone(), "src/a.rs", "let x = 1;\n")]),
-            cx,
-        );
-        buffer.set_diff_hunks_expanded_by_default(true, cx);
-    });
-    cx.run_until_parked();
-
-    // 在词级范围之前插入文本：hunk 定位与几何不变，但 working 偏移整体右移。
-    // 后台 diff 尚未重算时，词级 Anchor 已落后于当前源快照。
-    cx.update_entity(&source, |source, cx| {
-        source
-            .edit(
-                [Edit::insert(MultiBufferOffset::new(0).into(), "AB").unwrap()],
-                TransactionMetadata::default(),
-                cx,
-            )
-            .expect("源编辑应成功");
-    });
-
-    let (text, word_diffs) = cx.update_entity(&combined, |buffer, cx| {
-        let text =
-            String::from_utf8(buffer.snapshot(cx).text_bytes()).expect("组合文本必须是 UTF-8");
-        (text, diff_hunk_word_diffs(buffer, cx))
-    });
+    // 3. 在词级范围前插入文本且后台 diff 尚未重算时，词级 Anchor 仍按当前 working 快照解析。
+    insert_source(&source, 0, "AB", cx);
+    let text = snapshot_text(&combined, cx);
+    let word_diffs = combined.update(cx, diff_hunk_word_diffs);
     let added = word_diffs
         .iter()
         .flatten()
         .find(|(kind, _)| *kind == DiffHunkKind::Added)
         .expect("应有新增词级范围");
-    assert_eq!(
-        &text[added.1.clone()],
-        "2",
-        "词级范围必须按当前 working 快照解析，不能停留在创建偏移"
-    );
+    assert_eq!(&text[added.1.clone()], "2");
 }
 
-/// 逐行视口只返回相交的词级范围；展开状态和源版本推进不改变筛选语义。
+/// 逐行视口只返回相交的词级范围；展开状态、源版本推进及词级退化为空均保持正确筛选。
 #[gpui::test]
 fn visible_word_diffs_match_the_current_full_projection(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
+    init_settings(cx);
     let lines = 12;
     let base = (0..lines)
         .map(|line| format!("let item_{line} = 100 + 300;\n"))
@@ -157,22 +68,14 @@ fn visible_word_diffs_match_the_current_full_projection(cx: &mut TestAppContext)
     cx.run_until_parked();
 
     for expanded in [false, true] {
-        combined.update(cx, |buffer, cx| {
-            buffer.set_diff_hunks_expanded_by_default(expanded, cx)
+        combined.update(cx, |b, cx| {
+            b.set_diff_hunks_expanded_by_default(expanded, cx)
         });
         for edited in [false, true] {
             if edited {
-                source.update(cx, |source, cx| {
-                    source
-                        .edit(
-                            [Edit::insert(ByteOffset::ZERO, "前 ").unwrap()],
-                            TransactionMetadata::default(),
-                            cx,
-                        )
-                        .unwrap();
-                });
+                insert_source(&source, 0, "前 ", cx);
             }
-            let snapshot = combined.update(cx, |buffer, cx| buffer.snapshot(cx));
+            let snapshot = snapshot_of(&combined, cx);
             let full = snapshot.resolved_diff_hunks();
             assert_eq!(full.len(), 1);
             assert_eq!(
@@ -186,18 +89,18 @@ fn visible_word_diffs_match_the_current_full_projection(cx: &mut TestAppContext)
                 } else {
                     snapshot.len_bytes().get()
                 };
-                let expected = full[0]
+                let expected: Vec<_> = full[0]
                     .1
                     .word_diffs
                     .iter()
                     .filter(|(_, range)| range.start < end && start < range.end)
                     .cloned()
-                    .collect::<Vec<_>>();
+                    .collect();
                 let visible = snapshot.diff_hunks_in_lines(line..line + 1);
-                let actual = visible
+                let actual: Vec<_> = visible
                     .iter()
                     .flat_map(|(_, hunk)| hunk.word_diffs.clone())
-                    .collect::<Vec<_>>();
+                    .collect();
                 assert_eq!(
                     actual, expected,
                     "展开={expanded}，源编辑={edited}，视口行={line}"
@@ -209,22 +112,10 @@ fn visible_word_diffs_match_the_current_full_projection(cx: &mut TestAppContext)
         }
     }
 
-    // 删除一个旧词级范围后，尚未重算的锚点会退化为空；它不能进入可见高亮。
+    // 删除旧词级范围使其退化为空后，不得进入可见高亮。
     let first_word = 2 * "前 ".len() + "let item_0 = ".len();
-    source.update(cx, |source, cx| {
-        source
-            .edit(
-                [Edit::replace(
-                    TextRange::new(ByteOffset::new(first_word), ByteOffset::new(first_word + 3))
-                        .unwrap(),
-                    "",
-                )],
-                TransactionMetadata::default(),
-                cx,
-            )
-            .unwrap();
-    });
-    let snapshot = combined.update(cx, |buffer, cx| buffer.snapshot(cx));
+    replace_source(&source, first_word..first_word + 3, "", cx);
+    let snapshot = snapshot_of(&combined, cx);
     let full = snapshot.resolved_diff_hunks();
     assert_eq!(full[0].1.word_diffs.len(), 4 * lines - 1);
     let first_line = full[0].1.hunk.range.start;

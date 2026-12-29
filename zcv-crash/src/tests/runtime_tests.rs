@@ -15,16 +15,13 @@ fn waiting_collector() -> CollectorProcess {
         .unwrap();
     let mut output = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
-    loop {
+    while line.trim() != "替身采集器已就绪" {
         line.clear();
         assert_ne!(
             output.read_line(&mut line).unwrap(),
             0,
             "替身采集器提前退出"
         );
-        if line.trim() == "替身采集器已就绪" {
-            break;
-        }
     }
     CollectorProcess { child }
 }
@@ -41,7 +38,7 @@ fn collector_waits_for_parent() {
 }
 
 #[test]
-fn blocked_exchange_times_out_and_reaps_collector() {
+fn exchange_timeout_and_error_reap_collector() {
     let mut process = waiting_collector();
     let (release, blocked) = mpsc::channel::<()>();
     let started = Instant::now();
@@ -57,10 +54,7 @@ fn blocked_exchange_times_out_and_reaps_collector() {
     assert!(started.elapsed() < Duration::from_secs(2));
     assert!(process.child.try_wait().unwrap().is_some());
     release.send(()).unwrap();
-}
 
-#[test]
-fn failed_exchange_reaps_collector() {
     let mut process = waiting_collector();
     let result: Result<()> = process.exchange(
         Instant::now() + Duration::from_secs(1),
@@ -72,25 +66,20 @@ fn failed_exchange_reaps_collector() {
 }
 
 #[test]
-fn successful_exchange_keeps_collector_alive() {
+fn exchange_keeps_collector_alive_and_accepts_shutdown_exit() {
     let mut process = waiting_collector();
-    assert_eq!(
-        process
-            .exchange(
-                Instant::now() + Duration::from_secs(1),
-                ExitExpectation::Running,
-                || Ok(42)
-            )
-            .unwrap(),
-        42
-    );
+    let value = process
+        .exchange(
+            Instant::now() + Duration::from_secs(1),
+            ExitExpectation::Running,
+            || Ok(42),
+        )
+        .unwrap();
+    assert_eq!(value, 42);
     assert!(process.child.try_wait().unwrap().is_none());
     process.terminate().unwrap();
     assert!(process.child.try_wait().unwrap().is_some());
-}
 
-#[test]
-fn shutdown_accepts_process_exit_before_connection_release_completes() {
     let mut process = waiting_collector();
     let mut input = process.child.stdin.take().unwrap();
     process

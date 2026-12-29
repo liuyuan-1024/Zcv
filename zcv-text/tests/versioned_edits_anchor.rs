@@ -8,214 +8,131 @@ mod byte_range;
 use buffer::buffer;
 use byte_range::{b, range};
 
+fn insert(buf: &mut Buffer, offset: usize, text: &str) {
+    buf.edit(
+        [Edit::insert(b(offset), text).unwrap()],
+        TransactionMetadata::default(),
+    )
+    .unwrap();
+}
+
+fn evicting_buffer(text: &str, entries: usize, bytes: usize) -> Buffer {
+    let mut config = BufferConfig::default();
+    config.large_file.max_edit_history_entries = entries;
+    config.large_file.max_edit_history_bytes = bytes;
+    Buffer::from_text(text.to_string(), config).unwrap()
+}
+
 #[test]
 fn edits_since_composes_continuous_versions_into_old_and_new_coordinates() {
-    let mut buffer = buffer("abc");
-    let v0 = buffer.version();
-    buffer
-        .edit(
-            [Edit::insert(b(3), "d".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    let v1 = buffer.version();
-    buffer
-        .edit(
-            [Edit::replace(range(0, 1), "X".to_string())],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    let current = buffer.version();
+    let mut buf = buffer("abc");
+    let v0 = buf.version();
+    insert(&mut buf, 3, "d");
+    let v1 = buf.version();
+    buf.edit(
+        [Edit::replace(range(0, 1), "X")],
+        TransactionMetadata::default(),
+    )
+    .unwrap();
+    let current = buf.version();
 
-    let snapshot = buffer.snapshot();
-    let batch = snapshot.edits_since(v0).unwrap();
-    assert_eq!(batch.old_version(), Some(v0));
-    assert_eq!(batch.new_version(), Some(current));
+    let snap = buf.snapshot();
+    let batch = snap.edits_since(v0).unwrap();
     assert_eq!(
-        batch
-            .patch()
-            .edits()
-            .iter()
-            .map(|edit| edit.old_range())
-            .collect::<Vec<_>>(),
-        vec![range(0, 1), range(3, 3)],
+        (batch.old_version(), batch.new_version()),
+        (Some(v0), Some(current))
     );
+    let pairs: Vec<_> = batch
+        .patch()
+        .edits()
+        .iter()
+        .map(|e| (e.old_range(), e.new_range()))
+        .collect();
     assert_eq!(
-        batch
-            .patch()
-            .edits()
-            .iter()
-            .map(|edit| edit.new_range())
-            .collect::<Vec<_>>(),
-        vec![range(0, 1), range(3, 4)],
+        pairs,
+        vec![(range(0, 1), range(0, 1)), (range(3, 3), range(3, 4))]
     );
 
-    let since_v1 = snapshot.edits_since(v1).unwrap();
+    let since_v1 = snap.edits_since(v1).unwrap();
     assert_eq!(since_v1.patch().edits().len(), 1);
-    assert_eq!(since_v1.patch().edits()[0].old_range(), range(0, 1));
-    assert_eq!(since_v1.patch().edits()[0].new_range(), range(0, 1));
+    assert_eq!(
+        (
+            since_v1.patch().edits()[0].old_range(),
+            since_v1.patch().edits()[0].new_range()
+        ),
+        (range(0, 1), range(0, 1))
+    );
 }
 
 #[test]
-fn edits_since_reports_eviction_when_the_version_left_the_log() {
-    let mut config = BufferConfig::default();
-    config.large_file.max_edit_history_entries = 1;
-    let mut buffer = Buffer::from_text("abc".to_string(), config).unwrap();
-    let v0 = buffer.version();
-    buffer
-        .edit(
-            [Edit::insert(b(3), "d".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    buffer
-        .edit(
-            [Edit::insert(b(4), "e".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
+fn edit_log_eviction_reports_error_while_coordinate_index_and_anchors_survive() {
+    let mut buf = evicting_buffer("abc", 1, 0);
+    let v0 = buf.version();
+    insert(&mut buf, 3, "d");
+    insert(&mut buf, 4, "e");
+    let current = buf.version();
 
-    let error = buffer.snapshot().edits_since(v0).unwrap_err();
-    assert!(matches!(error, TextError::VersionEvicted { requested, .. } if requested == v0));
-}
-
-#[test]
-fn coordinate_edits_since_survives_edit_log_eviction() {
-    let mut config = BufferConfig::default();
-    config.large_file.max_edit_history_entries = 1;
-    let mut buffer = Buffer::from_text("abc".to_string(), config).unwrap();
-    let v0 = buffer.version();
-    buffer
-        .edit(
-            [Edit::insert(b(3), "d".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    buffer
-        .edit(
-            [Edit::insert(b(4), "e".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    let current = buffer.version();
-
-    // 带文本编辑日志已被裁剪，edits_since 显式失败。
-    assert!(buffer.snapshot().edits_since(v0).is_err());
-
-    // 坐标索引不衰减：仍能给出 v0 → current 的坐标编辑。
-    let batch = buffer
+    assert!(matches!(
+        buf.snapshot().edits_since(v0).unwrap_err(),
+        TextError::VersionEvicted { requested, .. } if requested == v0
+    ));
+    let batch = buf
         .snapshot()
         .coordinate_edits_since(v0)
         .expect("坐标索引应覆盖被裁剪的版本");
-    assert_eq!(batch.old_version(), Some(v0));
-    assert_eq!(batch.new_version(), Some(current));
+    assert_eq!(
+        (batch.old_version(), batch.new_version()),
+        (Some(v0), Some(current))
+    );
     assert!(!batch.patch().edits().is_empty());
-}
 
-#[test]
-fn anchor_still_resolves_after_the_text_edit_log_is_evicted() {
-    // 分别以条目数与字节预算逼出带文本 EditLog 的 eviction；坐标索引不衰减。
+    // 分别以条目数与字节预算逼出 eviction，锚点仍可解析。
     for (entries, bytes) in [(1usize, 0usize), (usize::MAX, 1usize)] {
-        let mut config = BufferConfig::default();
-        config.large_file.max_edit_history_entries = entries;
-        config.large_file.max_edit_history_bytes = bytes;
-        let mut buffer = Buffer::from_text("abc".to_string(), config).unwrap();
-        let anchor = buffer.snapshot().anchor_before(b(3));
-        let anchor_version = anchor.version();
-
+        let mut buf = evicting_buffer("abc", entries, bytes);
+        let anchor = buf.snapshot().anchor_before(b(3));
         for _ in 0..4 {
-            let end = buffer.len_bytes();
-            buffer
-                .edit(
-                    [Edit::insert(end, "x".to_string()).unwrap()],
-                    TransactionMetadata::default(),
-                )
-                .unwrap();
+            let end = buf.len_bytes().get();
+            insert(&mut buf, end, "x");
         }
-
         assert!(matches!(
-            buffer.snapshot().edits_since(anchor_version),
+            buf.snapshot().edits_since(anchor.version()),
             Err(TextError::VersionEvicted { .. })
         ));
-        assert_eq!(anchor.resolve_in(&buffer.snapshot()).unwrap(), b(3));
+        assert_eq!(anchor.resolve_in(&buf.snapshot()).unwrap(), b(3));
     }
 }
 
 #[test]
-fn replace_text_maps_old_anchors_through_the_same_coordinate_chain() {
-    let mut buffer = buffer("abc");
-    let anchor = buffer.snapshot().anchor_before(b(2));
-
-    buffer.replace_text("XYZ abc".to_string()).unwrap();
-
-    assert_eq!(anchor.resolve_in(&buffer.snapshot()).unwrap(), b(6));
+fn replace_text_maps_anchors_and_preserves_affinity() {
+    // 1. 前缀插入保持坐标链。
+    // 2. 实际插入点保留 Affinity::After。
+    // 3. 被整词替换的旧片段内部锚点统一收敛到替换末端。
+    for (initial, replaced, offset, affinity, expected) in [
+        ("abc", "XYZ abc", 2, Affinity::Before, 6),
+        ("abc xyz", "abc NEW xyz", 4, Affinity::After, 8),
+        ("abc", "XYZabc", 2, Affinity::Before, 6),
+        ("abc", "XYZabc", 2, Affinity::After, 6),
+    ] {
+        let mut buf = buffer(initial);
+        let anchor = buf.snapshot().anchor_with_affinity(b(offset), affinity);
+        buf.replace_text(replaced.to_string()).unwrap();
+        assert_eq!(anchor.resolve_in(&buf.snapshot()).unwrap(), b(expected));
+    }
 }
 
 #[test]
-fn replace_text_preserves_anchor_affinity_at_an_actual_insertion() {
-    let mut buffer = buffer("abc xyz");
-    let anchor = buffer
-        .snapshot()
-        .anchor_with_affinity(b(4), Affinity::After);
+fn anchor_resolves_across_versions_with_affinity_and_rejects_older_snapshots() {
+    let mut buf = buffer("abc");
+    let older = buf.snapshot();
+    let before = older.anchor_before(b(1));
+    let after = older.anchor_with_affinity(b(1), Affinity::After);
+    insert(&mut buf, 1, "XY");
 
-    buffer.replace_text("abc NEW xyz".to_string()).unwrap();
+    let snap = buf.snapshot();
+    assert_eq!(before.resolve_in(&snap).unwrap(), b(1));
+    assert_eq!(after.resolve_in(&snap).unwrap(), b(3));
 
-    let snapshot = buffer.snapshot();
-    assert_eq!(anchor.resolve_in(&snapshot).unwrap(), b(8));
-}
-
-#[test]
-fn replace_text_maps_anchor_inside_replaced_token_to_the_replacement_end() {
-    let mut buffer = buffer("abc");
-    let before = buffer.snapshot().anchor_before(b(2));
-    let after = buffer
-        .snapshot()
-        .anchor_with_affinity(b(2), Affinity::After);
-
-    buffer.replace_text("XYZabc".to_string()).unwrap();
-
-    // Fragment 树采用「先插入新片段、再删除旧片段」顺序，
-    // 被整词替换掉的旧片段内部锚点统一收敛到替换末端，而不落在新词中间。
-    let snapshot = buffer.snapshot();
-    assert_eq!(before.resolve_in(&snapshot).unwrap(), b(6));
-    assert_eq!(after.resolve_in(&snapshot).unwrap(), b(6));
-}
-
-#[test]
-fn anchor_resolves_across_versions_with_affinity() {
-    let mut buffer = buffer("abc");
-    let (before, after) = {
-        let snapshot = buffer.snapshot();
-        (
-            snapshot.anchor_before(b(1)),
-            snapshot.anchor_with_affinity(b(1), Affinity::After),
-        )
-    };
-    buffer
-        .edit(
-            [Edit::insert(b(1), "XY".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-
-    let snapshot = buffer.snapshot();
-    assert_eq!(before.resolve_in(&snapshot).unwrap(), b(1));
-    assert_eq!(after.resolve_in(&snapshot).unwrap(), b(3));
-}
-
-#[test]
-fn anchor_does_not_resolve_into_an_older_snapshot() {
-    let mut buffer = buffer("abc");
-    let older = buffer.snapshot();
-    buffer
-        .edit(
-            [Edit::insert(b(3), "d".to_string()).unwrap()],
-            TransactionMetadata::default(),
-        )
-        .unwrap();
-    let newer_anchor = buffer
-        .snapshot()
-        .anchor_with_affinity(b(0), Affinity::After);
+    let newer_anchor = snap.anchor_with_affinity(b(0), Affinity::After);
     assert!(matches!(
         newer_anchor.resolve_in(&older),
         Err(TextError::Anchor(AnchorError::TargetBeforeSource { .. }))

@@ -1,36 +1,16 @@
-//! 逐语言代表性输入行为测试。
-//!
-//! 对已在覆盖表中声明与既定策略对齐的语言，分别验证默认代码、字符串、注释与注入语境下的
-//! 输入结果与光标；断言最终文本与光标，不检查查询结果或内部节点。
+//! 逐语言代表性输入行为测试（代码、字符串、注释与注入语境）。
 
 use gpui::TestAppContext;
+use zcv_settings::{SettingsStore, UserSettings};
 
 use super::jsx_tag_tests::{editor_with_state, state_text, type_text};
 use super::test_support::buffer_text;
-use zcv_settings::{SettingsStore, UserSettings};
-
-/// 在给定初始状态输入 `input`，比较带光标标记的最终状态。
-fn check(cx: &mut TestAppContext, path: &'static str, before: &str, input: &str, after: &str) {
-    let (buffer, editor, cx) = editor_with_state(cx, path, before);
-    cx.run_until_parked();
-    type_text(&editor, cx, input);
-    let expected_text = after.replace('ˇ', "");
-    assert_eq!(
-        buffer_text(&buffer, cx),
-        expected_text,
-        "文本不一致：{path} {before:?}"
-    );
-    assert_eq!(
-        state_text(&editor, cx),
-        after,
-        "光标不一致：{path} {before:?}"
-    );
-}
 
 #[gpui::test]
-fn code_scope_autocloses_pairs_for_aligned_languages(cx: &mut TestAppContext) {
+fn language_scopes_apply_expected_auto_pair_policies(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let cases: &[(&str, &str, &str, &str)] = &[
+        // 代码语境：自动闭合括号对
         (
             "test.rs",
             "fn main() { let x = ˇ }\n",
@@ -56,16 +36,7 @@ fn code_scope_autocloses_pairs_for_aligned_languages(cx: &mut TestAppContext) {
         ("test.ts", "const x = ˇ;\n", "(", "const x = (ˇ);\n"),
         ("test.tsx", "const x = ˇ;\n", "(", "const x = (ˇ);\n"),
         ("test.md", "ˇ\n", "(", "(ˇ)\n"),
-    ];
-    for (path, before, input, after) in cases {
-        check(cx, path, before, input, after);
-    }
-}
-
-#[gpui::test]
-fn string_scope_disables_same_quote_for_aligned_languages(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let cases: &[(&str, &str, &str, &str)] = &[
+        // 字符串语境：禁用同引号自动闭合
         (
             "test.rs",
             "let s = \"aˇb\";\n",
@@ -125,16 +96,7 @@ fn string_scope_disables_same_quote_for_aligned_languages(cx: &mut TestAppContex
             "\"",
             "const s = \"a\"ˇb\";\n",
         ),
-    ];
-    for (path, before, input, after) in cases {
-        check(cx, path, before, input, after);
-    }
-}
-
-#[gpui::test]
-fn comment_scope_keeps_bracket_pairs_for_aligned_languages(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let cases: &[(&str, &str, &str, &str)] = &[
+        // 注释语境：保留括号配对
         ("test.rs", "// ˇ\n", "(", "// (ˇ)\n"),
         ("test.c", "// ˇ\n", "(", "// (ˇ)\n"),
         ("test.cpp", "// ˇ\n", "(", "// (ˇ)\n"),
@@ -148,20 +110,27 @@ fn comment_scope_keeps_bracket_pairs_for_aligned_languages(cx: &mut TestAppConte
         ("test.jsx", "// ˇ\n", "(", "// (ˇ)\n"),
         ("test.ts", "// ˇ\n", "(", "// (ˇ)\n"),
         ("test.tsx", "// ˇ\n", "(", "// (ˇ)\n"),
+        // Markdown 注入 Rust 代码块使用内层语言配对
+        (
+            "test.md",
+            "```rust\nlet x = ˇ\n```\n",
+            "(",
+            "```rust\nlet x = (ˇ)\n```\n",
+        ),
     ];
-    for (path, before, input, after) in cases {
-        check(cx, path, before, input, after);
+    for &(path, before, input, after) in cases {
+        let (buffer, editor, cx) = editor_with_state(cx, path, before);
+        cx.run_until_parked();
+        type_text(&editor, cx, input);
+        assert_eq!(
+            buffer_text(&buffer, cx),
+            after.replace('ˇ', ""),
+            "文本不一致：{path} {before:?}"
+        );
+        assert_eq!(
+            state_text(&editor, cx),
+            after,
+            "光标不一致：{path} {before:?}"
+        );
     }
-}
-
-#[gpui::test]
-fn markdown_injected_rust_uses_inner_language_pairs(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    check(
-        cx,
-        "test.md",
-        "```rust\nlet x = ˇ\n```\n",
-        "(",
-        "```rust\nlet x = (ˇ)\n```\n",
-    );
 }

@@ -13,7 +13,9 @@ use std::{
 };
 use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 
-use criterion::{Criterion, Throughput, black_box, criterion_group, criterion_main};
+use std::hint::black_box;
+
+use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use gpui::{
     AppContext as _, AvailableSpace, Entity, IntoElement as _, MouseMoveEvent, ScrollDelta,
     ScrollEvent, TestAppContext, TestDispatcher, point, px, size,

@@ -43,8 +43,7 @@ pub(super) fn snapshot(entries: &[(&str, FileStatus)]) -> RepositorySnapshot {
             .iter()
             .map(|(path, status)| {
                 (
-                    RelativePathBuf::from_path(Path::new(path))
-                        .expect("测试路径应为有效的仓库相对路径"),
+                    relative(path),
                     StatusEntry {
                         status: *status,
                         diff_stat: DiffStat {
@@ -104,16 +103,16 @@ impl VersionControlPanel {
     }
 
     pub(super) fn test_last_commit_message(&self, cx: &App) -> Option<String> {
-        let store = self.project.read(cx).git_store();
-        store
+        self.project
+            .read(cx)
+            .git_store()
             .read(cx)
             .active_repository_status()
             .and_then(GitScanState::ready)
-            .and_then(|snapshot| snapshot.last_commit_message.clone())
+            .and_then(|s| s.last_commit_message.clone())
     }
 }
 
-/// 行列表 → (分组, 显示名) 序列。
 pub(super) fn entry_keys(rows: &[GitRow]) -> Vec<(ProjectDiffKind, String)> {
     rows.iter()
         .filter_map(|row| match row {
@@ -130,10 +129,10 @@ pub(super) fn test_repo() -> (PathBuf, TempDir) {
     run_in(&root, &["git", "init", "-q", "-b", "master"]);
     run_in(&root, &["git", "config", "user.email", "test@example.com"]);
     run_in(&root, &["git", "config", "user.name", "Test User"]);
-    fs::write(root.join("tracked.txt"), "第一行\n第二行\n").expect("应写入初始文件");
+    fs::write(root.join("tracked.txt"), "第一行\n第二行\n").unwrap();
     run_in(&root, &["git", "add", "tracked.txt"]);
-    run_in(&root, &["git", "commit", "-q", "-m", "initial"]);
-    fs::write(root.join("tracked.txt"), "修改后的内容\n").expect("应修改文件");
+    run_in(&root, &["git", "commit", "-qm", "initial"]);
+    fs::write(root.join("tracked.txt"), "修改后的内容\n").unwrap();
     (root, temp_dir)
 }
 
@@ -156,18 +155,31 @@ pub(super) fn init_test_context(cx: &mut TestAppContext) {
     cx.update(|cx| zcv_editor::init(cx, Arc::new(LanguageRegistry::new())));
 }
 
-/// 面板行模型中各条目的 (分组, 显示名) 序列。
+pub(super) fn open_panel(
+    root: PathBuf,
+    cx: &mut TestAppContext,
+) -> (Entity<VersionControlPanel>, &mut VisualTestContext) {
+    let project = crate::test_support::test_project(root, cx);
+    let (panel, cx) =
+        cx.add_window_view(move |window, cx| VersionControlPanel::new(project, window, cx));
+    cx.run_until_parked();
+    cx.run_until_parked();
+    (panel, cx)
+}
+
+pub(super) fn flush_frame(cx: &mut VisualTestContext) {
+    let _ = cx.refresh();
+    cx.update(|_, _| {});
+    cx.run_until_parked();
+}
+
+pub(super) fn click_bounds(cx: &mut VisualTestContext, selector: &'static str) {
+    let bounds = cx.debug_bounds(selector).unwrap();
+    cx.simulate_click(bounds.center(), Modifiers::default());
+}
+
 pub(super) fn section_entries(panel: &VersionControlPanel) -> Vec<(ProjectDiffKind, String)> {
-    panel
-        .state
-        .borrow()
-        .rows()
-        .iter()
-        .filter_map(|row| match row {
-            GitRow::Entry(entry) => Some((entry.section, entry.name.clone())),
-            GitRow::Header { .. } => None,
-        })
-        .collect()
+    entry_keys(panel.state.borrow().rows())
 }
 
 /// 计算变更树第 `row_index` 行的纵坐标中心（含顶部两行 `row_height`：仓库头与统计行）。
@@ -176,16 +188,12 @@ pub(super) fn list_row_center_y(cx: &mut VisualTestContext, row_index: usize) ->
 }
 
 /// 悬停指定行尾的复选框并断言 tooltip 气泡出现。
-///
-/// 测试时钟不会自动推进：手动拨过 500ms tooltip 显示延迟后再渲染一帧。
 pub(super) fn assert_hover_tooltip(cx: &mut VisualTestContext, row_index: usize) {
     let y = list_row_center_y(cx, row_index);
     cx.simulate_mouse_move(point(px(1907.), y), None, Modifiers::default());
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
-    let _ = cx.refresh();
-    cx.update(|_, _| {}); // 触发一帧渲染，tooltip 请求进入 frame
-    cx.run_until_parked();
+    flush_frame(cx);
     assert!(
         cx.debug_bounds("tooltip-view").is_some(),
         "悬停复选框应显示 tooltip 气泡"

@@ -1,13 +1,16 @@
 use std::path::PathBuf;
 
-use gpui::{AppContext, TestAppContext, px};
-use zcv_language::{FileDiskState, FileHandle, LanguageBuffer};
+use gpui::{AppContext, Entity, TestAppContext, px};
+use zcv_language::LanguageBuffer;
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferOffset, MultiBufferRange};
 use zcv_settings::{SettingsStore, UserSettings};
-use zcv_text::{Buffer, BufferConfig, ByteOffset, TextRange, TextRead};
+use zcv_text::{ByteOffset, TextRange, TextRead};
 
+use super::support::lang_buffer;
 use crate::{
-    display_map::{DisplayRow, FILE_HEADER_HEIGHT, test_support::project_display_snapshot},
+    display_map::{
+        DisplayRow, DisplaySnapshot, FILE_HEADER_HEIGHT, test_support::project_display_snapshot,
+    },
     element::sticky_scope::{compute_sticky_scope_lines, sticky_scope_origin_y},
     test_support::test_registry,
     view::Editor,
@@ -35,85 +38,52 @@ mod outer {
 }
 ";
 
-fn rust_display_snapshot(
-    cx: &mut TestAppContext,
-    text: &str,
-) -> crate::display_map::DisplaySnapshot {
+fn rust_source(cx: &mut TestAppContext) -> Entity<LanguageBuffer> {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer =
-        Buffer::from_text(text.to_owned(), BufferConfig::default()).expect("应创建 Buffer");
-    let source = cx.new(|cx| {
-        LanguageBuffer::new(
-            buffer,
-            Some(FileHandle::new(
-                PathBuf::from("src/lib.rs"),
-                FileDiskState::Historic,
-            )),
-            test_registry(),
-            cx,
-        )
-    });
+    let source = lang_buffer(
+        Some(PathBuf::from("src/lib.rs")),
+        RUST_SAMPLE,
+        test_registry(),
+        cx,
+    );
     cx.run_until_parked();
-    let multi = cx.new(|cx| MultiBuffer::singleton(source, cx));
-    let snapshot = cx.update_entity(&multi, |multi, cx| multi.snapshot(cx));
-    project_display_snapshot(cx, snapshot)
+    source
+}
+
+fn scope_names(snapshot: &DisplaySnapshot, row: usize, scroll_y: f32, max: usize) -> Vec<String> {
+    compute_sticky_scope_lines(snapshot, DisplayRow::new(row), px(scroll_y), max)
+        .into_iter()
+        .map(|line| line.item.name)
+        .collect()
 }
 
 #[gpui::test]
-fn sticky_scope_hidden_at_top_and_tracks_nested_rust_scopes(cx: &mut TestAppContext) {
-    let snapshot = rust_display_snapshot(cx, RUST_SAMPLE);
+fn sticky_scope_tracks_nested_scopes_headers_and_navigation(cx: &mut TestAppContext) {
+    // 1. 单文件：顶部隐藏、嵌套作用域切换、单行跳过、max_lines 截断。
+    let source = rust_source(cx);
+    let multi = cx.new(|cx| MultiBuffer::singleton(source.clone(), cx));
+    let multi_snap = multi.update(cx, |m, cx| m.snapshot(cx));
+    let snapshot = project_display_snapshot(cx, multi_snap);
+    assert!(scope_names(&snapshot, 0, 0., 4).is_empty());
 
-    // 文件顶部且无垂直滚动偏移时不显示任何吸顶作用域。
-    assert!(compute_sticky_scope_lines(&snapshot, DisplayRow::ZERO, px(0.), 4).is_empty());
+    let bar_lines = compute_sticky_scope_lines(&snapshot, DisplayRow::new(7), px(0.), 4);
+    assert_eq!(
+        bar_lines
+            .iter()
+            .map(|l| (l.item.name.as_str(), l.source_line_number))
+            .collect::<Vec<_>>(),
+        vec![("outer", 1), ("Foo", 4), ("bar", 5)]
+    );
+    assert_eq!(
+        scope_names(&snapshot, 12, 0., 4),
+        vec!["outer", "Foo", "after_bar"]
+    );
+    assert_eq!(scope_names(&snapshot, 2, 0., 4), vec!["outer"]);
+    assert_eq!(scope_names(&snapshot, 7, 0., 2), vec!["outer", "Foo"]);
 
-    // 滚动到 `fn bar` 体内部（第 8 行，0-based = 7）：应按外层到内层吸顶 mod / impl / fn。
-    let lines = compute_sticky_scope_lines(&snapshot, DisplayRow::new(7), px(0.), 4);
-    let names: Vec<&str> = lines.iter().map(|line| line.item.name.as_str()).collect();
-    assert_eq!(names, vec!["outer", "Foo", "bar"]);
-    let line_numbers: Vec<usize> = lines.iter().map(|line| line.source_line_number).collect();
-    assert_eq!(line_numbers, vec![1, 4, 5]);
-
-    // 滚动到 `fn bar` 结束后的 `fn after_bar` 内部（第 13 行，0-based = 12）：bar 已离开，after_bar 出现。
-    let after_lines = compute_sticky_scope_lines(&snapshot, DisplayRow::new(12), px(0.), 4);
-    let after_names: Vec<&str> = after_lines
-        .iter()
-        .map(|line| line.item.name.as_str())
-        .collect();
-    assert_eq!(after_names, vec!["outer", "Foo", "after_bar"]);
-
-    // 滚动到 `impl Foo` 与 `fn one_line` 之间（第 3 行，0-based = 2）：单行声明不吸顶。
-    let shallow_lines = compute_sticky_scope_lines(&snapshot, DisplayRow::new(2), px(0.), 4);
-    let shallow_names: Vec<&str> = shallow_lines
-        .iter()
-        .map(|line| line.item.name.as_str())
-        .collect();
-    assert_eq!(shallow_names, vec!["outer"]);
-
-    // max_lines 严格截断外层优先的前 N 项。
-    let capped = compute_sticky_scope_lines(&snapshot, DisplayRow::new(7), px(0.), 2);
-    let capped_names: Vec<&str> = capped.iter().map(|line| line.item.name.as_str()).collect();
-    assert_eq!(capped_names, vec!["outer", "Foo"]);
-}
-
-#[gpui::test]
-fn sticky_scope_ignores_header_block_row_and_pushes_out_cleanly(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer =
-        Buffer::from_text(RUST_SAMPLE.to_owned(), BufferConfig::default()).expect("应创建 Buffer");
-    let source = cx.new(|cx| {
-        LanguageBuffer::new(
-            buffer,
-            Some(FileHandle::new(
-                PathBuf::from("src/lib.rs"),
-                FileDiskState::Historic,
-            )),
-            test_registry(),
-            cx,
-        )
-    });
-    cx.run_until_parked();
-    let multi = cx.new(MultiBuffer::empty);
-    cx.update_entity(&multi, |multi, cx| {
+    // 2. 组合文档：忽略文件头虚拟块行，跳过文件头后正常计算，顶出平滑。
+    let combined = cx.new(MultiBuffer::empty);
+    combined.update(cx, |multi, cx| {
         multi.set_excerpts_for_path(
             vec![
                 ExcerptRange::new(
@@ -122,7 +92,7 @@ fn sticky_scope_ignores_header_block_row_and_pushes_out_cleanly(cx: &mut TestApp
                         MultiBufferOffset::ZERO,
                         MultiBufferOffset::new(RUST_SAMPLE.len()),
                     )
-                    .expect("片段范围有效")
+                    .unwrap()
                     .into(),
                     Vec::new(),
                 )
@@ -131,22 +101,13 @@ fn sticky_scope_ignores_header_block_row_and_pushes_out_cleanly(cx: &mut TestApp
             cx,
         );
     });
-    let snapshot = cx.update_entity(&multi, |multi, cx| multi.snapshot(cx));
-    let display = project_display_snapshot(cx, snapshot);
-
-    // 落在文件头虚拟块行上时返回空。
-    assert!(compute_sticky_scope_lines(&display, DisplayRow::ZERO, px(10.), 4).is_empty());
-
-    // 跳过文件头后的正文内部正常计算。
-    let body_row = DisplayRow::new(FILE_HEADER_HEIGHT + 7);
-    let body_lines = compute_sticky_scope_lines(&display, body_row, px(0.), 4);
-    let names: Vec<&str> = body_lines
-        .iter()
-        .map(|line| line.item.name.as_str())
-        .collect();
-    assert_eq!(names, vec!["outer", "Foo", "bar"]);
-
-    // 下一个文件头靠近时平滑上移顶出，未靠近时固定在 base_top。
+    let combined_snap = combined.update(cx, |m, cx| m.snapshot(cx));
+    let display = project_display_snapshot(cx, combined_snap);
+    assert!(scope_names(&display, 0, 10., 4).is_empty());
+    assert_eq!(
+        scope_names(&display, FILE_HEADER_HEIGHT + 7, 0., 4),
+        vec!["outer", "Foo", "bar"]
+    );
     assert_eq!(sticky_scope_origin_y(px(40.), px(60.), None), px(40.));
     assert_eq!(
         sticky_scope_origin_y(px(40.), px(60.), Some(px(120.))),
@@ -156,52 +117,31 @@ fn sticky_scope_ignores_header_block_row_and_pushes_out_cleanly(cx: &mut TestApp
         sticky_scope_origin_y(px(40.), px(60.), Some(px(80.))),
         px(20.)
     );
-}
 
-#[gpui::test]
-fn clicking_sticky_scope_navigates_to_definition_name(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let buffer =
-        Buffer::from_text(RUST_SAMPLE.to_owned(), BufferConfig::default()).expect("应创建 Buffer");
-    let source = cx.new(|cx| {
-        LanguageBuffer::new(
-            buffer,
-            Some(FileHandle::new(
-                PathBuf::from("src/lib.rs"),
-                FileDiskState::Historic,
-            )),
-            test_registry(),
-            cx,
-        )
-    });
-    cx.run_until_parked();
-    let multi = cx.new(|cx| MultiBuffer::singleton(source, cx));
+    // 3. 点击吸顶作用域导航并选中定义名。
     let editor = cx.new(|cx| Editor::for_multi_buffer(multi, cx));
-
-    let navigated = cx.update_entity(&editor, |editor, cx| {
+    let navigated = editor.update(cx, |editor, cx| {
         let snapshot = editor.display_snapshot(cx);
-        let lines = compute_sticky_scope_lines(&snapshot, DisplayRow::new(7), px(0.), 4);
-        let bar = lines
-            .iter()
+        let bar = compute_sticky_scope_lines(&snapshot, DisplayRow::new(7), px(0.), 4)
+            .into_iter()
             .find(|line| line.item.name == "bar")
-            .expect("应包含 fn bar")
-            .clone();
+            .expect("应包含 fn bar");
         editor.navigate_to_outline_item(&bar.item, cx)
     });
     assert!(navigated);
-
     let selected = cx.read_entity(&editor, |editor, cx| {
         let snapshot = editor.display_snapshot(cx);
-        let buffer = snapshot.buffer_snapshot();
-        let selection = *editor.selections(cx).primary();
-        let start = selection.start().get();
-        let end = selection.end().get();
-        buffer
+        let sel = *editor.selections(cx).primary();
+        snapshot
+            .buffer_snapshot()
             .slice_text(
-                TextRange::new(ByteOffset::new(start), ByteOffset::new(end))
-                    .expect("选区范围应有效"),
+                TextRange::new(
+                    ByteOffset::new(sel.start().get()),
+                    ByteOffset::new(sel.end().get()),
+                )
+                .unwrap(),
             )
-            .expect("选区应有效")
+            .unwrap()
             .into_owned()
     });
     assert_eq!(selected, "bar");

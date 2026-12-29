@@ -1,71 +1,58 @@
 use super::*;
 
 #[test]
-fn matches_ordered_unicode_subsequences_without_fabricating_a_match() {
-    let mut matcher = Matcher::new("数模").unwrap();
-    assert!(matcher.score("数据模型").is_some());
-    assert!(matcher.score("模型数据").is_none());
-    assert!(matcher.score("数据").is_none());
-}
+fn scoring_ranking_and_match_positions() {
+    // 有序 Unicode 子序列匹配，不编造乱序或残缺匹配。
+    let mut unicode = Matcher::new("数模").unwrap();
+    assert!(unicode.score("数据模型").is_some());
+    assert!(unicode.score("模型数据").is_none());
+    assert!(unicode.score("数据").is_none());
 
-#[test]
-fn exact_prefix_and_contiguous_matches_outrank_scattered_matches() {
-    let mut matcher = Matcher::new("search").unwrap();
-    let exact = matcher.score("search").unwrap();
-    let prefix = matcher.score("search_panel").unwrap();
-    let substring = matcher.score("global_search").unwrap();
-    let scattered = matcher.score("some-example-archive").unwrap();
-    assert!(exact > prefix);
-    assert!(prefix > substring);
-    assert!(substring > scattered);
-}
+    // 精确 > 前缀 > 子串 > 离散；词边界优于普通离散；大小写不拒配；主字段同分优先。
+    let mut search = Matcher::new("search").unwrap();
+    let scores = [
+        "search",
+        "search_panel",
+        "global_search",
+        "some-example-archive",
+    ]
+    .map(|candidate| search.score(candidate).unwrap());
+    assert!(scores.windows(2).all(|pair| pair[0] > pair[1]));
 
-#[test]
-fn word_boundaries_and_contiguous_runs_improve_scattered_match_quality() {
-    let mut matcher = Matcher::new("gsc").unwrap();
-    let boundaries = matcher.score("g_s_c").unwrap();
-    let scattered = matcher.score("gxxsxxc").unwrap();
-    assert!(boundaries > scattered);
-}
+    let mut boundary = Matcher::new("gsc").unwrap();
+    assert!(boundary.score("g_s_c").unwrap() > boundary.score("gxxsxxc").unwrap());
 
-#[test]
-fn case_does_not_reject_a_candidate() {
-    let mut matcher = Matcher::new("Bld").unwrap();
-    assert!(matcher.score("build").is_some());
-    assert!(matcher.score("Build").is_some());
-}
+    let mut case_matcher = Matcher::new("Bld").unwrap();
+    assert!(case_matcher.score("build").is_some());
+    assert!(case_matcher.score("Build").is_some());
 
-#[test]
-fn primary_field_wins_when_scores_are_equal() {
-    let mut matcher = Matcher::new("src").unwrap();
-    let name = matcher.score_fields("src", "nested/src").unwrap();
-    let path = matcher.score_fields("other", "src").unwrap();
-    assert!(name > path);
-}
+    let mut field_matcher = Matcher::new("src").unwrap();
+    assert!(
+        field_matcher.score_fields("src", "nested/src").unwrap()
+            > field_matcher.score_fields("other", "src").unwrap()
+    );
 
-#[test]
-fn match_positions_tracks_prefix_substring_and_fuzzy_boundaries() {
+    // 精确、前缀、子串、模糊及未命中的高亮位置。
     let mut exact = Matcher::new("中A").unwrap();
     assert_eq!(exact.match_positions("中a"), [0, 1]);
     assert_eq!(exact.score("中a").unwrap().class, 3);
     assert!(exact.match_positions("中").is_empty());
     assert!(exact.score("中").is_none());
+    for (query, expected) in [
+        ("qui", &[0, 1, 2][..]),
+        ("acc", &[6, 7, 8][..]),
+        ("qa", &[0, 6][..]),
+        ("xyz", &[][..]),
+    ] {
+        assert_eq!(
+            Matcher::new(query)
+                .unwrap()
+                .match_positions("quick_access.rs"),
+            expected
+        );
+    }
 
-    let prefix = Matcher::new("qui").unwrap();
-    assert_eq!(prefix.match_positions("quick_access.rs"), vec![0, 1, 2]);
-
-    let substring = Matcher::new("acc").unwrap();
-    assert_eq!(substring.match_positions("quick_access.rs"), vec![6, 7, 8]);
-
-    let fuzzy = Matcher::new("qa").unwrap();
-    assert_eq!(fuzzy.match_positions("quick_access.rs"), vec![0, 6]);
-
-    let miss = Matcher::new("xyz").unwrap();
-    assert!(miss.match_positions("quick_access.rs").is_empty());
-}
-
-#[test]
-fn ranking_preserves_ties_and_skips_scoring_blank_queries() {
+    // 排序保持并列顺序，空白查询跳过打分。
     let items = ["abc", "xyz", "ab", "abc"];
     assert_eq!(
         Matcher::rank_indices("ab", &items, |m, s| m.score(s)),

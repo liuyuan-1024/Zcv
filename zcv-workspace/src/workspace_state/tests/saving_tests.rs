@@ -1,13 +1,12 @@
 //! 同一保存入口明确区分自动策略、手动策略和操作失败。
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc};
 
 use gpui::{EventEmitter, FocusHandle, Focusable, Render, SharedString, TestAppContext, div};
 use zcv_settings::{AutosaveSetting, UserSettings};
 
 use super::*;
-use crate::{Item, test_support::empty_project};
-use zcv_language::LanguageRegistry;
+use crate::{Item, test_support::empty_project_default};
 
 struct SaveItem {
     focus: FocusHandle,
@@ -54,15 +53,17 @@ impl Item for SaveItem {
 }
 
 #[gpui::test]
-async fn manual_saves_forward_conflict_policy_and_propagate_failure(cx: &mut TestAppContext) {
+async fn manual_and_automatic_save_policies(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
     let policies = Rc::new(RefCell::new(Vec::new()));
-    let project = cx.update(|cx| empty_project(Arc::new(LanguageRegistry::new()), cx));
+    let project = cx.update(empty_project_default);
     let (item, visual) = cx.add_window_view(|_, cx| SaveItem {
         focus: cx.focus_handle(),
         policies: policies.clone(),
         fail: false,
     });
+
+    // 手动保存透传冲突策略并传播失败。
     let task = visual.update(|window, cx| {
         save_item(
             &item,
@@ -73,11 +74,12 @@ async fn manual_saves_forward_conflict_policy_and_propagate_failure(cx: &mut Tes
         )
     });
     assert_eq!(task.await.unwrap(), SaveOutcome::Completed);
+
     item.update(visual, |item, _| item.fail = true);
     let task = visual.update(|window, cx| {
         save_item(
             &item,
-            project,
+            project.clone(),
             SaveIntent::Manual(FileSaveConflictPolicy::Reject),
             window,
             cx,
@@ -91,20 +93,15 @@ async fn manual_saves_forward_conflict_policy_and_propagate_failure(cx: &mut Tes
             FileSaveConflictPolicy::Reject
         ]
     );
-}
 
-#[gpui::test]
-async fn disabled_autosave_never_falls_back_to_manual_save(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings {
-        autosave: AutosaveSetting::Off,
-        ..Default::default()
-    }));
-    let policies = Rc::new(RefCell::new(Vec::new()));
-    let project = cx.update(|cx| empty_project(Arc::new(LanguageRegistry::new()), cx));
-    let (item, visual) = cx.add_window_view(|_, cx| SaveItem {
-        focus: cx.focus_handle(),
-        policies: policies.clone(),
-        fail: false,
+    // 关闭自动保存时，Automatic 不会回退为手动保存。
+    policies.borrow_mut().clear();
+    item.update(visual, |item, _| item.fail = false);
+    visual.update(|_, cx| {
+        cx.set_global(SettingsStore::new(UserSettings {
+            autosave: AutosaveSetting::Off,
+            ..Default::default()
+        }));
     });
     let task =
         visual.update(|window, cx| save_item(&item, project, SaveIntent::Automatic, window, cx));

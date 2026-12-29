@@ -15,34 +15,21 @@ impl gpui::Render for EmptyView {
     }
 }
 
-fn cell(ch: char, fg: Color, bg: Color) -> IndexedCell {
-    IndexedCell {
-        point: TerminalPoint { line: 0, column: 0 },
-        cell: Cell::new(AlacrittyCell {
-            c: ch,
-            fg,
-            bg,
-            flags: Flags::empty(),
-            ..Default::default()
-        }),
-    }
-}
-
-fn cell_at(ch: char, column: usize, fg: Color, bg: Color) -> IndexedCell {
+fn cell(ch: char, column: usize, fg: Color, bg: Color, flags: Flags) -> IndexedCell {
     IndexedCell {
         point: TerminalPoint { line: 0, column },
         cell: Cell::new(AlacrittyCell {
             c: ch,
             fg,
             bg,
-            flags: Flags::empty(),
+            flags,
             ..Default::default()
         }),
     }
 }
 
 #[test]
-fn terminal_style_maps_directly_to_text_run() {
+fn terminal_style_maps_to_text_run_and_fingerprint_tracks_changes() {
     let foreground: Hsla = gpui::red();
     let background: Hsla = gpui::blue();
     let underline = gpui::UnderlineStyle {
@@ -73,7 +60,6 @@ fn terminal_style_maps_directly_to_text_run() {
             ..Default::default()
         },
     );
-
     assert_eq!(run.len, 3);
     assert_eq!(run.color, foreground);
     assert_eq!(run.background_color, Some(background));
@@ -81,19 +67,36 @@ fn terminal_style_maps_directly_to_text_run() {
     assert_eq!(run.font.style, gpui::FontStyle::Italic);
     assert_eq!(run.underline, Some(underline));
     assert_eq!(run.strikethrough, Some(strikethrough));
+
+    let red = Color::Spec(Rgb { r: 255, g: 0, b: 0 });
+    let bg = Color::Named(NamedColor::Background);
+    let same = || {
+        vec![
+            cell('a', 0, red, bg, Flags::empty()),
+            cell('b', 0, red, bg, Flags::empty()),
+        ]
+    };
+    let changed = || {
+        vec![
+            cell('a', 0, red, bg, Flags::empty()),
+            cell('c', 0, red, bg, Flags::empty()),
+        ]
+    };
+    assert_eq!(row_fingerprint(&same()), row_fingerprint(&same()));
+    assert_ne!(row_fingerprint(&same()), row_fingerprint(&changed()));
 }
 
-/// 宽字符渲染：force_width 强制每字形 1 格宽（CJK 字形 advance 恰好 1 格），宽字符占 2 格的间距由段起始列号 × 格宽定位补足（不补空格）。
-/// "中"（列 0）"文"（列 2）"a"（列 4）三段渲染总宽应等于 5 格。
+/// 宽字符渲染：force_width 强制每字形 1 格宽，宽字符占 2 格的间距由段起始列号 × 格宽定位补足。
 #[gpui::test]
-fn wide_char_force_width_aligns_render_width(cx: &mut TestAppContext) {
+fn wide_char_force_width_and_row_to_styled_line(cx: &mut TestAppContext) {
     cx.update(|cx| {
         zcv_assets::Assets.load_fonts(cx).expect("内置字体应能加载");
     });
-    let (_, cx) = cx.add_window_view(|_window, cx| {
+    let (_, cx) = cx.add_window_view(|_, cx| {
         zcv_theme::apply_theme("dark", cx);
         EmptyView
     });
+
     cx.update(|window, cx| {
         let font = typography::content_font();
         let font_size = typography::content_size(cx);
@@ -105,168 +108,82 @@ fn wide_char_force_width_aligns_render_width(cx: &mut TestAppContext) {
             underline: None,
             strikethrough: None,
         };
-        let cell_width = window
-            .text_system()
-            .shape_line("m".into(), font_size, &[run('m')], None)
-            .width;
-        // 前提：CJK 字形 advance 恰好 1 格（0.6em = 格宽），宽字符第二格由列号定位承担。
-        let zhong = window
-            .text_system()
-            .shape_line("中".into(), font_size, &[run('中')], None)
-            .width;
+        let shape = |s: &'static str, runs: &[TextRun], force: Option<Pixels>| {
+            window
+                .text_system()
+                .shape_line(s.into(), font_size, runs, force)
+                .width
+        };
+        let cw = shape("m", &[run('m')], None);
+        let zhong = shape("中", &[run('中')], None);
         assert!(
-            (f32::from(zhong) - f32::from(cell_width)).abs() < 0.1,
-            "CJK 字形应恰好 1 格：实际 {zhong:?}，格宽 {cell_width:?}"
+            (f32::from(zhong) - f32::from(cw)).abs() < 0.1,
+            "CJK 字形应恰好 1 格"
         );
-        // force_width 下每字形 1 格："中文" 2 字形 = 2 格。
-        let forced = window
-            .text_system()
-            .shape_line(
-                "中文".into(),
-                font_size,
-                &[run('中'), run('文')],
-                Some(cell_width),
-            )
-            .width;
-        assert!(
-            (f32::from(forced) - f32::from(cell_width) * 2.0).abs() < 0.1,
-            "force_width 下 '中文' 应等于 2 格：实际 {forced:?}，期望 {:?}",
-            cell_width * 2.0
-        );
-        // 列号定位：段起点 [0, 2, 4]，各段 1 格宽 → 渲染总宽 5 格（网格 中+文+a = 5 列）。
-        let segments = ["中", "文", "a"]
-            .iter()
-            .map(|ch| {
-                window
-                    .text_system()
-                    .shape_line(
-                        (*ch).into(),
-                        font_size,
-                        &[run(ch.chars().next().unwrap())],
-                        Some(cell_width),
-                    )
-                    .width
+
+        let forced = shape("中文", &[run('中'), run('文')], Some(cw));
+        assert!((f32::from(forced) - f32::from(cw) * 2.0).abs() < 0.1);
+
+        let total = [("中", 0usize), ("文", 2), ("a", 4)]
+            .into_iter()
+            .map(|(ch, col)| {
+                let w = shape(ch, &[run(ch.chars().next().unwrap())], Some(cw));
+                col as f32 * f32::from(cw) + f32::from(w)
             })
-            .collect::<Vec<_>>();
-        let starts = [0usize, 2, 4];
-        let total = starts
-            .iter()
-            .zip(segments)
-            .map(|(col, width)| *col as f32 * f32::from(cell_width) + f32::from(width))
             .fold(0.0f32, f32::max);
         assert!(
-            (total - f32::from(cell_width) * 5.0).abs() < 0.1,
-            "列号定位后宽字符行渲染宽度应等于 5 格：实际 {total:?}，期望 {:?}",
-            cell_width * 5.0
+            (total - f32::from(cw) * 5.0).abs() < 0.1,
+            "列号定位后宽字符行宽应为 5 格"
         );
     });
-}
 
-/// 指纹对相同内容稳定、对内容变化敏感（行缓存失效判定的正确性）。
-#[test]
-fn row_fingerprint_is_stable_and_sensitive() {
-    let red = Color::Spec(Rgb { r: 255, g: 0, b: 0 });
-    let bg = Color::Named(NamedColor::Background);
-    let same = || vec![cell('a', red, bg), cell('b', red, bg)];
-    let changed = || vec![cell('a', red, bg), cell('c', red, bg)];
-    assert_eq!(
-        row_fingerprint(&same()),
-        row_fingerprint(&same()),
-        "相同内容指纹应一致"
-    );
-    assert_ne!(
-        row_fingerprint(&same()),
-        row_fingerprint(&changed()),
-        "内容变化指纹应不同"
-    );
-}
-
-/// 宽字符：占位格不产生文本；跨列切段并记录段起始列号（渲染按列定位），背景仍按格绘制。
-#[gpui::test]
-fn wide_char_spacer_skips_text_not_background(cx: &mut TestAppContext) {
-    let (_, cx) = cx.add_window_view(|_window, cx| {
-        zcv_theme::apply_theme("dark", cx);
-        EmptyView
-    });
-    let red = Color::Spec(Rgb { r: 255, g: 0, b: 0 });
-    let bg = Color::Named(NamedColor::Background);
-    let wide = |ch: char, column: usize| IndexedCell {
-        point: TerminalPoint { line: 0, column },
-        cell: Cell::new(AlacrittyCell {
-            c: ch,
-            fg: red,
-            bg,
-            flags: Flags::WIDE_CHAR,
-            ..Default::default()
-        }),
-    };
-    let spacer = |column: usize| IndexedCell {
-        point: TerminalPoint { line: 0, column },
-        cell: Cell::new(AlacrittyCell {
-            c: ' ',
-            fg: red,
-            bg,
-            flags: Flags::WIDE_CHAR_SPACER,
-            ..Default::default()
-        }),
-    };
-    let row = cx.update(|_window, cx| {
-        let cells = vec![wide('中', 0), spacer(1), wide('文', 2), spacer(3)];
-        row_to_styled_line(&cells, cx)
-    });
-    assert_eq!(row.text, "中文", "宽字符占位格不产生文本");
-    assert_eq!(row.spans.len(), 2, "宽字符跨 2 列，相邻段按列切分");
-    assert_eq!(row.spans[0].range, 0..3);
-    assert_eq!(row.spans[1].range, 3..6);
-    assert_eq!(
-        row.span_columns.as_ref(),
-        [0, 2],
-        "段起始列号反映宽字符占 2 列（渲染按列号定位）"
-    );
-}
-
-/// 相邻同样式格合并为一段；样式变化分段；尾随空格不参与 shaping。
-#[gpui::test]
-fn row_to_styled_line_merges_same_style_and_trims_trailing_spaces(cx: &mut TestAppContext) {
-    let (_, cx) = cx.add_window_view(|_window, cx| {
-        zcv_theme::apply_theme("dark", cx);
-        EmptyView
-    });
     let red = Color::Spec(Rgb { r: 255, g: 0, b: 0 });
     let green = Color::Spec(Rgb { r: 0, g: 255, b: 0 });
     let bg = Color::Named(NamedColor::Background);
-    let row = cx.update(|_window, cx| {
+
+    // 宽字符占位格不产生文本；跨列切段并记录段起始列号。
+    let wide_row = cx.update(|_, cx| {
         let cells = vec![
-            cell_at('a', 0, red, bg),
-            cell_at('b', 1, red, bg),
-            cell_at('c', 2, green, bg),
-            cell_at(' ', 3, red, bg),
+            cell('中', 0, red, bg, Flags::WIDE_CHAR),
+            cell(' ', 1, red, bg, Flags::WIDE_CHAR_SPACER),
+            cell('文', 2, red, bg, Flags::WIDE_CHAR),
+            cell(' ', 3, red, bg, Flags::WIDE_CHAR_SPACER),
         ];
         row_to_styled_line(&cells, cx)
     });
-    assert_eq!(row.text, "abc", "尾随空格应被裁剪");
-    assert_eq!(row.spans.len(), 2, "相邻同样式格应合并为一段");
-    assert_eq!(row.spans[0].range, 0..2);
-    assert_eq!(row.spans[1].range, 2..3);
-    assert_eq!(row.span_columns.as_ref(), [0, 2], "段起始列号按格连续推进");
-    // 逆显格交换前景与背景。
-    let inverse_row = cx.update(|_window, cx| {
-        // 手工构造逆显格。
-        let inverse = AlacrittyCell {
-            c: 'y',
-            fg: red,
-            bg,
-            flags: Flags::INVERSE,
-            ..Default::default()
-        };
+    assert_eq!(wide_row.text, "中文");
+    assert_eq!(wide_row.spans.len(), 2);
+    assert_eq!(
+        (&wide_row.spans[0].range, &wide_row.spans[1].range),
+        (&(0..3), &(3..6))
+    );
+    assert_eq!(wide_row.span_columns.as_ref(), [0, 2]);
+
+    // 相邻同样式合并、样式变化分段、尾随空格裁剪。
+    let row = cx.update(|_, cx| {
         let cells = vec![
-            cell('x', red, bg),
-            IndexedCell {
-                point: TerminalPoint { line: 0, column: 1 },
-                cell: Cell::new(inverse),
-            },
+            cell('a', 0, red, bg, Flags::empty()),
+            cell('b', 1, red, bg, Flags::empty()),
+            cell('c', 2, green, bg, Flags::empty()),
+            cell(' ', 3, red, bg, Flags::empty()),
         ];
         row_to_styled_line(&cells, cx)
     });
-    assert_eq!(inverse_row.spans.len(), 2, "逆显格样式不同应分段");
+    assert_eq!(row.text, "abc");
+    assert_eq!(row.spans.len(), 2);
+    assert_eq!(
+        (&row.spans[0].range, &row.spans[1].range),
+        (&(0..2), &(2..3))
+    );
+    assert_eq!(row.span_columns.as_ref(), [0, 2]);
+
+    // 逆显格样式不同应分段。
+    let inverse_row = cx.update(|_, cx| {
+        let cells = vec![
+            cell('x', 0, red, bg, Flags::empty()),
+            cell('y', 1, red, bg, Flags::INVERSE),
+        ];
+        row_to_styled_line(&cells, cx)
+    });
+    assert_eq!(inverse_row.spans.len(), 2);
 }

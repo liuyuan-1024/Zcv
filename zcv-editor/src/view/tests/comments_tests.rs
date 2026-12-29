@@ -1,6 +1,5 @@
-use gpui::{AppContext, TestAppContext};
+use gpui::{AppContext, TestAppContext, VisualTestContext};
 use zcv_actions::{Redo, ToggleComments, Undo};
-use zcv_language::{FileDiskState, FileHandle};
 use zcv_settings::{SettingsStore, UserSettings};
 
 use super::{test_support::*, *};
@@ -12,21 +11,10 @@ fn language_editor<'a>(
 ) -> (
     Entity<LanguageBuffer>,
     Entity<Editor>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
 ) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let raw = Buffer::from_text(text.to_owned(), BufferConfig::default()).expect("应创建 Buffer");
-    let buffer = cx.new(|cx| {
-        LanguageBuffer::new(
-            raw,
-            Some(FileHandle::new(
-                PathBuf::from(path),
-                FileDiskState::Historic,
-            )),
-            crate::test_support::test_registry(),
-            cx,
-        )
-    });
+    let buffer = test_file_buffer(cx, path, text);
     let (editor, cx) = cx.add_window_view({
         let buffer = buffer.clone();
         move |_, cx| Editor::for_language_buffer(buffer, cx)
@@ -36,44 +24,9 @@ fn language_editor<'a>(
     (buffer, editor, cx)
 }
 
-#[gpui::test]
-fn rust_line_comments_toggle_with_common_indent_and_preserve_caret(cx: &mut TestAppContext) {
-    let text = "fn main() {\n    let a = 1;\n\n        let b = 2;\n}\n";
-    let (buffer, editor, cx) = language_editor(cx, "main.rs", text);
-
-    // 单行切换并检查光标保位 + 单次撤销/重做
-    let cursor_at_a = text.find("a = 1").unwrap();
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(cursor_at_a)), cx);
-    });
-    cx.dispatch_action(ToggleComments);
-    assert_eq!(
-        buffer_text(&buffer, cx),
-        "fn main() {\n    // let a = 1;\n\n        let b = 2;\n}\n"
-    );
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new(cursor_at_a + 3),
-            "插入 `// ` 后光标应紧跟在原字符前"
-        );
-    });
-
-    // 再按一次恢复原文与原光标位置
-    cx.dispatch_action(ToggleComments);
-    assert_eq!(buffer_text(&buffer, cx), text);
-    cx.read_entity(&editor, |editor, cx| {
-        assert_eq!(
-            editor.selections(cx).primary().head(),
-            MultiBufferOffset::new(cursor_at_a)
-        );
-    });
-
-    // 多行跨空行与不同缩进：按最小公共缩进（4 空格）对齐插入，跳过纯空行
-    let start = text.find("    let a").unwrap();
-    let end = text.find("let b = 2;").unwrap() + "let b = 2;".len();
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(
+fn select_range(editor: &Entity<Editor>, cx: &mut VisualTestContext, start: usize, end: usize) {
+    cx.update_entity(editor, |e, cx| {
+        e.set_selections(
             SelectionSet::new(vec![Selection::new(
                 MultiBufferOffset::new(start),
                 MultiBufferOffset::new(end),
@@ -81,207 +34,151 @@ fn rust_line_comments_toggle_with_common_indent_and_preserve_caret(cx: &mut Test
             cx,
         );
     });
-    cx.dispatch_action(ToggleComments);
-    assert_eq!(
-        buffer_text(&buffer, cx),
-        "fn main() {\n    // let a = 1;\n\n    //     let b = 2;\n}\n"
-    );
-
-    // 一次撤销恢复多行注释
-    cx.dispatch_action(Undo);
-    assert_eq!(buffer_text(&buffer, cx), text);
-    cx.dispatch_action(Redo);
-    assert_eq!(
-        buffer_text(&buffer, cx),
-        "fn main() {\n    // let a = 1;\n\n    //     let b = 2;\n}\n"
-    );
-
-    // 再按一次统一取消注释
-    cx.dispatch_action(ToggleComments);
-    assert_eq!(buffer_text(&buffer, cx), text);
 }
 
 #[gpui::test]
-fn rust_doc_comments_are_wrapped_rather_than_stripped_and_string_caret_still_toggles(
-    cx: &mut TestAppContext,
-) {
-    let text = "/// doc line\n//! inner doc\n//tight\nlet s = \"hello world\";\n";
-    let (buffer, editor, cx) = language_editor(cx, "lib.rs", text);
+fn rust_line_and_doc_comments_toggle_with_indent_caret_and_undo(cx: &mut TestAppContext) {
+    let text = "fn main() {\n    let a = 1;\n\n        let b = 2;\n}\n";
+    let (buffer, editor, visual) = language_editor(cx, "main.rs", text);
 
-    // 选中文档注释两行：保留 `///` 与 `//!`，在其外层套 `// `
-    let doc_end = text.find("//tight").unwrap();
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(
-            SelectionSet::new(vec![Selection::new(
-                MultiBufferOffset::ZERO,
-                MultiBufferOffset::new(doc_end),
-            )]),
-            cx,
-        );
-    });
-    cx.dispatch_action(ToggleComments);
+    // 单行切换：光标保位与往返恢复。
+    let cursor_at_a = text.find("a = 1").unwrap();
+    select_range(&editor, visual, cursor_at_a, cursor_at_a);
+    visual.dispatch_action(ToggleComments);
     assert_eq!(
-        buffer_text(&buffer, cx),
+        buffer_text(&buffer, visual),
+        "fn main() {\n    // let a = 1;\n\n        let b = 2;\n}\n"
+    );
+    assert_eq!(
+        visual.read_entity(&editor, |e, cx| e.selections(cx).primary().head()),
+        MultiBufferOffset::new(cursor_at_a + 3),
+        "插入 `// ` 后光标应紧跟在原字符前"
+    );
+    visual.dispatch_action(ToggleComments);
+    assert_eq!(buffer_text(&buffer, visual), text);
+    assert_eq!(
+        visual.read_entity(&editor, |e, cx| e.selections(cx).primary().head()),
+        MultiBufferOffset::new(cursor_at_a)
+    );
+
+    // 多行跨空行与不同缩进：按最小公共缩进对齐插入、跳过空行，并支持单次撤销/重做。
+    let start = text.find("    let a").unwrap();
+    let end = text.find("let b = 2;").unwrap() + "let b = 2;".len();
+    let commented = "fn main() {\n    // let a = 1;\n\n    //     let b = 2;\n}\n";
+    select_range(&editor, visual, start, end);
+    visual.dispatch_action(ToggleComments);
+    assert_eq!(buffer_text(&buffer, visual), commented);
+    visual.dispatch_action(Undo);
+    assert_eq!(buffer_text(&buffer, visual), text);
+    visual.dispatch_action(Redo);
+    assert_eq!(buffer_text(&buffer, visual), commented);
+    visual.dispatch_action(ToggleComments);
+    assert_eq!(buffer_text(&buffer, visual), text);
+
+    // 文档注释套外层 `// `，无空格 `//tight` 可取消，字符串内光标仍按行注释整行。
+    let doc = "/// doc line\n//! inner doc\n//tight\nlet s = \"hello world\";\n";
+    let (buffer, editor, visual) = language_editor(cx, "lib.rs", doc);
+    select_range(&editor, visual, 0, doc.find("//tight").unwrap());
+    visual.dispatch_action(ToggleComments);
+    assert_eq!(
+        buffer_text(&buffer, visual),
         "// /// doc line\n// //! inner doc\n//tight\nlet s = \"hello world\";\n"
     );
-    cx.dispatch_action(ToggleComments);
-    assert_eq!(buffer_text(&buffer, cx), text);
+    visual.dispatch_action(ToggleComments);
+    assert_eq!(buffer_text(&buffer, visual), doc);
 
-    // 无空格的 `//tight` 也能正确取消注释
-    let tight_pos = text.find("tight").unwrap();
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(tight_pos)), cx);
-    });
-    cx.dispatch_action(ToggleComments);
+    let tight = doc.find("tight").unwrap();
+    select_range(&editor, visual, tight, tight);
+    visual.dispatch_action(ToggleComments);
     assert_eq!(
-        buffer_text(&buffer, cx),
+        buffer_text(&buffer, visual),
         "/// doc line\n//! inner doc\ntight\nlet s = \"hello world\";\n"
     );
-
-    // 光标停在字符串字面量内部：仍应按 Rust 行注释整行
-    let string_pos = buffer_text(&buffer, cx).find("world").unwrap();
-    cx.update_entity(&editor, |editor, cx| {
-        editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(string_pos)), cx);
-    });
-    cx.dispatch_action(ToggleComments);
+    let world = buffer_text(&buffer, visual).find("world").unwrap();
+    select_range(&editor, visual, world, world);
+    visual.dispatch_action(ToggleComments);
     assert_eq!(
-        buffer_text(&buffer, cx),
+        buffer_text(&buffer, visual),
         "/// doc line\n//! inner doc\ntight\n// let s = \"hello world\";\n"
     );
 }
 
 #[gpui::test]
-fn python_html_css_and_tsx_use_language_and_scope_comment_policies(cx: &mut TestAppContext) {
-    // Python `# `
-    {
-        let (py_buf, py_editor, py_cx) = language_editor(cx, "app.py", "def f():\n    return 1\n");
-        py_cx.update_entity(&py_editor, |editor, cx| {
-            editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(14)), cx);
-        });
-        py_cx.dispatch_action(ToggleComments);
-        assert_eq!(buffer_text(&py_buf, py_cx), "def f():\n    # return 1\n");
-        py_cx.dispatch_action(ToggleComments);
-        assert_eq!(buffer_text(&py_buf, py_cx), "def f():\n    return 1\n");
+fn language_scope_comment_policies_plain_text_and_crlf(cx: &mut TestAppContext) {
+    // 各语言与嵌套语境往返切换。
+    let html = "<div>hello</div>\n<script>\nconst x = 1;\n</script>\n";
+    let tsx = "export function App() {\n  return (\n    <div>\n      <span>hi</span>\n    </div>\n  );\n}\n";
+    let cases = [
+        (
+            "app.py",
+            "def f():\n    return 1\n",
+            14,
+            "def f():\n    # return 1\n",
+        ),
+        (
+            "Cargo.toml",
+            "[package]\nname = \"zcv\"\n",
+            12,
+            "[package]\n# name = \"zcv\"\n",
+        ),
+        (
+            "index.html",
+            html,
+            5,
+            "<!-- <div>hello</div> -->\n<script>\nconst x = 1;\n</script>\n",
+        ),
+        (
+            "index.html",
+            html,
+            html.find("const x").unwrap(),
+            "<div>hello</div>\n<script>\n// const x = 1;\n</script>\n",
+        ),
+        (
+            "app.css",
+            "body {\n  color: red;\n}\n",
+            10,
+            "body {\n  /* color: red; */\n}\n",
+        ),
+        (
+            "App.tsx",
+            tsx,
+            tsx.find("<span>").unwrap() + 1,
+            "export function App() {\n  return (\n    <div>\n      {/* <span>hi</span> */}\n    </div>\n  );\n}\n",
+        ),
+    ];
+    for (path, text, at, commented) in cases {
+        let (buf, editor, visual) = language_editor(cx, path, text);
+        select_range(&editor, visual, at, at);
+        visual.dispatch_action(ToggleComments);
+        assert_eq!(buffer_text(&buf, visual), commented, "{path}");
+        visual.dispatch_action(ToggleComments);
+        assert_eq!(buffer_text(&buf, visual), text, "{path}");
     }
 
-    // TOML `# `
-    {
-        let (toml_buf, toml_editor, toml_cx) =
-            language_editor(cx, "Cargo.toml", "[package]\nname = \"zcv\"\n");
-        toml_cx.update_entity(&toml_editor, |editor, cx| {
-            editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(12)), cx);
-        });
-        toml_cx.dispatch_action(ToggleComments);
-        assert_eq!(
-            buffer_text(&toml_buf, toml_cx),
-            "[package]\n# name = \"zcv\"\n"
-        );
-        toml_cx.dispatch_action(ToggleComments);
-        assert_eq!(
-            buffer_text(&toml_buf, toml_cx),
-            "[package]\nname = \"zcv\"\n"
-        );
-    }
+    // 纯文本与单行编辑器忽略切换注释。
+    let (buf, editor, visual) = language_editor(cx, "notes.txt", "plain text\n");
+    select_range(&editor, visual, 2, 2);
+    visual.dispatch_action(ToggleComments);
+    assert_eq!(buffer_text(&buf, visual), "plain text\n");
 
-    // HTML 块注释 + 内嵌 `<script>` 行注释
-    {
-        let html = "<div>hello</div>\n<script>\nconst x = 1;\n</script>\n";
-        let (html_buf, html_editor, html_cx) = language_editor(cx, "index.html", html);
-        html_cx.update_entity(&html_editor, |editor, cx| {
-            editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(5)), cx);
-        });
-        html_cx.dispatch_action(ToggleComments);
-        assert_eq!(
-            buffer_text(&html_buf, html_cx),
-            "<!-- <div>hello</div> -->\n<script>\nconst x = 1;\n</script>\n"
-        );
-        html_cx.dispatch_action(ToggleComments);
-        assert_eq!(buffer_text(&html_buf, html_cx), html);
-
-        let script_pos = html.find("const x").unwrap();
-        html_cx.update_entity(&html_editor, |editor, cx| {
-            editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(script_pos)), cx);
-        });
-        html_cx.dispatch_action(ToggleComments);
-        assert_eq!(
-            buffer_text(&html_buf, html_cx),
-            "<div>hello</div>\n<script>\n// const x = 1;\n</script>\n"
-        );
-    }
-
-    // CSS `/* ... */`
-    {
-        let (css_buf, css_editor, css_cx) =
-            language_editor(cx, "app.css", "body {\n  color: red;\n}\n");
-        css_cx.update_entity(&css_editor, |editor, cx| {
-            editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(10)), cx);
-        });
-        css_cx.dispatch_action(ToggleComments);
-        assert_eq!(
-            buffer_text(&css_buf, css_cx),
-            "body {\n  /* color: red; */\n}\n"
-        );
-        css_cx.dispatch_action(ToggleComments);
-        assert_eq!(buffer_text(&css_buf, css_cx), "body {\n  color: red;\n}\n");
-    }
-
-    // TSX `element` 作用域使用 `{/* ... */}`
-    {
-        let tsx = "export function App() {\n  return (\n    <div>\n      <span>hi</span>\n    </div>\n  );\n}\n";
-        let (tsx_buf, tsx_editor, tsx_cx) = language_editor(cx, "App.tsx", tsx);
-        let span_pos = tsx.find("<span>").unwrap() + 1;
-        tsx_cx.update_entity(&tsx_editor, |editor, cx| {
-            editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(span_pos)), cx);
-        });
-        tsx_cx.dispatch_action(ToggleComments);
-        assert_eq!(
-            buffer_text(&tsx_buf, tsx_cx),
-            "export function App() {\n  return (\n    <div>\n      {/* <span>hi</span> */}\n    </div>\n  );\n}\n"
-        );
-        tsx_cx.dispatch_action(ToggleComments);
-        assert_eq!(buffer_text(&tsx_buf, tsx_cx), tsx);
-    }
-}
-
-#[gpui::test]
-fn plain_text_and_single_line_editor_ignore_toggle_comments(cx: &mut TestAppContext) {
-    {
-        let (txt_buf, txt_editor, txt_cx) = language_editor(cx, "notes.txt", "plain text\n");
-        txt_cx.update_entity(&txt_editor, |editor, cx| {
-            editor.set_selections(SelectionSet::caret(MultiBufferOffset::new(2)), cx);
-        });
-        txt_cx.dispatch_action(ToggleComments);
-        assert_eq!(buffer_text(&txt_buf, txt_cx), "plain text\n");
-    }
-
-    let (single, single_cx) = cx.add_window_view(|_, cx| {
-        let mut editor = Editor::single_line(Arc::new(LanguageRegistry::new()), cx);
-        editor.set_text("let x = 1;", cx);
-        editor
+    let (single, visual) = cx.add_window_view(|_, cx| {
+        let mut e = Editor::single_line(Arc::new(LanguageRegistry::new()), cx);
+        e.set_text("let x = 1;", cx);
+        e
     });
-    focus_editor(&single, single_cx);
-    single_cx.dispatch_action(ToggleComments);
+    focus_editor(&single, visual);
+    visual.dispatch_action(ToggleComments);
     assert_eq!(
-        single_cx.read_entity(&single, |editor, cx| editor.text(cx)),
+        visual.read_entity(&single, |e, cx| e.text(cx)),
         "let x = 1;"
     );
-}
 
-#[gpui::test]
-fn toggle_comments_handles_crlf_source_without_stray_cr(cx: &mut TestAppContext) {
-    let (buffer, editor, cx) = language_editor(cx, "main.rs", "let a = 1;\r\nlet b = 2;\r\n");
-    cx.update_entity(&editor, |editor, cx| {
-        let len = editor.text(cx).len();
-        editor.set_selections(
-            SelectionSet::new(vec![Selection::new(
-                MultiBufferOffset::new(0),
-                MultiBufferOffset::new(len),
-            )]),
-            cx,
-        );
-    });
-    cx.dispatch_action(ToggleComments);
-    assert_eq!(buffer_text(&buffer, cx), "// let a = 1;\n// let b = 2;\n");
-    cx.dispatch_action(ToggleComments);
-    assert_eq!(buffer_text(&buffer, cx), "let a = 1;\nlet b = 2;\n");
+    // CRLF 源码切换注释不残留游离 `\r`。
+    let (buf, editor, visual) = language_editor(cx, "main.rs", "let a = 1;\r\nlet b = 2;\r\n");
+    let len = visual.read_entity(&editor, |e, cx| e.text(cx).len());
+    select_range(&editor, visual, 0, len);
+    visual.dispatch_action(ToggleComments);
+    assert_eq!(buffer_text(&buf, visual), "// let a = 1;\n// let b = 2;\n");
+    visual.dispatch_action(ToggleComments);
+    assert_eq!(buffer_text(&buf, visual), "let a = 1;\nlet b = 2;\n");
 }

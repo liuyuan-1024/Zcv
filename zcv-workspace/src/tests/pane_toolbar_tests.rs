@@ -1,156 +1,116 @@
-use gpui::{FocusHandle, Focusable, TestAppContext, div};
+use gpui::{FocusHandle, Focusable, Pixels, TestAppContext, div, px};
+use zcv_settings::{SettingsStore, UserSettings};
 
 use super::*;
 use crate::Item;
-use zcv_settings::{SettingsStore, UserSettings};
 
-struct TestItem {
-    focus: FocusHandle,
-}
-
+struct TestItem(FocusHandle);
 impl EventEmitter<()> for TestItem {}
-
 impl Focusable for TestItem {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.0.clone()
     }
 }
-
 impl Render for TestItem {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
     }
 }
-
 impl Item for TestItem {
     type Event = ();
-
-    fn tab_content_text(&self, _cx: &App) -> gpui::SharedString {
+    fn tab_content_text(&self, _: &App) -> gpui::SharedString {
         "测试 Item".into()
     }
 }
 
-struct TestView;
-
-impl Render for TestView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
-
-/// 活动 Item 为 None 时落在 PrimaryLeft，出现活动 Item 后移到 PrimaryRight。
-struct LocationProbe;
-
-impl EventEmitter<PaneToolbarItemEvent> for LocationProbe {}
-
-impl Render for LocationProbe {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
-
-impl PaneToolbarItemView for LocationProbe {
-    fn set_active_pane_item(
-        &mut self,
-        item: Option<&dyn ItemHandle>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> PaneToolbarItemLocation {
-        if item.is_some() {
-            PaneToolbarItemLocation::PrimaryRight
-        } else {
-            PaneToolbarItemLocation::PrimaryLeft
-        }
-    }
-}
-
-#[gpui::test]
-fn active_item_change_repositions_pane_toolbar_items(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let pane_toolbar = cx.new(|_| PaneToolbar::new());
-    let active = cx.new(|cx| TestItem {
-        focus: cx.focus_handle(),
-    });
-    cx.add_window_view(|window, cx| {
-        let probe = cx.new(|_| LocationProbe);
-        pane_toolbar.update(cx, |pane_toolbar, cx| {
-            pane_toolbar.add_item(probe, window, cx)
-        });
-        assert_eq!(
-            pane_toolbar.read(cx).items[0].1,
-            PaneToolbarItemLocation::PrimaryLeft,
-            "无活动 Item 时应落在初始位置"
-        );
-
-        pane_toolbar.update(cx, |pane_toolbar, cx| {
-            pane_toolbar.set_active_item(Some(&active as &dyn ItemHandle), window, cx)
-        });
-        assert_eq!(
-            pane_toolbar.read(cx).items[0].1,
-            PaneToolbarItemLocation::PrimaryRight,
-            "活动 Item 变化后工具项应按新位置重排"
-        );
-        TestView
-    });
-}
-
-struct SizedPaneToolbarItem {
+struct MockToolbarItem {
     selector: &'static str,
-    height: gpui::Pixels,
+    width: Pixels,
+    height: Pixels,
+    location: PaneToolbarItemLocation,
+    move_to_right_on_active: bool,
 }
 
-impl EventEmitter<PaneToolbarItemEvent> for SizedPaneToolbarItem {}
+impl EventEmitter<PaneToolbarItemEvent> for MockToolbarItem {}
 
-impl Render for SizedPaneToolbarItem {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+impl Render for MockToolbarItem {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let selector = self.selector;
         div()
             .debug_selector(move || selector.into())
-            .w(gpui::px(120.0))
+            .w(self.width)
             .h(self.height)
     }
 }
 
-impl PaneToolbarItemView for SizedPaneToolbarItem {
+impl PaneToolbarItemView for MockToolbarItem {
     fn set_active_pane_item(
         &mut self,
-        _item: Option<&dyn ItemHandle>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        item: Option<&dyn ItemHandle>,
+        _: &mut Window,
+        _: &mut Context<Self>,
     ) -> PaneToolbarItemLocation {
-        PaneToolbarItemLocation::PrimaryLeft
+        if self.move_to_right_on_active && item.is_some() {
+            PaneToolbarItemLocation::PrimaryRight
+        } else {
+            self.location
+        }
     }
 }
 
-struct PaneToolbarHost {
-    pane_toolbar: Entity<PaneToolbar>,
-}
-
+struct PaneToolbarHost(Entity<PaneToolbar>);
 impl Render for PaneToolbarHost {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().w(gpui::px(320.0)).child(self.pane_toolbar.clone())
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(320.0)).child(self.0.clone())
     }
 }
 
 #[gpui::test]
-fn single_row_pane_toolbar_uses_row_height_with_bottom_inset(cx: &mut TestAppContext) {
+fn pane_toolbar_repositioning_height_and_action_gap(cx: &mut TestAppContext) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
 
-    let (_, visual) = cx.add_window_view(|window, cx| {
-        let pane_toolbar = cx.new(|_| PaneToolbar::new());
-        let item = cx.new(|_| SizedPaneToolbarItem {
-            selector: "input-sized-item",
-            height: gpui::px(26.0),
+    // 1. 活动 Item 变化时，工具项按新位置重排。
+    let toolbar = cx.new(|_| PaneToolbar::new());
+    let active = cx.new(|cx| TestItem(cx.focus_handle()));
+    cx.add_window_view(|window, cx| {
+        let probe = cx.new(|_| MockToolbarItem {
+            selector: "probe",
+            width: px(20.0),
+            height: px(20.0),
+            location: PaneToolbarItemLocation::PrimaryLeft,
+            move_to_right_on_active: true,
         });
-        pane_toolbar.update(cx, |pane_toolbar, cx| {
-            pane_toolbar.add_item(item, window, cx)
+        toolbar.update(cx, |tb, cx| tb.add_item(probe, window, cx));
+        assert_eq!(
+            toolbar.read(cx).items[0].1,
+            PaneToolbarItemLocation::PrimaryLeft
+        );
+        toolbar.update(cx, |tb, cx| {
+            tb.set_active_item(Some(&active as &dyn ItemHandle), window, cx)
         });
-        PaneToolbarHost { pane_toolbar }
+        assert_eq!(
+            toolbar.read(cx).items[0].1,
+            PaneToolbarItemLocation::PrimaryRight
+        );
+        PaneToolbarHost(toolbar.clone())
     });
 
+    // 2. 单行工具栏高度为 row_height 加底部 S4 留白。
+    let (_, visual) = cx.add_window_view(|window, cx| {
+        let tb = cx.new(|_| PaneToolbar::new());
+        let item = cx.new(|_| MockToolbarItem {
+            selector: "input-sized-item",
+            width: px(120.0),
+            height: px(26.0),
+            location: PaneToolbarItemLocation::PrimaryLeft,
+            move_to_right_on_active: false,
+        });
+        tb.update(cx, |tb, cx| tb.add_item(item, window, cx));
+        PaneToolbarHost(tb)
+    });
     let (expected_total, expected_bottom) = visual.update(|window, cx| {
         let row_h = row_height(window, cx);
-        let bottom = zcv_theme::scale::to_pixels(zcv_theme::scale::S4, window);
+        let bottom = scale::to_pixels(scale::S4, window);
         (window.pixel_snap(row_h + bottom), window.pixel_snap(bottom))
     });
     let bar = visual
@@ -159,67 +119,32 @@ fn single_row_pane_toolbar_uses_row_height_with_bottom_inset(cx: &mut TestAppCon
     let item = visual
         .debug_bounds("input-sized-item")
         .expect("工具项应参与布局");
+    assert_eq!(bar.size.height, expected_total);
+    assert!(f32::from(bar.bottom() - item.bottom()) >= f32::from(expected_bottom) - 0.5);
 
-    assert_eq!(
-        bar.size.height, expected_total,
-        "单行工具栏应为 row_height 加底部 S4 留白"
-    );
-    assert!(
-        f32::from(bar.bottom() - item.bottom()) >= f32::from(expected_bottom) - 0.5,
-        "26px 输入框底部应保留 S4 呼吸留白"
-    );
-}
-
-#[gpui::test]
-fn primary_right_uses_uniform_bar_action_gap_between_visible_items(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-
-    struct FixedLocationItem {
-        selector: &'static str,
-        location: PaneToolbarItemLocation,
-    }
-
-    impl EventEmitter<PaneToolbarItemEvent> for FixedLocationItem {}
-
-    impl Render for FixedLocationItem {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .debug_selector({
-                    let selector = self.selector;
-                    move || selector.into()
-                })
-                .w(gpui::px(24.0))
-                .h(gpui::px(20.0))
-        }
-    }
-
-    impl PaneToolbarItemView for FixedLocationItem {
-        fn set_active_pane_item(
-            &mut self,
-            _active_pane_item: Option<&dyn ItemHandle>,
-            _window: &mut Window,
-            _cx: &mut Context<Self>,
-        ) -> PaneToolbarItemLocation {
-            self.location
-        }
-    }
-
-    let second = cx.new(|_| FixedLocationItem {
+    // 3. 右侧可见工具项之间使用统一的 BAR_ACTION_GAP。
+    let second = cx.new(|_| MockToolbarItem {
         selector: "right-second",
+        width: px(24.0),
+        height: px(20.0),
         location: PaneToolbarItemLocation::Hidden,
+        move_to_right_on_active: false,
     });
     let second_for_view = second.clone();
     let (_, visual) = cx.add_window_view(|window, cx| {
-        let pane_toolbar = cx.new(|_| PaneToolbar::new());
-        let first = cx.new(|_| FixedLocationItem {
+        let tb = cx.new(|_| PaneToolbar::new());
+        let first = cx.new(|_| MockToolbarItem {
             selector: "right-first",
+            width: px(24.0),
+            height: px(20.0),
             location: PaneToolbarItemLocation::PrimaryRight,
+            move_to_right_on_active: false,
         });
-        pane_toolbar.update(cx, |pane_toolbar, cx| {
-            pane_toolbar.add_item(first, window, cx);
-            pane_toolbar.add_item(second_for_view, window, cx);
+        tb.update(cx, |tb, cx| {
+            tb.add_item(first, window, cx);
+            tb.add_item(second_for_view, window, cx);
         });
-        PaneToolbarHost { pane_toolbar }
+        PaneToolbarHost(tb)
     });
     assert!(visual.debug_bounds("right-second").is_none());
 
@@ -238,6 +163,6 @@ fn primary_right_uses_uniform_bar_action_gap_between_visible_items(cx: &mut Test
     let actual_gap = second.left() - first.right();
     assert!(
         (f32::from(actual_gap) - f32::from(expected_gap)).abs() <= 1.0,
-        "右侧工具项之间应使用统一的 BAR_ACTION_GAP：期望 {expected_gap:?}，实际 {actual_gap:?}"
+        "右侧工具项间距期望 {expected_gap:?}，实际 {actual_gap:?}"
     );
 }

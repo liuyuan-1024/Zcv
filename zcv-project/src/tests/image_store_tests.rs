@@ -1,3 +1,5 @@
+use std::fs;
+
 use gpui::TestAppContext;
 use zcv_path::AbsolutePathBuf;
 use zcv_settings::{SettingsStore, UserSettings};
@@ -10,117 +12,76 @@ const LARGE_SVG: &[u8] =
     br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"></svg>"#;
 
 #[gpui::test]
-fn image_document_reloads_when_disk_content_changes(cx: &mut TestAppContext) {
+fn image_document_reuses_identity_and_reloads_across_edits_rename_and_move(
+    cx: &mut TestAppContext,
+) {
     cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时目录");
-    let path = directory.path().join("diagram.svg");
-    std::fs::write(&path, SMALL_SVG).expect("应写入初始图片");
-
-    let project = test_project(directory.path().to_path_buf(), cx);
-    let image = project
-        .update(cx, |project, cx| project.open_image(&path, cx))
-        .expect("应能打开图片文件");
-    cx.run_until_parked();
-
-    let first = image
-        .read_with(cx, |document, _| document.image())
-        .expect("首次加载应成功");
-    let first_width = first.size(0).width;
-
-    std::fs::write(&path, LARGE_SVG).expect("应覆盖图片内容");
-    image.update(cx, |document, cx| document.file_changed_on_disk(cx));
-    cx.run_until_parked();
-
-    let second = image
-        .read_with(cx, |document, _| document.image())
-        .expect("变化后应重新加载成功");
-    assert!(
-        second.size(0).width > first_width,
-        "图片内容变化后应产生新的解码结果"
-    );
-}
-
-#[gpui::test]
-fn open_image_reuses_the_living_document(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时目录");
-    let path = directory.path().join("pixel.svg");
-    std::fs::write(&path, SMALL_SVG).expect("应写入图片");
-
-    let project = test_project(directory.path().to_path_buf(), cx);
-    let first = project
-        .update(cx, |project, cx| project.open_image(&path, cx))
-        .expect("应能打开图片文件");
-    let second = project
-        .update(cx, |project, cx| project.open_image(&path, cx))
-        .expect("应复用图片文件");
-    assert_eq!(
-        first.entity_id(),
-        second.entity_id(),
-        "同一路径必须复用仍然存活的图片文档"
-    );
-}
-
-#[gpui::test]
-fn renamed_image_keeps_identity_and_reloads_from_new_path(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时目录");
-    let root = AbsolutePathBuf::canonicalize(directory.path())
+    let dir = tempfile::tempdir().unwrap();
+    let root = AbsolutePathBuf::canonicalize(dir.path())
         .unwrap()
         .into_path_buf();
-    let old = root.join("old.svg");
-    let new = root.join("new.svg");
-    std::fs::write(&old, SMALL_SVG).unwrap();
+    fs::create_dir(root.join("target")).unwrap();
+    let initial = root.join("diagram.svg");
+    let renamed = root.join("renamed.svg");
+    let moved = root.join("target/renamed.svg");
+    fs::write(&initial, SMALL_SVG).unwrap();
+
     let project = test_project(root, cx);
     let image = project
-        .update(cx, |project, cx| project.open_image(&old, cx))
+        .update(cx, |p, cx| p.open_image(&initial, cx))
         .unwrap();
+    // 同一路径复用存活实体。
+    assert_eq!(
+        image.entity_id(),
+        project
+            .update(cx, |p, cx| p.open_image(&initial, cx))
+            .unwrap()
+            .entity_id()
+    );
     cx.run_until_parked();
-    let first_width = image.read_with(cx, |image, _| image.image().unwrap().size(0).width);
+    let small_width = image.read_with(cx, |doc, _| doc.image().unwrap().size(0).width);
+
+    // 磁盘内容变化后重载出更大尺寸。
+    fs::write(&initial, LARGE_SVG).unwrap();
+    image.update(cx, |doc, cx| doc.file_changed_on_disk(cx));
+    cx.run_until_parked();
+    let large_width = image.read_with(cx, |doc, _| doc.image().unwrap().size(0).width);
+    assert!(large_width > small_width);
+
+    // 重命名保持实体身份，并能从新路径继续重载。
     project
-        .update(cx, |project, cx| project.rename_path(&old, &new, cx))
+        .update(cx, |p, cx| p.rename_path(&initial, &renamed, cx))
         .unwrap();
     assert_eq!(
-        image.read_with(cx, |image, _| image.path().to_path_buf()),
-        new
+        image.read_with(cx, |doc, _| doc.path().to_path_buf()),
+        renamed
     );
-    let reopened = project
-        .update(cx, |project, cx| project.open_image(&new, cx))
-        .unwrap();
-    assert_eq!(image, reopened);
-    std::fs::write(&new, LARGE_SVG).unwrap();
-    image.update(cx, |image, cx| image.file_changed_on_disk(cx));
+    assert_eq!(
+        project
+            .update(cx, |p, cx| p.open_image(&renamed, cx))
+            .unwrap(),
+        image
+    );
+    fs::write(&renamed, SMALL_SVG).unwrap();
+    image.update(cx, |doc, cx| doc.file_changed_on_disk(cx));
     cx.run_until_parked();
-    image.read_with(cx, |image, _| {
-        assert!(image.error().is_none());
-        assert!(image.image().unwrap().size(0).width > first_width);
+    image.read_with(cx, |doc, _| {
+        assert!(doc.error().is_none());
+        assert_eq!(doc.image().unwrap().size(0).width, small_width);
     });
-}
 
-#[gpui::test]
-fn moved_image_keeps_identity_and_uses_destination(cx: &mut TestAppContext) {
-    cx.set_global(SettingsStore::new(UserSettings::default()));
-    let directory = tempfile::tempdir().expect("应创建临时目录");
-    let root = AbsolutePathBuf::canonicalize(directory.path())
-        .unwrap()
-        .into_path_buf();
-    std::fs::create_dir(root.join("target")).unwrap();
-    let old = root.join("image.svg");
-    let new = root.join("target/image.svg");
-    std::fs::write(&old, SMALL_SVG).unwrap();
-    let project = test_project(root, cx);
-    let image = project
-        .update(cx, |project, cx| project.open_image(&old, cx))
-        .unwrap();
+    // 跨目录移动同样保持实体身份并更新路径。
     project
-        .update(cx, |project, cx| project.move_path(&old, &new, false, cx))
+        .update(cx, |p, cx| p.move_path(&renamed, &moved, false, cx))
         .unwrap();
-    let reopened = project
-        .update(cx, |project, cx| project.open_image(&new, cx))
-        .unwrap();
-    assert_eq!(image, reopened);
     assert_eq!(
-        image.read_with(cx, |image, _| image.path().to_path_buf()),
-        new
+        project
+            .update(cx, |p, cx| p.open_image(&moved, cx))
+            .unwrap(),
+        image
+    );
+    assert_eq!(
+        image.read_with(cx, |doc, _| doc.path().to_path_buf()),
+        moved
     );
 }

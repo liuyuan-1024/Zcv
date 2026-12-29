@@ -1298,26 +1298,14 @@ impl TextRead for MultiBufferSnapshot {
             return Ok(true);
         }
         Ok(self
-            .bytes_in_range(ByteOffset::ZERO.into()..self.len_bytes())
-            .flat_map(|chunk| {
-                chunk
-                    .text
-                    .grapheme_indices(true)
-                    .map(move |(index, _)| ByteOffset::new(chunk.output_range.start.get() + index))
-            })
+            .grapheme_boundaries_in(ByteOffset::ZERO.into()..self.len_bytes())
             .any(|boundary| boundary == offset))
     }
 
     fn previous_grapheme_boundary(&self, offset: ByteOffset) -> TextResult<ByteOffset> {
         self.ensure_output_boundary(offset.into())?;
         Ok(self
-            .bytes_in_range(ByteOffset::ZERO.into()..offset.into())
-            .flat_map(|chunk| {
-                chunk
-                    .text
-                    .grapheme_indices(true)
-                    .map(move |(index, _)| ByteOffset::new(chunk.output_range.start.get() + index))
-            })
+            .grapheme_boundaries_in(ByteOffset::ZERO.into()..offset.into())
             .last()
             .unwrap_or(ByteOffset::ZERO))
     }
@@ -1325,16 +1313,27 @@ impl TextRead for MultiBufferSnapshot {
     fn next_grapheme_boundary(&self, offset: ByteOffset) -> TextResult<ByteOffset> {
         self.ensure_output_boundary(offset.into())?;
         let mut saw_current = false;
-        for chunk in self.bytes_in_range(offset.into()..self.len_bytes()) {
-            for (index, _) in chunk.text.grapheme_indices(true) {
-                let boundary = ByteOffset::new(chunk.output_range.start.get() + index);
-                if boundary > offset || saw_current {
-                    return Ok(boundary);
-                }
-                saw_current = true;
+        for boundary in self.grapheme_boundaries_in(offset.into()..self.len_bytes()) {
+            if boundary > offset || saw_current {
+                return Ok(boundary);
             }
+            saw_current = true;
         }
         Ok(self.len_bytes().into())
+    }
+}
+
+impl MultiBufferSnapshot {
+    fn grapheme_boundaries_in(
+        &self,
+        range: Range<MultiBufferOffset>,
+    ) -> impl Iterator<Item = ByteOffset> + '_ {
+        self.bytes_in_range(range).flat_map(|chunk| {
+            chunk
+                .text
+                .grapheme_indices(true)
+                .map(move |(index, _)| ByteOffset::new(chunk.output_range.start.get() + index))
+        })
     }
 }
 
@@ -1704,16 +1703,7 @@ fn mapping_at_cursor(
     }
     if cursor.item().is_none() {
         // 偏移在文档末尾（或之后）：命中最后一个映射。
-        let mut last = MultiBufferCursor::new(excerpts, tree, sources);
-        // Right bias 保留末尾零长度 excerpt；它们仍然拥有自己的文件身份和边界行。
-        last.seek(ByteOffset::new(tree.summary().output.len), Bias::Right);
-        if last.item().is_none() {
-            last.prev();
-        }
-        let at = last.start().clone();
-        return last
-            .item()
-            .and_then(|_| last.mapping().map(|mapping| (mapping, at)));
+        return last_mapping(excerpts, tree, sources);
     }
     let (mapping, content_end, at) = {
         let at = cursor.start().clone();
@@ -1730,7 +1720,16 @@ fn mapping_at_cursor(
         let at = cursor.start().clone();
         return cursor.mapping().map(|mapping| (mapping, at));
     }
+    last_mapping(excerpts, tree, sources)
+}
+
+fn last_mapping(
+    excerpts: &SumTree<Excerpt>,
+    tree: &SumTree<DiffTransform>,
+    sources: Sources<'_>,
+) -> Option<(ExcerptMapping, MappingPosition)> {
     let mut last = MultiBufferCursor::new(excerpts, tree, sources);
+    // Right bias 保留末尾零长度 excerpt；它们仍然拥有自己的文件身份和边界行。
     last.seek(ByteOffset::new(tree.summary().output.len), Bias::Right);
     if last.item().is_none() {
         last.prev();

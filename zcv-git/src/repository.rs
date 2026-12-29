@@ -458,6 +458,27 @@ impl RealGitRepository {
     }
 
     /// 执行命令，非零退出码视为"无结果"返回 `None`（不报错）。
+    fn run_remote_command(
+        &self,
+        subcommand: &str,
+        description: &str,
+        cancellation: &GitCancellation,
+    ) -> Result<()> {
+        self.run_cancellable_command(
+            &mut self.build_command(&[subcommand, "--progress"]),
+            description,
+            cancellation,
+        )?;
+        Ok(())
+    }
+
+    fn run_for_paths(&self, args: &[&str], paths: &[PathBuf], description: &str) -> Result<()> {
+        let mut command = self.build_command(args);
+        command.args(paths);
+        self.run_command(&mut command, description)?;
+        Ok(())
+    }
+
     fn run_optional(&self, args: &[&str]) -> Result<Option<Output>> {
         let output = self
             .build_command(args)
@@ -701,49 +722,30 @@ impl GitRepository for RealGitRepository {
             .into_iter()
             .next()
             .flatten();
-        match ours {
-            Some(content) => self.write_index_text(path, Some(&content)),
-            None => self.write_index_text(path, None),
-        }
+        self.write_index_text(path, ours.as_deref())
     }
 
     fn fetch_cancellable(&self, cancellation: &GitCancellation) -> Result<()> {
-        self.run_cancellable_command(
-            &mut self.build_command(&["fetch", "--progress"]),
-            "git fetch",
-            cancellation,
-        )?;
-        Ok(())
+        self.run_remote_command("fetch", "git fetch", cancellation)
     }
 
     fn pull_cancellable(&self, cancellation: &GitCancellation) -> Result<()> {
-        self.run_cancellable_command(
-            &mut self.build_command(&["pull", "--progress"]),
-            "git pull",
-            cancellation,
-        )?;
-        Ok(())
+        self.run_remote_command("pull", "git pull", cancellation)
     }
 
     fn push_cancellable(&self, cancellation: &GitCancellation) -> Result<()> {
-        self.run_cancellable_command(
-            &mut self.build_command(&["push", "--progress"]),
-            "git push",
-            cancellation,
-        )?;
-        Ok(())
+        self.run_remote_command("push", "git push", cancellation)
     }
 
     fn stage_paths(&self, paths: &[PathBuf]) -> Result<()> {
         if paths.is_empty() {
             return Ok(());
         }
-        let mut command = self.build_command(&["update-index", "--add", "--remove", "--"]);
-        for path in paths {
-            command.arg(path);
-        }
-        self.run_command(&mut command, "git update-index")?;
-        Ok(())
+        self.run_for_paths(
+            &["update-index", "--add", "--remove", "--"],
+            paths,
+            "git update-index",
+        )
     }
 
     fn discard_worktree_paths(&self, paths: &[PathBuf]) -> Result<()> {
@@ -770,27 +772,23 @@ impl GitRepository for RealGitRepository {
                 && matches!(status, FileStatus::Untracked | FileStatus::Unmerged)),
             "目标包含未跟踪或冲突文件，请刷新后重试"
         );
-        let mut verify =
-            self.build_command(&["--literal-pathspecs", "ls-files", "--error-unmatch", "--"]);
-        verify.args(paths);
-        self.run_command(&mut verify, "检查暂存区文件")?;
-        let mut command =
-            self.build_command(&["--literal-pathspecs", "restore", "--worktree", "--"]);
-        command.args(paths);
-        self.run_command(&mut command, "放弃未暂存更改")?;
-        Ok(())
+        self.run_for_paths(
+            &["--literal-pathspecs", "ls-files", "--error-unmatch", "--"],
+            paths,
+            "检查暂存区文件",
+        )?;
+        self.run_for_paths(
+            &["--literal-pathspecs", "restore", "--worktree", "--"],
+            paths,
+            "放弃未暂存更改",
+        )
     }
 
     fn unstage_paths(&self, paths: &[PathBuf]) -> Result<()> {
         if paths.is_empty() {
             return Ok(());
         }
-        let mut command = self.build_command(&["reset", "--quiet", "--"]);
-        for path in paths {
-            command.arg(path);
-        }
-        self.run_command(&mut command, "git reset")?;
-        Ok(())
+        self.run_for_paths(&["reset", "--quiet", "--"], paths, "git reset")
     }
 
     fn commit(&self, message: &str) -> Result<()> {

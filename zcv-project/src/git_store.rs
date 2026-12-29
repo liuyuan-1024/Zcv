@@ -1001,16 +1001,12 @@ impl GitStore {
             return None;
         }
         let roots = self.roots.clone();
-        match job {
+        let (repositories, grouped_paths) = match job {
             GitJob::ReloadGitState => {
                 // 全量扫描覆盖此刻已累积的增量路径；
                 // 扫描开始后到达的路径在清除之后累积，由排在扫描之后的刷新任务消费。
                 self.paths_needing_status_update.clear();
-                Some(JobPreparation {
-                    roots,
-                    repositories: Vec::new(),
-                    grouped_paths: Vec::new(),
-                })
+                (Vec::new(), Vec::new())
             }
             GitJob::RefreshStatuses => {
                 let paths: Vec<AbsolutePathBuf> = mem::take(&mut self.paths_needing_status_update)
@@ -1028,11 +1024,7 @@ impl GitStore {
                         }
                     })
                     .collect();
-                Some(JobPreparation {
-                    roots,
-                    repositories,
-                    grouped_paths,
-                })
+                (repositories, grouped_paths)
             }
             GitJob::GitOperation { .. }
             | GitJob::CheckoutBranch { .. }
@@ -1040,19 +1032,13 @@ impl GitStore {
             | GitJob::DeleteBranch { .. } => {
                 // 作用于活动仓库（fetch/pull/push 以 active 仓库为目标，空仓库也执行；
                 // 分支操作与 top_bar 显示的分支同仓库）。
-                let repository = self.active_repository()?.repository.clone();
-                Some(JobPreparation {
-                    roots,
-                    repositories: vec![repository],
-                    grouped_paths: Vec::new(),
-                })
+                (
+                    vec![self.active_repository()?.repository.clone()],
+                    Vec::new(),
+                )
             }
             // init 作用于主根（首个工作区根），不依赖既有仓库集合。
-            GitJob::GitInit => Some(JobPreparation {
-                roots,
-                repositories: Vec::new(),
-                grouped_paths: Vec::new(),
-            }),
+            GitJob::GitInit => (Vec::new(), Vec::new()),
             GitJob::StageFiles { stage, paths } => {
                 let (repositories, grouped_paths) = self.group_paths_by_repo(paths);
                 // 目录路径展开为该仓库快照内状态匹配的文件（git update-index 不递归目录，直接传目录会失败；
@@ -1091,11 +1077,7 @@ impl GitStore {
                         expanded
                     })
                     .collect();
-                Some(JobPreparation {
-                    roots,
-                    repositories,
-                    grouped_paths,
-                })
+                (repositories, grouped_paths)
             }
             GitJob::DiscardFiles { paths, .. } => {
                 let mut repositories: Vec<Arc<dyn GitRepository>> = Vec::new();
@@ -1117,39 +1099,23 @@ impl GitStore {
                     };
                     grouped_paths[index].push(relative);
                 }
-                Some(JobPreparation {
-                    roots,
-                    repositories,
-                    grouped_paths,
-                })
+                (repositories, grouped_paths)
             }
-            GitJob::ResolveConflicts { paths } => {
-                let (repositories, grouped_paths) = self.group_paths_by_repo(paths);
-                Some(JobPreparation {
-                    roots,
-                    repositories,
-                    grouped_paths,
-                })
-            }
+            GitJob::ResolveConflicts { paths } => self.group_paths_by_repo(paths),
             GitJob::ApplyHunkEdits { path, .. } => {
-                let (repositories, grouped_paths) =
-                    self.group_paths_by_repo(std::slice::from_ref(path));
-                Some(JobPreparation {
-                    roots,
-                    repositories,
-                    grouped_paths,
-                })
+                self.group_paths_by_repo(std::slice::from_ref(path))
             }
             // 提交和撤销提交的仓库身份由任务固定，不受焦点切换影响。
             GitJob::Commit { workdir, .. } | GitJob::Uncommit { workdir } => {
                 let repository = self.repo_by_workdir(workdir.as_path())?;
-                Some(JobPreparation {
-                    roots,
-                    repositories: vec![repository.repository.clone()],
-                    grouped_paths: Vec::new(),
-                })
+                (vec![repository.repository.clone()], Vec::new())
             }
-        }
+        };
+        Some(JobPreparation {
+            roots,
+            repositories,
+            grouped_paths,
+        })
     }
 
     /// UI 线程：提交 job 结果，比对旧快照后发出对应事件。

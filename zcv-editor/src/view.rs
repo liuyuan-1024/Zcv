@@ -1947,61 +1947,35 @@ impl Editor {
         let weak = cx.weak_entity();
 
         let menu = ContextMenu::build(window, cx, move |menu, _, _cx| {
-            let cut_weak = weak.clone();
-            let copy_weak = weak.clone();
-            let paste_weak = weak.clone();
-            let select_all_weak = weak.clone();
-            let toggle_comments_weak = weak.clone();
-            let annotation_weak = weak.clone();
-            let toggle_fold_weak = weak.clone();
-            let unfold_weak = weak.clone();
-
             let mut menu = menu.context(editor_focus);
             if can_annotate {
-                menu = menu.entry(ContextMenuEntry::action_handler(
+                menu = menu.entry(editor_menu_action(
+                    &weak,
                     if has_selection {
                         "添加标注"
                     } else {
                         "在此行添加标注"
                     },
                     AddAnnotation,
-                    move |_, window, cx| {
-                        if let Some(editor) = annotation_weak.upgrade() {
-                            editor.update(cx, |e, cx| e.add_annotation(&AddAnnotation, window, cx));
-                        }
-                    },
+                    Editor::add_annotation,
                 ));
             }
             let mut menu = menu
                 .entry(
-                    ContextMenuEntry::action_handler("剪切", Cut, move |_, window, cx| {
-                        let _ =
-                            cut_weak.update(cx, |editor, cx| editor.handle_cut(&Cut, window, cx));
-                    })
-                    .disabled(!can_cut),
+                    editor_menu_action(&weak, "剪切", Cut, Editor::handle_cut).disabled(!can_cut),
                 )
                 .entry(
-                    ContextMenuEntry::action_handler("复制", Copy, move |_, window, cx| {
-                        let _ = copy_weak
-                            .update(cx, |editor, cx| editor.handle_copy(&Copy, window, cx));
-                    })
-                    .disabled(!can_copy),
+                    editor_menu_action(&weak, "复制", Copy, Editor::handle_copy)
+                        .disabled(!can_copy),
                 )
                 .entry(
-                    ContextMenuEntry::action_handler("粘贴", Paste, move |_, window, cx| {
-                        let _ = paste_weak
-                            .update(cx, |editor, cx| editor.handle_paste(&Paste, window, cx));
-                    })
-                    .disabled(!can_paste),
+                    editor_menu_action(&weak, "粘贴", Paste, Editor::handle_paste)
+                        .disabled(!can_paste),
                 )
                 .separator()
                 .entry(
-                    ContextMenuEntry::action_handler("全选", SelectAll, move |_, window, cx| {
-                        let _ = select_all_weak.update(cx, |editor, cx| {
-                            editor.handle_select_all(&SelectAll, window, cx)
-                        });
-                    })
-                    .disabled(!can_select_all),
+                    editor_menu_action(&weak, "全选", SelectAll, Editor::handle_select_all)
+                        .disabled(!can_select_all),
                 );
 
             if is_full_mode {
@@ -2010,17 +1984,15 @@ impl Editor {
                     Some((line, false)) => ("折叠当前区域", Some(line)),
                     None => ("折叠当前区域", None),
                 };
+                let toggle_fold_weak = weak.clone();
                 menu = menu
                     .separator()
                     .entry(
-                        ContextMenuEntry::action_handler(
+                        editor_menu_action(
+                            &weak,
                             "切换行注释",
                             ToggleComments,
-                            move |_, window, cx| {
-                                let _ = toggle_comments_weak.update(cx, |editor, cx| {
-                                    editor.handle_toggle_comments(&ToggleComments, window, cx)
-                                });
-                            },
+                            Editor::handle_toggle_comments,
                         )
                         .disabled(read_only),
                     )
@@ -2040,14 +2012,11 @@ impl Editor {
                                 }
                             }),
                     )
-                    .entry(ContextMenuEntry::action_handler(
+                    .entry(editor_menu_action(
+                        &weak,
                         "展开全部折叠",
                         UnfoldAll,
-                        move |_, window, cx| {
-                            let _ = unfold_weak.update(cx, |editor, cx| {
-                                editor.handle_unfold_all(&UnfoldAll, window, cx)
-                            });
-                        },
+                        Editor::handle_unfold_all,
                     ));
             }
             menu
@@ -2200,6 +2169,19 @@ impl Render for Editor {
 /// 编辑事务元数据（供编辑命令与输入共用）。
 pub(super) fn edit_metadata(description: &'static str) -> TransactionMetadata {
     TransactionMetadata::new(TransactionSource::Programmatic).with_description(description)
+}
+
+fn editor_menu_action<A: gpui::Action + Clone + 'static>(
+    weak: &gpui::WeakEntity<Editor>,
+    label: &'static str,
+    action: A,
+    handler: fn(&mut Editor, &A, &mut Window, &mut Context<Editor>),
+) -> ContextMenuEntry {
+    let weak = weak.clone();
+    let dispatch = action.clone();
+    ContextMenuEntry::action_handler(label, action, move |_, window, cx| {
+        let _ = weak.update(cx, |editor, cx| handler(editor, &dispatch, window, cx));
+    })
 }
 
 #[cfg(test)]

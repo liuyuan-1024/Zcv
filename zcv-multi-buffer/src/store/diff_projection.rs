@@ -450,88 +450,51 @@ fn resolved_diff_hunks_in_lines(
                     let content_range = hunk_region_rows(&at, excerpt.text_summary);
                     match info.side {
                         DiffTransformHunkSide::Content => {
-                            accum.content_range = Some(match accum.content_range.take() {
-                                Some(previous) => {
-                                    previous.start.min(content_range.start)
-                                        ..previous.end.max(content_range.end)
-                                }
-                                None => content_range,
-                            });
+                            merge_line_range(&mut accum.content_range, content_range);
                             let source_text = sources
                                 .source_text(excerpt.source_index)
                                 .expect("diff excerpt 必须引用当前源快照");
                             let output_start = at.bytes;
-                            let source_start = excerpt.source_range.start().get();
                             if let Some(visible) =
                                 visible_source_bytes(&excerpt, output_start, &word_diff_range)
                             {
                                 // 词级范围由 BufferDiff 按源文档顺序生成；源编辑保持锚点顺序。
-                                let first = info.buffer_word_diffs.partition_point(|diff| {
-                                    diff.end
+                                let resolve = |anchor: &Anchor| {
+                                    anchor
                                         .resolve_in(source_text)
                                         .expect("词级 diff 锚点必须属于当前工作区版本链")
                                         .get()
-                                        <= visible.start
-                                });
-                                for diff in &info.buffer_word_diffs[first..] {
-                                    let start = diff
-                                        .start
-                                        .resolve_in(source_text)
-                                        .expect("词级 diff 锚点必须属于当前工作区版本链")
-                                        .get();
-                                    if start >= visible.end {
-                                        break;
-                                    }
-                                    let end = diff
-                                        .end
-                                        .resolve_in(source_text)
-                                        .expect("词级 diff 锚点必须属于当前工作区版本链")
-                                        .get();
-                                    let start = start.max(source_start);
-                                    let end = end.min(excerpt.source_range.end().get());
-                                    if start < end {
-                                        accum.new_word_diffs.push((
-                                            DiffHunkKind::Added,
-                                            (output_start + start - source_start)
-                                                ..(output_start + end - source_start),
-                                        ));
-                                    }
-                                }
+                                };
+                                extend_word_diffs(
+                                    &info.buffer_word_diffs,
+                                    visible,
+                                    &excerpt,
+                                    output_start,
+                                    DiffHunkKind::Added,
+                                    &mut accum.new_word_diffs,
+                                    (|diff| resolve(&diff.start), |diff| resolve(&diff.end)),
+                                );
                             }
                         }
                         DiffTransformHunkSide::Old => {
-                            accum.old_range = Some(match accum.old_range.take() {
-                                Some(previous) => {
-                                    previous.start.min(content_range.start)
-                                        ..previous.end.max(content_range.end)
-                                }
-                                None => content_range,
-                            });
+                            merge_line_range(&mut accum.old_range, content_range);
                             let output_start = at.bytes;
                             if info.expanded
                                 && let Some(visible) =
                                     visible_source_bytes(&excerpt, output_start, &word_diff_range)
                             {
-                                let source_start = excerpt.source_range.start().get();
-                                let first = info.base_word_diffs.partition_point(|diff| {
-                                    info.base_byte_start + diff.end <= visible.start
-                                });
-                                for diff in &info.base_word_diffs[first..] {
-                                    let start = info.base_byte_start + diff.start;
-                                    if start >= visible.end {
-                                        break;
-                                    }
-                                    let start = start.max(source_start);
-                                    let end = (info.base_byte_start + diff.end)
-                                        .min(excerpt.source_range.end().get());
-                                    if start < end {
-                                        accum.old_word_diffs.push((
-                                            DiffHunkKind::Deleted,
-                                            (output_start + start - source_start)
-                                                ..(output_start + end - source_start),
-                                        ));
-                                    }
-                                }
+                                extend_word_diffs(
+                                    &info.base_word_diffs,
+                                    visible,
+                                    &excerpt,
+                                    output_start,
+                                    DiffHunkKind::Deleted,
+                                    &mut accum.old_word_diffs,
+                                    (
+                                        |diff| info.base_byte_start + diff.start,
+                                        |diff| info.base_byte_start + diff.end,
+                                    ),
+                                );
                             }
                         }
                         DiffTransformHunkSide::BoundaryStart => {
@@ -581,6 +544,43 @@ fn resolved_diff_hunks_in_lines(
     }
     resolved.sort_by_key(|(index, _)| *index);
     resolved
+}
+
+/// 合并同一 hunk 跨片段的行范围。
+fn merge_line_range(slot: &mut Option<Range<usize>>, range: Range<usize>) {
+    *slot = Some(match slot.take() {
+        Some(previous) => previous.start.min(range.start)..previous.end.max(range.end),
+        None => range,
+    });
+}
+
+/// 二分定位并投影当前视口内可见的词级 diff 范围。
+fn extend_word_diffs<T>(
+    diffs: &[T],
+    visible: Range<usize>,
+    excerpt: &OutputRegion,
+    output_start: usize,
+    kind: DiffHunkKind,
+    out: &mut WordDiffs,
+    (start_of, end_of): (impl Fn(&T) -> usize, impl Fn(&T) -> usize),
+) {
+    let source_start = excerpt.source_range.start().get();
+    let source_end = excerpt.source_range.end().get();
+    let first = diffs.partition_point(|diff| end_of(diff) <= visible.start);
+    for diff in &diffs[first..] {
+        let start = start_of(diff);
+        if start >= visible.end {
+            break;
+        }
+        let start = start.max(source_start);
+        let end = end_of(diff).min(source_end);
+        if start < end {
+            out.push((
+                kind,
+                (output_start + start - source_start)..(output_start + end - source_start),
+            ));
+        }
+    }
 }
 
 /// 先将视口与当前投影片段相交，再换算为该片段的源字节范围。

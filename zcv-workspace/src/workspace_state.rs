@@ -322,13 +322,7 @@ impl Workspace {
                     ) {
                         Ok(()) => recorded_roots = roots,
                         Err(error) => {
-                            this.show_toast(
-                                ToastKind::Error,
-                                format!("更新最近项目失败：{error:#}"),
-                                vec![],
-                                Some(Duration::from_secs(5)),
-                                cx,
-                            );
+                            this.show_error_toast(format!("更新最近项目失败：{error:#}"), 5, cx);
                         }
                     }
                 }
@@ -480,15 +474,13 @@ impl Workspace {
             FileWatcherOperation::Add => "监听项目路径",
             FileWatcherOperation::Remove => "停止监听项目路径",
         };
-        self.show_toast(
-            ToastKind::Error,
+        self.show_error_toast(
             format!(
                 "{operation}失败（{}）：{}",
                 error.path.display(),
                 error.error
             ),
-            vec![],
-            Some(Duration::from_secs(8)),
+            8,
             cx,
         );
     }
@@ -497,27 +489,29 @@ impl Workspace {
         match event {
             ProjectEvent::AnnotationError(message) => {
                 log::error!("{message}");
-                self.show_toast(
-                    ToastKind::Error,
-                    message.clone(),
-                    vec![],
-                    Some(Duration::from_secs(8)),
-                    cx,
-                );
+                self.show_error_toast(message.clone(), 8, cx);
             }
             ProjectEvent::AnnotationsChanged => {}
             ProjectEvent::FileWatcherError(error) => self.report_file_watcher_error(error, cx),
             ProjectEvent::DirectoryScanFailed { path, error } => {
-                self.show_toast(
-                    ToastKind::Error,
+                self.show_error_toast(
                     format!("读取项目目录失败（{}）：{error}", path.display()),
-                    vec![],
-                    Some(Duration::from_secs(8)),
+                    8,
                     cx,
                 );
             }
             _ => {}
         }
+    }
+
+    fn show_error_toast(&self, message: impl Into<SharedString>, seconds: u64, cx: &mut App) {
+        self.show_toast(
+            ToastKind::Error,
+            message,
+            vec![],
+            Some(Duration::from_secs(seconds)),
+            cx,
+        );
     }
 
     /// 展示一条工作区提示；调用方提供所需的操作按钮和消失时长。
@@ -691,13 +685,7 @@ impl Workspace {
     ) {
         match event {
             PaneEvent::ItemError { message } => {
-                self.show_toast(
-                    ToastKind::Error,
-                    message.clone(),
-                    vec![],
-                    Some(Duration::from_secs(5)),
-                    cx,
-                );
+                self.show_error_toast(message.clone(), 5, cx);
             }
             PaneEvent::CloseUnsavedTab { item_id } => {
                 self.confirm_close_unsaved_tab(pane.clone(), *item_id, window, cx);
@@ -1244,13 +1232,7 @@ impl Workspace {
         };
         let message = message.into();
         workspace.update(cx, |workspace, cx| {
-            workspace.show_toast(
-                ToastKind::Error,
-                message,
-                vec![],
-                Some(std::time::Duration::from_secs(5)),
-                cx,
-            );
+            workspace.show_error_toast(message, 5, cx);
         });
         true
     }
@@ -1303,26 +1285,14 @@ impl Workspace {
                     Err(error) => {
                         let message = format!("删除失败：{error:#}");
                         let _ = this.update(cx, |workspace, cx| {
-                            workspace.show_toast(
-                                ToastKind::Error,
-                                message,
-                                vec![],
-                                Some(Duration::from_secs(8)),
-                                cx,
-                            );
+                            workspace.show_error_toast(message, 8, cx);
                         });
                     }
                 })
                 .detach();
             }
             Err(error) => {
-                self.show_toast(
-                    ToastKind::Error,
-                    format!("删除失败：{error:#}"),
-                    vec![],
-                    Some(Duration::from_secs(8)),
-                    cx,
-                );
+                self.show_error_toast(format!("删除失败：{error:#}"), 8, cx);
             }
         }
     }

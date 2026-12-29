@@ -490,36 +490,22 @@ impl Pane {
         }
     }
 
-    /// 切换到下一个 tab，并滚入视图。
-    fn next_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.is_empty() {
+    /// 按方向切换到相邻 tab，并滚入视图。
+    fn cycle_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let len = self.tabs.len();
+        if len == 0 {
             return;
         }
         let pos = self
             .active
             .and_then(|id| self.tabs.iter().position(|item| item.item_id() == id));
-        let next = match pos {
-            Some(i) if i + 1 < self.tabs.len() => i + 1,
-            Some(_) => 0,
-            None => 0,
-        };
-        self.activate_item_at(next, window, cx);
-    }
-
-    /// 切换到上一个 tab，并滚入视图。
-    fn prev_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.is_empty() {
-            return;
-        }
-        let pos = self
-            .active
-            .and_then(|id| self.tabs.iter().position(|item| item.item_id() == id));
-        let prev = match pos {
-            Some(0) => self.tabs.len() - 1,
+        let target = match pos {
+            Some(i) if forward => (i + 1) % len,
+            Some(0) => len - 1,
             Some(i) => i - 1,
             None => 0,
         };
-        self.activate_item_at(prev, window, cx);
+        self.activate_item_at(target, window, cx);
     }
 
     /// 发起用户关闭操作；交互入口统一拥有任务与失败反馈。
@@ -631,30 +617,32 @@ impl Pane {
         let weak = cx.weak_entity();
 
         let menu = ContextMenu::build(window, cx, move |menu, _, cx| {
+            let split_entry = |label, direction| {
+                let weak = weak.clone();
+                ContextMenuEntry::new(label).handler(move |_, _, cx| {
+                    let _ = weak.update(cx, |_, cx| {
+                        cx.emit(PaneEvent::SplitRequested {
+                            item_id: Some(item_id),
+                            direction,
+                        });
+                    });
+                })
+            };
+            let close_entry =
+                |label,
+                 enabled: bool,
+                 action: fn(&mut Pane, EntityId, &mut Window, &mut Context<Pane>)| {
+                    let weak = weak.clone();
+                    ContextMenuEntry::new(label)
+                        .disabled(!enabled)
+                        .handler(move |_, window, cx| {
+                            let _ = weak.update(cx, |pane, cx| action(pane, item_id, window, cx));
+                        })
+                };
             let close_weak = weak.clone();
-            let close_others_weak = weak.clone();
-            let close_left_weak = weak.clone();
-            let close_right_weak = weak.clone();
-            let split_right_weak = weak.clone();
-            let split_down_weak = weak.clone();
-
             let mut menu = menu
-                .entry(ContextMenuEntry::new("向右分屏").handler(move |_, _, cx| {
-                    let _ = split_right_weak.update(cx, |_, cx| {
-                        cx.emit(PaneEvent::SplitRequested {
-                            item_id: Some(item_id),
-                            direction: SplitDirection::Right,
-                        });
-                    });
-                }))
-                .entry(ContextMenuEntry::new("向下分屏").handler(move |_, _, cx| {
-                    let _ = split_down_weak.update(cx, |_, cx| {
-                        cx.emit(PaneEvent::SplitRequested {
-                            item_id: Some(item_id),
-                            direction: SplitDirection::Down,
-                        });
-                    });
-                }))
+                .entry(split_entry("向右分屏", SplitDirection::Right))
+                .entry(split_entry("向下分屏", SplitDirection::Down))
                 .separator()
                 .entry(ContextMenuEntry::action_handler(
                     "关闭当前标签",
@@ -665,33 +653,21 @@ impl Pane {
                         });
                     },
                 ))
-                .entry(
-                    ContextMenuEntry::new("关闭其他标签")
-                        .disabled(!has_others)
-                        .handler(move |_, window, cx| {
-                            let _ = close_others_weak.update(cx, |pane, cx| {
-                                pane.request_close_other_tabs(item_id, window, cx);
-                            });
-                        }),
-                )
-                .entry(
-                    ContextMenuEntry::new("关闭左侧所有标签")
-                        .disabled(!has_left)
-                        .handler(move |_, window, cx| {
-                            let _ = close_left_weak.update(cx, |pane, cx| {
-                                pane.request_close_tabs_to_left(item_id, window, cx);
-                            });
-                        }),
-                )
-                .entry(
-                    ContextMenuEntry::new("关闭右侧所有标签")
-                        .disabled(!has_right)
-                        .handler(move |_, window, cx| {
-                            let _ = close_right_weak.update(cx, |pane, cx| {
-                                pane.request_close_tabs_to_right(item_id, window, cx);
-                            });
-                        }),
-                );
+                .entry(close_entry(
+                    "关闭其他标签",
+                    has_others,
+                    Pane::request_close_other_tabs,
+                ))
+                .entry(close_entry(
+                    "关闭左侧所有标签",
+                    has_left,
+                    Pane::request_close_tabs_to_left,
+                ))
+                .entry(close_entry(
+                    "关闭右侧所有标签",
+                    has_right,
+                    Pane::request_close_tabs_to_right,
+                ));
 
             if let Some(target) = path_target {
                 menu = append_path_menu_entries(menu.separator(), target, cx);
@@ -1074,12 +1050,12 @@ impl Pane {
     }
 
     fn handle_next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
-        self.next_tab(window, cx);
+        self.cycle_tab(true, window, cx);
         self.focus_active_item(window, cx);
     }
 
     fn handle_prev_tab(&mut self, _: &PrevTab, window: &mut Window, cx: &mut Context<Self>) {
-        self.prev_tab(window, cx);
+        self.cycle_tab(false, window, cx);
         self.focus_active_item(window, cx);
     }
 }

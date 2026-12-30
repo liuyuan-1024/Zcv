@@ -1,9 +1,10 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
+    time::Duration,
 };
 
 use gpui::{
@@ -345,7 +346,53 @@ fn navigating_to_a_heading_reveals_it_in_preview(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.refresh().unwrap();
     cx.run_until_parked();
-    assert!(cx.read_entity(&view, |v, _| v.scroll_handle.offset().y) < px(0.));
+    assert!(cx.read_entity(&view, |v, _| v.list_state.logical_scroll_top().item_ix) > 0);
+    assert!(
+        cx.read_entity(&view, |v, _| v
+            .list_state
+            .scroll_px_offset_for_scrollbar()
+            .y)
+            < px(0.)
+    );
+}
+
+#[gpui::test]
+fn long_markdown_document_virtualizes_offscreen_blocks(cx: &mut TestAppContext) {
+    let source = (0..300)
+        .map(|i| format!("第 {i} 段正文内容。\n\n"))
+        .collect::<String>();
+    let (_, view, cx) = window_preview_view(cx, "LONG.md", &source, None);
+    cx.refresh().unwrap();
+    cx.run_until_parked();
+    cx.read_entity(&view, |v, _| {
+        assert_eq!(v.document.blocks.len(), 300);
+        assert!(v.list_state.bounds_for_item(0).is_some());
+        // 尾部离屏块未被全量渲染测量，证明列表虚拟化生效。
+        assert!(v.list_state.bounds_for_item(299).is_none());
+    });
+}
+
+#[gpui::test]
+fn idle_markdown_preview_without_selection_does_not_blink(cx: &mut TestAppContext) {
+    let (_, view, cx) = window_preview_view(cx, "IDLE.md", "阅读正文段落。\n", None);
+    let blink_notifications = Rc::new(Cell::new(0usize));
+    let counter = Rc::clone(&blink_notifications);
+    cx.update(|window, app| {
+        let focus = view.read(app).focus_handle(app);
+        window.focus(&focus, app);
+        let blink_manager = view.read(app).interaction.blink_manager.clone();
+        app.observe(&blink_manager, move |_, _| {
+            counter.set(counter.get() + 1);
+        })
+        .detach();
+    });
+    cx.refresh().unwrap();
+    cx.run_until_parked();
+    // 聚焦但无选区锚点时，不应启动光标闪烁循环，避免阅读态每 500ms 空转重绘。
+    let baseline = blink_notifications.get();
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(blink_notifications.get(), baseline);
 }
 
 #[gpui::test]

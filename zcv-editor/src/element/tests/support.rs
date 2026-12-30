@@ -178,6 +178,11 @@ pub(super) fn layout_visible_lines(
     let diff_decorations = display_snapshot.diff_decorations_for_viewport(
         start..start + visible_count.min(line_count.saturating_sub(start)),
     );
+    let mut frame_cache = crate::element::EditorFrameCache::default();
+    frame_cache.begin_frame(
+        window.text_style().font_size.to_pixels(window.rem_size()),
+        window.scale_factor(),
+    );
     layout_visible_lines_from_viewport(
         VisibleViewport {
             display_snapshot,
@@ -192,6 +197,7 @@ pub(super) fn layout_visible_lines(
         presentation,
         search_decorations,
         params,
+        &mut frame_cache,
         window,
         cx,
     )

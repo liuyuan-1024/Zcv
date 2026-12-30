@@ -2,7 +2,7 @@
 //!
 //! Gutter 与正文共享垂直 DisplayRow 投影，但拥有独立的水平区域，不随正文横向滚动。
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use gpui::{Bounds, Pixels, Point, ShapedLine, px};
 use zcv_text::Line;
@@ -62,7 +62,7 @@ impl GutterDimensions {
 
 pub(super) struct GutterLineNumber {
     pub(super) x: Pixels,
-    pub(super) shaped: ShapedLine,
+    pub(super) shaped: Arc<ShapedLine>,
 }
 
 /// 与正文共享垂直 `DisplayRow` 投影；每条可见源文本视觉行（含软换行续行）对应一条等高记录。

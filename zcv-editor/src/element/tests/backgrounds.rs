@@ -14,7 +14,7 @@ use crate::{
     element::{
         caret::local_byte_for_display_column,
         selection::layout_line_background_fragments,
-        text::{composite_background, shape_text_piece, text_run_with_contrast},
+        text::{TextPieceShaper, composite_background, shape_text_piece, text_run_with_contrast},
     },
 };
 
@@ -96,23 +96,23 @@ fn word_diff_and_selection_backgrounds_split_ligatures_and_multibyte_text() {
         diffs: vec![(start..start + 1, rgba(0x22aa4444))],
         ..Default::default()
     };
+    let mut frame_cache = crate::element::EditorFrameCache::default();
+    frame_cache.begin_frame(px(16.), 1.0);
+    let mut shaper = TextPieceShaper {
+        contrast: ContrastStyle {
+            editor_background: rgba(0x282c33ff),
+            selection_background: rgba(0x485369ff),
+            minimum: 45.0,
+        },
+        font_size: px(16.),
+        frame_cache: &mut frame_cache,
+        text_system: &text_system,
+    };
     let line = FragmentedLine {
-        fragments: shape_text_piece(
-            text.into(),
-            &[run],
-            0,
-            &backgrounds,
-            ContrastStyle {
-                editor_background: rgba(0x282c33ff),
-                selection_background: rgba(0x485369ff),
-                minimum: 45.0,
-            },
-            px(16.),
-            &text_system,
-        )
-        .into_iter()
-        .map(|line| LineFragment::Text(Box::new(line)))
-        .collect(),
+        fragments: shape_text_piece(text, &[run], 0, &backgrounds, &mut shaper)
+            .into_iter()
+            .map(LineFragment::Text)
+            .collect(),
         text: text.into(),
     };
     let symbol_x = line.x_for_index(start);
@@ -130,18 +130,22 @@ fn word_diff_and_selection_backgrounds_split_ligatures_and_multibyte_text() {
         selections: iter::once(selected..selected + '世'.len_utf8()).collect(),
         ..Default::default()
     };
-    let shaped = shape_text_piece(
-        text.into(),
-        &[plain_run(text.len(), rgba(0x58585aff))],
-        0,
-        &backgrounds,
-        ContrastStyle {
+    let mut shaper = TextPieceShaper {
+        contrast: ContrastStyle {
             editor_background: rgba(0xfafafaff),
             selection_background: rgba(0xd4d9f3ff),
             minimum: 45.0,
         },
-        px(16.),
-        &text_system,
+        font_size: px(16.),
+        frame_cache: &mut frame_cache,
+        text_system: &text_system,
+    };
+    let shaped = shape_text_piece(
+        text,
+        &[plain_run(text.len(), rgba(0x58585aff))],
+        0,
+        &backgrounds,
+        &mut shaper,
     );
     assert_eq!(
         shaped.iter().map(|p| p.text.as_ref()).collect::<Vec<_>>(),

@@ -1,9 +1,10 @@
 //! 可见文本塑形与视口布局。
 
-use std::{cell::RefCell, ops::Range};
+use std::{cell::RefCell, ops::Range, sync::Arc};
 
 use gpui::{
-    App, AvailableSpace, Bounds, Hsla, Pixels, Rgba, ShapedLine, TextRun, Window, point, size,
+    App, AvailableSpace, Bounds, Hsla, Pixels, Rgba, ShapedLine, TextRun, Window, WindowTextSystem,
+    point, size,
 };
 
 use zcv_buffer_diff::DiffHunkKind;
@@ -13,9 +14,9 @@ use zcv_theme::color;
 use zcv_ui::ensure_minimum_contrast;
 
 use super::{
-    CARET_WIDTH, ContrastStyle, EditorGeometry, EditorLayout, FragmentedLine, LayoutBlock,
-    LayoutLine, LineBackgrounds, LineFragment, RowPiece, VisibleLineLayoutParams, VisibleViewport,
-    diff::version_control_hunk_color, flush_text_piece,
+    CARET_WIDTH, ContrastStyle, EditorFrameCache, EditorGeometry, EditorLayout, FragmentedLine,
+    LayoutBlock, LayoutLine, LineBackgrounds, LineFragment, RowPiece, VisibleLineLayoutParams,
+    VisibleViewport, diff::version_control_hunk_color, flush_text_piece,
 };
 use crate::{
     custom_blocks::BlockStyle,
@@ -64,23 +65,33 @@ pub(super) fn text_run_with_contrast(
     run
 }
 
+pub(super) struct TextPieceShaper<'a> {
+    pub(super) contrast: ContrastStyle,
+    pub(super) font_size: Pixels,
+    pub(super) frame_cache: &'a mut EditorFrameCache,
+    pub(super) text_system: &'a WindowTextSystem,
+}
+
 /// 背景边界同时约束塑形，字形不能跨越需要独立着色的文本范围。
 pub(super) fn shape_text_piece(
-    text: String,
+    text: &str,
     runs: &[TextRun],
     start: usize,
     backgrounds: &LineBackgrounds,
-    contrast: ContrastStyle,
-    font_size: Pixels,
-    text_system: &gpui::WindowTextSystem,
-) -> Vec<ShapedLine> {
+    shaper: &mut TextPieceShaper<'_>,
+) -> Vec<Arc<ShapedLine>> {
     if text.is_empty()
         || (backgrounds.diffs.is_empty()
             && backgrounds.highlights.is_empty()
             && backgrounds.runs.is_empty()
             && backgrounds.selections.is_empty())
     {
-        return vec![text_system.shape_line(text.into(), font_size, runs, None)];
+        return vec![shaper.frame_cache.shape_line(
+            text,
+            shaper.font_size,
+            runs,
+            shaper.text_system,
+        )];
     }
     let mut boundaries = vec![0, text.len()];
     for (range, _) in backgrounds.ranges() {
@@ -103,7 +114,7 @@ pub(super) fn shape_text_piece(
     for boundary in boundaries.windows(2) {
         let range = boundary[0]..boundary[1];
         let byte = start + range.start;
-        let background = backgrounds.contrast_color_at(byte, contrast);
+        let background = backgrounds.contrast_color_at(byte, shaper.contrast);
         let mut piece_runs = Vec::new();
         let mut byte = range.start;
         while byte < range.end {
@@ -116,7 +127,7 @@ pub(super) fn shape_text_piece(
                     ..run.clone()
                 },
                 background,
-                contrast.minimum,
+                shaper.contrast.minimum,
             ));
             byte = end;
             if byte == run_end {
@@ -124,11 +135,11 @@ pub(super) fn shape_text_piece(
                 run_index += 1;
             }
         }
-        fragments.push(text_system.shape_line(
-            text[range].to_owned().into(),
-            font_size,
+        fragments.push(shaper.frame_cache.shape_line(
+            &text[range],
+            shaper.font_size,
             &piece_runs,
-            None,
+            shaper.text_system,
         ));
     }
     fragments
@@ -193,6 +204,7 @@ pub(super) fn layout_visible_lines_from_viewport(
     presentation: EditorPresentation,
     search_decorations: Option<&SearchDecorationSnapshot>,
     params: VisibleLineLayoutParams<'_>,
+    frame_cache: &mut EditorFrameCache,
     window: &mut Window,
     cx: &mut App,
 ) -> EditorLayout {
@@ -263,8 +275,12 @@ pub(super) fn layout_visible_lines_from_viewport(
     );
     // 语法高亮只在基础 buffer chunk 的真实行范围内查询；
     // fold/tab/wrap 都是其后的 chunk 变换，不能用显示片段长度反推 buffer 字节坐标。
-    let visible_highlights =
-        display_snapshot.highlighted_spans_for_source_ranges(visible_source_ranges);
+    let visible_highlights = frame_cache.visible_highlights(
+        display_snapshot.version(),
+        placeholder_mode,
+        visible_source_ranges,
+        |ranges| display_snapshot.highlighted_spans_for_source_ranges(ranges.iter().cloned()),
+    );
     // capture 索引 → 样式的预展开表：渲染每 run 一次数组索引，不再逐 run 做字符串回退查找。
     let highlight_styles = display_snapshot.highlight_styles(cx);
     // 搜索高亮：独立背景覆盖层。
@@ -431,17 +447,21 @@ pub(super) fn layout_visible_lines_from_viewport(
                     runs,
                 } => {
                     let len = piece_text.len();
+                    let mut shaper = TextPieceShaper {
+                        contrast,
+                        font_size,
+                        frame_cache,
+                        text_system: window.text_system(),
+                    };
                     for shaped in shape_text_piece(
-                        piece_text,
+                        &piece_text,
                         &runs,
                         byte_offset,
                         &backgrounds,
-                        contrast,
-                        font_size,
-                        window.text_system(),
+                        &mut shaper,
                     ) {
                         width += shaped.width;
-                        fragments.push(LineFragment::Text(Box::new(shaped)));
+                        fragments.push(LineFragment::Text(shaped));
                     }
                     byte_offset += len;
                 }
@@ -489,13 +509,12 @@ pub(super) fn layout_visible_lines_from_viewport(
                 len: window_prefix.len(),
                 ..base.clone()
             };
-            window
-                .text_system()
+            frame_cache
                 .shape_line(
-                    window_prefix.to_owned().into(),
+                    window_prefix,
                     font_size,
                     &[prefix_run],
-                    None,
+                    window.text_system(),
                 )
                 .width
         };
@@ -540,9 +559,7 @@ pub(super) fn layout_visible_lines_from_viewport(
                     strikethrough: None,
                 };
                 let shaped =
-                    window
-                        .text_system()
-                        .shape_line(number.into(), font_size, &[run], None);
+                    frame_cache.shape_line(&number, font_size, &[run], window.text_system());
                 let x = gutter_bounds.right()
                     - dimensions.right_padding
                     - dimensions.crease_width

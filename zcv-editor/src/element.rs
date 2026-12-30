@@ -4,6 +4,7 @@ mod annotations;
 mod caret;
 mod diff;
 mod file_header;
+mod frame_cache;
 mod gutter;
 mod header;
 mod indent_guides;
@@ -12,6 +13,8 @@ mod scrollbar;
 mod selection;
 mod sticky_scope;
 mod text;
+
+pub(crate) use frame_cache::EditorFrameCache;
 
 use core::panic::Location;
 use std::{
@@ -99,7 +102,7 @@ impl EditorElement {
 /// 元素片段占用占位符文本的字节长度 `len` 与它实际布局出的宽度 `size.width`；
 /// 两者分别参与字节坐标映射与像素布局，和 `LineFragment` 契约一致。
 enum LineFragment {
-    Text(Box<ShapedLine>),
+    Text(Arc<ShapedLine>),
     Element {
         /// 稳定身份；渲染层在 prepaint 后按它把实测宽度回写显示层。
         id: ChunkRendererId,
@@ -827,49 +830,69 @@ impl Element for EditorElement {
         let hunk_render = diff_decorations.rendering_for_viewport(visible_rows.clone());
         let fold_query_range = visible_source_lines.clone();
         let guide_query_range = visible_source_lines.clone();
-        let mut layout = layout_visible_lines_from_viewport(
-            VisibleViewport {
-                display_snapshot: layout_snapshot,
-                diff_decorations: &diff_decorations,
-                placeholder_mode: placeholder.is_some(),
-                visible_source_ranges,
-                visible_source_lines,
-                selection_ranges,
-                minimum_contrast_for_highlights: SettingsStore::minimum_contrast_for_highlights(cx),
-            },
-            presentation.clone(),
-            search_decorations.as_deref(),
-            VisibleLineLayoutParams {
-                geometry,
-                active_lines: &active_lines,
-                fold_anchor_lines: &fold_anchor_lines,
-                start_row,
-                scroll_offset,
-                primary_caret_column,
-                line_height,
-            },
-            window,
-            cx,
-        );
-        let cursor_line = layout_snapshot
-            .buffer_snapshot()
-            .byte_to_line(selections.primary().head())
-            .ok();
-        let gutter_hovered = layout
-            .gutter
-            .as_ref()
-            .is_some_and(|gutter| gutter.bounds.contains(&window.mouse_position()));
-        let foldable_lines = if gutter_hovered {
-            fold_query_range.map_or_else(BTreeSet::new, |range| {
-                display_snapshot.foldable_lines_in_range(range)
-            })
-        } else {
-            display_snapshot.foldable_lines_at_lines(cursor_line.into_iter().filter(|line| {
+        let frame_cache_handle = self.editor.read(cx).frame_cache();
+        let (mut layout, foldable_lines) = {
+            let mut frame_cache = frame_cache_handle.borrow_mut();
+            if self.layout_writeback_pass == 0 {
+                frame_cache.begin_frame(font_size, window.scale_factor());
+            }
+            let layout = layout_visible_lines_from_viewport(
+                VisibleViewport {
+                    display_snapshot: layout_snapshot,
+                    diff_decorations: &diff_decorations,
+                    placeholder_mode: placeholder.is_some(),
+                    visible_source_ranges,
+                    visible_source_lines,
+                    selection_ranges,
+                    minimum_contrast_for_highlights: SettingsStore::minimum_contrast_for_highlights(
+                        cx,
+                    ),
+                },
+                presentation.clone(),
+                search_decorations.as_deref(),
+                VisibleLineLayoutParams {
+                    geometry,
+                    active_lines: &active_lines,
+                    fold_anchor_lines: &fold_anchor_lines,
+                    start_row,
+                    scroll_offset,
+                    primary_caret_column,
+                    line_height,
+                },
+                &mut frame_cache,
+                window,
+                cx,
+            );
+            let cursor_line = layout_snapshot
+                .buffer_snapshot()
+                .byte_to_line(selections.primary().head())
+                .ok();
+            let gutter_hovered = layout
+                .gutter
+                .as_ref()
+                .is_some_and(|gutter| gutter.bounds.contains(&window.mouse_position()));
+            let visible_cursor_line = cursor_line.filter(|line| {
                 layout
                     .gutter
                     .as_ref()
                     .is_some_and(|gutter| gutter.rows.iter().any(|row| row.logical_line == *line))
-            }))
+            });
+            let foldable_lines = frame_cache.foldable_lines(
+                display_snapshot.version(),
+                gutter_hovered,
+                fold_query_range,
+                visible_cursor_line,
+                |hovered_range| {
+                    if gutter_hovered {
+                        hovered_range.map_or_else(BTreeSet::new, |range| {
+                            display_snapshot.foldable_lines_in_range(range.clone())
+                        })
+                    } else {
+                        display_snapshot.foldable_lines_at_lines(visible_cursor_line)
+                    }
+                },
+            );
+            (layout, foldable_lines)
         };
         if let Some(gutter) = &mut layout.gutter {
             for row in &mut gutter.rows {

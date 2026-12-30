@@ -9,7 +9,7 @@ fn test_row(display_row: usize, logical_line: usize, y: f32, has_number: bool) -
         y: px(y),
         line_number: has_number.then_some(GutterLineNumber {
             x: px(30.),
-            shaped: ShapedLine::default(),
+            shaped: Arc::new(ShapedLine::default()),
         }),
         crease: None,
     }

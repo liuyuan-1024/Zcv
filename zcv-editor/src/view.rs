@@ -1,9 +1,11 @@
 //! Editor View 的跨帧状态与交互。
 
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     ops::Range,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -51,7 +53,7 @@ use super::{
         ChunkRendererId, DisplayBias, DisplayMap, DisplayPoint, DisplayRow, DisplayRowEvent,
         DisplaySnapshot, EditorHunk, FoldPlaceholder, HighlightStyles, HunkControlTarget,
     },
-    element::{EditorElement, EditorInputLayout},
+    element::{EditorElement, EditorFrameCache, EditorInputLayout},
     file_display::FileDisplayLayout,
     scroll::{
         OverscrollBehavior, ScrollManager, ScrollPolicy, ScrollViewport, ScrollbarThumbState,
@@ -459,6 +461,8 @@ pub struct Editor {
     line_width_cache: Option<LineWidthCache>,
     /// 滚动条慢标记缓存；由显示版本失效、后台计算（对齐 ScrollbarMarkerState）。
     scrollbar_marker_state: ScrollbarMarkerState,
+    /// 渲染帧派生缓存（可见行文本塑形、高亮切片与可折叠行）；按版本与样式自动失效。
+    frame_cache: Rc<RefCell<EditorFrameCache>>,
     scroll_policy: ScrollPolicy,
     overlay_scrollbar: Option<Scrollbar<EditorScrollHandle>>,
     /// 正文与文件头右键菜单的浮层宿主；菜单状态归 Editor 所有。
@@ -1179,6 +1183,10 @@ impl Editor {
     }
 
     /// 当前缓存的滚动条标记分组（index 0 = diff，index 1 = search）。
+    pub(crate) fn frame_cache(&self) -> Rc<RefCell<EditorFrameCache>> {
+        Rc::clone(&self.frame_cache)
+    }
+
     pub(crate) fn scrollbar_marker_groups(&self) -> [Option<Arc<[ScrollbarMarker]>>; 3] {
         self.scrollbar_marker_state.marker_groups.clone()
     }
@@ -1537,6 +1545,7 @@ impl Editor {
             autoclose_regions: Vec::new(),
             line_width_cache: None,
             scrollbar_marker_state: ScrollbarMarkerState::default(),
+            frame_cache: Rc::default(),
             annotations: Default::default(),
             context_menu,
         };

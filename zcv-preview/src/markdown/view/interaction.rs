@@ -3,10 +3,10 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Pixels, Point, ScrollHandle, Task,
+    App, Bounds, ClipboardItem, Context, Entity, FocusHandle, ListState, Pixels, Point, Task,
     Window, point, prelude::*,
 };
-use zcv_ui::{AUTOSCROLL_INTERVAL, BlinkManager, DragAutoscroll};
+use zcv_ui::{AUTOSCROLL_INTERVAL, BlinkManager, DragAutoscroll, ScrollableHandle};
 
 use crate::markdown::{
     document::Block,
@@ -26,7 +26,7 @@ pub(super) struct SelectionController {
     drag_autoscroll: DragAutoscroll,
     drag_autoscroll_task: Option<Task<()>>,
     /// 光标闪烁；焦点驱动启停，交互时暂停，与 Editor 共用同一状态机。
-    blink_manager: Entity<BlinkManager>,
+    pub(super) blink_manager: Entity<BlinkManager>,
     blink_manager_initialized: bool,
 }
 
@@ -102,14 +102,15 @@ impl SelectionController {
         (selection, caret)
     }
 
-    /// 窗口激活与预览焦点统一决定闪烁生命周期。
+    /// 窗口激活、预览焦点与选区锚点共同决定闪烁生命周期；阅读态无光标时不启动定时器。
     pub(super) fn sync_cursor_blinking(
         &mut self,
         focus: &FocusHandle,
         window: &Window,
         cx: &mut Context<MarkdownPreviewView>,
     ) {
-        let should_blink = window.is_window_active() && focus.is_focused(window);
+        let should_blink =
+            window.is_window_active() && focus.is_focused(window) && self.selection.has_anchor();
         self.blink_manager.update(cx, |manager, cx| {
             if should_blink {
                 manager.enable(cx);
@@ -119,9 +120,11 @@ impl SelectionController {
         });
     }
 
-    /// 交互后暂停闪烁：光标立即可见，短暂静止后恢复闪烁。
+    /// 交互后暂停闪烁：仅在存在光标锚点时保持可见，短暂静止后恢复闪烁。
     pub(super) fn pause_cursor_blinking(&mut self, cx: &mut Context<MarkdownPreviewView>) {
-        self.blink_manager.update(cx, BlinkManager::pause_blinking);
+        if self.selection.has_anchor() {
+            self.blink_manager.update(cx, BlinkManager::pause_blinking);
+        }
     }
 
     pub(super) fn begin_pointer_selection(
@@ -218,8 +221,8 @@ impl SelectionController {
             cx.background_executor().timer(AUTOSCROLL_INTERVAL).await;
             let _ = this.update(cx, |view, cx| {
                 view.interaction.drag_autoscroll_task = None;
-                let scroll_handle = view.scroll_handle.clone();
-                view.interaction.drag_autoscroll_tick(&scroll_handle, cx);
+                let list_state = view.list_state.clone();
+                view.interaction.drag_autoscroll_tick(&list_state, cx);
             });
         }));
     }
@@ -227,7 +230,7 @@ impl SelectionController {
     /// 拖拽自动滚动 tick：应用越界滚动量，并按滚动后的内容位置延伸选区。
     fn drag_autoscroll_tick(
         &mut self,
-        scroll_handle: &ScrollHandle,
+        list_state: &ListState,
         cx: &mut Context<MarkdownPreviewView>,
     ) {
         if !self.selection.has_pending_selection() {
@@ -235,15 +238,15 @@ impl SelectionController {
             return;
         }
         let Some((target, hit_position)) = drag_scroll(
-            scroll_handle.offset(),
-            scroll_handle.max_offset(),
+            list_state.offset(cx),
+            list_state.max_offset(cx),
             self.drag_autoscroll.position(),
             self.drag_autoscroll.delta(),
         ) else {
             self.drag_autoscroll.clear();
             return;
         };
-        scroll_handle.set_offset(target);
+        list_state.set_offset(target, cx);
         let offset = self.layout.borrow().index_for_position(hit_position);
         if let Some(offset) = offset {
             self.selection.update_selection(&self.selectable, offset);

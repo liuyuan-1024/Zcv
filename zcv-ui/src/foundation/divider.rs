@@ -11,7 +11,7 @@ use gpui::{
 };
 use zcv_theme::{color, fixed};
 
-use crate::{CANVAS_RADIUS, on_hitbox_press};
+use crate::{CANVAS_RADIUS, ScrollableHandle, on_hitbox_press};
 
 /// 分隔线语义强度。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,14 +173,14 @@ impl Divider {
     }
 
     /// 叠加在 `.relative()` 竖向滚动容器顶缘的渐隐遮罩层：仅在滚离顶部时绘制，不拦截鼠标事件。
-    pub fn vertical_scroll_top_fade_overlay(
-        scroll_handle: ScrollHandle,
+    pub fn vertical_scroll_top_fade_overlay<T: ScrollableHandle>(
+        scroll_handle: T,
         fade_bg: Rgba,
     ) -> impl IntoElement {
         canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| {
-                if -scroll_handle.offset().y > Self::SCROLL_OVERFLOW_EPSILON {
+            move |bounds, _, window, cx| {
+                if -scroll_handle.offset(cx).y > Self::SCROLL_OVERFLOW_EPSILON {
                     Self::paint_top_fade(bounds, fade_bg, window);
                 }
             },

@@ -453,13 +453,9 @@ pub(super) fn layout_visible_lines_from_viewport(
                         frame_cache,
                         text_system: window.text_system(),
                     };
-                    for shaped in shape_text_piece(
-                        &piece_text,
-                        &runs,
-                        byte_offset,
-                        &backgrounds,
-                        &mut shaper,
-                    ) {
+                    for shaped in
+                        shape_text_piece(&piece_text, &runs, byte_offset, &backgrounds, &mut shaper)
+                    {
                         width += shaped.width;
                         fragments.push(LineFragment::Text(shaped));
                     }

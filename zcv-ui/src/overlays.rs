@@ -10,12 +10,11 @@ mod popover_host;
 mod toast;
 
 pub use confirm::{ConfirmAnswer, ConfirmOverlay};
-pub use context_menu::{
-    ContextMenu, ContextMenuEntry, ContextMenuItem, ContextMenuSubmenu, SubmenuItem,
-};
+pub use context_menu::{ContextMenu, ContextMenuEntry, ContextMenuSubmenu, SubmenuItem};
 pub use context_menu_host::ContextMenuHost;
 pub use dropdown_menu::DropdownMenu;
-pub use overlay::{OverlayAnchor, OverlayPlacement, OverlaySide, overlay};
+pub use overlay::{OverlayAnchor, overlay};
+pub(crate) use overlay::{OverlayPlacement, OverlaySide};
 pub use picker::{PICKER_WIDTH, Picker, PickerDelegate, PickerPopover, active_check_icon};
 pub use popover_host::{PopoverHost, PopoverLayer};
 pub use toast::{ToastAction, ToastId, ToastKind, ToastLayer};

@@ -7,6 +7,7 @@ use gpui::{
 };
 use zcv_theme::{FileIcons, color, fixed, scale, typography};
 
+use super::list_item::apply_interactive_row_state;
 use crate::{
     ButtonSize, Clickable, INNER_RADIUS, OUTER_INSET, SvgIcon, TooltipSpec, compact_optical_inset,
     content_inset, control_inset, row_height,
@@ -88,12 +89,7 @@ impl TreeRowFrame {
         cx: &App,
     ) -> gpui::Stateful<Div> {
         let selected = self.selected;
-        let colors = *color::current(cx);
-        self.render(window, cx).id(id).cursor_pointer().when_else(
-            selected,
-            |row| row.bg(colors.element_selected),
-            |row| row.hover(move |style| style.bg(colors.element_hover)),
-        )
+        apply_interactive_row_state(self.render(window, cx).id(id), selected, false, cx)
     }
 
     pub fn render(self, window: &Window, cx: &App) -> Div {

@@ -19,7 +19,7 @@ thread_local! {
 }
 
 /// 将控件的 `FocusHandle` 登记到当前最内层的 `FocusTrap`（若存在）。
-pub fn register_focus_stop(handle: &FocusHandle) {
+pub(crate) fn register_focus_stop(handle: &FocusHandle) {
     ACTIVE_TRAP_STOPS.with(|stack| {
         if let Some(stops) = stack.borrow().last() {
             stops.borrow_mut().push(handle.clone());

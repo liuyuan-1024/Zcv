@@ -27,19 +27,20 @@ pub use controls::{
     ProgressIndicator, ProgressMode, SegmentedControl, Stepper, SvgIcon, Switch,
 };
 pub use foundation::{
-    AUTOSCROLL_INTERVAL, BAR_ACTION_GAP, BlinkManager, CanvasEdge, CanvasSurface, Divider,
-    DividerTone, DragAutoscroll, EditorFactory, ErasedEditor, ErasedEditorEvent, FocusTrap,
-    MouseInteraction, OUTER_INSET, ResizeDragEvent, ResizeDragPhase, ResizeHandleKind, Shortcut,
-    Surface, Text, TextSize, TextTone, TooltipSpec, bar_actions, bar_height, centered_empty_state,
-    content_inset, control_inset, ensure_minimum_contrast, on_hitbox_press, row_height,
+    AUTOSCROLL_INTERVAL, BAR_ACTION_GAP, BlinkManager, CANVAS_RADIUS, CanvasEdge, CanvasSurface,
+    Divider, DividerTone, DragAutoscroll, EditorFactory, ErasedEditor, ErasedEditorEvent,
+    FocusTrap, INNER_INSET, INNER_RADIUS, MouseInteraction, OUTER_INSET, ResizeDragEvent,
+    ResizeDragPhase, ResizeHandleKind, Shortcut, Surface, Text, TextSize, TextTone, TooltipSpec,
+    bar_actions, bar_height, centered_empty_state, content_inset, control_inset,
+    ensure_minimum_contrast, on_hitbox_press, row_height,
 };
-pub use foundation::{
-    CANVAS_RADIUS, INNER_INSET, INNER_RADIUS, MICRO_INSET, MICRO_RADIUS, compact_optical_inset,
-    register_focus_stop,
+pub(crate) use foundation::{
+    MICRO_INSET, MICRO_RADIUS, compact_optical_inset, register_focus_stop,
 };
 pub use overlays::{
-    ConfirmAnswer, ConfirmOverlay, ContextMenu, ContextMenuEntry, ContextMenuHost, ContextMenuItem,
-    ContextMenuSubmenu, DropdownMenu, OverlayAnchor, OverlayPlacement, OverlaySide, PICKER_WIDTH,
-    Picker, PickerDelegate, PickerPopover, PopoverHost, PopoverLayer, SubmenuItem, ToastAction,
-    ToastId, ToastKind, ToastLayer, active_check_icon, overlay,
+    ConfirmAnswer, ConfirmOverlay, ContextMenu, ContextMenuEntry, ContextMenuHost,
+    ContextMenuSubmenu, DropdownMenu, OverlayAnchor, PICKER_WIDTH, Picker, PickerDelegate,
+    PickerPopover, PopoverHost, PopoverLayer, SubmenuItem, ToastAction, ToastId, ToastKind,
+    ToastLayer, active_check_icon, overlay,
 };
+pub(crate) use overlays::{OverlayPlacement, OverlaySide};

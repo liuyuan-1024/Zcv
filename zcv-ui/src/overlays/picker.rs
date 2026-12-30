@@ -111,6 +111,22 @@ impl<D: PickerDelegate> PickerPopover<D> {
             .children(self.render(window, cx))
     }
 
+    /// 绑定浮层焦点域并以弹性容器包裹锚定触发器（供独立选择器按钮组件共用）。
+    pub fn render_focused_trigger(
+        &self,
+        trigger: impl IntoElement,
+        window: &Window,
+        cx: &App,
+    ) -> Div {
+        div()
+            .flex()
+            .items_start()
+            .min_w_0()
+            .max_w_full()
+            .track_focus(&self.host.focus_handle())
+            .child(self.render_anchored(trigger, window, cx))
+    }
+
     /// 挂载带搜索输入、可滚动列表与可选固定底栏的选择器面板。
     /// 挂在 `.relative()` 触发器容器内，下方空间不足时自动在上方展开。
     pub fn render(&self, window: &Window, cx: &App) -> Option<Div> {

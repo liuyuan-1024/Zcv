@@ -44,23 +44,7 @@ impl ListItem {
     }
 
     fn interactive_row(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
-        let colors = *color::current(cx);
-        div()
-            .id(id)
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .when_else(
-                selected,
-                |row| row.bg(colors.element_selected).text_color(colors.text),
-                |row| {
-                    row.text_color(colors.text_muted)
-                        .hover(move |style| style.bg(colors.element_hover).text_color(colors.text))
-                        .active(move |style| {
-                            style.bg(colors.element_active).text_color(colors.text)
-                        })
-                },
-            )
+        apply_interactive_row_state(div().id(id).flex().items_center(), selected, true, cx)
     }
 
     pub fn new(id: impl Into<ElementId>) -> Self {
@@ -173,6 +157,27 @@ impl RenderOnce for ListItem {
 
         row.into_any_element()
     }
+}
+
+/// 为列表行与树行统一施加选中、悬停与（可选）按下背景及文字色交互样式。
+pub(crate) fn apply_interactive_row_state(
+    row: Stateful<Div>,
+    selected: bool,
+    with_active: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let colors = *color::current(cx);
+    row.cursor_pointer().when_else(
+        selected,
+        |row| row.bg(colors.element_selected).text_color(colors.text),
+        |row| {
+            row.text_color(colors.text_muted)
+                .hover(move |style| style.bg(colors.element_hover).text_color(colors.text))
+                .when(with_active, |row| {
+                    row.active(move |style| style.bg(colors.element_active).text_color(colors.text))
+                })
+        },
+    )
 }
 
 #[cfg(test)]

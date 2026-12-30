@@ -17,15 +17,15 @@ type LayoutHandler = Box<dyn Fn(OverlayPlacement, &mut Window, &mut App)>;
 
 /// 侧向浮层相对触发器的展开方向。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OverlaySide {
+pub(crate) enum OverlaySide {
     Right,
     Left,
 }
 
 /// 侧向浮层的实际布局结果，供触发方同步命中区域、鼠标保护与离屏生命周期。
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct OverlayPlacement {
-    pub bounds: Bounds<Pixels>,
+pub(crate) struct OverlayPlacement {
+    pub(crate) bounds: Bounds<Pixels>,
     pub(crate) trigger_bounds: Bounds<Pixels>,
     pub(crate) side: OverlaySide,
     pub(crate) trigger_visible: bool,

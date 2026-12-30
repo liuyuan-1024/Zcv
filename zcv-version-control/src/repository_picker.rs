@@ -5,7 +5,9 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Context, DismissEvent, Entity, Render, Subscription, Window, div, prelude::*};
+use gpui::{
+    AnyElement, App, Context, DismissEvent, Empty, Entity, Render, Subscription, Window, prelude::*,
+};
 use zcv_fuzzy::Matcher;
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{GitStore, GitStoreEvent};
@@ -127,7 +129,7 @@ impl PickerDelegate for RepositoryPickerDelegate {
         selected: bool,
         _window: &mut Window,
         cx: &mut Context<Picker<Self>>,
-    ) -> gpui::AnyElement {
+    ) -> AnyElement {
         let choice = &self.repositories[self.filtered[index]];
         let is_active = self
             .active
@@ -236,7 +238,7 @@ fn repository_choices(
 impl Render for RepositoryPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(display_name) = self.display_name(cx) else {
-            return gpui::Empty.into_any_element();
+            return Empty.into_any_element();
         };
         let button = Button::icon_text(
             "version-control.repository",
@@ -249,13 +251,8 @@ impl Render for RepositoryPicker {
         .wrap_text()
         .on_click(cx.listener(|picker, _, window, cx| picker.toggle(window, cx)));
 
-        div()
-            .flex()
-            .items_start()
-            .min_w_0()
-            .max_w_full()
-            .track_focus(&self.popover.focus_handle())
-            .child(self.popover.render_anchored(button, window, cx))
+        self.popover
+            .render_focused_trigger(button, window, cx)
             .into_any_element()
     }
 }

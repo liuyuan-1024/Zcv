@@ -8,7 +8,9 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Context, DismissEvent, Entity, Render, Subscription, Window, div, prelude::*};
+use gpui::{
+    AnyElement, App, Context, DismissEvent, Empty, Entity, Render, Subscription, Window, prelude::*,
+};
 use zcv_actions::SelectGitBranch;
 use zcv_fuzzy::Matcher;
 use zcv_git::Branch;
@@ -104,16 +106,13 @@ impl PickerDelegate for BranchPickerDelegate {
     }
 
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Picker<Self>>) {
-        if self.match_count() == 0 {
-            return;
-        }
         if self.create_row_visible() && self.selected_index == self.filtered.len() {
-            let cb = self.on_select.clone();
-            cb(GitBranchAction::Create(self.query.clone()), window, cx);
+            (self.on_select)(GitBranchAction::Create(self.query.clone()), window, cx);
+        } else if let Some(&branch_ix) = self.filtered.get(self.selected_index) {
+            let branch = &self.branches[branch_ix];
+            (self.on_select)(GitBranchAction::Checkout(branch.name.clone()), window, cx);
         } else {
-            let branch = &self.branches[self.filtered[self.selected_index]];
-            let cb = self.on_select.clone();
-            cb(GitBranchAction::Checkout(branch.name.clone()), window, cx);
+            return;
         }
         cx.emit(DismissEvent);
     }
@@ -124,7 +123,7 @@ impl PickerDelegate for BranchPickerDelegate {
         is_selected: bool,
         _window: &mut Window,
         cx: &mut Context<Picker<Self>>,
-    ) -> gpui::AnyElement {
+    ) -> AnyElement {
         if index == self.filtered.len() {
             return ListItem::new(("create-branch", index))
                 .toggle_state(is_selected)
@@ -251,7 +250,7 @@ impl BranchPicker {
 impl Render for BranchPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(display_name) = self.display_name(cx) else {
-            return gpui::Empty.into_any_element();
+            return Empty.into_any_element();
         };
 
         // 空仓库没有当前分支或 HEAD，直接不渲染选择器。
@@ -269,13 +268,8 @@ impl Render for BranchPicker {
             cx.listener(|picker, _, window, cx| picker.toggle(window, cx)),
         );
 
-        div()
-            .flex()
-            .items_start()
-            .min_w_0()
-            .max_w_full()
-            .track_focus(&self.popover.focus_handle())
-            .child(self.popover.render_anchored(button, window, cx))
+        self.popover
+            .render_focused_trigger(button, window, cx)
             .into_any_element()
     }
 }

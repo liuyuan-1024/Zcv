@@ -24,10 +24,10 @@ pub const INNER_INSET: DefiniteLength = scale::S4;
 pub const INNER_RADIUS: AbsoluteLength = radius::inner(CANVAS_RADIUS, INNER_INSET);
 
 /// L2 框内/行内嵌套微控件的轨道间距（默认 2px）。
-pub const MICRO_INSET: DefiniteLength = scale::S2;
+pub(crate) const MICRO_INSET: DefiniteLength = scale::S2;
 
 /// L2 框内/行内嵌套微控件的统一圆角（输入框内开关、复选框、Tab 关闭钮）：由 [`INNER_RADIUS`] 减去 [`MICRO_INSET`] 派生（默认 4px）。
-pub const MICRO_RADIUS: AbsoluteLength = radius::inner(INNER_RADIUS, MICRO_INSET);
+pub(crate) const MICRO_RADIUS: AbsoluteLength = radius::inner(INNER_RADIUS, MICRO_INSET);
 
 /// 紧凑控件基准高度（`ui_line + MICRO_INSET * 2`，默认约 `22px`）：
 /// `ButtonSize::Compact` 与光学内缩计算共享此唯一数据源。
@@ -58,7 +58,7 @@ pub fn row_height(window: &Window, cx: &App) -> Pixels {
     .round())
 }
 
-pub fn compact_optical_inset(window: &Window, cx: &App) -> Pixels {
+pub(crate) fn compact_optical_inset(window: &Window, cx: &App) -> Pixels {
     (compact_control_height(window, cx) - window.rem_size()) / 2.0
 }
 

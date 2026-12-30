@@ -73,7 +73,7 @@ impl ContextMenuSubmenu {
 
 /// 根菜单条目：叶子条目（分隔线、只读信息、可执行命令）或二级子菜单分类。
 #[derive(Clone)]
-pub enum ContextMenuItem {
+pub(crate) enum ContextMenuItem {
     Leaf(SubmenuItem),
     Submenu(ContextMenuSubmenu),
 }

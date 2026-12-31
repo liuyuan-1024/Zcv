@@ -173,23 +173,36 @@ fn layer_bytes(snapshot: &Snapshot, layer: &SyntaxLayer) -> Option<Range<usize>>
     Some(start.get()..end.get())
 }
 
-fn injection_max_ends(layers: &[SyntaxLayer], snapshot: &Snapshot) -> Vec<Anchor> {
-    let mut result = Vec::with_capacity(layers.len());
-    let mut current_depth = None;
-    let mut farthest = 0;
-    let mut max_anchor = None;
-    for layer in layers {
-        let end = layer_bytes(snapshot, layer)
-            .expect("保留的注入层必须能在当前快照解析")
-            .end;
-        if current_depth != Some(layer.depth) || end > farthest {
-            current_depth = Some(layer.depth);
-            farthest = end;
-            max_anchor = Some(layer.range.end);
+struct MaxEndAccumulator {
+    current_depth: Option<u32>,
+    farthest: usize,
+    max_anchor: Option<Anchor>,
+    result: Vec<Anchor>,
+}
+
+impl MaxEndAccumulator {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            current_depth: None,
+            farthest: 0,
+            max_anchor: None,
+            result: Vec::with_capacity(capacity),
         }
-        result.push(max_anchor.expect("注入层必须存在终点"));
     }
-    result
+
+    fn push(&mut self, depth: u32, end: usize, end_anchor: Anchor) {
+        if self.current_depth != Some(depth) || end > self.farthest {
+            self.current_depth = Some(depth);
+            self.farthest = end;
+            self.max_anchor = Some(end_anchor);
+        }
+        self.result
+            .push(self.max_anchor.expect("注入层必须存在终点"));
+    }
+
+    fn finish(self) -> Vec<Anchor> {
+        self.result
+    }
 }
 
 /// 取同一 Buffer 生命周期内的坐标编辑批次。
@@ -232,10 +245,10 @@ fn interpolate_state(
     }
     let mut invalid_layers = Vec::new();
     let mut retained = Vec::with_capacity(state.injections.len());
+    let mut max_ends = MaxEndAccumulator::with_capacity(state.injections.len());
     for mut layer in mem::take(&mut state.injections) {
         // 锚点自行跟随编辑；范围被删空说明注入点已消失，必须丢弃该层。
-        let non_empty =
-            layer_bytes(new_snapshot, &layer).is_some_and(|bytes| bytes.start < bytes.end);
+        let bytes = layer_bytes(new_snapshot, &layer).filter(|bytes| bytes.start < bytes.end);
         // 已解析层把增量编辑应用到树上；待处理层没有树。
         let tree_ok = match &mut layer.content {
             SyntaxLayerContent::Parsed { tree, .. } => {
@@ -243,13 +256,16 @@ fn interpolate_state(
             }
             SyntaxLayerContent::Pending { .. } => true,
         };
-        if non_empty && tree_ok {
+        if let Some(bytes) = bytes
+            && tree_ok
+        {
+            max_ends.push(layer.depth, bytes.end, layer.range.end);
             retained.push(layer);
         } else {
             invalid_layers.push(layer);
         }
     }
-    state.injection_max_ends = injection_max_ends(&retained, new_snapshot);
+    state.injection_max_ends = max_ends.finish();
     state.injections = retained;
     if !invalid_layers.is_empty() {
         drop_offloaded(invalid_layers);
@@ -688,30 +704,42 @@ impl SyntaxSnapshot {
             }
 
             // 保留层与重新收集层的同深重叠清理：变化区间边界可能命中同一注入（如围栏行编辑改了注入语言但内容范围未变），此时以新收集为准。
-            let mut final_layers = Vec::with_capacity(state.injections.len() + collected.len());
+            // 预先解析一次字节区间并复用至重叠判定、排序与前缀最大终点计算，避免排序比较期间 O(N log N) 次重复解析 Anchor。
+            let collected_with_bytes: Vec<(SyntaxLayer, Option<Range<usize>>)> = collected
+                .into_iter()
+                .map(|layer| {
+                    let bytes = layer_bytes(snapshot, &layer);
+                    (layer, bytes)
+                })
+                .collect();
+            let mut final_layers =
+                Vec::with_capacity(state.injections.len() + collected_with_bytes.len());
             for layer in mem::take(&mut state.injections) {
                 let Some(old_bytes) = layer_bytes(snapshot, &layer) else {
                     continue;
                 };
-                let replaced = collected.iter().any(|new| {
+                let replaced = collected_with_bytes.iter().any(|(new, new_bytes)| {
                     new.depth == layer.depth
-                        && layer_bytes(snapshot, new)
-                            .is_some_and(|new_bytes| ranges_overlap(&new_bytes, &old_bytes))
+                        && new_bytes
+                            .as_ref()
+                            .is_some_and(|new_bytes| ranges_overlap(new_bytes, &old_bytes))
                 });
                 if !replaced {
-                    final_layers.push(layer);
+                    final_layers.push((layer, Some((old_bytes.start, old_bytes.end))));
                 }
             }
-            final_layers.extend(collected);
-            // 按 (深度, 解析后的字节区间) 稳定排序；锚点本身不可比较。
-            final_layers.sort_unstable_by_key(|layer| {
-                (
-                    layer.depth,
-                    layer_bytes(snapshot, layer).map(|bytes| (bytes.start, bytes.end)),
-                )
-            });
-            state.injection_max_ends = injection_max_ends(&final_layers, snapshot);
-            state.injections = final_layers;
+            for (layer, bytes) in collected_with_bytes {
+                final_layers.push((layer, bytes.map(|range| (range.start, range.end))));
+            }
+            // 按 (深度, 解析后的字节区间) 排序；锚点本身不可比较。
+            final_layers.sort_unstable_by_key(|(layer, bytes)| (layer.depth, *bytes));
+            let mut max_ends = MaxEndAccumulator::with_capacity(final_layers.len());
+            for (layer, bytes) in &final_layers {
+                let (_, end) = bytes.expect("保留的注入层必须能在当前快照解析");
+                max_ends.push(layer.depth, end, layer.range.end);
+            }
+            state.injection_max_ends = max_ends.finish();
+            state.injections = final_layers.into_iter().map(|(layer, _)| layer).collect();
         }
         self.version = snapshot.version();
         self.parsed_version = snapshot.version();

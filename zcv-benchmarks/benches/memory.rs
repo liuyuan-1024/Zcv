@@ -2,10 +2,7 @@ use std::{
     alloc::{GlobalAlloc, Layout, System},
     env, fs,
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    },
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -15,12 +12,13 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System as ProcessSystem, ge
 mod common;
 #[path = "common/injection_stress.rs"]
 mod injection_stress;
+#[path = "common/language.rs"]
+mod language;
 
 use common::cached_rust_document;
 use injection_stress::cached_injection_stress_document;
-use zcv_language::{
-    LanguageRegistry, SnippetHighlightCancellation, highlight_snippet_with_cancellation,
-};
+use language::shared_language_registry;
+use zcv_language::{SnippetHighlightCancellation, highlight_snippet_with_cancellation};
 use zcv_text::{Buffer, BufferConfig, SearchQuery, WordBoundaryPolicy};
 
 struct CountingAllocator;
@@ -188,49 +186,56 @@ fn measure<T>(
     }
 }
 
+fn parse_filters() -> Vec<String> {
+    env::args()
+        .skip(1)
+        .filter(|arg| !arg.starts_with('-'))
+        .collect()
+}
+
+fn matches_filters(name: &str, filters: &[String]) -> bool {
+    filters.is_empty() || filters.iter().any(|filter| name.contains(filter))
+}
+
 fn main() {
+    let filters = parse_filters();
     let mut rss = RssMeter::new();
     let mut samples = Vec::new();
-    let language_registry = Arc::new(LanguageRegistry::with_grammars(
-        zcv_grammars::builtin_grammars(),
-        zcv_grammars::query,
-    ));
+    let language_registry = shared_language_registry();
 
     for size in [64 * 1024, 1024 * 1024, 16 * 1024 * 1024] {
         let text = cached_rust_document(size);
         let input_bytes = text.len();
-        samples.push(measure(
-            &mut rss,
-            format!("text_buffer/create/{input_bytes}"),
-            input_bytes,
-            || Buffer::from_text(text.to_string(), BufferConfig::default()).expect("应创建 Buffer"),
-        ));
-
-        let snapshot = Buffer::from_text(text.to_string(), BufferConfig::default())
-            .expect("应创建搜索快照")
-            .snapshot();
-        let literal_query = SearchQuery {
-            query: "render_document".to_string(),
-            ..Default::default()
+        let create_name = format!("text_buffer/create/{input_bytes}");
+        if matches_filters(&create_name, &filters) {
+            // 在计时/计分配区间外先准备好输入 String，避免把调用方的整份文本拷贝计入 Buffer::from_text。
+            let owned_text = text.to_string();
+            samples.push(measure(&mut rss, create_name, input_bytes, move || {
+                Buffer::from_text(owned_text, BufferConfig::default()).expect("应创建 Buffer")
+            }));
         }
-        .prepare()
-        .expect("搜索查询应能预编译");
-        samples.push(measure(
-            &mut rss,
-            format!("text_buffer/search_literal/{input_bytes}"),
-            input_bytes,
-            || {
+
+        let search_name = format!("text_buffer/search_literal/{input_bytes}");
+        if matches_filters(&search_name, &filters) {
+            let snapshot = Buffer::from_text(text.to_string(), BufferConfig::default())
+                .expect("应创建搜索快照")
+                .snapshot();
+            let literal_query = SearchQuery {
+                query: "render_document".to_string(),
+                ..Default::default()
+            }
+            .prepare()
+            .expect("搜索查询应能预编译");
+            samples.push(measure(&mut rss, search_name, input_bytes, || {
                 literal_query
                     .search(&snapshot, WordBoundaryPolicy::default())
                     .expect("搜索应成功")
-            },
-        ));
+            }));
+        }
 
-        samples.push(measure(
-            &mut rss,
-            format!("language/highlight_rust_document/{input_bytes}"),
-            input_bytes,
-            || {
+        let highlight_name = format!("language/highlight_rust_document/{input_bytes}");
+        if matches_filters(&highlight_name, &filters) {
+            samples.push(measure(&mut rss, highlight_name, input_bytes, || {
                 highlight_snippet_with_cancellation(
                     &language_registry,
                     "rust",
@@ -238,17 +243,15 @@ fn main() {
                     &SnippetHighlightCancellation::default(),
                 )
                 .expect("Rust 高亮应成功")
-            },
-        ));
+            }));
+        }
 
         // 注入压力测试：病态宏密集语料放大「宏 → 注入 rust 子解析」级联，RSS 峰值主要是 tree-sitter 的 C 侧嵌套子树，非代表性负载，须与代表档对照解读。
         let stress_text = cached_injection_stress_document(size);
         let stress_bytes = stress_text.len();
-        samples.push(measure(
-            &mut rss,
-            format!("language/highlight_injection_stress/{stress_bytes}"),
-            stress_bytes,
-            || {
+        let stress_name = format!("language/highlight_injection_stress/{stress_bytes}");
+        if matches_filters(&stress_name, &filters) {
+            samples.push(measure(&mut rss, stress_name, stress_bytes, || {
                 highlight_snippet_with_cancellation(
                     &language_registry,
                     "rust",
@@ -256,8 +259,16 @@ fn main() {
                     &SnippetHighlightCancellation::default(),
                 )
                 .expect("注入压力高亮应成功")
-            },
-        ));
+            }));
+        }
+    }
+
+    if samples.is_empty() {
+        eprintln!(
+            "没有匹配过滤条件 {:?} 的内存基准项，未写入结果文件。",
+            filters
+        );
+        return;
     }
 
     let output_dir = env::var_os("ZCV_MEMORY_BENCHMARK_HOME")

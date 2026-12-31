@@ -370,13 +370,23 @@ pub(super) fn layout_visible_lines_from_viewport(
             highlights,
             ..Default::default()
         };
+        let mut row_tab_width = None;
+        let mut resolve_tab_width = || {
+            *row_tab_width.get_or_insert_with(|| {
+                if text.as_bytes().contains(&b'\t') {
+                    display_snapshot.tab_width_at(DisplayRow::new(row)).get()
+                } else {
+                    1
+                }
+            })
+        };
         for (range, background) in &word_diff_rows[row - start] {
             let start_byte = if row == range.start().row().get() {
                 byte_for_display_column(
                     &text,
                     window_start_column,
                     range.start().column().get(),
-                    display_snapshot.tab_width_at(DisplayRow::new(row)).get(),
+                    resolve_tab_width(),
                 )
             } else {
                 0
@@ -386,7 +396,7 @@ pub(super) fn layout_visible_lines_from_viewport(
                     &text,
                     window_start_column,
                     range.end().column().get(),
-                    display_snapshot.tab_width_at(DisplayRow::new(row)).get(),
+                    resolve_tab_width(),
                 )
             } else {
                 text.len()
@@ -404,7 +414,7 @@ pub(super) fn layout_visible_lines_from_viewport(
                     &text,
                     window_start_column,
                     range.start().column().get(),
-                    display_snapshot.tab_width_at(DisplayRow::new(row)).get(),
+                    resolve_tab_width(),
                 )
             } else {
                 0
@@ -414,7 +424,7 @@ pub(super) fn layout_visible_lines_from_viewport(
                     &text,
                     window_start_column,
                     range.end().column().get(),
-                    display_snapshot.tab_width_at(DisplayRow::new(row)).get(),
+                    resolve_tab_width(),
                 )
             } else {
                 text.len()

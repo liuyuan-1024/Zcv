@@ -1,39 +1,37 @@
 //! Editor / DisplayMap 的编辑、折叠与换行热路径基准。
 //!
-//! 覆盖连续输入、长行编辑与整文件折叠切换：这些都是显示投影必须增量推进的场景，
-//! 用于观察整段物化或全量重建是否重新出现。
+//! 覆盖连续输入、长行编辑与整文件折叠切换：这些都是显示投影必须增量推进的场景，用于观察整段物化或全量重建是否重新出现。
 //! diff 滚动基准使用 GPUI 测试文本系统，默认关闭软换行；
 //! 输入到绘制不包含系统输入队列或 GPU 呈现。软换行测量见本 crate 的 README。
 
 use std::{
+    hint::black_box,
     ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
-use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
-
-use std::hint::black_box;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use gpui::{
-    AppContext as _, AvailableSpace, Entity, IntoElement as _, MouseMoveEvent, ScrollDelta,
-    ScrollEvent, TestAppContext, TestDispatcher, point, px, size,
+    AppContext as _, Context, Entity, MouseMoveEvent, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px,
 };
-fn language_registry() -> Arc<LanguageRegistry> {
-    Arc::new(LanguageRegistry::with_grammars(
-        zcv_grammars::builtin_grammars(),
-        zcv_grammars::query,
-    ))
-}
 
 mod common;
+#[path = "common/language.rs"]
+mod language;
+#[path = "common/test_app.rs"]
+mod test_app;
 
 use common::cached_rust_document;
+use language::shared_language_registry;
+use test_app::new_test_app_context;
 use zcv_buffer_diff::{BufferDiff, BufferDiffInput};
 use zcv_editor::Editor;
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer};
 use zcv_multi_buffer::{DiffExcerptRanges, DiffFile, ExcerptRange, MultiBuffer};
-use zcv_text::{Buffer, BufferConfig, ByteOffset, Edit, Line, TransactionMetadata};
+use zcv_text::{Buffer, BufferConfig, ByteOffset, Edit, Line, TextRange, TransactionMetadata};
 
 const DOC_BYTES: usize = 256 * 1024;
 const EXCERPT_DOC_BYTES: usize = 16 * 1024;
@@ -74,7 +72,7 @@ struct Fixture {
 }
 
 fn fixture(text: String) -> Fixture {
-    let mut cx = TestAppContext::build(TestDispatcher::new(1), None);
+    let mut cx = new_test_app_context();
     let buffer = Buffer::from_text(text, BufferConfig::default()).expect("基准文档应能创建 Buffer");
     let source = cx.new(|cx| {
         LanguageBuffer::new(
@@ -83,7 +81,7 @@ fn fixture(text: String) -> Fixture {
                 PathBuf::from("src/main.rs"),
                 FileDiskState::Historic,
             )),
-            language_registry(),
+            shared_language_registry(),
             cx,
         )
     });
@@ -107,23 +105,96 @@ fn middle_offset(fixture: &Fixture) -> usize {
     })
 }
 
-/// 连续输入：每次在文档中部插入一个字符并推进显示投影。
+/// 在固定位置交替插入/删除单字节字符，且不累积撤销历史。
+///
+/// 避免长时 Criterion 采样把同一行膨胀成数十万字符或积累巨量历史栈，从而测出真实的稳态编辑成本。
+fn toggle_char_edit(
+    source: &mut LanguageBuffer,
+    offset: usize,
+    has_inserted: &mut bool,
+    cx: &mut Context<LanguageBuffer>,
+) {
+    let start = ByteOffset::new(offset.min(source.len_bytes().get()));
+    let edit = if *has_inserted {
+        let end = ByteOffset::new(start.get() + 1);
+        Edit::delete(TextRange::new(start, end).expect("单字节删除区间必须合法"))
+    } else {
+        Edit::insert(start, "x").expect("单字节插入编辑必须合法")
+    };
+    *has_inserted = !*has_inserted;
+    source
+        .edit([edit], TransactionMetadata::default().without_history(), cx)
+        .expect("稳态字符编辑应成功");
+}
+
+struct MultiExcerptModelFixture {
+    source: Entity<LanguageBuffer>,
+    multi_buffer: Entity<MultiBuffer>,
+    cx: TestAppContext,
+}
+
+fn multi_excerpt_model_fixture(excerpt_count: usize) -> MultiExcerptModelFixture {
+    let mut cx = new_test_app_context();
+    let registry = shared_language_registry();
+    let excerpt_text = cached_rust_document(EXCERPT_DOC_BYTES);
+    let sources = (0..excerpt_count)
+        .map(|index| {
+            let buffer = Buffer::from_text(excerpt_text.to_string(), BufferConfig::default())
+                .expect("基准文档应能创建 Buffer");
+            cx.new(|cx| {
+                LanguageBuffer::new(
+                    buffer,
+                    Some(FileHandle::new(
+                        PathBuf::from(format!("src/f{index}.rs")),
+                        FileDiskState::Historic,
+                    )),
+                    Arc::clone(&registry),
+                    cx,
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    let source = sources[0].clone();
+    let multi_buffer = cx.new(MultiBuffer::empty);
+    cx.update_entity(&multi_buffer, |buffer, cx| {
+        for source in sources {
+            let line_count = source.read(cx).text_snapshot().line_count();
+            buffer.set_excerpts_for_path(
+                vec![ExcerptRange::line_range(source, 0..line_count, cx)],
+                cx,
+            );
+        }
+    });
+    cx.run_until_parked();
+    MultiExcerptModelFixture {
+        source,
+        multi_buffer,
+        cx,
+    }
+}
+
+impl MultiExcerptModelFixture {
+    fn open_editor(&mut self) -> (Entity<Editor>, &mut VisualTestContext) {
+        let multi_buffer = self.multi_buffer.clone();
+        let (editor, cx) = self
+            .cx
+            .add_window_view(move |_, cx| Editor::for_multi_buffer(multi_buffer, cx));
+        cx.run_until_parked();
+        (editor, cx)
+    }
+}
+
+/// 连续输入：每次在文档中部交替插入/删除一个字符并推进显示投影。
 fn continuous_input(c: &mut Criterion) {
     let mut group = c.benchmark_group("editor/continuous_input");
     let mut fixture = fixture(rust_document());
     let midpoint = middle_offset(&fixture);
+    let mut has_inserted = false;
     group.throughput(Throughput::Bytes(1));
     group.bench_function("insert_char_at_middle", |b| {
         b.iter(|| {
             fixture.cx.update_entity(&fixture.source, |source, cx| {
-                let offset = ByteOffset::new(midpoint.min(source.len_bytes().get()));
-                source
-                    .edit(
-                        [Edit::insert(offset, "x").expect("插入编辑必须合法")],
-                        TransactionMetadata::default(),
-                        cx,
-                    )
-                    .expect("连续输入应成功");
+                toggle_char_edit(source, midpoint, &mut has_inserted, cx);
             });
             fixture.cx.run_until_parked();
             black_box(fixture.editor.entity_id());
@@ -137,18 +208,12 @@ fn long_line_edit(c: &mut Criterion) {
     let mut group = c.benchmark_group("editor/long_line_edit");
     let mut fixture = fixture(long_line_document());
     let midpoint = middle_offset(&fixture);
+    let mut has_inserted = false;
     group.throughput(Throughput::Bytes(1));
     group.bench_function("insert_char_at_middle", |b| {
         b.iter(|| {
             fixture.cx.update_entity(&fixture.source, |source, cx| {
-                let offset = ByteOffset::new(source.len_bytes().get().min(midpoint));
-                source
-                    .edit(
-                        [Edit::insert(offset, "x").expect("插入编辑必须合法")],
-                        TransactionMetadata::default(),
-                        cx,
-                    )
-                    .expect("长行输入应成功");
+                toggle_char_edit(source, midpoint, &mut has_inserted, cx);
             });
             fixture.cx.run_until_parked();
             black_box(fixture.editor.entity_id());
@@ -173,59 +238,21 @@ fn fold_toggle(c: &mut Criterion) {
     group.finish();
 }
 
-/// 多 excerpt 组合文档的编辑帧：编辑一个源后整帧刷新。
+/// 多 excerpt 组合文档的编辑同步：编辑一个源并推进显示同步，但不强制整帧刷新。
 ///
-/// 锁定「显示帧内不存在随文档规模增长的派生」：每帧时间应随 excerpt 数基本不变。
-/// 编辑一个源并推进显示同步，但不强制整帧刷新：隔离编辑/同步成本。
+/// 锁定「显示投影更新不存在随文档规模增长的派生」：每次同步时间应随 excerpt 数基本不变。
 fn multi_excerpt_edit_only(c: &mut Criterion) {
     let mut group = c.benchmark_group("editor/multi_excerpt_edit_only");
     for excerpt_count in MULTI_EXCERPT_COUNTS {
-        let mut cx = TestAppContext::build(TestDispatcher::new(1), None);
-        let sources = (0..excerpt_count)
-            .map(|index| {
-                let buffer = Buffer::from_text(
-                    cached_rust_document(EXCERPT_DOC_BYTES).to_string(),
-                    BufferConfig::default(),
-                )
-                .expect("基准文档应能创建 Buffer");
-                cx.new(|cx| {
-                    LanguageBuffer::new(
-                        buffer,
-                        Some(FileHandle::new(
-                            PathBuf::from(format!("src/f{index}.rs")),
-                            FileDiskState::Historic,
-                        )),
-                        language_registry(),
-                        cx,
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
-        let source = sources[0].clone();
-        let multi_buffer = cx.new(MultiBuffer::empty);
-        cx.update_entity(&multi_buffer, |buffer, cx| {
-            for source in sources {
-                let line_count = source.read(cx).text_snapshot().line_count();
-                buffer.set_excerpts_for_path(
-                    vec![ExcerptRange::line_range(source, 0..line_count, cx)],
-                    cx,
-                );
-            }
-        });
-        let (editor, cx) =
-            cx.add_window_view(move |_, cx| Editor::for_multi_buffer(multi_buffer, cx));
-        cx.run_until_parked();
+        let mut model = multi_excerpt_model_fixture(excerpt_count);
+        let source = model.source.clone();
+        let (editor, cx) = model.open_editor();
         cx.refresh().expect("组合文档窗口应可刷新");
+        let mut has_inserted = false;
         group.bench_function(format!("{excerpt_count}"), |b| {
             b.iter(|| {
                 cx.update_entity(&source, |source, cx| {
-                    source
-                        .edit(
-                            [Edit::insert(ByteOffset::ZERO, "x").expect("插入编辑必须合法")],
-                            TransactionMetadata::default(),
-                            cx,
-                        )
-                        .expect("组合文档源编辑应成功");
+                    toggle_char_edit(source, 0, &mut has_inserted, cx);
                 });
                 cx.run_until_parked();
                 black_box(editor.entity_id());
@@ -239,55 +266,18 @@ fn multi_excerpt_edit_only(c: &mut Criterion) {
 fn multi_excerpt_model_edit_only(c: &mut Criterion) {
     let mut group = c.benchmark_group("editor/multi_excerpt_model_edit_only");
     for excerpt_count in MULTI_EXCERPT_COUNTS {
-        let mut cx = TestAppContext::build(TestDispatcher::new(1), None);
-        let sources = (0..excerpt_count)
-            .map(|index| {
-                let buffer = Buffer::from_text(
-                    cached_rust_document(EXCERPT_DOC_BYTES).to_string(),
-                    BufferConfig::default(),
-                )
-                .expect("基准文档应能创建 Buffer");
-                cx.new(|cx| {
-                    LanguageBuffer::new(
-                        buffer,
-                        Some(FileHandle::new(
-                            PathBuf::from(format!("src/f{index}.rs")),
-                            FileDiskState::Historic,
-                        )),
-                        language_registry(),
-                        cx,
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
-        let source = sources[0].clone();
-        let multi_buffer = cx.new(MultiBuffer::empty);
-        cx.update_entity(&multi_buffer, |buffer, cx| {
-            for source in sources {
-                let line_count = source.read(cx).text_snapshot().line_count();
-                buffer.set_excerpts_for_path(
-                    vec![ExcerptRange::line_range(source, 0..line_count, cx)],
-                    cx,
-                );
-            }
-        });
-        cx.run_until_parked();
-        cx.update_entity(&multi_buffer, |buffer, cx| {
+        let mut model = multi_excerpt_model_fixture(excerpt_count);
+        model.cx.update_entity(&model.multi_buffer, |buffer, cx| {
             let _ = buffer.snapshot(cx);
         });
+        let mut has_inserted = false;
         group.bench_function(format!("{excerpt_count}"), |b| {
             b.iter(|| {
-                cx.update_entity(&source, |source, cx| {
-                    source
-                        .edit(
-                            [Edit::insert(ByteOffset::ZERO, "x").expect("插入编辑必须合法")],
-                            TransactionMetadata::default(),
-                            cx,
-                        )
-                        .expect("组合文档源编辑应成功");
+                model.cx.update_entity(&model.source, |source, cx| {
+                    toggle_char_edit(source, 0, &mut has_inserted, cx);
                 });
-                cx.run_until_parked();
-                cx.update_entity(&multi_buffer, |buffer, cx| {
+                model.cx.run_until_parked();
+                model.cx.update_entity(&model.multi_buffer, |buffer, cx| {
                     black_box(buffer.snapshot(cx));
                 });
             });
@@ -300,43 +290,12 @@ fn multi_excerpt_model_edit_only(c: &mut Criterion) {
 fn multi_excerpt_idle_frame(c: &mut Criterion) {
     let mut group = c.benchmark_group("editor/multi_excerpt_idle_frame");
     for excerpt_count in MULTI_EXCERPT_COUNTS {
-        let mut cx = TestAppContext::build(TestDispatcher::new(1), None);
-        let sources = (0..excerpt_count)
-            .map(|index| {
-                let buffer = Buffer::from_text(
-                    cached_rust_document(EXCERPT_DOC_BYTES).to_string(),
-                    BufferConfig::default(),
-                )
-                .expect("基准文档应能创建 Buffer");
-                cx.new(|cx| {
-                    LanguageBuffer::new(
-                        buffer,
-                        Some(FileHandle::new(
-                            PathBuf::from(format!("src/f{index}.rs")),
-                            FileDiskState::Historic,
-                        )),
-                        language_registry(),
-                        cx,
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
-        let multi_buffer = cx.new(MultiBuffer::empty);
-        cx.update_entity(&multi_buffer, |buffer, cx| {
-            for source in sources {
-                let line_count = source.read(cx).text_snapshot().line_count();
-                buffer.set_excerpts_for_path(
-                    vec![ExcerptRange::line_range(source, 0..line_count, cx)],
-                    cx,
-                );
-            }
-        });
-        let (editor, cx) =
-            cx.add_window_view(move |_, cx| Editor::for_multi_buffer(multi_buffer, cx));
-        cx.run_until_parked();
+        let mut model = multi_excerpt_model_fixture(excerpt_count);
+        let (editor, cx) = model.open_editor();
         cx.refresh().expect("组合文档窗口应可刷新");
         group.bench_function(format!("{excerpt_count}"), |b| {
             b.iter(|| {
+                cx.update_entity(&editor, |_, cx| cx.notify());
                 cx.refresh().expect("组合文档空闲帧应可刷新");
                 black_box(editor.entity_id());
             });
@@ -355,46 +314,9 @@ fn multi_excerpt_scroll_frame(c: &mut Criterion) {
     group.measurement_time(Duration::from_secs(2));
     group.warm_up_time(Duration::from_secs(1));
     for excerpt_count in MULTI_EXCERPT_COUNTS {
-        let mut cx = TestAppContext::build(TestDispatcher::new(1), None);
-        let sources = (0..excerpt_count)
-            .map(|index| {
-                let buffer = Buffer::from_text(
-                    cached_rust_document(EXCERPT_DOC_BYTES).to_string(),
-                    BufferConfig::default(),
-                )
-                .expect("基准文档应能创建 Buffer");
-                cx.new(|cx| {
-                    LanguageBuffer::new(
-                        buffer,
-                        Some(FileHandle::new(
-                            PathBuf::from(format!("src/f{index}.rs")),
-                            FileDiskState::Historic,
-                        )),
-                        language_registry(),
-                        cx,
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
-        let multi_buffer = cx.new(MultiBuffer::empty);
-        cx.update_entity(&multi_buffer, |buffer, cx| {
-            for source in sources {
-                let line_count = source.read(cx).text_snapshot().line_count();
-                buffer.set_excerpts_for_path(
-                    vec![ExcerptRange::line_range(source, 0..line_count, cx)],
-                    cx,
-                );
-            }
-        });
-        let (editor, cx) =
-            cx.add_window_view(move |_, cx| Editor::for_multi_buffer(multi_buffer, cx));
-        cx.run_until_parked();
-        let origin = point(px(0.), px(0.));
-        let space = size(
-            AvailableSpace::Definite(px(1200.)),
-            AvailableSpace::Definite(px(800.)),
-        );
-        cx.draw(origin, space, |_, _cx| editor.clone().into_any_element());
+        let mut model = multi_excerpt_model_fixture(excerpt_count);
+        let (editor, cx) = model.open_editor();
+        cx.refresh().expect("组合文档初始帧应可刷新");
         // 先滚到底部：滚动帧在组合文档底部最容易暴露随位置或总规模增长的视口查询。
         cx.simulate_event(ScrollEvent {
             position: point(px(600.), px(400.)),
@@ -405,14 +327,19 @@ fn multi_excerpt_scroll_frame(c: &mut Criterion) {
         group.bench_function(format!("{excerpt_count}"), |b| {
             b.iter_custom(|iterations| {
                 let mut elapsed = Duration::ZERO;
-                for _ in 0..iterations {
+                for frame in 0..iterations {
+                    // 交替改变滚动方向，避免在较短组合文档上长期钳制于文首。
                     cx.simulate_event(ScrollEvent {
                         position: point(px(600.), px(400.)),
-                        delta: ScrollDelta::Pixels(point(px(0.), px(24.))),
+                        delta: ScrollDelta::Pixels(point(
+                            px(0.),
+                            px(if frame % 2 == 0 { 24. } else { -24. }),
+                        )),
                         ..Default::default()
                     });
                     let started = Instant::now();
-                    cx.draw(origin, space, |_, _cx| editor.clone().into_any_element());
+                    cx.update_entity(&editor, |_, cx| cx.notify());
+                    cx.refresh().expect("组合文档滚动帧应可刷新");
                     elapsed += started.elapsed();
                     black_box(editor.entity_id());
                 }
@@ -508,8 +435,8 @@ fn diff_scroll_frame_scenarios(
             (scenario == "large_addition").then(|| diff_scroll_documents(8, 32));
         for (staging, staged) in [("staged", true), ("unstaged", false)] {
             for file_count in file_counts.iter().copied() {
-                let mut cx = TestAppContext::build(TestDispatcher::new(1), None);
-                let language_registry = language_registry();
+                let mut cx = new_test_app_context();
+                let language_registry = shared_language_registry();
                 let files = (0..file_count)
                     .map(|index| {
                         let (base_text, working_text, windows) = small_file_documents
@@ -586,12 +513,7 @@ fn diff_scroll_frame_scenarios(
                     cx.add_window_view(move |_, cx| Editor::for_multi_buffer(multi_buffer, cx));
                 cx.run_until_parked();
 
-                let origin = point(px(0.), px(0.));
-                let space = size(
-                    AvailableSpace::Definite(px(1200.)),
-                    AvailableSpace::Definite(px(800.)),
-                );
-                cx.draw(origin, space, |_, _cx| editor.clone().into_any_element());
+                cx.refresh().expect("diff 滚动初始帧应可刷新");
                 cx.simulate_event(ScrollEvent {
                     position: point(px(600.), px(400.)),
                     delta: large_addition_row.map_or_else(
@@ -602,7 +524,7 @@ fn diff_scroll_frame_scenarios(
                 });
                 cx.run_until_parked();
                 if large_addition_row.is_some() {
-                    cx.draw(origin, space, |_, _cx| editor.clone().into_any_element());
+                    cx.refresh().expect("diff 大新增块定位帧应可刷新");
                 }
                 group.bench_function(
                     format!("{scenario}/{staging}/{file_count}/render_only"),
@@ -619,7 +541,8 @@ fn diff_scroll_frame_scenarios(
                                     ..Default::default()
                                 });
                                 let started = Instant::now();
-                                cx.draw(origin, space, |_, _cx| editor.clone().into_any_element());
+                                cx.update_entity(&editor, |_, cx| cx.notify());
+                                cx.refresh().expect("diff 滚动渲染帧应可刷新");
                                 elapsed += started.elapsed();
                                 black_box(editor.entity_id());
                             }
@@ -642,7 +565,7 @@ fn diff_scroll_frame_scenarios(
                                     )),
                                     ..Default::default()
                                 });
-                                cx.draw(origin, space, |_, _cx| editor.clone().into_any_element());
+                                cx.refresh().expect("diff 输入到绘制帧应可刷新");
                                 elapsed += started.elapsed();
                                 black_box(editor.entity_id());
                             }
@@ -662,18 +585,14 @@ fn diff_scroll_frame_scenarios(
                                         delta: ScrollDelta::Lines(point(0., 1_000_000.)),
                                         ..Default::default()
                                     });
-                                    cx.draw(origin, space, |_, _cx| {
-                                        editor.clone().into_any_element()
-                                    });
+                                    cx.refresh().expect("回到顶部帧应可刷新");
                                     let started = Instant::now();
                                     cx.simulate_event(ScrollEvent {
                                         position: point(px(600.), px(400.)),
                                         delta: ScrollDelta::Lines(point(0., -(target_row as f32))),
                                         ..Default::default()
                                     });
-                                    cx.draw(origin, space, |_, _cx| {
-                                        editor.clone().into_any_element()
-                                    });
+                                    cx.refresh().expect("跳转到目标区域帧应可刷新");
                                     elapsed += started.elapsed();
                                     black_box((editor.entity_id(), target_row));
                                 }
@@ -688,7 +607,7 @@ fn diff_scroll_frame_scenarios(
                         ..Default::default()
                     });
                     cx.run_until_parked();
-                    cx.draw(origin, space, |_, _cx| editor.clone().into_any_element());
+                    cx.refresh().expect("gutter 悬停帧应可刷新");
                     group.bench_function(
                         format!("{scenario}/{staging}/{file_count}/gutter_hover_scroll"),
                         |b| {
@@ -704,9 +623,7 @@ fn diff_scroll_frame_scenarios(
                                         )),
                                         ..Default::default()
                                     });
-                                    cx.draw(origin, space, |_, _cx| {
-                                        editor.clone().into_any_element()
-                                    });
+                                    cx.refresh().expect("gutter 悬停滚动帧应可刷新");
                                     elapsed += started.elapsed();
                                     black_box(editor.entity_id());
                                 }
@@ -726,52 +643,15 @@ fn diff_scroll_frame_scenarios(
 fn multi_excerpt_edit_frame(c: &mut Criterion) {
     let mut group = c.benchmark_group("editor/multi_excerpt_edit_frame");
     for excerpt_count in MULTI_EXCERPT_COUNTS {
-        let mut cx = TestAppContext::build(TestDispatcher::new(1), None);
-        let sources = (0..excerpt_count)
-            .map(|index| {
-                let buffer = Buffer::from_text(
-                    cached_rust_document(EXCERPT_DOC_BYTES).to_string(),
-                    BufferConfig::default(),
-                )
-                .expect("基准文档应能创建 Buffer");
-                cx.new(|cx| {
-                    LanguageBuffer::new(
-                        buffer,
-                        Some(FileHandle::new(
-                            PathBuf::from(format!("src/f{index}.rs")),
-                            FileDiskState::Historic,
-                        )),
-                        language_registry(),
-                        cx,
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
-        let source = sources[0].clone();
-        let multi_buffer = cx.new(MultiBuffer::empty);
-        cx.update_entity(&multi_buffer, |buffer, cx| {
-            for source in sources {
-                let line_count = source.read(cx).text_snapshot().line_count();
-                buffer.set_excerpts_for_path(
-                    vec![ExcerptRange::line_range(source, 0..line_count, cx)],
-                    cx,
-                );
-            }
-        });
-        let (editor, cx) =
-            cx.add_window_view(move |_, cx| Editor::for_multi_buffer(multi_buffer, cx));
-        cx.run_until_parked();
+        let mut model = multi_excerpt_model_fixture(excerpt_count);
+        let source = model.source.clone();
+        let (editor, cx) = model.open_editor();
         cx.refresh().expect("组合文档窗口应可刷新");
+        let mut has_inserted = false;
         group.bench_function(format!("{excerpt_count}"), |b| {
             b.iter(|| {
                 cx.update_entity(&source, |source, cx| {
-                    source
-                        .edit(
-                            [Edit::insert(ByteOffset::ZERO, "x").expect("插入编辑必须合法")],
-                            TransactionMetadata::default(),
-                            cx,
-                        )
-                        .expect("组合文档源编辑应成功");
+                    toggle_char_edit(source, 0, &mut has_inserted, cx);
                 });
                 cx.run_until_parked();
                 cx.refresh().expect("组合文档编辑帧应可刷新");

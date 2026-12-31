@@ -44,11 +44,15 @@ impl SearchQuery {
                 )
             })
             .transpose()?;
+        let literal_regex = (!self.regex && (self.case_sensitive || self.query.is_ascii()))
+            .then(|| build_literal_bytes_regex(&self.query, self.case_sensitive))
+            .transpose()?;
         let folded_query = (!self.regex && !self.case_sensitive)
             .then(|| self.query.chars().flat_map(char::to_lowercase).collect());
         Ok(PreparedSearchQuery {
             query: self.clone(),
             regex,
+            literal_regex,
             folded_query,
         })
     }
@@ -70,6 +74,7 @@ impl SearchQuery {
 pub struct PreparedSearchQuery {
     query: SearchQuery,
     regex: Option<regex_bytes::Regex>,
+    literal_regex: Option<regex_bytes::Regex>,
     folded_query: Option<String>,
 }
 
@@ -99,14 +104,16 @@ impl PreparedSearchQuery {
             )
             .map(SearchQueryResult::Regex)
         } else {
-            search_in_text(
+            let options = SearchOptions::new()
+                .with_case_sensitive(self.query.case_sensitive)
+                .with_whole_word(self.query.whole_word);
+            search_in_text_with_prepared_literal(
                 text,
                 version,
                 word_boundary,
                 &self.query.query,
-                SearchOptions::new()
-                    .with_case_sensitive(self.query.case_sensitive)
-                    .with_whole_word(self.query.whole_word),
+                self.literal_regex.as_ref(),
+                options,
             )
             .map(SearchQueryResult::Literal)
         }
@@ -193,6 +200,7 @@ impl SearchOptions {
         self.range
     }
 
+    #[cfg(test)]
     pub(crate) const fn is_case_sensitive(self) -> bool {
         self.case_sensitive
     }
@@ -350,6 +358,7 @@ impl<O: Copy> SearchResultSet<O> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn search_in_text<T: TextRead>(
     storage: &T,
     version: BufferVersion,
@@ -360,14 +369,45 @@ pub(crate) fn search_in_text<T: TextRead>(
     if query.is_empty() {
         return Err(SearchError::EmptyQuery);
     }
+    let compiled = (options.is_case_sensitive() || query.is_ascii())
+        .then(|| build_literal_bytes_regex(query, options.is_case_sensitive()))
+        .transpose()?;
+    search_in_text_with_prepared_literal(
+        storage,
+        version,
+        word_boundary,
+        query,
+        compiled.as_ref(),
+        options,
+    )
+}
+
+fn search_in_text_with_prepared_literal<T: TextRead>(
+    storage: &T,
+    version: BufferVersion,
+    word_boundary: WordBoundaryPolicy,
+    query: &str,
+    literal_regex: Option<&regex_bytes::Regex>,
+    options: SearchOptions,
+) -> SearchTextResult<SearchResult> {
+    if query.is_empty() {
+        return Err(SearchError::EmptyQuery);
+    }
 
     let search_range = resolve_search_range(storage, options.range())?;
     validate_search_range(storage, search_range)?;
 
-    let matches = if options.is_case_sensitive() {
-        find_case_sensitive_matches_streaming(storage, word_boundary, search_range, query, options)?
+    let matches = if let Some(literal_regex) = literal_regex {
+        find_literal_matches_streaming_with_regex(
+            storage,
+            word_boundary,
+            search_range,
+            query.len(),
+            literal_regex,
+            options,
+        )?
     } else {
-        // 大小写不敏感：流式 chunks 扫描 + 滑动折叠窗口，**不物化整个 haystack**。
+        // 非 ASCII 大小写不敏感：流式 chunks 扫描 + 滑动折叠窗口，**不物化整个 haystack**。
         find_case_insensitive_matches_streaming(
             storage,
             word_boundary,
@@ -644,61 +684,88 @@ fn validate_search_range<T: TextRead>(storage: &T, range: TextRange) -> SearchTe
     Ok(())
 }
 
-fn find_case_sensitive_matches_streaming<T: TextRead>(
+fn build_literal_bytes_regex(
+    query: &str,
+    case_sensitive: bool,
+) -> SearchTextResult<regex_bytes::Regex> {
+    regex_bytes::RegexBuilder::new(&regex::escape(query))
+        .case_insensitive(!case_sensitive)
+        .unicode(false)
+        .build()
+        .map_err(|error| SearchError::InvalidRegex {
+            pattern: query.to_string(),
+            message: error.to_string(),
+        })
+}
+
+/// 256 KiB 滑动窗口 + 预编译纯字节匹配器，覆盖大小写敏感字面量与纯 ASCII 大小写不敏感字面量。
+///
+/// 相比逐个 ~128 B Rope chunk 拼接并反复初始化 `str::find` 或逐字符 Unicode 折叠，
+/// 在大窗口上批量扫描可以直接命中 `regex` 内部的 SIMD 字面量加速路径。
+fn find_literal_matches_streaming_with_regex<T: TextRead>(
     storage: &T,
     word_boundary: WordBoundaryPolicy,
     search_range: TextRange,
-    query: &str,
+    query_len: usize,
+    literal_regex: &regex_bytes::Regex,
     options: SearchOptions,
 ) -> SearchTextResult<Vec<SearchMatch>> {
+    const WINDOW_SIZE: usize = 256 * 1024;
+
+    let overlap = query_len.saturating_sub(1);
+    let target_window = WINDOW_SIZE.max(query_len);
+    let mut buf: Vec<u8> = Vec::with_capacity(target_window + overlap);
+    let mut buf_start = search_range.start().get();
+    let mut last_reported_end = buf_start;
     let mut matches = Vec::new();
-    let mut carry = String::new();
-    let mut scratch = String::new();
-    let mut chunk_start = search_range.start().get();
-    let mut next_allowed_start = chunk_start;
-    let carry_limit = query.len().saturating_sub(1);
 
-    for chunk in storage.chunks(search_range)? {
-        let (scan_base, scan) = if carry.is_empty() {
-            (chunk_start, chunk)
-        } else {
-            scratch.clear();
-            scratch.push_str(&carry);
-            scratch.push_str(chunk);
-            (chunk_start - carry.len(), scratch.as_str())
-        };
+    let mut chunks = storage.chunks(search_range)?;
+    let mut chunks_exhausted = false;
 
-        let mut search_from = 0usize;
-        while search_from <= scan.len() {
-            let Some(relative_byte_start) = scan[search_from..].find(query) else {
-                break;
-            };
-            let byte_start = search_from + relative_byte_start;
-            let byte_end = byte_start + query.len();
-            let absolute_start = scan_base + byte_start;
-            let absolute_end = scan_base + byte_end;
-
-            if absolute_end <= chunk_start || absolute_start < next_allowed_start {
-                search_from = next_char_boundary_after(scan, byte_start);
-                continue;
-            }
-
-            let range = text_range(
-                ByteOffset::new(absolute_start),
-                ByteOffset::new(absolute_end),
-            )?;
-
-            if passes_whole_word_filter(storage, word_boundary, range, options)? {
-                matches.push(SearchMatch::new(matches.len(), range));
-                next_allowed_start = absolute_end;
-                search_from = byte_end;
-            } else {
-                search_from = next_char_boundary_after(scan, byte_start);
+    loop {
+        while buf.len() < target_window {
+            match chunks.next() {
+                Some(chunk) => buf.extend_from_slice(chunk.as_bytes()),
+                None => {
+                    chunks_exhausted = true;
+                    break;
+                }
             }
         }
 
-        carry_suffix(&mut carry, scan, carry_limit);
-        chunk_start += chunk.len();
+        if buf.len() < query_len {
+            break;
+        }
+
+        let mut search_from = 0usize;
+        while let Some(m) = literal_regex.find_at(&buf, search_from) {
+            let abs_start = buf_start + m.start();
+            let abs_end = buf_start + m.end();
+
+            if abs_start < last_reported_end {
+                search_from = (last_reported_end - buf_start).max(m.start() + 1);
+                continue;
+            }
+
+            let range = text_range(ByteOffset::new(abs_start), ByteOffset::new(abs_end))?;
+            if passes_whole_word_filter(storage, word_boundary, range, options)? {
+                matches.push(SearchMatch::new(matches.len(), range));
+                last_reported_end = abs_end;
+                search_from = m.end();
+            } else {
+                search_from = m.start() + 1;
+            }
+        }
+
+        if chunks_exhausted {
+            break;
+        }
+
+        let trim = buf.len().saturating_sub(overlap);
+        if trim > 0 {
+            buf_start += trim;
+            buf.drain(..trim);
+        }
     }
 
     Ok(matches)
@@ -853,19 +920,6 @@ fn text_range(start: ByteOffset, end: ByteOffset) -> SearchTextResult<TextRange>
             detail: format!("生成了反向区间：start（{start:?}）> end（{end:?}）"),
         })
     })
-}
-
-fn carry_suffix(carry: &mut String, text: &str, max_bytes: usize) {
-    carry.clear();
-    if max_bytes == 0 || text.is_empty() {
-        return;
-    }
-
-    let mut start = text.len().saturating_sub(max_bytes);
-    while start < text.len() && !text.is_char_boundary(start) {
-        start += 1;
-    }
-    carry.push_str(&text[start..]);
 }
 
 fn next_char_boundary_after(text: &str, offset: usize) -> usize {

@@ -1439,6 +1439,10 @@ impl DisplayMap {
         self.snapshot = Some(snapshot);
     }
 
+    pub(crate) fn has_folded_files(&self) -> bool {
+        !self.folded_files.is_empty()
+    }
+
     pub(crate) fn is_file_folded(&self, path: &Path) -> bool {
         self.folded_files.contains(path)
     }

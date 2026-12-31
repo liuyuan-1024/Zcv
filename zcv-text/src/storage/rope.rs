@@ -306,11 +306,18 @@ fn push_str(tree: &mut SumTree<Chunk>, mut text: &str) {
             text = &text[take..];
         }
     }
-    while !text.is_empty() {
-        let (head, tail) = split_chunk_prefix(text);
-        tree.push(Chunk::new(head), ());
-        text = tail;
-    }
+    // 通过 SumTree::extend 批量填充叶节点，避免逐块 push 反复分配单元素临时树并沿右脊柱重建节点。
+    tree.extend(
+        std::iter::from_fn(|| {
+            if text.is_empty() {
+                return None;
+            }
+            let (head, tail) = split_chunk_prefix(text);
+            text = tail;
+            Some(Chunk::new(head))
+        }),
+        (),
+    );
 }
 
 /// 合并拼接点上两个过短的相邻块，避免频繁编辑产生大量碎片叶子。

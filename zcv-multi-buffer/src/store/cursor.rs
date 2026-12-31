@@ -311,12 +311,16 @@ impl<'a> MultiBufferCursor<'a> {
             Some(DiffTransform::BufferContent { .. })
         ) && self.excerpts.start().text.len > at.input_text.len
         {
-            let prefix = input_range_summary(
-                self.excerpts_tree,
-                &self.sources,
-                at.input_offset,
-                ExcerptOffset::new(self.excerpts.start().text.len),
-            );
+            let prefix = if at.input_offset.get() == 0 {
+                self.excerpts.start().text
+            } else {
+                input_range_summary(
+                    self.excerpts_tree,
+                    &self.sources,
+                    at.input_offset,
+                    ExcerptOffset::new(self.excerpts.start().text.len),
+                )
+            };
             at.bytes += prefix.len;
             at.chars += prefix.chars;
             at.utf16 += prefix.len_utf16;
@@ -751,7 +755,12 @@ pub(super) fn input_range_summary<S: SourceTexts + ?Sized>(
         }
     }
     if end.get() == excerpts.summary().text.len {
-        summary += cursor.suffix().summary().text;
+        let total_count = excerpts.summary().count;
+        if cursor.start().count < total_count {
+            summary += cursor
+                .summary::<_, ExcerptSummary>(&ExcerptIndex(total_count), Bias::Right)
+                .text;
+        }
         return summary;
     }
     let mut end_cursor = excerpts.cursor::<ExcerptSummary>(());
@@ -759,8 +768,7 @@ pub(super) fn input_range_summary<S: SourceTexts + ?Sized>(
     let end_index = end_cursor.start().count;
     if cursor.start().count < end_index {
         summary += cursor
-            .slice(&ExcerptIndex(end_index), Bias::Right)
-            .summary()
+            .summary::<_, ExcerptSummary>(&ExcerptIndex(end_index), Bias::Right)
             .text;
     }
     if let Some(excerpt) = end_cursor.item() {

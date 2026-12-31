@@ -537,11 +537,13 @@ impl Editor {
     }
 
     pub fn is_buffer_folded(&self, buffer_id: BufferId, cx: &App) -> bool {
+        if !self.display_map.read(cx).has_folded_files() {
+            return false;
+        }
         self.display_snapshot(cx)
             .buffer_snapshot()
-            .excerpts()
-            .find(|excerpt| excerpt.buffer_id() == buffer_id)
-            .is_some_and(|excerpt| self.is_file_folded(excerpt.file_path(), cx))
+            .file_path_for_buffer(buffer_id)
+            .is_some_and(|path| self.is_file_folded(path, cx))
     }
 
     pub fn set_path_order(&mut self, order: PathOrder, cx: &mut Context<Self>) {

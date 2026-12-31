@@ -110,6 +110,7 @@ impl TabSnapshot {
             snapshot: self,
             row: None,
             line_text: None,
+            tab_width: None,
         }
     }
 
@@ -175,6 +176,14 @@ impl TabSnapshot {
         self.version
     }
 
+    fn tab_width_for_content(&self, line: Line, content: &str) -> usize {
+        if content.as_bytes().contains(&b'\t') {
+            self.tab_width_at(line).get()
+        } else {
+            1
+        }
+    }
+
     /// Fold 点转换成 Tab 点。Fold 列是输出字节列，Tab 列是展开后的显示列。
     pub(crate) fn fold_point_to_tab_point(&self, point: FoldPoint) -> TabPoint {
         let line = Line::new(point.row());
@@ -188,7 +197,7 @@ impl TabSnapshot {
             content,
             0,
             point.column().min(content.len()),
-            self.tab_width_at(line).get(),
+            self.tab_width_for_content(line, content),
         );
         let tab_point = TabPoint::new(point.row(), column);
         debug_assert_eq!(
@@ -213,24 +222,26 @@ impl TabSnapshot {
                 content,
                 0,
                 point.column(),
-                self.tab_width_at(line).get(),
+                self.tab_width_for_content(line, content),
                 bias,
             ),
         )
     }
 }
 
-/// 把 Fold 投影字符列转换为字节列与展开后的显示列；同一查询内只保留当前行文本。
+/// 把 Fold 投影字符列转换为字节列与展开后的显示列；同一查询内只保留当前行文本与 Tab 宽度。
 pub(crate) struct TabPointCursor<'a> {
     snapshot: &'a TabSnapshot,
     row: Option<usize>,
     line_text: Option<Cow<'a, str>>,
+    tab_width: Option<usize>,
 }
 
 impl TabPointCursor<'_> {
     pub(super) fn reset(&mut self) {
         self.row = None;
         self.line_text = None;
+        self.tab_width = None;
     }
 
     pub(super) fn map(&mut self, point: ProjectedPoint) -> TabPointMapping {
@@ -244,6 +255,7 @@ impl TabPointCursor<'_> {
         if self.row != Some(row) {
             self.row = Some(row);
             self.line_text = self.snapshot.line_text(Line::new(row));
+            self.tab_width = None;
         }
         let Some(text) = self.line_text.as_deref() else {
             return TabPointMapping {
@@ -253,15 +265,17 @@ impl TabPointCursor<'_> {
         };
         let content = line_content(text);
         let fold_byte_column = byte_after_chars(content, point.column().get());
+        let tab_width = if content.as_bytes().contains(&b'\t') {
+            *self
+                .tab_width
+                .get_or_insert_with(|| self.snapshot.tab_width_at(Line::new(row)).get())
+        } else {
+            1
+        };
         TabPointMapping {
             point: TabPoint::new(
                 row,
-                display_column_for_byte(
-                    content,
-                    0,
-                    fold_byte_column,
-                    self.snapshot.tab_width_at(Line::new(row)).get(),
-                ),
+                display_column_for_byte(content, 0, fold_byte_column, tab_width),
             ),
             fold_byte_column,
         }

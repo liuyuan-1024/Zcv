@@ -11,6 +11,23 @@ impl MultiBufferSnapshot {
         self.file_sources.iter().map(|(id, _)| *id)
     }
 
+    /// 按逻辑 Buffer 身份查询源文件物理路径，不构造输出坐标快照。
+    pub fn file_path_for_buffer(&self, buffer_id: BufferId) -> Option<&Path> {
+        if let Some(source) = self.file_sources.get(&buffer_id) {
+            let mut cursor = self.excerpts.cursor::<ExcerptSummary>(());
+            cursor.seek(&source.path, Bias::Left);
+            if let Some(excerpt) = cursor.item()
+                && excerpt.buffer_id == buffer_id
+            {
+                return Some(excerpt.file_path.as_path());
+            }
+        }
+        self.excerpts
+            .iter()
+            .find(|excerpt| excerpt.buffer_id == buffer_id)
+            .map(|excerpt| excerpt.file_path.as_path())
+    }
+
     /// 逻辑窗口覆盖的源行（从零开始，右端不含）与源总行数。删除侧不占源行。
     pub fn excerpt_lines(&self, excerpt: &ExcerptSnapshot) -> (Range<usize>, usize) {
         let text = &self

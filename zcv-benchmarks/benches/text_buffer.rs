@@ -18,9 +18,11 @@ fn buffers(c: &mut Criterion) {
         let text = cached_rust_document(size);
         group.throughput(Throughput::Bytes(text.len() as u64));
         group.bench_with_input(BenchmarkId::from_parameter(text.len()), &text, |b, text| {
-            b.iter(|| {
-                Buffer::from_text(black_box(text.to_string()), BufferConfig::default()).unwrap()
-            });
+            b.iter_batched(
+                || text.to_string(),
+                |owned| Buffer::from_text(black_box(owned), BufferConfig::default()).unwrap(),
+                BatchSize::LargeInput,
+            );
         });
     }
 
@@ -32,7 +34,13 @@ fn editing(c: &mut Criterion) {
 
     for size in DOCUMENT_SIZES {
         let text = cached_rust_document(size);
-        let offset = ByteOffset::new(text.len() / 2);
+        let initial_snapshot = Buffer::from_text(text.to_string(), BufferConfig::default())
+            .unwrap()
+            .snapshot();
+        // 语料包含多字节 UTF-8 字符，取中间行行首保证落在合法字符边界。
+        let offset = initial_snapshot
+            .line_start_byte(Line::new(initial_snapshot.line_count() / 2))
+            .unwrap();
         group.throughput(Throughput::Bytes("let inserted = true;\n".len() as u64));
         group.bench_with_input(BenchmarkId::from_parameter(text.len()), &text, |b, text| {
             b.iter_batched(
@@ -46,7 +54,7 @@ fn editing(c: &mut Criterion) {
                         .unwrap();
                     black_box(buffer.version());
                 },
-                BatchSize::SmallInput,
+                BatchSize::LargeInput,
             );
         });
     }
@@ -153,10 +161,14 @@ fn long_lines(c: &mut Criterion) {
         .snapshot();
     group.throughput(Throughput::Bytes(text.len() as u64));
     group.bench_function("create", |b| {
-        b.iter(|| {
-            Buffer::from_text(black_box(text.clone()), BufferConfig::default())
-                .expect("长行文档应能创建")
-        });
+        b.iter_batched(
+            || text.clone(),
+            |owned| {
+                Buffer::from_text(black_box(owned), BufferConfig::default())
+                    .expect("长行文档应能创建")
+            },
+            BatchSize::LargeInput,
+        );
     });
 
     let positions = [0, rows / 2, rows - 1].map(|row| {
@@ -199,7 +211,11 @@ fn replace_all(c: &mut Criterion) {
                     let result = query
                         .search(snapshot, WordBoundaryPolicy::default())
                         .expect("搜索应成功");
-                    black_box(result.matches().len());
+                    let edits: Vec<Edit> = result
+                        .ranges()
+                        .map(|range| Edit::replace(range, "render_document_v2"))
+                        .collect();
+                    black_box(edits.len());
                 });
             },
         );

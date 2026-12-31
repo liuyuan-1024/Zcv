@@ -19,16 +19,21 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
 
 use gpui::{
     App, AppContext as _, Application, AsyncApp, Bounds, Context, DispatchPhase, Entity,
     IntoElement, PlatformInput, Render, ScrollDelta, ScrollEvent, Window, WindowBounds,
     WindowHandle, WindowOptions, point, px, size,
 };
+
+#[path = "common/language.rs"]
+mod language;
+
+use language::shared_language_registry;
 use zcv_assets::Assets;
 use zcv_buffer_diff::{BufferDiff, BufferDiffInput};
 use zcv_editor::Editor;
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer};
 use zcv_multi_buffer::{DiffExcerptRanges, DiffFile, MultiBuffer};
 use zcv_text::{Buffer, BufferConfig};
 
@@ -91,10 +96,7 @@ fn build_editor(
     initial: usize,
     staged: bool,
 ) -> (Entity<Editor>, Vec<DiffFile>) {
-    let registry = Arc::new(LanguageRegistry::with_grammars(
-        zcv_grammars::builtin_grammars(),
-        zcv_grammars::query,
-    ));
+    let registry = shared_language_registry();
     let base = (0..ROWS_PER_FILE)
         .map(|row| format!("old\t{row} {}\n", "中文 abcdefghij ".repeat(20)))
         .collect::<String>();

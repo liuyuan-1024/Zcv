@@ -1,6 +1,47 @@
 # zcv-benchmarks
 
-固定文本与组合规模，测量文本、显示投影和编辑帧的 CPU 成本。基准不能代替原生窗口的帧率验证。
+固定文本与组合规模，测量文本、显示投影和编辑帧的 CPU 与内存成本。基准不能代替原生窗口的帧率验证。
+
+## 快速开始
+
+### Criterion CPU 基准
+
+- `zcv-benchmarks`：`text_buffer`、`language_highlighting`、`multi_buffer`、`editor_display`
+- `zcv-text`：`insertion_index`、`history_index`
+
+```bash
+# 运行单个基准文件（--offline 避免联网检查）
+cargo bench --offline -p zcv-benchmarks --bench text_buffer
+cargo bench --offline -p zcv-benchmarks --bench language_highlighting
+cargo bench --offline -p zcv-benchmarks --bench multi_buffer
+cargo bench --offline -p zcv-benchmarks --bench editor_display
+cargo bench --offline -p zcv-text --bench insertion_index
+
+# 按名称过滤并快速采样
+cargo bench --offline -p zcv-benchmarks --bench text_buffer -- 'text_buffer/create' --quick
+
+# 保存与对比基线
+cargo bench --offline -p zcv-benchmarks --bench text_buffer -- --save-baseline before
+cargo bench --offline -p zcv-benchmarks --bench text_buffer -- --baseline before
+```
+
+### 内存与分配基准
+
+```bash
+# 运行全量内存基准（结果默认写入 .performance/memory/current.json）
+cargo bench --offline -p zcv-benchmarks --bench memory
+
+# 按子串过滤单个或部分场景
+cargo bench --offline -p zcv-benchmarks --bench memory -- text_buffer/create
+
+# 自定义输出目录与标签名
+ZCV_MEMORY_BENCHMARK_HOME=.performance/memory ZCV_MEMORY_BENCHMARK_LABEL=before \
+  cargo bench --offline -p zcv-benchmarks --bench memory
+
+# zcv-text 底层索引分配计数
+cargo bench --offline -p zcv-text --bench insertion_index_allocations
+cargo bench --offline -p zcv-text --bench history_index_allocations
+```
 
 ## 组合文档滚动
 

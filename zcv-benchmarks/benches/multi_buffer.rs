@@ -1,30 +1,29 @@
-use std::hint::black_box;
+use std::{hint::black_box, path::PathBuf, time::Duration};
 
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use std::{path::PathBuf, sync::Arc, time::Duration};
-use zcv_language::{FileDiskState, FileHandle, LanguageBuffer, LanguageRegistry};
+use gpui::{AppContext as _, Entity, TestAppContext};
 
-use gpui::{AppContext as _, TestAppContext, TestDispatcher};
 mod common;
+#[path = "common/language.rs"]
+mod language;
+#[path = "common/test_app.rs"]
+mod test_app;
 
 use common::cached_rust_document;
+use language::shared_language_registry;
+use test_app::new_test_app_context;
+use zcv_language::{FileDiskState, FileHandle, LanguageBuffer};
 use zcv_multi_buffer::{ExcerptRange, MultiBuffer, MultiBufferSnapshot};
-use zcv_text::{Buffer, BufferConfig, ByteOffset, Line};
-
-fn language_registry() -> Arc<LanguageRegistry> {
-    Arc::new(LanguageRegistry::with_grammars(
-        zcv_grammars::builtin_grammars(),
-        zcv_grammars::query,
-    ))
-}
+use zcv_text::{Buffer, BufferConfig, ByteOffset, Line, TextRange};
 
 const SOURCE_COUNTS: [usize; 2] = [2, 16];
 const SOURCE_BYTES: usize = 1024 * 1024;
 
 fn projection_setup(
     source_count: usize,
-) -> (TestAppContext, gpui::Entity<MultiBuffer>, Vec<ExcerptRange>) {
-    let mut cx = TestAppContext::build(TestDispatcher::new(1), None);
+) -> (TestAppContext, Entity<MultiBuffer>, Vec<ExcerptRange>) {
+    let mut cx = new_test_app_context();
+    let registry = shared_language_registry();
     let sources = (0..source_count)
         .map(|index| {
             let buffer = Buffer::from_text(
@@ -39,7 +38,7 @@ fn projection_setup(
                         PathBuf::from(format!("src/source_{index}.rs")),
                         FileDiskState::Historic,
                     )),
-                    language_registry(),
+                    registry.clone(),
                     cx,
                 )
             })
@@ -91,9 +90,9 @@ fn materialize_excerpts(c: &mut Criterion) {
 
 /// 模拟 diff 将一个源切成大量连续片段后，视口内语法候选的范围投影。
 fn source_range_fixture(source_count: usize) -> MultiBufferSnapshot {
-    let mut cx = TestAppContext::build(TestDispatcher::new(1), None);
+    let mut cx = new_test_app_context();
     let multi_buffer = cx.new(MultiBuffer::empty);
-    let registry = language_registry();
+    let registry = shared_language_registry();
     for index in 0..source_count {
         let source = cx.new(|cx| {
             LanguageBuffer::new(
@@ -106,12 +105,17 @@ fn source_range_fixture(source_count: usize) -> MultiBufferSnapshot {
                 cx,
             )
         });
-        let excerpts = cx.read(|cx| {
-            (0..512)
-                .step_by(4)
-                .map(|line| ExcerptRange::line_range(source.clone(), line..line + 4, cx))
-                .collect()
-        });
+        let excerpts = (0..512)
+            .step_by(4)
+            .map(|line| {
+                // 每行 `"let value = 1;\n"` 固定 15 字节；使用首尾相接的字节区间，
+                // 模拟 diff 投影中同一源被切分为连续源片段的场景（`line_range` 会去掉末尾 `\n`）。
+                let range =
+                    TextRange::new(ByteOffset::new(line * 15), ByteOffset::new((line + 4) * 15))
+                        .unwrap();
+                ExcerptRange::new(source.clone(), range, Vec::new())
+            })
+            .collect();
         cx.update_entity(&multi_buffer, |multi_buffer, cx| {
             multi_buffer.set_excerpts_for_path(excerpts, cx);
         });
@@ -127,7 +131,13 @@ fn source_range_projection(c: &mut Criterion) {
     for source_count in [2, 16, 64] {
         let snapshot = source_range_fixture(source_count);
         for (position, file) in [("first", 0), ("last", source_count - 1)] {
-            let output_line = file * 512 + 384;
+            let target_path = PathBuf::from(format!("src/source_{file:03}.rs"));
+            let output_line = snapshot
+                .excerpts()
+                .filter(|excerpt| excerpt.path() == target_path)
+                .nth(96)
+                .expect("目标文件应有足够的连续片段")
+                .output_start_line();
             let output_offset = snapshot.line_start_byte(Line::new(output_line)).unwrap();
             let source = snapshot.source_at(output_offset).unwrap();
             let start = source.source_offset().get();

@@ -15,6 +15,7 @@ use zcv_theme::{color, scale};
 use zcv_ui::{Button, ButtonSize, ButtonStyle, Checkbox, Surface, SvgIcon, Text};
 
 use super::DiffView;
+use zcv_i18n::{fmt, key, t};
 
 const EXPAND_STEP: usize = 10;
 
@@ -102,13 +103,13 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
             .gap(scale::S2);
         let compact = n <= EXPAND_STEP;
         let title = if compact {
-            format!("展开 {n} 行")
+            fmt::version_control::expand_lines(cx, n)
         } else if gap.start == 0 {
-            format!("展开至顶部 ({n} 行)")
+            fmt::version_control::expand_to_top(cx, n)
         } else if gap.end == gap.total {
-            format!("展开至末尾 ({n} 行)")
+            fmt::version_control::expand_to_bottom(cx, n)
         } else {
-            format!("展开全部 ({n} 行)")
+            fmt::version_control::expand_all_lines(cx, n)
         };
         let all = button(
             "expand-all",
@@ -116,7 +117,7 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
             title,
             gap.start..gap.end,
         );
-        let hint = format!("展开隐藏的 {n} 行");
+        let hint = fmt::version_control::expand_hidden_lines(cx, n);
         if compact {
             return Some(bar.child(all.label(hint)).into_any_element());
         }
@@ -126,10 +127,10 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
                 button(
                     "expand-down",
                     Some("icons/expand_down.svg"),
-                    format!("{EXPAND_STEP} 行"),
+                    fmt::version_control::step_lines(cx, EXPAND_STEP),
                     down,
                 )
-                .label(format!("向下展开 {EXPAND_STEP} 行")),
+                .label(fmt::version_control::expand_down_lines(cx, EXPAND_STEP)),
             );
         }
         if gap.end < gap.total {
@@ -138,21 +139,27 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
                 button(
                     "expand-up",
                     Some("icons/expand_up.svg"),
-                    format!("{EXPAND_STEP} 行"),
+                    fmt::version_control::step_lines(cx, EXPAND_STEP),
                     up,
                 )
-                .label(format!("向上展开 {EXPAND_STEP} 行")),
+                .label(fmt::version_control::expand_up_lines(cx, EXPAND_STEP)),
             );
         }
         let (scope, found) = scope_expansion(snapshot, excerpt, gap);
         let scope_hint = if found {
-            "补齐边界所在的最内层函数或类型".to_owned()
+            t(cx, key::version_control::EXPAND_SCOPE_TOOLTIP).to_owned()
         } else {
-            format!("没有可用的语法作用域，将展开 {EXPAND_STEP} 行")
+            fmt::version_control::expand_scope_fallback_tooltip(cx, EXPAND_STEP)
         };
         Some(
             bar.child(
-                button("expand-scope", None, "补齐作用域".to_owned(), scope).label(scope_hint),
+                button(
+                    "expand-scope",
+                    None,
+                    t(cx, key::version_control::EXPAND_SCOPE).to_owned(),
+                    scope,
+                )
+                .label(scope_hint),
             )
             .child(all.label(hint))
             .into_any_element(),
@@ -199,7 +206,7 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
             return Some(
                 SvgIcon::new("icons/circle.svg")
                     .color(color::current(cx).icon_accent)
-                    .label("未保存修改")
+                    .label(t(cx, key::version_control::UNSAVED_CHANGES))
                     .into_any_element(),
             );
         }
@@ -216,7 +223,11 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
                 ),
                 checked,
             )
-            .tooltip(if checked { "取消暂存" } else { "暂存" })
+            .tooltip(if checked {
+                t(cx, key::version_control::UNSTAGE)
+            } else {
+                t(cx, key::version_control::STAGE)
+            })
             .on_click(move |_window, cx| {
                 if let Some(view) = view_for_click.upgrade() {
                     view.update(cx, |view, cx| {
@@ -247,7 +258,10 @@ impl DiffHunkDelegate for ProjectDiffHunkDelegate {
         Some(
             Text::sm_muted(window, cx)
                 .whitespace_nowrap()
-                .child(format!("{reason} · 已自动折叠"))
+                .child(fmt::version_control::auto_folded_reason(
+                    cx,
+                    reason.label(cx),
+                ))
                 .into_any_element(),
         )
     }
@@ -283,17 +297,17 @@ impl ProjectDiffHunkDelegate {
             controls
                 .child(make_button(
                     format!("project-conflict-ours-{row}"),
-                    "保留当前内容",
+                    t(cx, key::version_control::CONFLICT_KEEP_OURS),
                     ConflictChoice::Ours,
                 ))
                 .child(make_button(
                     format!("project-conflict-theirs-{row}"),
-                    "保留传入内容",
+                    t(cx, key::version_control::CONFLICT_KEEP_THEIRS),
                     ConflictChoice::Theirs,
                 ))
                 .child(make_button(
                     format!("project-conflict-both-{row}"),
-                    "保留双方内容",
+                    t(cx, key::version_control::CONFLICT_KEEP_BOTH),
                     ConflictChoice::Both,
                 ))
                 .into_any_element(),
@@ -340,18 +354,18 @@ impl ProjectDiffHunkDelegate {
             ProjectDiffKind::Unstaged => controls
                 .child(action_button(
                     "stage-hunk",
-                    "暂存",
-                    "暂存此变更块",
+                    t(cx, key::version_control::STAGE),
+                    t(cx, key::version_control::STAGE_HUNK_TOOLTIP),
                     GitHunkOperation::Stage,
                 ))
                 .child(
                     action_button(
                         "restore-hunk",
-                        "还原",
+                        t(cx, key::common::RESTORE),
                         if is_created_file {
-                            "新建文件不支持还原单个变更块"
+                            t(cx, key::version_control::RESTORE_HUNK_NEW_FILE_TOOLTIP)
                         } else {
-                            "放弃此变更块，恢复为暂存区内容"
+                            t(cx, key::version_control::RESTORE_HUNK_TOOLTIP)
                         },
                         GitHunkOperation::Restore,
                     )
@@ -361,8 +375,8 @@ impl ProjectDiffHunkDelegate {
             ProjectDiffKind::Staged => controls
                 .child(action_button(
                     "unstage-hunk",
-                    "取消暂存",
-                    "取消暂存此变更块",
+                    t(cx, key::version_control::UNSTAGE),
+                    t(cx, key::version_control::UNSTAGE_HUNK_TOOLTIP),
                     GitHunkOperation::Unstage,
                 ))
                 .into_any_element(),

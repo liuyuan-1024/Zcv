@@ -10,6 +10,7 @@ use crate::{
     ItemEvent, ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView,
     Workspace, preview::PreviewAction,
 };
+use zcv_i18n::{key, t};
 
 /// 跟随活动 Item 呈现源码与预览切换，以及预览的滚动同步操作。
 pub struct PreviewControls {
@@ -27,7 +28,7 @@ impl PreviewControls {
         }
     }
 
-    fn open_button(label: &'static str) -> Button {
+    fn open_button(label: impl Into<String>) -> Button {
         Button::icon("toolbar-preview", "icons/eye.svg", ButtonSize::Compact).label(label)
     }
 
@@ -90,11 +91,13 @@ impl Render for PreviewControls {
                     "icons/code.svg",
                     ButtonSize::Compact,
                 )
-                .label("源码"),
+                .label(t(cx, key::workspace::SOURCE)),
                 Some(preview),
             ),
-            PreviewAction::Tab { .. } => (Self::open_button("预览"), None),
-            PreviewAction::External { provider, .. } => (Self::open_button(provider.label()), None),
+            PreviewAction::Tab { .. } => (Self::open_button(t(cx, key::workspace::PREVIEW)), None),
+            PreviewAction::External { provider, .. } => {
+                (Self::open_button(provider.label(cx)), None)
+            }
         };
         let sync_button = preview
             .filter(|preview| preview.supports_scroll_sync(cx))
@@ -107,9 +110,9 @@ impl Render for PreviewControls {
                     "icons/lock_off.svg"
                 };
                 let label = if locked {
-                    "解除同步滚动"
+                    t(cx, key::workspace::UNLOCK_SCROLL_SYNC)
                 } else {
-                    "锁定同步滚动"
+                    t(cx, key::workspace::LOCK_SCROLL_SYNC)
                 };
                 div().debug_selector(|| "preview-scroll-sync".into()).child(
                     Button::icon("preview-toolbar-scroll-sync", icon, ButtonSize::Compact)

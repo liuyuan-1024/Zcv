@@ -14,6 +14,7 @@ use gpui::{
 use zcv_actions::SelectGitBranch;
 use zcv_fuzzy::Matcher;
 use zcv_git::Branch;
+use zcv_i18n::{key, t};
 use zcv_project::{GitStore, GitStoreEvent};
 use zcv_ui::{
     Button, ButtonSize, ListItem, PICKER_WIDTH, Picker, PickerDelegate, PickerPopover,
@@ -128,8 +129,11 @@ impl PickerDelegate for BranchPickerDelegate {
             return ListItem::new(("create-branch", index))
                 .toggle_state(is_selected)
                 .start_slot(SvgIcon::new("icons/plus.svg"))
-                .child(format!("创建分支：{}", self.query))
-                .subtitle("从当前分支创建")
+                .child(zcv_i18n::fmt::version_control::create_branch(
+                    cx,
+                    &self.query,
+                ))
+                .subtitle(t(cx, key::version_control::CREATE_BRANCH_SUBTITLE))
                 .into_any_element();
         }
         let branch = &self.branches[self.filtered[index]];
@@ -138,12 +142,16 @@ impl PickerDelegate for BranchPickerDelegate {
             .start_slot(
                 SvgIcon::new("icons/git_branch.svg")
                     .id(("branch", index))
-                    .label("分支"),
+                    .label(t(cx, key::version_control::BRANCH)),
             )
             .child(branch.name.clone());
         // 当前分支在右侧槽位显示对勾，其余分支显示删除按钮，与仓库/最近项目选择器保持一致。
         let row = if branch.is_head {
-            row.end_slot(active_check_icon(("head", index), "当前分支", cx))
+            row.end_slot(active_check_icon(
+                ("head", index),
+                t(cx, key::version_control::CURRENT_BRANCH),
+                cx,
+            ))
         } else {
             let branch_name = branch.name.clone();
             let on_delete = self.on_select.clone();
@@ -153,7 +161,7 @@ impl PickerDelegate for BranchPickerDelegate {
                     "icons/trash.svg",
                     ButtonSize::Compact,
                 )
-                .label("删除分支")
+                .label(t(cx, key::version_control::DELETE_BRANCH))
                 .on_click(move |_, window, cx| {
                     on_delete(GitBranchAction::Delete(branch_name.clone()), window, cx);
                 }),
@@ -162,8 +170,8 @@ impl PickerDelegate for BranchPickerDelegate {
         row.into_any_element()
     }
 
-    fn placeholder_text(&self) -> &str {
-        "搜索或创建分支…"
+    fn placeholder_text(&self, cx: &App) -> gpui::SharedString {
+        t(cx, key::picker::SEARCH_OR_CREATE_BRANCH).into()
     }
 }
 
@@ -260,7 +268,7 @@ impl Render for BranchPicker {
             display_name,
             ButtonSize::Compact,
         )
-        .label("分支")
+        .label(t(cx, key::version_control::BRANCH))
         .selected(self.popover.is_open())
         .wrap_text()
         .on_action_click(

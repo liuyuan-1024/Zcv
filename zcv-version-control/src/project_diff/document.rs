@@ -14,6 +14,7 @@ use zcv_editor::{
 use zcv_language::{LanguageBuffer, LanguageBufferEvent};
 use zcv_multi_buffer::{DiffExcerptRanges, DiffFile, ExcerptRange, MultiBuffer};
 
+use zcv_i18n::t;
 use zcv_project::{
     ConflictSet, ConflictSetSnapshot, DiffFileList, GitChangeFile, Project, ProjectDiffKind,
     ProjectDiffSource,
@@ -38,7 +39,7 @@ struct ConflictFileSubscription {
 
 #[derive(Default)]
 struct FileProjection {
-    auto_fold_reason: Option<&'static str>,
+    auto_fold_reason: Option<classify::NoiseKind>,
     manual: Vec<Range<Anchor>>,
     content: Option<FileContent>,
     diff: Option<DiffFileSubscription>,
@@ -89,7 +90,7 @@ impl DiffDocument {
         self.diffs()
             .find(|file| file.diff.read(cx).working().read(cx).buffer_id() == id)
     }
-    pub(super) fn auto_fold_reason(&self, path: &Path) -> Option<&'static str> {
+    pub(super) fn auto_fold_reason(&self, path: &Path) -> Option<classify::NoiseKind> {
         self.records.get(path)?.auto_fold_reason
     }
 
@@ -172,14 +173,20 @@ impl DiffDocument {
                         Some(FileContent::Unsupported) => {
                             DefaultPage::unsupported_file(file.path.clone())
                         }
-                        Some(FileContent::Failed(error)) => {
-                            DefaultPage::message(format!("读取变更文件失败：{error}"))
-                        }
+                        Some(FileContent::Failed(error)) => DefaultPage::message(
+                            zcv_i18n::fmt::version_control::diff_read_failed(cx, error),
+                        ),
                         Some(FileContent::Text(_)) if calculated_paths.contains(&file.path) => {
-                            DefaultPage::message("该文件没有可展示的文本差异")
+                            DefaultPage::message(t(
+                                cx,
+                                zcv_i18n::key::version_control::DIFF_NO_TEXT_CHANGES,
+                            ))
                         }
                         Some(FileContent::Loading | FileContent::Text(_)) | None => {
-                            DefaultPage::message("正在加载变更文件…")
+                            DefaultPage::message(t(
+                                cx,
+                                zcv_i18n::key::version_control::DIFF_LOADING,
+                            ))
                         }
                     };
                     FileDisplayContent::DefaultPage(page)

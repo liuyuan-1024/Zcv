@@ -18,6 +18,7 @@ use super::{
     },
     undo::Change,
 };
+use zcv_i18n::fmt;
 
 impl ProjectTreePanel {
     pub(super) fn handle_tree_copy(
@@ -213,7 +214,10 @@ impl ProjectTreePanel {
         let sources = match sources {
             Ok(sources) => sources,
             Err(error) => {
-                self.report_error(format!("项目树导入失败：{error:#}"), cx);
+                self.report_error(
+                    fmt::project_tree::import_failed(cx, format_args!("{error:#}")),
+                    cx,
+                );
                 return;
             }
         };
@@ -379,7 +383,10 @@ impl ProjectTreePanel {
                     }
                     moved_destinations.push(dest);
                 }
-                Err(error) => self.report_error(format!("项目树移动失败：{error:#}"), cx),
+                Err(error) => self.report_error(
+                    fmt::project_tree::move_failed(cx, format_args!("{error:#}")),
+                    cx,
+                ),
             }
         }
         self.undo_manager.record(undo_changes);
@@ -468,7 +475,13 @@ impl ProjectTreePanel {
                             }
                             Err(error) => {
                                 let _ = this.update(cx, |tree, cx| {
-                                    tree.report_error(format!("项目树复制失败：{error:#}"), cx);
+                                    tree.report_error(
+                                        fmt::project_tree::copy_failed(
+                                            cx,
+                                            format_args!("{error:#}"),
+                                        ),
+                                        cx,
+                                    );
                                 });
                             }
                         }
@@ -476,13 +489,19 @@ impl ProjectTreePanel {
                     // 同步校验失败（如源已消失）：数据层未记录，面板侧补日志。
                     Ok(Err(error)) => {
                         let _ = this.update(cx, |tree, cx| {
-                            tree.report_error(format!("项目树复制失败：{error:#}"), cx);
+                            tree.report_error(
+                                fmt::project_tree::copy_failed(cx, format_args!("{error:#}")),
+                                cx,
+                            );
                         });
                     }
                     Err(error) => {
                         // 面板实体已释放：进度无处更新，直接终止。
                         let _ = this.update(cx, |tree, cx| {
-                            tree.report_error(format!("项目树复制失败：{error:#}"), cx);
+                            tree.report_error(
+                                fmt::project_tree::copy_failed(cx, format_args!("{error:#}")),
+                                cx,
+                            );
                         });
                         return;
                     }

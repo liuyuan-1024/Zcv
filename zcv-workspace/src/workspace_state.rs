@@ -44,6 +44,7 @@ use crate::{
     status_bar::StatusBar,
     window_bounds,
 };
+use zcv_i18n::{fmt, key, t};
 
 /// 向应用提交有序项目根集合和目标窗口；返回任务覆盖关闭准备、替换及错误反馈。
 /// 调用不会同步访问目标工作区，调用方负责持有任务或分离执行。
@@ -334,7 +335,14 @@ impl Workspace {
                     ) {
                         Ok(()) => recorded_roots = roots,
                         Err(error) => {
-                            this.show_error_toast(format!("更新最近项目失败：{error:#}"), 5, cx);
+                            this.show_error_toast(
+                                fmt::workspace::update_recent_projects_failed(
+                                    cx,
+                                    format!("{error:#}"),
+                                ),
+                                5,
+                                cx,
+                            );
                         }
                     }
                 }
@@ -1045,12 +1053,13 @@ impl Workspace {
                 self.dismiss_toast(id, cx);
             }
             let title = match target {
-                ZoomTarget::Ui => "界面缩放",
-                ZoomTarget::Content => "内容缩放",
+                ZoomTarget::Ui => t(cx, key::workspace::UI_ZOOM),
+                ZoomTarget::Content => t(cx, key::workspace::CONTENT_ZOOM),
             };
+            let percent = self.window_zoom.percent(target);
             self.zoom_toast = Some(self.show_toast(
                 ToastKind::Info,
-                format!("{title}：{}%", self.window_zoom.percent(target)),
+                fmt::workspace::zoom_percent(cx, title, percent),
                 Vec::new(),
                 Some(Duration::from_secs(2)),
                 cx,
@@ -1311,16 +1320,24 @@ impl Workspace {
                 cx.spawn_in(window, async move |this, cx| match task.await {
                     Ok(_) => {}
                     Err(error) => {
-                        let message = format!("删除失败：{error:#}");
+                        let error = format!("{error:#}");
                         let _ = this.update(cx, |workspace, cx| {
-                            workspace.show_error_toast(message, 8, cx);
+                            workspace.show_error_toast(
+                                fmt::workspace::delete_failed(cx, error),
+                                8,
+                                cx,
+                            );
                         });
                     }
                 })
                 .detach();
             }
             Err(error) => {
-                self.show_error_toast(format!("删除失败：{error:#}"), 8, cx);
+                self.show_error_toast(
+                    fmt::workspace::delete_failed(cx, format!("{error:#}")),
+                    8,
+                    cx,
+                );
             }
         }
     }

@@ -7,6 +7,7 @@ use gpui::{
 use zcv_theme::{color, scale, typography};
 
 use crate::{Button, ButtonSize, EditorFactory, ErasedEditor, Surface};
+use zcv_i18n::fmt;
 
 type SubmitAction = Rc<dyn Fn(&str, &mut Window, &mut App) -> Result<(), SharedString>>;
 
@@ -114,14 +115,14 @@ impl RenderOnce for Stepper {
             .child(step_button(
                 "decrease",
                 "icons/dash.svg",
-                format!("减小{}", self.label),
+                fmt::ui::stepper_decrease(cx, &self.label),
                 step_action(self.decrease, state.clone()),
             ))
             .child(state.clone())
             .child(step_button(
                 "increase",
                 "icons/plus.svg",
-                format!("增大{}", self.label),
+                fmt::ui::stepper_increase(cx, &self.label),
                 step_action(self.increase, state.clone()),
             ))
     }
@@ -252,7 +253,7 @@ impl Render for StepperInput {
                     Button::text("value", self.display.to_string(), ButtonSize::Compact)
                         .micro_radius()
                         .color(color::current(cx).text)
-                        .label("输入数值")
+                        .label(zcv_i18n::t(cx, zcv_i18n::key::ui::STEPPER_INPUT_NUMBER))
                         .keyboard_focusable()
                         .on_click(cx.listener(|this, _, window, cx| this.begin(window, cx))),
                 )

@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, SharedString, Window, prelude::*};
 use zcv_actions::{ReplaceAll, ReplaceNext};
+use zcv_i18n::{key, t};
 use zcv_ui::{Button, ButtonSize, InputShell};
 
 /// 替换动作回调。
@@ -48,7 +49,7 @@ impl ReplaceInput {
 }
 
 impl RenderOnce for ReplaceInput {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let prefix = self.id_prefix.as_ref();
         let mut shell = InputShell::new(self.input);
         if let Some(replace) = self.replace {
@@ -58,7 +59,7 @@ impl RenderOnce for ReplaceInput {
                     "icons/replace_next.svg",
                     ButtonSize::Compact,
                 )
-                .label("替换")
+                .label(t(cx, key::find::REPLACE))
                 .on_action_click(ReplaceNext, move |_, window, cx| replace(window, cx)),
             );
         }
@@ -69,7 +70,7 @@ impl RenderOnce for ReplaceInput {
                     "icons/replace_all.svg",
                     ButtonSize::Compact,
                 )
-                .label("全部替换")
+                .label(t(cx, key::find::REPLACE_ALL))
                 .on_action_click(ReplaceAll, move |_, window, cx| replace_all(window, cx)),
             );
         }

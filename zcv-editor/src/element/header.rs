@@ -20,6 +20,7 @@ use crate::{
     },
     view::Editor,
 };
+use zcv_i18n::{key, t};
 
 pub(super) struct LaidOutBlock {
     element: AnyElement,
@@ -71,9 +72,9 @@ fn buffer_header_element(
                 ButtonSize::Compact,
             )
             .label(if folded {
-                "展开文件"
+                t(cx, key::editor::EXPAND_FILE)
             } else {
-                "折叠文件"
+                t(cx, key::editor::FOLD_FILE)
             })
             .on_click(move |_, _, cx| {
                 fold_editor.update(cx, |editor, cx| editor.toggle_file_fold(&fold_path, cx))
@@ -117,7 +118,7 @@ fn buffer_header_element(
             },
             row.get(),
         ),
-        "打开文件",
+        t(cx, key::editor::OPEN_FILE),
         ButtonSize::Compact,
     )
     .on_action_click(OpenExcerpts, move |_, _, cx| {

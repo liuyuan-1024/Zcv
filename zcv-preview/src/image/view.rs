@@ -9,6 +9,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Render, SharedString, Subscription,
     Window, prelude::*,
 };
+use zcv_i18n::{key, t};
 use zcv_project::{ImageDocument, ImageDocumentEvent};
 use zcv_theme::color;
 use zcv_ui::{CanvasImageContent, CanvasViewport, CanvasViewportOptions};
@@ -78,7 +79,7 @@ impl Render for ImagePreviewView {
             CanvasImageContent {
                 image,
                 error,
-                error_title: "无法预览图片",
+                error_title: t(cx, key::preview::IMAGE_ERROR_TITLE),
                 content_size,
                 content_scale,
             },
@@ -101,7 +102,7 @@ impl Item for ImagePreviewView {
         self.path(cx)
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "图片预览".to_owned())
+            .unwrap_or_else(|| t(cx, key::preview::IMAGE_DEFAULT_TITLE).to_owned())
             .into()
     }
 

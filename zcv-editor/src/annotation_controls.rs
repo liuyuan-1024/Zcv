@@ -14,8 +14,10 @@ use zcv_workspace::{
     ItemHandle, PaneToolbarItemEvent, PaneToolbarItemLocation, PaneToolbarItemView, Workspace,
 };
 
-use crate::Editor;
-use crate::view::{AnnotationNavigationScope, AnnotationSummary};
+use crate::{
+    Editor,
+    view::{AnnotationNavigationScope, AnnotationSummary},
+};
 
 /// 在每个新建 Pane 的工具栏注册通用标注统计与导航项。
 pub fn install_toolbar_items(
@@ -37,15 +39,17 @@ pub fn install_toolbar_items(
     );
 }
 
-fn scope_label(scope: AnnotationNavigationScope) -> &'static str {
-    match scope {
-        AnnotationNavigationScope::All => "全部",
-        AnnotationNavigationScope::Actionable => "未解决",
-        AnnotationNavigationScope::Pending => "待处理",
-        AnnotationNavigationScope::NeedsReview => "待验收",
-        AnnotationNavigationScope::Note => "备注",
-        AnnotationNavigationScope::Resolved => "已解决",
-    }
+fn scope_label(scope: AnnotationNavigationScope, cx: &App) -> &'static str {
+    use zcv_i18n::key::editor as k;
+    let key = match scope {
+        AnnotationNavigationScope::All => k::ANNOTATION_SCOPE_ALL,
+        AnnotationNavigationScope::Actionable => k::ANNOTATION_SCOPE_ACTIONABLE,
+        AnnotationNavigationScope::Pending => k::ANNOTATION_SCOPE_PENDING,
+        AnnotationNavigationScope::NeedsReview => k::ANNOTATION_SCOPE_NEEDS_REVIEW,
+        AnnotationNavigationScope::Note => k::ANNOTATION_SCOPE_NOTE,
+        AnnotationNavigationScope::Resolved => k::ANNOTATION_SCOPE_RESOLVED,
+    };
+    zcv_i18n::t(cx, key)
 }
 
 struct AnnotationControls {
@@ -100,7 +104,10 @@ impl AnnotationControls {
             return None;
         }
         let current_display = current.map_or(0, |index| index + 1);
-        Some(format!("{} {current_display}/{total}", scope_label(scope)))
+        Some(format!(
+            "{} {current_display}/{total}",
+            scope_label(scope, cx)
+        ))
     }
 
     fn refresh_summary(&mut self, cx: &App) -> PaneToolbarItemLocation {
@@ -145,7 +152,7 @@ impl AnnotationControls {
         };
         let summary = self.summary;
         let current = self.effective_scope(cx);
-        let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
+        let menu = ContextMenu::build(window, cx, move |mut menu, _, cx| {
             let options = [
                 AnnotationNavigationScope::All,
                 AnnotationNavigationScope::Actionable,
@@ -155,7 +162,7 @@ impl AnnotationControls {
                 AnnotationNavigationScope::Resolved,
             ];
             for scope in options {
-                let label = scope_label(scope);
+                let label = scope_label(scope, cx);
                 let count = scope.count(summary);
                 let visible = match scope {
                     AnnotationNavigationScope::Actionable => {
@@ -238,34 +245,46 @@ impl Render for AnnotationControls {
             return Empty.into_any_element();
         };
         let colors = *color::current(cx);
-        let (text_color, prev_tooltip, next_tooltip) = match scope {
+        use zcv_i18n::key::editor as k;
+        let (text_color, prev_key, next_key) = match scope {
             AnnotationNavigationScope::Actionable => (
                 colors.status_warning,
-                "上一条未解决标注",
-                "下一条未解决标注",
+                k::PREV_ACTIONABLE_ANNOTATION,
+                k::NEXT_ACTIONABLE_ANNOTATION,
             ),
             AnnotationNavigationScope::NeedsReview => (
                 colors.status_warning,
-                "上一条待验收标注",
-                "下一条待验收标注",
+                k::PREV_NEEDS_REVIEW_ANNOTATION,
+                k::NEXT_NEEDS_REVIEW_ANNOTATION,
             ),
-            AnnotationNavigationScope::Pending => {
-                (colors.icon_accent, "上一条待处理标注", "下一条待处理标注")
-            }
-            AnnotationNavigationScope::Note => {
-                (colors.status_info, "上一条备注标注", "下一条备注标注")
-            }
+            AnnotationNavigationScope::Pending => (
+                colors.icon_accent,
+                k::PREV_PENDING_ANNOTATION,
+                k::NEXT_PENDING_ANNOTATION,
+            ),
+            AnnotationNavigationScope::Note => (
+                colors.status_info,
+                k::PREV_NOTE_ANNOTATION,
+                k::NEXT_NOTE_ANNOTATION,
+            ),
             AnnotationNavigationScope::Resolved => (
                 colors.status_success,
-                "上一条已解决标注",
-                "下一条已解决标注",
+                k::PREV_RESOLVED_ANNOTATION,
+                k::NEXT_RESOLVED_ANNOTATION,
             ),
-            AnnotationNavigationScope::All => (colors.text_muted, "上一条标注", "下一条标注"),
+            AnnotationNavigationScope::All => {
+                (colors.text_muted, k::PREV_ANNOTATION, k::NEXT_ANNOTATION)
+            }
         };
+        let prev_tooltip = zcv_i18n::t(cx, prev_key);
+        let next_tooltip = zcv_i18n::t(cx, next_key);
         let trigger = Button::text("editor-annotation-scope", progress_text, ButtonSize::Inline)
             .style(ButtonStyle::Ghost)
             .color(text_color)
-            .label("切换标注筛选类型")
+            .label(zcv_i18n::t(
+                cx,
+                zcv_i18n::key::editor::SWITCH_ANNOTATION_SCOPE,
+            ))
             .selected(self.menu.is_open())
             .on_click(cx.listener(|this, _, window, cx| {
                 this.toggle_scope_menu(window, cx);

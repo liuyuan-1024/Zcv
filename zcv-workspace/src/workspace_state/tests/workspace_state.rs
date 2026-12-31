@@ -131,7 +131,7 @@ impl Panel for TestPanel {
     fn icon() -> &'static str {
         "icons/list_tree.svg"
     }
-    fn label() -> &'static str {
+    fn label(_cx: &App) -> &'static str {
         "测试面板"
     }
     fn persistent_name() -> &'static str {
@@ -161,7 +161,7 @@ impl Panel for RestoredPanel {
     fn icon() -> &'static str {
         "icons/list_tree.svg"
     }
-    fn label() -> &'static str {
+    fn label(_cx: &App) -> &'static str {
         "恢复面板"
     }
     fn persistent_name() -> &'static str {

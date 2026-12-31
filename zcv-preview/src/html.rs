@@ -28,8 +28,8 @@ impl ExternalPreviewProvider for HtmlPreviewProvider {
         is_html_path(path)
     }
 
-    fn label(&self) -> &'static str {
-        "在默认浏览器中预览 HTML"
+    fn label(&self, cx: &App) -> &'static str {
+        zcv_i18n::t(cx, zcv_i18n::key::preview::HTML_OPEN_BROWSER)
     }
 
     fn open(
@@ -59,7 +59,7 @@ impl ExternalPreviewProvider for HtmlPreviewProvider {
                     log::error!("event=浏览器预览HTML失败 error={error:#}");
                     workspace.show_toast(
                         ToastKind::Error,
-                        format!("在默认浏览器中预览 HTML 失败：{error:#}"),
+                        zcv_i18n::fmt::preview::html_open_failed(cx, format_args!("{error:#}")),
                         vec![],
                         None,
                         cx,

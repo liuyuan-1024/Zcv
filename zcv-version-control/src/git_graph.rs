@@ -18,6 +18,7 @@ use zcv_git::GraphCommit;
 
 use crate::graph::{GraphLayoutState, GraphLine, GraphRowLayout};
 use zcv_find::{FindBar, FindBarConfig, FindBarPresentation, FindToolbarHost};
+use zcv_i18n::{fmt, key, t};
 use zcv_project::{GitStoreEvent, Project};
 use zcv_text::{SearchQuery, WordBoundaryPolicy};
 use zcv_theme::{
@@ -124,8 +125,8 @@ impl GitGraphView {
                 FindBarConfig {
                     id_prefix: "git-graph",
                     key_context: "GitGraphFindBar",
-                    query_placeholder: "在提交图中查找",
-                    replace_placeholder: "替换为…",
+                    query_placeholder: key::find::QUERY_GIT_GRAPH,
+                    replace_placeholder: key::find::REPLACE_PLACEHOLDER,
                     presentation: FindBarPresentation::Persistent,
                 },
                 language_registry,
@@ -190,28 +191,35 @@ impl GitGraphView {
         let subject = row.commit.subject.clone();
         let author = row.commit.author_name.clone();
 
-        let menu = ContextMenu::build(window, cx, move |menu, _, _| {
-            menu.entry(
-                ContextMenuEntry::new("复制提交信息").handler(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(subject.clone()));
-                }),
-            )
-            .entry(
-                ContextMenuEntry::new("复制提交作者").handler(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(author.clone()));
-                }),
-            )
-            .entry(
-                ContextMenuEntry::new("复制提交哈希").handler(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(oid.clone()));
-                }),
-            )
-            .entry(
-                ContextMenuEntry::new("复制提交短哈希").handler(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(short_sha.clone()));
-                }),
-            )
-        });
+        let menu =
+            ContextMenu::build(window, cx, move |menu, _, cx| {
+                menu.entry(
+                    ContextMenuEntry::new(t(cx, key::version_control::COPY_COMMIT_MESSAGE))
+                        .handler(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(subject.clone()));
+                        }),
+                )
+                .entry(
+                    ContextMenuEntry::new(t(cx, key::version_control::COPY_COMMIT_AUTHOR)).handler(
+                        move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(author.clone()));
+                        },
+                    ),
+                )
+                .entry(
+                    ContextMenuEntry::new(t(cx, key::version_control::COPY_COMMIT_HASH)).handler(
+                        move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(oid.clone()));
+                        },
+                    ),
+                )
+                .entry(
+                    ContextMenuEntry::new(t(cx, key::version_control::COPY_COMMIT_SHORT_HASH))
+                        .handler(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(short_sha.clone()));
+                        }),
+                )
+            });
 
         self.context_menu.deploy_at_position(
             menu,
@@ -394,9 +402,9 @@ impl Render for GitGraphView {
             .text_color(colors.text);
         if self.rows.is_empty() {
             let message = if self.loading {
-                "加载中…"
+                t(cx, key::version_control::LOADING)
             } else {
-                "暂无提交历史"
+                t(cx, key::version_control::NO_COMMIT_HISTORY)
             };
             return root.child(centered_empty_state(cx).child(message));
         }
@@ -548,7 +556,7 @@ impl Item for GitGraphView {
             .git_store()
             .read(cx)
             .active_repository_name()
-            .unwrap_or_else(|| "版本控制图".to_owned())
+            .unwrap_or_else(|| t(cx, key::version_control::GIT_GRAPH).to_owned())
             .into()
     }
 
@@ -941,7 +949,7 @@ fn render_graph_row(
         ))
         .child(render_muted_column(
             format!("git-graph-time-{}", row.commit.oid),
-            relative_time(row.commit.timestamp),
+            relative_time(row.commit.timestamp, cx),
             &colors,
             column_widths[3],
             cx,
@@ -964,7 +972,13 @@ fn content_fit_column_widths(
     let ui_font = typography::ui_font();
     let font_size = typography_for_window(window, cx).content_size();
     let header_padding = scale::to_pixels(scale::S6, window) * 2.0 + fixed::HAIRLINE;
-    let labels = ["图形", "提交信息", "作者", "时间", "哈希"];
+    let labels = [
+        t(cx, key::version_control::COL_GRAPH),
+        t(cx, key::version_control::COL_MESSAGE),
+        t(cx, key::version_control::COL_AUTHOR),
+        t(cx, key::version_control::COL_TIME),
+        t(cx, key::version_control::COL_HASH),
+    ];
     let widths = labels.map(|label| {
         measure_text_width(window, label, ui_font.clone(), font_size) + header_padding
     });
@@ -1012,7 +1026,7 @@ fn measure_rows_widths(
             measure_text_width(window, &row.commit.author_name, ui_font.clone(), font_size)
                 + cell_padding,
         );
-        let time = relative_time(row.commit.timestamp);
+        let time = relative_time(row.commit.timestamp, cx);
         widths[3] = widths[3]
             .max(measure_text_width(window, &time, ui_font.clone(), font_size) + cell_padding);
         let short_sha = row.commit.oid.get(..7).unwrap_or(&row.commit.oid);
@@ -1091,7 +1105,13 @@ fn render_graph_header(
     row_height: Pixels,
     cx: &App,
 ) -> impl IntoElement {
-    let labels = ["图形", "提交信息", "作者", "时间", "哈希"];
+    let labels = [
+        t(cx, key::version_control::COL_GRAPH),
+        t(cx, key::version_control::COL_MESSAGE),
+        t(cx, key::version_control::COL_AUTHOR),
+        t(cx, key::version_control::COL_TIME),
+        t(cx, key::version_control::COL_HASH),
+    ];
     let mut header = div()
         .id("git-graph-header")
         .w_full()
@@ -1311,8 +1331,8 @@ fn render_ref_chip(reference: &CommitRef, accent: Rgba) -> Badge {
         .text_color(accent)
 }
 
-/// 由 unix 时间戳与当前时间差计算中文相对时间（不引入时区/时间库依赖）。
-fn relative_time(timestamp: i64) -> String {
+/// 由 unix 时间戳与当前时间差计算本地化相对时间（不引入时区/时间库依赖）。
+fn relative_time(timestamp: i64, cx: &App) -> String {
     const MINUTE: i64 = 60;
     const HOUR: i64 = 60 * MINUTE;
     const DAY: i64 = 24 * HOUR;
@@ -1324,17 +1344,17 @@ fn relative_time(timestamp: i64) -> String {
         .unwrap_or(0);
     let diff = now - timestamp;
     if diff < MINUTE {
-        "刚刚".to_string()
+        t(cx, key::version_control::JUST_NOW).to_owned()
     } else if diff < HOUR {
-        format!("{} 分钟前", diff / MINUTE)
+        fmt::version_control::minutes_ago(cx, diff / MINUTE)
     } else if diff < DAY {
-        format!("{} 小时前", diff / HOUR)
+        fmt::version_control::hours_ago(cx, diff / HOUR)
     } else if diff < MONTH {
-        format!("{} 天前", diff / DAY)
+        fmt::version_control::days_ago(cx, diff / DAY)
     } else if diff < YEAR {
-        format!("{} 个月前", diff / MONTH)
+        fmt::version_control::months_ago(cx, diff / MONTH)
     } else {
-        format!("{} 年前", diff / YEAR)
+        fmt::version_control::years_ago(cx, diff / YEAR)
     }
 }
 

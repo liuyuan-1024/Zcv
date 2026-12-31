@@ -17,7 +17,7 @@ fn tab_title_tracks_current_directory_and_keeps_shell_name(cx: &mut TestAppConte
         )
     });
 
-    let initial_title = cx.read_entity(&terminal, |terminal, _| terminal.tab_title());
+    let initial_title = cx.read_entity(&terminal, |terminal, cx| terminal.tab_title(cx));
     let shell_suffix = initial_title
         .strip_prefix("starting-directory — ")
         .expect("标题应包含启动目录和 shell")
@@ -32,7 +32,7 @@ fn tab_title_tracks_current_directory_and_keeps_shell_name(cx: &mut TestAppConte
     terminal.update(cx, |terminal, _| {
         terminal.cwd = Some(temporary_directory.path().to_path_buf())
     });
-    let changed_title = cx.read_entity(&terminal, |terminal, _| terminal.tab_title());
+    let changed_title = cx.read_entity(&terminal, |terminal, cx| terminal.tab_title(cx));
     assert_eq!(
         changed_title,
         format!("{expected_directory} — {shell_suffix}")
@@ -43,7 +43,7 @@ fn tab_title_tracks_current_directory_and_keeps_shell_name(cx: &mut TestAppConte
         terminal.title = Some("cargo test".to_owned());
     });
     assert_eq!(
-        cx.read_entity(&terminal, |terminal, _| terminal.tab_title()),
+        cx.read_entity(&terminal, |terminal, cx| terminal.tab_title(cx)),
         "cargo test"
     );
 }

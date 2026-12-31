@@ -58,7 +58,7 @@ impl Render for PanelButtons {
             .enumerate()
             .map(|(i, handle)| {
                 let icon_path = handle.icon();
-                let label = handle.label();
+                let label = handle.label(cx);
                 let is_active = Some(i) == active_index && is_open;
                 // tooltip 始终描述 Panel 的键盘命令。
                 let shortcut_action = FocusOrHidePanel::new(handle.persistent_name());

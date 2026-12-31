@@ -14,7 +14,7 @@ macro_rules! test_panel {
             fn icon() -> &'static str {
                 "icons/list_tree.svg"
             }
-            fn label() -> &'static str {
+            fn label(_cx: &App) -> &'static str {
                 $persistent_name
             }
             fn persistent_name() -> &'static str {
@@ -45,7 +45,7 @@ impl Panel for InputPanel {
     fn icon() -> &'static str {
         "icons/list_tree.svg"
     }
-    fn label() -> &'static str {
+    fn label(_cx: &App) -> &'static str {
         "输入面板"
     }
     fn persistent_name() -> &'static str {

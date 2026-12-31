@@ -9,6 +9,7 @@ use zcv_path::AbsolutePathBuf;
 use zcv_project::{new_entry_destination, rename_destination};
 
 use super::{ProjectTreePanel, RevealTarget, undo::Change};
+use zcv_i18n::{key, t};
 
 #[derive(Clone, Debug)]
 pub(super) struct EditState {
@@ -152,8 +153,12 @@ impl ProjectTreePanel {
         self.entry_name_editor.update(cx, |editor, cx| {
             let placeholder = match &operation {
                 EditOperation::Rename { .. } => "",
-                EditOperation::Create { is_dir: true, .. } => "输入文件夹名…",
-                EditOperation::Create { is_dir: false, .. } => "输入文件名…",
+                EditOperation::Create { is_dir: true, .. } => {
+                    t(cx, key::project_tree::FOLDER_NAME_PLACEHOLDER)
+                }
+                EditOperation::Create { is_dir: false, .. } => {
+                    t(cx, key::project_tree::FILE_NAME_PLACEHOLDER)
+                }
             };
             editor.set_placeholder_text(placeholder, cx);
             editor.set_text(name, cx);
@@ -297,7 +302,10 @@ impl ProjectTreePanel {
     }
 
     pub(super) fn set_edit_error(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
-        self.report_error(format!("项目树名称编辑失败：{error:#}"), cx);
+        self.report_error(
+            zcv_i18n::fmt::project_tree::rename_failed(cx, format_args!("{error:#}")),
+            cx,
+        );
         if let Some(edit_state) = &mut self.edit_state {
             edit_state.validation_error = Some(error.to_string());
         }

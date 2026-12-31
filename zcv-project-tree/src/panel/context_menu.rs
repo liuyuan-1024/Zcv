@@ -8,6 +8,7 @@ use zcv_path::AbsolutePathBuf;
 use zcv_ui::{ContextMenu, ContextMenuEntry};
 
 use super::{ProjectTreePanel, transfer::copyable_path_selection};
+use zcv_i18n::{key, t};
 
 impl ProjectTreePanel {
     /// 在行上部署右键菜单。
@@ -86,19 +87,39 @@ impl ProjectTreePanel {
             let panel_for_remove = panel;
             let menu = menu
                 .context(focus)
-                .entry(ContextMenuEntry::action("新建文件", project_tree::NewEntry))
+                .entry(ContextMenuEntry::action(
+                    t(cx, key::project_tree::NEW_FILE),
+                    project_tree::NewEntry,
+                ))
                 .entry(
-                    ContextMenuEntry::new("新建文件夹").handler(move |_, window, cx| {
-                        let _ = panel_for_folder.update(cx, |tree, cx| {
-                            tree.begin_create(true, window, cx);
-                        });
-                    }),
+                    ContextMenuEntry::new(t(cx, key::project_tree::NEW_FOLDER)).handler(
+                        move |_, window, cx| {
+                            let _ = panel_for_folder.update(cx, |tree, cx| {
+                                tree.begin_create(true, window, cx);
+                            });
+                        },
+                    ),
                 )
                 .separator()
-                .entry(ContextMenuEntry::action("重命名", project_tree::Rename).disabled(is_root))
-                .entry(ContextMenuEntry::action("剪切", project_tree::Cut).disabled(is_root))
-                .entry(ContextMenuEntry::action("复制", project_tree::Copy).disabled(is_root))
-                .entry(ContextMenuEntry::action("粘贴", project_tree::Paste).disabled(!can_paste))
+                .entry(
+                    ContextMenuEntry::action(
+                        t(cx, key::project_tree::RENAME),
+                        project_tree::Rename,
+                    )
+                    .disabled(is_root),
+                )
+                .entry(
+                    ContextMenuEntry::action(t(cx, key::project_tree::CUT), project_tree::Cut)
+                        .disabled(is_root),
+                )
+                .entry(
+                    ContextMenuEntry::action(t(cx, key::project_tree::COPY), project_tree::Copy)
+                        .disabled(is_root),
+                )
+                .entry(
+                    ContextMenuEntry::action(t(cx, key::project_tree::PASTE), project_tree::Paste)
+                        .disabled(!can_paste),
+                )
                 .separator();
             let menu = zcv_workspace::append_selection_path_menu_entries(
                 menu,
@@ -112,24 +133,32 @@ impl ProjectTreePanel {
             );
             let menu = if is_dir {
                 menu.separator()
-                    .entry(ContextMenuEntry::action("展开", project_tree::Expand))
-                    .entry(ContextMenuEntry::action("折叠", project_tree::Collapse))
+                    .entry(ContextMenuEntry::action(
+                        t(cx, key::project_tree::EXPAND),
+                        project_tree::Expand,
+                    ))
+                    .entry(ContextMenuEntry::action(
+                        t(cx, key::project_tree::COLLAPSE),
+                        project_tree::Collapse,
+                    ))
             } else {
                 menu
             };
-            let menu = menu
-                .separator()
-                .entry(ContextMenuEntry::action("删除", project_tree::Trash).disabled(is_root));
+            let menu = menu.separator().entry(
+                ContextMenuEntry::action(t(cx, key::project_tree::DELETE), project_tree::Trash)
+                    .disabled(is_root),
+            );
             // 移除只解除 worktree，文件保留在磁盘上；与删除（进回收站）语义不同，分隔呈现。
             if is_root {
-                menu.separator()
-                    .entry(
-                        ContextMenuEntry::new("从项目移除").handler(move |_, _, cx| {
+                menu.separator().entry(
+                    ContextMenuEntry::new(t(cx, key::project_tree::REMOVE_FROM_PROJECT)).handler(
+                        move |_, _, cx| {
                             let _ = panel_for_remove.update(cx, |tree, cx| {
                                 tree.remove_selected_root_from_project(cx);
                             });
-                        }),
-                    )
+                        },
+                    ),
+                )
             } else {
                 menu
             }

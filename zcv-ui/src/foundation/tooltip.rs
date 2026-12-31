@@ -58,20 +58,25 @@ impl TooltipSpec {
         self
     }
 
-    /// 绑定关联动作：用于实时查询快捷键；若尚未设置文本行，则自动回退到命令声明的默认标题。
+    /// 绑定关联动作：用于实时查询快捷键；若尚未设置文本行，渲染期按当前语言回退到命令声明的默认标题。
     pub(crate) fn with_action(mut self, action: Rc<dyn Action>) -> Self {
-        if self.lines.is_empty()
-            && let Some(title) = zcv_actions::command_title(action.as_ref())
-        {
-            self.lines.push(title.to_owned());
-        }
         self.shortcut_action = Some(action);
         self
+    }
+
+    fn fallback_title_key(&self) -> Option<zcv_i18n::TextKey> {
+        if !self.lines.is_empty() {
+            return None;
+        }
+        self.shortcut_action
+            .as_deref()
+            .and_then(zcv_actions::command_title_key)
     }
 
     /// 是否包含任何可见提示内容（无文案且无有效快捷键绑定时不挂 tooltip）。
     pub(crate) fn has_content(&self, cx: &App) -> bool {
         !self.lines.is_empty()
+            || self.fallback_title_key().is_some()
             || self
                 .shortcut_action
                 .as_deref()
@@ -101,6 +106,15 @@ struct TooltipView {
 impl Render for TooltipView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut content = div().flex().flex_col().items_start().gap(scale::S2);
+        let fallback = if self.lines.is_empty() {
+            self.shortcut_action
+                .as_deref()
+                .and_then(zcv_actions::command_title_key)
+                .map(|key| zcv_i18n::t(cx, key))
+        } else {
+            None
+        };
+        let has_text = !self.lines.is_empty() || fallback.is_some();
         for line in &self.lines {
             content = content.child(
                 div()
@@ -109,6 +123,14 @@ impl Render for TooltipView {
                     .max_w(scale::structural(480.0))
                     .text_color(color::current(cx).text)
                     .child(line.clone()),
+            );
+        }
+        if let Some(title) = fallback {
+            content = content.child(
+                div()
+                    .max_w(scale::structural(480.0))
+                    .text_color(color::current(cx).text)
+                    .child(title),
             );
         }
 
@@ -127,7 +149,7 @@ impl Render for TooltipView {
             .line_height(line_height)
             // test cfg 下注册 debug bounds，供 hover 测试断言气泡出现。
             .debug_selector(|| "tooltip-view".into());
-        if !self.lines.is_empty() {
+        if has_text {
             popup = popup.child(content);
         }
         if let Some(shortcut) = self

@@ -75,7 +75,10 @@ impl ProjectTreePanel {
 }
 
 pub(super) fn render_empty_state(cx: &App) -> Div {
-    zcv_ui::centered_empty_state(cx).child("没有打开的项目")
+    zcv_ui::centered_empty_state(cx).child(zcv_i18n::t(
+        cx,
+        zcv_i18n::key::project_tree::EMPTY_NO_PROJECT,
+    ))
 }
 pub(super) fn render_list(
     scroll: &UniformListScroll,

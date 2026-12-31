@@ -29,6 +29,7 @@ zcv-assets.workspace = true
 zcv-editor.workspace = true
 zcv-fs-watch.workspace = true
 zcv-grammars.workspace = true
+zcv-i18n.workspace = true
 zcv-keymap.workspace = true
 zcv-language.workspace = true
 zcv-outline.workspace = true

@@ -28,6 +28,7 @@ use crate::{
     gutter::GutterSlotKind,
     view::Editor,
 };
+use zcv_i18n::{key, t};
 
 /// 空心差异块 gutter 状态竖条保留一半不透明度。
 const HOLLOW_STRIP_OPACITY: f32 = 0.5;
@@ -247,7 +248,7 @@ fn build_gutter_controls(
                         ButtonSize::Inline,
                     )
                     .inline_height(side)
-                    .label("添加标注（上下拖动可选择多行）"),
+                    .label(t(cx, key::editor::GUTTER_ADD_ANNOTATION)),
                 )
                 .into_any_element();
             let space = size(
@@ -274,7 +275,11 @@ fn build_gutter_controls(
         let editor = editor.clone();
         let focus = editor.read(cx).focus_handle();
         let mut toggle = Button::icon(("gutter_crease", line.get()), path, ButtonSize::Compact)
-            .label(if folded { "展开" } else { "折叠" })
+            .label(if folded {
+                t(cx, key::editor::EXPAND)
+            } else {
+                t(cx, key::editor::COLLAPSE)
+            })
             .on_click(move |_event, window, cx| {
                 window.focus(&focus, cx);
                 editor.update(cx, |editor, cx| editor.toggle_fold_at_line(line, cx));

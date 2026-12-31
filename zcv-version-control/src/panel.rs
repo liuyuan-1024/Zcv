@@ -44,6 +44,7 @@ use crate::{
     project_diff::classify::Role,
     repository_picker::RepositoryPicker,
 };
+use zcv_i18n::t;
 
 const COMMIT_LINES: usize = 8;
 
@@ -277,7 +278,10 @@ impl VersionControlPanel {
             let editor = cx.new(move |cx| {
                 let mut editor =
                     Editor::auto_height(COMMIT_LINES, Some(COMMIT_LINES), language_registry, cx);
-                editor.set_placeholder_text("输入提交信息…", cx);
+                editor.set_placeholder_text(
+                    t(cx, zcv_i18n::key::version_control::COMMIT_PLACEHOLDER),
+                    cx,
+                );
                 editor
             });
             let subscription = cx.observe(&editor, |_, _, cx| cx.notify());
@@ -513,8 +517,8 @@ impl Panel for VersionControlPanel {
     fn icon() -> &'static str {
         "icons/git_branch.svg"
     }
-    fn label() -> &'static str {
-        "版本控制"
+    fn label(cx: &App) -> &'static str {
+        t(cx, zcv_i18n::key::version_control::PANEL_LABEL)
     }
     fn persistent_name() -> &'static str {
         "version-control"

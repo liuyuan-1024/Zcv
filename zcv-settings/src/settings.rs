@@ -26,8 +26,8 @@ pub use reload::init;
 pub use schema::{
     AutoIndentMode, AutosaveSetting, CursorAnimationSettingsContent, CursorShape, DarkThemeId,
     IndentGuideSettings, IndentGuideSettingsContent, LanguageOverrideContent, LightThemeId,
-    SoftWrapMode, TabConfig, TerminalCursorShape, TerminalShellSetting, ThemeMode, ThemeSettings,
-    ThemeSettingsContent, UserSettingsContent,
+    LocaleSetting, SoftWrapMode, TabConfig, TerminalCursorShape, TerminalShellSetting, ThemeMode,
+    ThemeSettings, ThemeSettingsContent, UserSettingsContent,
 };
 pub use store::{
     GlobalSettingsErrorReporter, SettingsChange, SettingsError, SettingsErrorReporter,

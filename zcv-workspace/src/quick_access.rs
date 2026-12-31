@@ -33,7 +33,7 @@ const EXPANDED_WIDTH: DefiniteLength = scale::structural(540.0);
 const EXPAND_DURATION: Duration = Duration::from_millis(140);
 const MAX_RESULTS: usize = 100;
 const MAX_SYMBOL_INDENT_DEPTH: usize = 6;
-const QUICK_ACCESS_PLACEHOLDER: &str = "搜索文件、命令（>）、符号（@）或行列（:）";
+use zcv_i18n::{Locale, key::workspace as ws_key, t, t_for};
 
 fn search_height(window: &Window, cx: &App) -> Pixels {
     typography::ui_line_at(window.rem_size(), cx) + scale::to_pixels(scale::S2, window) * 2.0
@@ -345,8 +345,12 @@ fn ranked_results(
     }
     if include_commands {
         scored.extend(commands.iter().enumerate().filter_map(|(index, command)| {
-            matcher
-                .score_fields(command.title, command.action_name)
+            Locale::ALL
+                .into_iter()
+                .filter_map(|locale| {
+                    matcher.score_fields(t_for(locale, command.title_key), command.action_name)
+                })
+                .max()
                 .map(|score| (score, command.action_name, SearchResult::Command(index)))
         }));
     }
@@ -652,8 +656,8 @@ impl PickerDelegate for QuickAccessDelegate {
     fn set_selected_index(&mut self, index: usize) {
         self.selected_index = index;
     }
-    fn placeholder_text(&self) -> &str {
-        QUICK_ACCESS_PLACEHOLDER
+    fn placeholder_text(&self, cx: &App) -> gpui::SharedString {
+        t(cx, ws_key::QUICK_ACCESS_PLACEHOLDER).into()
     }
 
     fn update_matches(&mut self, query: String, cx: &mut Context<Picker<Self>>) {
@@ -758,24 +762,24 @@ impl PickerDelegate for QuickAccessDelegate {
     }
 
     fn render_empty(&self, query: &str, cx: &App) -> Option<AnyElement> {
-        let text = match input_mode(query) {
+        let key = match input_mode(query) {
             InputMode::LineColumn(_) if !self.active_item_supports_line_column(cx) => {
-                "当前文档不支持跳转到指定行列"
+                ws_key::LINE_COLUMN_UNSUPPORTED
             }
-            InputMode::LineColumn("") => "输入行号或行:列，例如 :42 或 :42:8",
-            InputMode::LineColumn(_) => "请输入有效的行号或行列",
+            InputMode::LineColumn("") => ws_key::LINE_COLUMN_HINT,
+            InputMode::LineColumn(_) => ws_key::LINE_COLUMN_INVALID,
             InputMode::Symbols(_) => match self.symbols.load_state {
-                SymbolLoadState::Unsupported => "当前文档不支持符号跳转",
-                SymbolLoadState::Loading | SymbolLoadState::Idle => "正在解析符号…",
-                SymbolLoadState::Ready if self.symbols.symbols.is_empty() => {
-                    "当前文档没有可跳转的符号"
-                }
-                SymbolLoadState::Ready => "无匹配符号",
+                SymbolLoadState::Unsupported => ws_key::SYMBOLS_UNSUPPORTED,
+                SymbolLoadState::Loading | SymbolLoadState::Idle => ws_key::SYMBOLS_LOADING,
+                SymbolLoadState::Ready if self.symbols.symbols.is_empty() => ws_key::SYMBOLS_NONE,
+                SymbolLoadState::Ready => ws_key::SYMBOLS_NO_MATCH,
             },
-            InputMode::Empty => "输入文件或命令 · > 命令 · @ 符号 · : 行列",
-            InputMode::Commands("") => "输入命令名称",
-            InputMode::Mixed { .. } if self.file_index.is_initial_loading() => "正在查找文件…",
-            _ => "无搜索结果",
+            InputMode::Empty => ws_key::QUICK_ACCESS_EMPTY_HINT,
+            InputMode::Commands("") => ws_key::COMMANDS_EMPTY_HINT,
+            InputMode::Mixed { .. } if self.file_index.is_initial_loading() => {
+                ws_key::SEARCHING_FILES
+            }
+            _ => ws_key::NO_RESULTS,
         };
         Some(
             div()
@@ -783,7 +787,7 @@ impl PickerDelegate for QuickAccessDelegate {
                 .px(scale::S10)
                 .py(scale::S6)
                 .text_color(color::current(cx).text_placeholder)
-                .child(text)
+                .child(t(cx, key))
                 .into_any_element(),
         )
     }
@@ -808,20 +812,20 @@ impl PickerDelegate for QuickAccessDelegate {
         let item = match &self.results[index] {
             SearchResult::Command(command) => {
                 let command = &self.commands[*command];
+                let title = t(cx, command.title_key);
+                let description = t(cx, command.description_key);
                 let mut content = div().flex().items_center().gap(scale::S6).min_w_0().child(
-                    div().flex_shrink_0().child(highlighted_text(
-                        command.title,
-                        highlight_query,
-                        cx,
-                    )),
+                    div()
+                        .flex_shrink_0()
+                        .child(highlighted_text(title, highlight_query, cx)),
                 );
-                if !command.description.is_empty() {
+                if !description.is_empty() {
                     content = content.child(
                         Text::styled(TextSize::Sm, TextTone::Placeholder, window, cx)
                             .debug_selector(move || format!("quick-access-description-{index}"))
                             .min_w_0()
                             .truncate()
-                            .child(command.description),
+                            .child(description),
                     );
                 }
                 let mut item = ListItem::new(("quick-access-command", index))
@@ -877,7 +881,11 @@ impl PickerDelegate for QuickAccessDelegate {
                 ListItem::new(("quick-access-line-column", index))
                     .toggle_state(selected)
                     .start_slot(SvgIcon::new("icons/hash.svg"))
-                    .child(format!("跳转到第 {} 行，第 {} 列", line + 1, column + 1))
+                    .child(zcv_i18n::fmt::workspace::go_to_line_column(
+                        cx,
+                        line + 1,
+                        column + 1,
+                    ))
             }
             SearchResult::Symbol { symbol, indented } => {
                 let indent = if *indented {
@@ -1387,7 +1395,7 @@ impl Render for QuickAccess {
                     .min_w_0()
                     .truncate()
                     .text_color(colors.text_placeholder)
-                    .child("快速访问"),
+                    .child(t(cx, ws_key::QUICK_ACCESS)),
             );
         if let Some(shortcut) = shortcut {
             trigger = trigger.child(shortcut);

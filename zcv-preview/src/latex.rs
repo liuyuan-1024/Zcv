@@ -12,6 +12,7 @@ use gpui::{
     App, AppContext, ClipboardItem, Context, Entity, EntityId, Global, Subscription, Window,
 };
 use zcv_activity::{ActivityChanged, ActivityPhase, ActivitySource, BackgroundActivity};
+use zcv_i18n::{fmt, key, t};
 use zcv_ui::{ToastAction, ToastKind};
 use zcv_workspace::{ExternalPreviewProvider, ItemHandle, Workspace, register_external_preview};
 
@@ -57,7 +58,10 @@ impl ActivitySource for LatexActivitySource {
                         .file_name()
                         .unwrap_or(path.as_os_str())
                         .to_string_lossy();
-                    BackgroundActivity::new(format!("编译 LaTeX · {name}"), ActivityPhase::Running)
+                    BackgroundActivity::new(
+                        fmt::preview::latex_compile_activity(cx, name),
+                        ActivityPhase::Running,
+                    )
                 }),
         );
     }
@@ -70,8 +74,8 @@ impl ExternalPreviewProvider for LatexPreviewProvider {
         build::is_latex_path(path)
     }
 
-    fn label(&self) -> &'static str {
-        "编译并预览 LaTeX"
+    fn label(&self, cx: &App) -> &'static str {
+        t(cx, key::preview::LATEX_COMPILE_LABEL)
     }
 
     fn open(
@@ -95,7 +99,7 @@ impl ExternalPreviewProvider for LatexPreviewProvider {
         if !started {
             workspace.show_toast(
                 ToastKind::Info,
-                "当前 LaTeX 文档正在编译。",
+                t(cx, key::preview::LATEX_COMPILING_NOTICE),
                 vec![],
                 Some(Duration::from_secs(3)),
                 cx,
@@ -126,15 +130,18 @@ impl ExternalPreviewProvider for LatexPreviewProvider {
                             .downcast_ref::<toolchain::CompilerError>()
                             .map_or_else(Vec::new, |error| {
                                 let output = error.output.clone();
-                                vec![ToastAction::new("复制编译输出", move |_, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        output.clone(),
-                                    ));
-                                })]
+                                vec![ToastAction::new(
+                                    t(cx, key::preview::LATEX_COPY_OUTPUT),
+                                    move |_, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            output.clone(),
+                                        ));
+                                    },
+                                )]
                             });
                         workspace.show_toast(
                             ToastKind::Error,
-                            format!("编译并预览 LaTeX 失败：{error:#}"),
+                            fmt::preview::latex_compile_failed(cx, format_args!("{error:#}")),
                             actions,
                             None,
                             cx,

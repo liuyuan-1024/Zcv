@@ -452,7 +452,7 @@ macro_rules! delegate_source_preview_item_methods {
                     path.file_name()
                         .map(|name| name.to_string_lossy().into_owned())
                 })
-                .unwrap_or_else(|| ($fallback_title).to_owned())
+                .unwrap_or_else(|| ($fallback_title)(cx).to_owned())
                 .into()
         }
 

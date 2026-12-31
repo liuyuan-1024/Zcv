@@ -2,13 +2,15 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{App, AppContext, Empty, Entity, TestAppContext};
 
-use crate::MatchOptions;
+use zcv_i18n::key;
 use zcv_language::LanguageRegistry;
 use zcv_settings::{SettingsStore, UserSettings};
 use zcv_workspace::SearchEvent;
 
 use super::support::*;
-use crate::{FindBar, FindBarBinding, FindBarConfig, FindBarPresentation, MatchOption};
+use crate::{
+    FindBar, FindBarBinding, FindBarConfig, FindBarPresentation, MatchOption, MatchOptions,
+};
 
 fn search_target(cx: &mut App) -> Entity<TestItem> {
     cx.new(|cx| TestItem {
@@ -25,8 +27,8 @@ fn find_bar(query: &str, cx: &mut App) -> Entity<FindBar> {
             FindBarConfig {
                 id_prefix: "binding-test",
                 key_context: "FindBarBindingTest",
-                query_placeholder: "查找文本…",
-                replace_placeholder: "替换",
+                query_placeholder: key::find::QUERY_DOCUMENT,
+                replace_placeholder: key::find::REPLACE_PLACEHOLDER,
                 presentation: FindBarPresentation::Persistent,
             },
             Arc::new(LanguageRegistry::new()),

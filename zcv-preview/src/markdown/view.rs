@@ -477,7 +477,10 @@ fn reveal_offset_in_list(
 impl Item for MarkdownPreviewView {
     type Event = ItemEvent;
 
-    zcv_workspace::delegate_source_preview_item_methods!("Markdown Preview");
+    zcv_workspace::delegate_source_preview_item_methods!(|cx| zcv_i18n::t(
+        cx,
+        zcv_i18n::key::preview::MARKDOWN_DEFAULT_TITLE
+    ));
 
     fn navigate_to_byte_range(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> bool {
         let len = self

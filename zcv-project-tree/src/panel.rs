@@ -21,6 +21,7 @@ use gpui::{
 use zcv_actions::project_tree;
 use zcv_editor::Editor;
 use zcv_git::FileStatus;
+use zcv_i18n::{fmt, key, t};
 use zcv_path::{AbsolutePathBuf, normalize_for_comparison};
 use zcv_project::{
     GitStoreEvent, Project, ProjectEvent, WorktreeEntry, longest_matching_prefix, translate_path,
@@ -765,7 +766,10 @@ impl gpui::Render for ProjectTreePanel {
                 .flex()
                 .items_center()
                 .justify_end()
-                .child(Text::sm_muted(window, cx).child(format!("复制中 {done}/{total}")))
+                .child(
+                    Text::sm_muted(window, cx)
+                        .child(fmt::project_tree::copying_progress(cx, done, total)),
+                )
                 .child(
                     div()
                         .absolute()
@@ -800,24 +804,28 @@ impl gpui::Render for ProjectTreePanel {
                     .unwrap_or_else(|| dest.display().to_string());
                 let index = session.decisions().len() + 1;
                 let weak = weak.clone();
-                let mut overlay =
-                    ConfirmOverlay::new("tree-conflict", format!("目标已存在：{name}"))
-                        .detail(format!(
-                            "目标：{dest_label}（第 {index}/{} 项）",
-                            session.len()
-                        ))
-                        .confirm_label("覆盖")
-                        .skip_label("跳过")
-                        .cancel_label("取消")
-                        .on_answer(Rc::new(move |answer, _window, cx| {
-                            if let Some(tree) = weak.upgrade() {
-                                tree.update(cx, |tree, cx| tree.resolve_conflict(answer, cx));
-                            }
-                        }));
+                let mut overlay = ConfirmOverlay::new(
+                    "tree-conflict",
+                    fmt::project_tree::conflict_title(cx, name),
+                )
+                .detail(fmt::project_tree::conflict_detail(
+                    cx,
+                    dest_label,
+                    index,
+                    session.len(),
+                ))
+                .confirm_label(t(cx, key::common::OVERWRITE))
+                .skip_label(t(cx, key::project_tree::SKIP))
+                .cancel_label(t(cx, key::common::CANCEL))
+                .on_answer(Rc::new(move |answer, _window, cx| {
+                    if let Some(tree) = weak.upgrade() {
+                        tree.update(cx, |tree, cx| tree.resolve_conflict(answer, cx));
+                    }
+                }));
                 if session.remaining() > 1 {
                     overlay = overlay
-                        .confirm_all_label("全部覆盖")
-                        .skip_all_label("全部跳过");
+                        .confirm_all_label(t(cx, key::project_tree::OVERWRITE_ALL))
+                        .skip_all_label(t(cx, key::project_tree::SKIP_ALL));
                 }
                 overlay
             });
@@ -889,8 +897,8 @@ impl Panel for ProjectTreePanel {
     fn icon() -> &'static str {
         "icons/file_tree.svg"
     }
-    fn label() -> &'static str {
-        "项目树"
+    fn label(cx: &App) -> &'static str {
+        t(cx, key::project_tree::PANEL_LABEL)
     }
     fn persistent_name() -> &'static str {
         "project-tree"

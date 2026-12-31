@@ -4,6 +4,7 @@ use gpui::{Context, Entity, Render, Subscription, WeakEntity, Window, div, prelu
 use zcv_ui::{Button, ButtonSize};
 
 use crate::{Dock, Workspace};
+use zcv_i18n::{key, t};
 
 pub(crate) struct PanelControls {
     workspace: WeakEntity<Workspace>,
@@ -49,7 +50,11 @@ impl Render for PanelControls {
                     },
                     ButtonSize::Compact,
                 )
-                .label(if maximized { "还原" } else { "最大化" })
+                .label(if maximized {
+                    t(cx, key::common::RESTORE)
+                } else {
+                    t(cx, key::common::MAXIMIZE)
+                })
                 .on_click(cx.listener(|controls, _, window, cx| {
                     if let Some(workspace) = controls.workspace.upgrade() {
                         workspace.update(cx, |workspace, cx| {

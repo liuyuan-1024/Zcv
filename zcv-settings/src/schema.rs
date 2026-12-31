@@ -18,6 +18,17 @@ use serde::{
 
 use super::{LoggingSettingsContent, merge::merge_logging};
 
+/// 界面语言设置：跟随系统，或固定使用简体中文 / 英文。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LocaleSetting {
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+    #[serde(rename = "en-US")]
+    EnUs,
+}
+
 /// 主题外观模式：跟随系统外观，或固定使用浅色/深色外观。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -316,6 +327,7 @@ pub struct CursorAnimationSettingsContent {
 #[serde(deny_unknown_fields)]
 pub(crate) struct BuiltinSettingsContent {
     pub(crate) logging: zcv_log::Policy,
+    pub locale: LocaleSetting,
     pub theme: BuiltinThemeSettings,
     pub content_font_size: f32,
     pub ui_font_size: f32,
@@ -454,6 +466,7 @@ optional_settings_content!(
     /// 可编辑的类型化覆盖值。原文与未通过校验的字段由设置文档持有。
     UserSettingsContent {
         logging: LoggingSettingsContent,
+        locale: LocaleSetting,
         theme: ThemeSettingsContent,
         content_font_size: f32,
         ui_font_size: f32,

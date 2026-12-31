@@ -11,6 +11,8 @@ use zcv_workspace::{CloseIntent, OpenOptions, ProjectOpener, Workspace, add_to_r
 use super::{
     FileWatcherFactory, active_workspace_window, open_workspace_window, pending_workspace_window,
 };
+use crate::feedback;
+use zcv_i18n::fmt;
 
 #[derive(Clone)]
 struct OpenContext {
@@ -26,27 +28,26 @@ enum OpenAction {
 }
 
 impl OpenAction {
-    fn prompt(self) -> PathPromptOptions {
+    fn prompt(self, cx: &App) -> PathPromptOptions {
+        let key = match self {
+            Self::File => zcv_i18n::key::open_dialog::CHOOSE_FILE,
+            Self::Directory => zcv_i18n::key::open_dialog::CHOOSE_DIRECTORY,
+            Self::AddDirectory => zcv_i18n::key::open_dialog::CHOOSE_ADD_DIRECTORY,
+        };
         PathPromptOptions {
             files: matches!(self, Self::File),
             directories: !matches!(self, Self::File),
             multiple: matches!(self, Self::AddDirectory),
-            prompt: Some(
-                match self {
-                    Self::File => "选择本地文件",
-                    Self::Directory => "选择本地目录",
-                    Self::AddDirectory => "选择要添加的目录",
-                }
-                .into(),
-            ),
+            prompt: Some(zcv_i18n::t(cx, key).into()),
         }
     }
 
-    fn title(self) -> &'static str {
+    fn error_message(self, error: &anyhow::Error, cx: &App) -> String {
+        let detail = format_args!("{error:#}");
         match self {
-            Self::File => "打开本地文件",
-            Self::Directory => "打开本地目录",
-            Self::AddDirectory => "添加目录到项目",
+            Self::File => fmt::open_dialog::open_file_failed(cx, detail),
+            Self::Directory => fmt::open_dialog::open_directory_failed(cx, detail),
+            Self::AddDirectory => fmt::open_dialog::add_directory_failed(cx, detail),
         }
     }
 }
@@ -94,7 +95,7 @@ fn resolve_target(
 fn prompt_paths(action: OpenAction, context: OpenContext, cx: &mut App) {
     // 目标绑定到发起操作时的工作区窗口；取消选择不创建新窗口。
     let target = active_workspace_window(cx);
-    let selection = cx.prompt_for_paths(action.prompt());
+    let selection = cx.prompt_for_paths(action.prompt(cx));
     cx.spawn(async move |cx| {
         let result = selection.await;
         let task = cx.update(|cx| {
@@ -102,14 +103,14 @@ fn prompt_paths(action: OpenAction, context: OpenContext, cx: &mut App) {
                 Ok(Ok(Some(paths))) if !paths.is_empty() => paths,
                 Ok(Ok(_)) => return None,
                 Ok(Err(error)) => {
-                    crate::feedback::report_error(format!("{}失败：{error:#}", action.title()), cx);
+                    let message = action.error_message(&error, cx);
+                    feedback::report_error(message, cx);
                     return None;
                 }
                 Err(error) => {
-                    crate::feedback::report_error(
-                        format!("{}失败：路径选择器未完成：{error}", action.title()),
-                        cx,
-                    );
+                    let err = anyhow::anyhow!("{error}");
+                    let message = action.error_message(&err, cx);
+                    feedback::report_error(message, cx);
                     return None;
                 }
             };
@@ -119,7 +120,8 @@ fn prompt_paths(action: OpenAction, context: OpenContext, cx: &mut App) {
             && let Err(error) = task.await
         {
             cx.update(|cx| {
-                crate::feedback::report_error(format!("{}失败：{error:#}", action.title()), cx);
+                let message = action.error_message(&error, cx);
+                feedback::report_error(message, cx);
             });
         }
     })
@@ -185,7 +187,10 @@ pub(super) fn project_opener(
         cx.spawn(async move |cx| {
             if let Err(error) = task.await {
                 cx.update(|cx| {
-                    crate::feedback::report_error(format!("打开项目失败：{error:#}"), cx)
+                    feedback::report_error(
+                        fmt::workspace::open_project_failed(cx, format!("{error:#}")),
+                        cx,
+                    )
                 });
             }
         })
@@ -237,7 +242,7 @@ fn replace_project(
                 if let Some(error) = recent_error {
                     workspace.show_toast(
                         ToastKind::Error,
-                        format!("更新最近项目列表失败：{error:#}"),
+                        fmt::workspace::update_recent_projects_failed(cx, format!("{error:#}")),
                         vec![],
                         Some(Duration::from_secs(5)),
                         cx,
@@ -270,7 +275,7 @@ pub(crate) fn handle_open_urls(
     for url in urls {
         match file_path_from_url(&url) {
             Ok(path) => paths.push(path),
-            Err(error) => errors.push(format!("打开文件失败：{error:#}")),
+            Err(error) => errors.push(fmt::workspace::open_path_failed(cx, format!("{error:#}"))),
         }
     }
     handle_open_paths(paths, errors, languages, watcher_factory, cx);
@@ -289,7 +294,10 @@ pub(crate) fn handle_open_paths(
         if let Err(error) = task.await {
             log::error!("event=打开文件失败");
             cx.update(|cx| {
-                crate::feedback::report_error(format!("打开文件失败：{error:#}"), cx);
+                feedback::report_error(
+                    fmt::workspace::open_path_failed(cx, format!("{error:#}")),
+                    cx,
+                );
             });
         }
     })

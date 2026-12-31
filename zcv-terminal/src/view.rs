@@ -19,6 +19,7 @@ use crate::{
 use zcv_actions::{
     Clear, CloseTab, Copy, DecreaseFontSize, IncreaseFontSize, Interrupt, Paste, ResetFontSize,
 };
+use zcv_i18n::{fmt, key, t};
 use zcv_theme::{color, scale};
 use zcv_ui::{
     Button, ButtonSize, ButtonStyle, ContextMenu, ContextMenuEntry, ContextMenuHost, Scrollbar,
@@ -122,7 +123,10 @@ impl TerminalView {
         let prepared = match TerminalBuilder::new().set_cwd(cwd).build(cx) {
             Ok(prepared) => prepared,
             Err(error) => {
-                cx.emit(ItemEvent::Error(format!("重新启动终端失败：{error:#}")));
+                cx.emit(ItemEvent::Error(fmt::terminal::restart_failed(
+                    cx,
+                    format_args!("{error:#}"),
+                )));
                 return;
             }
         };
@@ -153,7 +157,7 @@ impl TerminalView {
         };
         let focus = self.focus.clone();
         let weak = cx.weak_entity();
-        let menu = ContextMenu::build(window, cx, move |menu, _, _| {
+        let menu = ContextMenu::build(window, cx, move |menu, _, cx| {
             let entry =
                 |label: &'static str,
                  disabled: bool,
@@ -182,29 +186,39 @@ impl TerminalView {
                 .context(focus)
                 .entry(action_entry(
                     &weak,
-                    "复制",
+                    t(cx, key::terminal::COPY),
                     Copy,
                     !has_selection,
                     |v, w, cx| v.handle_copy(&Copy, w, cx),
                 ))
-                .entry(action_entry(&weak, "粘贴", Paste, exited, |v, w, cx| {
-                    v.handle_paste(&Paste, w, cx)
-                }))
-                .separator()
-                .entry(action_entry(&weak, "清屏", Clear, exited, |v, w, cx| {
-                    v.handle_clear(&Clear, w, cx)
-                }))
                 .entry(action_entry(
                     &weak,
-                    "中断",
+                    t(cx, key::terminal::PASTE),
+                    Paste,
+                    exited,
+                    |v, w, cx| v.handle_paste(&Paste, w, cx),
+                ))
+                .separator()
+                .entry(action_entry(
+                    &weak,
+                    t(cx, key::terminal::CLEAR),
+                    Clear,
+                    exited,
+                    |v, w, cx| v.handle_clear(&Clear, w, cx),
+                ))
+                .entry(action_entry(
+                    &weak,
+                    t(cx, key::terminal::INTERRUPT),
                     Interrupt,
                     exited,
                     |v, w, cx| v.handle_interrupt(&Interrupt, w, cx),
                 ));
             if exited {
-                menu = menu
-                    .separator()
-                    .entry(entry("重新启动", false, Self::restart));
+                menu = menu.separator().entry(entry(
+                    t(cx, key::terminal::RESTART),
+                    false,
+                    Self::restart,
+                ));
             }
             menu
         });
@@ -488,7 +502,7 @@ impl Item for TerminalView {
     type Event = ItemEvent;
 
     fn tab_content_text(&self, cx: &App) -> SharedString {
-        SharedString::from(self.terminal.read(cx).tab_title())
+        SharedString::from(self.terminal.read(cx).tab_title(cx))
     }
 
     fn tab_icon(&self, _cx: &App) -> Option<SharedString> {
@@ -561,8 +575,8 @@ impl Render for TerminalView {
         let exit_banner = exited.then(|| {
             let colors = *color::current(cx);
             let message = match exit_status.flatten() {
-                Some(code) => format!("进程已退出（退出码 {code}）"),
-                None => "进程已退出".to_owned(),
+                Some(code) => fmt::terminal::exited_with_code(cx, code),
+                None => t(cx, key::terminal::EXITED).to_owned(),
             };
             div()
                 .debug_selector(|| "terminal-exit-banner".into())
@@ -583,17 +597,27 @@ impl Render for TerminalView {
                         .items_center()
                         .gap(scale::S4)
                         .child(
-                            Button::text("terminal-restart", "重新启动", ButtonSize::Compact)
-                                .style(ButtonStyle::Solid)
-                                .on_click(cx.listener(|this, _, window, cx| {
+                            Button::text(
+                                "terminal-restart",
+                                t(cx, key::terminal::RESTART),
+                                ButtonSize::Compact,
+                            )
+                            .style(ButtonStyle::Solid)
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
                                     this.restart(window, cx);
-                                })),
+                                },
+                            )),
                         )
                         .child(
-                            Button::text("terminal-close-exited", "关闭", ButtonSize::Compact)
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(Box::new(CloseTab), cx);
-                                }),
+                            Button::text(
+                                "terminal-close-exited",
+                                t(cx, key::common::CLOSE),
+                                ButtonSize::Compact,
+                            )
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(CloseTab), cx);
+                            }),
                         ),
                 )
         });

@@ -1,7 +1,27 @@
 //! 规则区分大小写，目录只匹配仓库内的完整路径分量。
 use std::path::Path;
 
-pub(super) fn noise(path: &Path) -> Option<&'static str> {
+use gpui::App;
+use zcv_i18n::{key, t};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoiseKind {
+    Lockfile,
+    Minified,
+    Snapshot,
+}
+
+impl NoiseKind {
+    pub(super) fn label(self, cx: &App) -> &'static str {
+        match self {
+            Self::Lockfile => t(cx, key::version_control::NOISE_LOCKFILE),
+            Self::Minified => t(cx, key::version_control::NOISE_MINIFIED),
+            Self::Snapshot => t(cx, key::version_control::NOISE_SNAPSHOT),
+        }
+    }
+}
+
+pub(super) fn noise(path: &Path) -> Option<NoiseKind> {
     let name = path.file_name()?.to_str()?;
     if matches!(
         name,
@@ -21,7 +41,7 @@ pub(super) fn noise(path: &Path) -> Option<&'static str> {
             | "Podfile.lock"
             | "Package.resolved"
     ) {
-        Some("锁文件")
+        Some(NoiseKind::Lockfile)
     } else if [
         ".min.js",
         ".min.mjs",
@@ -33,9 +53,9 @@ pub(super) fn noise(path: &Path) -> Option<&'static str> {
     .iter()
     .any(|suffix| name.ends_with(suffix))
     {
-        Some("压缩产物")
+        Some(NoiseKind::Minified)
     } else if name.ends_with(".snap") || name.ends_with(".snap.new") {
-        Some("测试快照")
+        Some(NoiseKind::Snapshot)
     } else {
         None
     }
@@ -50,12 +70,12 @@ pub(crate) enum Role {
 }
 
 impl Role {
-    pub(crate) fn label(self) -> &'static str {
+    pub(crate) fn label(self, cx: &App) -> &'static str {
         match self {
-            Self::Source => "核心源码",
-            Self::Test => "测试",
-            Self::ConfigAndLock => "配置与锁文件",
-            Self::Docs => "文档",
+            Self::Source => t(cx, key::version_control::ROLE_SOURCE),
+            Self::Test => t(cx, key::version_control::ROLE_TEST),
+            Self::ConfigAndLock => t(cx, key::version_control::ROLE_CONFIG_AND_LOCK),
+            Self::Docs => t(cx, key::version_control::ROLE_DOCS),
         }
     }
 }

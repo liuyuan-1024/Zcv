@@ -8,28 +8,29 @@ use zcv_actions::{
     Quit, Redo, Save, SelectAll, ToggleBottomDock, ToggleLeftDock, ToggleMaximizeWindow,
     ToggleRecentProjects, Undo,
 };
+use zcv_i18n::{Locale, TextKey, fmt, key, t_for};
 use zcv_workspace::{AppMenuItem, AppSubmenuItem, set_application_menu};
 
 enum MenuEntrySpec {
     Separator,
     Action {
-        label: &'static str,
+        label_key: TextKey,
         action: Box<dyn Action>,
         os_action: Option<OsAction>,
     },
 }
 
-fn entry(label: &'static str, action: impl Action) -> MenuEntrySpec {
+fn entry(label_key: TextKey, action: impl Action) -> MenuEntrySpec {
     MenuEntrySpec::Action {
-        label,
+        label_key,
         action: Box::new(action),
         os_action: None,
     }
 }
 
-fn os_entry(label: &'static str, action: impl Action, os_action: OsAction) -> MenuEntrySpec {
+fn os_entry(label_key: TextKey, action: impl Action, os_action: OsAction) -> MenuEntrySpec {
     MenuEntrySpec::Action {
-        label,
+        label_key,
         action: Box::new(action),
         os_action: Some(os_action),
     }
@@ -37,77 +38,77 @@ fn os_entry(label: &'static str, action: impl Action, os_action: OsAction) -> Me
 
 fn file_entries(include_quit: bool) -> Vec<MenuEntrySpec> {
     let mut items = vec![
-        entry("打开本地文件…", OpenLocalFile),
-        entry("打开本地目录…", OpenLocalDirectory),
-        entry("最近项目…", ToggleRecentProjects),
+        entry(key::menu::OPEN_LOCAL_FILE, OpenLocalFile),
+        entry(key::menu::OPEN_LOCAL_DIRECTORY, OpenLocalDirectory),
+        entry(key::menu::RECENT_PROJECTS, ToggleRecentProjects),
         MenuEntrySpec::Separator,
-        entry("保存", Save),
-        entry("关闭标签页", CloseTab),
+        entry(key::menu::SAVE, Save),
+        entry(key::menu::CLOSE_TAB, CloseTab),
     ];
     if include_quit {
         items.push(MenuEntrySpec::Separator);
-        items.push(entry("退出 Zcv", Quit));
+        items.push(entry(key::menu::QUIT_ZCV, Quit));
     }
     items
 }
 
 fn edit_entries() -> Vec<MenuEntrySpec> {
     vec![
-        os_entry("撤销", Undo, OsAction::Undo),
-        os_entry("重做", Redo, OsAction::Redo),
+        os_entry(key::menu::UNDO, Undo, OsAction::Undo),
+        os_entry(key::menu::REDO, Redo, OsAction::Redo),
         MenuEntrySpec::Separator,
-        os_entry("剪切", Cut, OsAction::Cut),
-        os_entry("复制", Copy, OsAction::Copy),
-        os_entry("粘贴", Paste, OsAction::Paste),
-        os_entry("全选", SelectAll, OsAction::SelectAll),
+        os_entry(key::menu::CUT, Cut, OsAction::Cut),
+        os_entry(key::menu::COPY, Copy, OsAction::Copy),
+        os_entry(key::menu::PASTE, Paste, OsAction::Paste),
+        os_entry(key::menu::SELECT_ALL, SelectAll, OsAction::SelectAll),
     ]
 }
 
 fn view_entries() -> Vec<MenuEntrySpec> {
     vec![
-        entry("切换左侧面板", ToggleLeftDock),
-        entry("切换底部面板", ToggleBottomDock),
+        entry(key::menu::TOGGLE_LEFT_DOCK, ToggleLeftDock),
+        entry(key::menu::TOGGLE_BOTTOM_DOCK, ToggleBottomDock),
     ]
 }
 
 fn goto_entries() -> Vec<MenuEntrySpec> {
     vec![
-        entry("快速访问…", FocusQuickAccess),
-        entry("命令面板…", FocusCommands),
-        entry("跳转到行列…", FocusLineColumn),
+        entry(key::menu::QUICK_ACCESS, FocusQuickAccess),
+        entry(key::menu::COMMAND_PALETTE, FocusCommands),
+        entry(key::menu::GO_TO_LINE_COLUMN, FocusLineColumn),
         MenuEntrySpec::Separator,
-        entry("在文档中查找", DeployDocumentFind),
-        entry("在文档中替换", DeployDocumentReplace),
-        entry("在项目中查找…", DeployProjectFind),
+        entry(key::menu::FIND_IN_DOCUMENT, DeployDocumentFind),
+        entry(key::menu::REPLACE_IN_DOCUMENT, DeployDocumentReplace),
+        entry(key::menu::FIND_IN_PROJECT, DeployProjectFind),
     ]
 }
 
 fn window_entries() -> Vec<MenuEntrySpec> {
     vec![
-        entry("最小化", MinimizeWindow),
-        entry("最大化或恢复", ToggleMaximizeWindow),
+        entry(key::menu::MINIMIZE, MinimizeWindow),
+        entry(key::menu::MAXIMIZE_OR_RESTORE, ToggleMaximizeWindow),
     ]
 }
 
 fn settings_entries() -> Vec<MenuEntrySpec> {
     vec![
-        entry("打开设置", OpenSettings),
-        entry("打开设置文件", OpenSettingsFile),
-        entry("打开日志文件夹", OpenLogsDirectory),
+        entry(key::menu::OPEN_SETTINGS, OpenSettings),
+        entry(key::menu::OPEN_SETTINGS_FILE, OpenSettingsFile),
+        entry(key::menu::OPEN_LOGS_DIRECTORY, OpenLogsDirectory),
     ]
 }
 
-fn to_gpui_items(items: Vec<MenuEntrySpec>) -> Vec<MenuItem> {
+fn to_gpui_items(items: Vec<MenuEntrySpec>, locale: Locale) -> Vec<MenuItem> {
     items
         .into_iter()
         .map(|item| match item {
             MenuEntrySpec::Separator => MenuItem::separator(),
             MenuEntrySpec::Action {
-                label,
+                label_key,
                 action,
                 os_action,
             } => MenuItem::Action {
-                name: label.into(),
+                name: t_for(locale, label_key).into(),
                 action,
                 os_action,
                 checked: false,
@@ -117,66 +118,67 @@ fn to_gpui_items(items: Vec<MenuEntrySpec>) -> Vec<MenuItem> {
         .collect()
 }
 
-fn to_app_submenu(label: &'static str, items: Vec<MenuEntrySpec>) -> AppMenuItem {
+fn to_app_submenu(label_key: TextKey, items: Vec<MenuEntrySpec>, locale: Locale) -> AppMenuItem {
     let items = items
         .into_iter()
         .map(|item| match item {
             MenuEntrySpec::Separator => AppSubmenuItem::Separator,
             MenuEntrySpec::Action {
-                label,
+                label_key,
                 action,
                 os_action: _,
             } => AppSubmenuItem::Action {
-                label: label.into(),
+                label: t_for(locale, label_key).into(),
                 action,
                 checked: false,
                 disabled: false,
             },
         })
         .collect();
-    AppMenuItem::submenu(label, items)
+    AppMenuItem::submenu(t_for(locale, label_key), items)
 }
 
-fn build_native_menus() -> Vec<Menu> {
+fn build_native_menus(locale: Locale) -> Vec<Menu> {
     let mut zcv_items = vec![
-        entry("关于 Zcv", zcv_actions::About),
-        entry("检查更新", CheckForUpdates),
+        entry(key::menu::ABOUT_ZCV, zcv_actions::About),
+        entry(key::menu::CHECK_FOR_UPDATES, CheckForUpdates),
         MenuEntrySpec::Separator,
     ];
     zcv_items.extend(settings_entries());
     zcv_items.push(MenuEntrySpec::Separator);
-    zcv_items.push(entry("退出 Zcv", Quit));
+    zcv_items.push(entry(key::menu::QUIT_ZCV, Quit));
 
     vec![
-        Menu::new("Zcv").items(to_gpui_items(zcv_items)),
-        Menu::new("文件").items(to_gpui_items(file_entries(false))),
-        Menu::new("编辑").items(to_gpui_items(edit_entries())),
-        Menu::new("视图").items(to_gpui_items(view_entries())),
-        Menu::new("转到").items(to_gpui_items(goto_entries())),
+        Menu::new("Zcv").items(to_gpui_items(zcv_items, locale)),
+        Menu::new(t_for(locale, key::menu::FILE)).items(to_gpui_items(file_entries(false), locale)),
+        Menu::new(t_for(locale, key::menu::EDIT)).items(to_gpui_items(edit_entries(), locale)),
+        Menu::new(t_for(locale, key::menu::VIEW)).items(to_gpui_items(view_entries(), locale)),
+        Menu::new(t_for(locale, key::menu::GO)).items(to_gpui_items(goto_entries(), locale)),
         // macOS 依赖 "Window" 名称自动维护程序坞与原生多窗口菜单项，勿改为中文。
-        Menu::new("Window").items(to_gpui_items(window_entries())),
+        Menu::new("Window").items(to_gpui_items(window_entries(), locale)),
     ]
 }
 
-fn build_window_menus() -> Vec<AppMenuItem> {
+fn build_window_menus(locale: Locale) -> Vec<AppMenuItem> {
     vec![
-        to_app_submenu("文件", file_entries(true)),
-        to_app_submenu("编辑", edit_entries()),
-        to_app_submenu("视图", view_entries()),
-        to_app_submenu("转到", goto_entries()),
-        to_app_submenu("窗口", window_entries()),
-        to_app_submenu("设置", settings_entries()),
+        to_app_submenu(key::menu::FILE, file_entries(true), locale),
+        to_app_submenu(key::menu::EDIT, edit_entries(), locale),
+        to_app_submenu(key::menu::VIEW, view_entries(), locale),
+        to_app_submenu(key::menu::GO, goto_entries(), locale),
+        to_app_submenu(key::menu::WINDOW, window_entries(), locale),
+        to_app_submenu(key::menu::SETTINGS, settings_entries(), locale),
         AppMenuItem::separator(),
-        AppMenuItem::info(concat!("版本 ", env!("CARGO_PKG_VERSION"))),
-        AppMenuItem::action("检查更新", CheckForUpdates),
+        AppMenuItem::info(fmt::menu::version(&locale, env!("CARGO_PKG_VERSION"))),
+        AppMenuItem::action(t_for(locale, key::menu::CHECK_FOR_UPDATES), CheckForUpdates),
     ]
 }
 
 pub(crate) fn install(cx: &mut App) {
+    let locale = zcv_i18n::current(cx);
     if cfg!(target_os = "macos") {
-        cx.set_menus(build_native_menus());
+        cx.set_menus(build_native_menus(locale));
     } else {
-        set_application_menu(build_window_menus(), cx);
+        set_application_menu(build_window_menus(locale), cx);
     }
 }
 

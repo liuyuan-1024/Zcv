@@ -85,7 +85,7 @@ impl gpui::Render for TopBar {
             "top-bar",
             cluster(leading_slots(self)),
             self.quick_access.clone(),
-            cluster(trailing_slots(self.update_control.as_ref())),
+            cluster(trailing_slots(self.update_control.as_ref(), cx)),
             window,
             cx,
         )
@@ -109,7 +109,7 @@ fn leading_slots(top_bar: &TopBar) -> Vec<AnyElement> {
     out
 }
 
-fn trailing_slots(update_control: Option<&AnyView>) -> Vec<AnyElement> {
+fn trailing_slots(update_control: Option<&AnyView>, cx: &App) -> Vec<AnyElement> {
     let mut out = Vec::new();
     if let Some(update_control) = update_control {
         out.push(update_control.clone().into_any_element());
@@ -123,7 +123,7 @@ fn trailing_slots(update_control: Option<&AnyView>) -> Vec<AnyElement> {
                     "icons/settings.svg",
                     ButtonSize::Compact,
                 )
-                .label("设置")
+                .label(zcv_i18n::t(cx, zcv_i18n::key::common::SETTINGS))
                 .on_action(OpenSettings),
             )
             .into_any_element(),

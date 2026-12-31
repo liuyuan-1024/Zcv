@@ -23,6 +23,7 @@ use gpui::{
 };
 use gpui_util::new_std_command;
 use zcv_actions::CheckForUpdates;
+use zcv_i18n::{fmt, key, t};
 use zcv_settings::config_dir;
 use zcv_ui::{Button, ButtonSize, ToastKind};
 use zcv_update::{
@@ -55,7 +56,10 @@ fn restart_to_update(cx: &mut App) {
                 .and_then(|manager| manager.update(cx, |manager, _| manager.launch_helper()));
             match result {
                 Ok(()) => cx.quit(),
-                Err(error) => crate::feedback::report_error(format!("无法开始更新：{error:#}"), cx),
+                Err(error) => crate::feedback::report_error(
+                    fmt::update::start_failed(cx, format!("{error:#}")),
+                    cx,
+                ),
             }
         });
     })
@@ -122,6 +126,7 @@ struct GlobalUpdateManager(Option<Entity<UpdateManager>>);
 impl Global for GlobalUpdateManager {}
 
 pub(crate) fn init(cx: &mut App, client_error: Option<String>) {
+    let client_error = client_error.map(|error| fmt::update::unavailable(cx, error));
     let (config, disabled_reason) = if let Some(error) = &client_error {
         (None, Some(Arc::from(error.as_str())))
     } else {
@@ -130,7 +135,7 @@ pub(crate) fn init(cx: &mut App, client_error: Option<String>) {
             Err(error) => (None, Some(Arc::from(format!("{error:#}")))),
         }
     };
-    let startup_notification = match (client_error, startup_update_notification()) {
+    let startup_notification = match (client_error, startup_update_notification(cx)) {
         (Some(error), Some(previous)) => Some(Arc::from(format!("{error}\n{previous}"))),
         (Some(error), None) => Some(Arc::from(error)),
         (None, previous) => previous,
@@ -148,7 +153,8 @@ fn updates_dir() -> PathBuf {
 /// 读取并消费上次更新的落盘结果。
 ///
 /// 回滚需要用户反馈；已应用的结果只记录诊断信息，文件由 `take_update_result` 消费。
-fn startup_update_notification() -> Option<Arc<str>> {
+fn startup_update_notification(cx: &App) -> Option<Arc<str>> {
+    let locale = zcv_i18n::current(cx);
     match take_update_result(&updates_dir()) {
         Ok(Some(result)) => {
             if result.status == UpdateResultStatus::Applied {
@@ -158,25 +164,31 @@ fn startup_update_notification() -> Option<Arc<str>> {
                     result.to_version
                 );
             }
-            update_result_notification(&result)
+            update_result_notification(&result, locale)
         }
         Ok(None) => None,
         Err(error) => {
             log::warn!("event=读取更新结果失败");
-            Some(format!("无法读取上次更新结果：{error:#}").into())
+            Some(fmt::update::read_result_failed(&locale, format!("{error:#}")).into())
         }
     }
 }
 
 /// 把更新结果映射为一次性用户提示；成功结果不提示。
-fn update_result_notification(result: &UpdateResult) -> Option<Arc<str>> {
+fn update_result_notification(result: &UpdateResult, locale: zcv_i18n::Locale) -> Option<Arc<str>> {
     match result.status {
         UpdateResultStatus::Applied => None,
-        UpdateResultStatus::RolledBack => Some(Arc::from(format!(
-            "自动更新失败，已回滚到 {}：{}",
-            result.from_version,
-            result.error.as_deref().unwrap_or("未知错误")
-        ))),
+        UpdateResultStatus::RolledBack => {
+            let error = result
+                .error
+                .as_deref()
+                .unwrap_or_else(|| t(&locale, key::update::UNKNOWN_ERROR));
+            Some(Arc::from(fmt::update::rolled_back(
+                &locale,
+                &result.from_version,
+                error,
+            )))
+        }
     }
 }
 
@@ -256,7 +268,7 @@ impl UpdateManager {
             show_update_toast(
                 &workspace,
                 ToastKind::Error,
-                format!("检查更新失败：{reason}"),
+                fmt::update::check_failed(cx, reason),
                 cx,
             );
             return;
@@ -265,7 +277,7 @@ impl UpdateManager {
             show_update_toast(
                 &workspace,
                 ToastKind::Info,
-                format!("Zcv {version} 已就绪，请点击顶栏“重启以更新”"),
+                fmt::update::ready_toast(cx, version),
                 cx,
             );
             return;
@@ -278,8 +290,8 @@ impl UpdateManager {
             self.check_for_update(cx);
         }
         let message = match &self.status {
-            UpdateStatus::Downloading { version, .. } => format!("正在下载 Zcv {version}"),
-            _ => "正在检查更新".to_owned(),
+            UpdateStatus::Downloading { version, .. } => fmt::update::downloading(cx, version),
+            _ => t(cx, key::update::CHECKING).to_owned(),
         };
         show_update_toast(&workspace, ToastKind::Info, message, cx);
     }
@@ -317,7 +329,7 @@ impl UpdateManager {
                 if result.is_err() {
                     log::warn!("event=检查更新失败");
                 }
-                let feedback = check_feedback(&result);
+                let feedback = check_feedback(&result, zcv_i18n::current(cx));
                 let requesters = mem::take(&mut manager.manual_requesters);
                 manager.last_check_was_manual = !requesters.is_empty();
                 match result {
@@ -333,7 +345,10 @@ impl UpdateManager {
                     }
                     Err(CheckFailure::Permanent(error)) => {
                         manager.status = UpdateStatus::Failed {
-                            message: Arc::from(format!("自动更新产物无效：{error:#}")),
+                            message: Arc::from(fmt::update::invalid_artifact(
+                                cx,
+                                format!("{error:#}"),
+                            )),
                         };
                     }
                 }
@@ -420,19 +435,23 @@ enum CheckFailure {
     Permanent(anyhow::Error),
 }
 
-fn check_feedback(result: &result::Result<CheckOutcome, CheckFailure>) -> (ToastKind, String) {
+fn check_feedback(
+    result: &result::Result<CheckOutcome, CheckFailure>,
+    locale: zcv_i18n::Locale,
+) -> (ToastKind, String) {
     match result {
         Ok(CheckOutcome::Current) => (
             ToastKind::Info,
-            format!("Zcv {} 已是最新版本", env!("CARGO_PKG_VERSION")),
+            fmt::update::up_to_date(&locale, env!("CARGO_PKG_VERSION")),
         ),
         Ok(CheckOutcome::Prepared(prepared)) => (
             ToastKind::Info,
-            format!("Zcv {} 已就绪，请点击顶栏“重启以更新”", prepared.version),
+            fmt::update::ready_toast(&locale, &prepared.version),
         ),
-        Err(CheckFailure::Transient(error) | CheckFailure::Permanent(error)) => {
-            (ToastKind::Error, format!("检查更新失败：{error:#}"))
-        }
+        Err(CheckFailure::Transient(error) | CheckFailure::Permanent(error)) => (
+            ToastKind::Error,
+            fmt::update::check_failed(&locale, format_args!("{error:#}")),
+        ),
     }
 }
 
@@ -649,7 +668,7 @@ fn show_update_toast(
 }
 
 impl Render for UpdateButton {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match &self.status {
             UpdateStatus::Downloading {
                 version,
@@ -660,16 +679,16 @@ impl Render for UpdateButton {
                 format!("{progress_percent}%"),
                 ButtonSize::Compact,
             )
-            .label(format!("正在下载 Zcv {version}"))
+            .label(fmt::update::downloading(cx, version))
             .disabled(true)
             .into_any_element(),
             UpdateStatus::ReadyToRestart { version } => Button::icon_text(
                 "top-bar.update-ready",
                 "icons/refresh_title.svg",
-                "重启以更新",
+                t(cx, key::update::RESTART_TO_UPDATE),
                 ButtonSize::Compact,
             )
-            .label(format!("Zcv {version} 已就绪"))
+            .label(fmt::update::ready_label(cx, version))
             .on_click(|_, _, cx| restart_to_update(cx))
             .into_any_element(),
             UpdateStatus::Disabled

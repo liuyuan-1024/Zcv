@@ -201,7 +201,7 @@ impl Render for DraggedEntryView {
                         .text_size(badge_size)
                         .line_height(badge_line)
                         .font_weight(FontWeight::BOLD)
-                        .child(format!("{count} 项")),
+                        .child(zcv_i18n::fmt::project_tree::drag_item_count(cx, count)),
                 ),
         )
     }

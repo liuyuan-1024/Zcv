@@ -10,6 +10,7 @@ use zcv_ui::{
 };
 
 use crate::{ItemHandle, StatusItemView};
+use zcv_i18n::fmt;
 
 pub struct ActivityIndicator {
     sources: Vec<Box<dyn ActivitySource>>,
@@ -48,9 +49,9 @@ impl Render for ActivityIndicator {
         let Some(primary) = activities.next() else {
             return Empty.into_any_element();
         };
-        let label = activity_label(&primary);
+        let label = activity_label(cx, &primary);
         let mut lines = vec![label.clone()];
-        lines.extend(activities.map(|activity| activity_label(&activity)));
+        lines.extend(activities.map(|activity| activity_label(cx, &activity)));
         let remaining = lines.len() - 1;
         let BackgroundActivity {
             progress,
@@ -76,7 +77,7 @@ impl Render for ActivityIndicator {
                 div()
                     .flex_shrink_0()
                     .whitespace_nowrap()
-                    .child(format!("（另有 {remaining} 项）")),
+                    .child(fmt::workspace::more_activities(cx, remaining)),
             );
         }
         let indicator = Clickable::new("activity-indicator")
@@ -101,7 +102,7 @@ impl Render for ActivityIndicator {
                 "icons/close.svg",
                 ButtonSize::Compact,
             )
-            .label("取消任务")
+            .label(zcv_i18n::t(cx, zcv_i18n::key::workspace::CANCEL_TASK))
             .on_click(move |_, _, cx| cancel(cx))
         });
         div()
@@ -117,12 +118,11 @@ impl Render for ActivityIndicator {
     }
 }
 
-fn activity_label(activity: &BackgroundActivity) -> String {
-    let name = &activity.name;
+fn activity_label(cx: &gpui::App, activity: &BackgroundActivity) -> String {
     match activity.phase {
-        ActivityPhase::Queued => format!("等待{name}…"),
-        ActivityPhase::Running => format!("正在{name}"),
-        ActivityPhase::Cancelling => format!("正在取消{name}…"),
-        ActivityPhase::Confirming => format!("正在确认{name}结果…"),
+        ActivityPhase::Queued => fmt::workspace::activity_queued(cx, &activity.name),
+        ActivityPhase::Running => fmt::workspace::activity_running(cx, &activity.name),
+        ActivityPhase::Cancelling => fmt::workspace::activity_cancelling(cx, &activity.name),
+        ActivityPhase::Confirming => fmt::workspace::activity_confirming(cx, &activity.name),
     }
 }

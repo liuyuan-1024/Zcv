@@ -154,7 +154,7 @@ fn outline_row_rendering_and_lifecycle_messages(cx: &mut TestAppContext) {
             "当前文件没有可用的大纲",
         ),
     ] {
-        assert_eq!(data.empty_message(), expected);
+        assert_eq!(data.empty_message(&zcv_i18n::Locale::ZhCn), expected);
     }
 }
 

@@ -27,6 +27,7 @@ use crate::{
     ProjectOpener, Workspace,
     recent_projects::{self, LocalAction, ProjectEntry, compact_home_path, open_project_with},
 };
+use zcv_i18n::{fmt, key, t};
 
 // ═══ 回调 ════════════════════════════════════════════════════════
 
@@ -64,7 +65,7 @@ fn ordered_project_roots(project: &Project, cx: &App) -> Vec<PathBuf> {
 fn project_button_parts(project: &Project, cx: &App) -> (String, Option<String>) {
     let roots = ordered_project_roots(project, cx);
     let Some(first) = roots.first() else {
-        return ("选择项目".to_owned(), None);
+        return (t(cx, key::workspace::SELECT_PROJECT).to_owned(), None);
     };
     let name = project_root_name(first);
     let suffix = (roots.len() > 1).then(|| format!("...+{}", roots.len() - 1));
@@ -176,7 +177,10 @@ impl RecentProjectsDelegate {
             return Ok(false);
         };
         if self.is_current_project(&self.projects[project_ix], cx) {
-            (self.on_error)("不允许删除当前项目".into(), cx);
+            (self.on_error)(
+                t(cx, key::workspace::CANNOT_REMOVE_CURRENT_PROJECT).to_owned(),
+                cx,
+            );
             return Ok(false);
         }
         let paths = self.projects[project_ix].paths.clone();
@@ -266,7 +270,7 @@ impl PickerDelegate for RecentProjectsDelegate {
                     .debug_selector(|| "current-project-check".into())
                     .child(active_check_icon(
                         ("current-project", index),
-                        "当前项目",
+                        t(cx, key::workspace::CURRENT_PROJECT),
                         cx,
                     )),
             )
@@ -276,7 +280,15 @@ impl PickerDelegate for RecentProjectsDelegate {
                 match this.delegate_mut().remove_project(index, cx) {
                     Ok(true) => this.matches_updated(cx),
                     Ok(false) => {}
-                    Err(error) => on_error(format!("删除最近项目失败：{error:#}"), cx),
+                    Err(error) => {
+                        on_error(
+                            fmt::workspace::remove_recent_project_failed(
+                                cx,
+                                format_args!("{error:#}"),
+                            ),
+                            cx,
+                        );
+                    }
                 }
             });
             item.end_slot(
@@ -285,15 +297,15 @@ impl PickerDelegate for RecentProjectsDelegate {
                     "icons/trash.svg",
                     ButtonSize::Compact,
                 )
-                .label("移除")
+                .label(t(cx, key::common::REMOVE))
                 .on_action_click(DeleteRecentProject, remove),
             )
         };
         item.into_any_element()
     }
 
-    fn placeholder_text(&self) -> &str {
-        "搜索最近项目…"
+    fn placeholder_text(&self, cx: &App) -> gpui::SharedString {
+        t(cx, key::picker::SEARCH_RECENT_PROJECTS).into()
     }
 
     fn footer_count(&self) -> usize {
@@ -315,7 +327,7 @@ impl PickerDelegate for RecentProjectsDelegate {
                 ListItem::new(spec.id)
                     .toggle_state(selected)
                     .start_slot(SvgIcon::new(spec.icon))
-                    .child(spec.label)
+                    .child(t(cx, spec.label_key))
                     .when_some(action.footer_shortcut(cx), |item, shortcut| {
                         item.end_slot(shortcut)
                     }),
@@ -434,7 +446,10 @@ impl RecentProjects {
         });
         if let Err(error) = result {
             let reporter = self.popover.picker().read(cx).delegate().on_error.clone();
-            reporter(format!("删除最近项目失败：{error:#}"), cx);
+            reporter(
+                fmt::workspace::remove_recent_project_failed(cx, format_args!("{error:#}")),
+                cx,
+            );
         }
     }
 }
@@ -461,7 +476,7 @@ impl Render for RecentProjects {
 
         let button = Button::custom("recent-projects", button_content, ButtonSize::Compact)
             .selected(self.popover.is_open())
-            .label("最近项目")
+            .label(t(cx, key::workspace::RECENT_PROJECTS))
             .on_action_click(
                 ToggleRecentProjects,
                 cx.listener(|picker, _, window, cx| picker.toggle(window, cx)),

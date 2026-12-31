@@ -73,6 +73,7 @@ fn settings_window_pure_helpers_precision_overrides_themes_and_number_parsing() 
     );
 
     let overrides = UserSettingsContent {
+        locale: Some(LocaleSetting::EnUs),
         theme: Some(zcv_settings::ThemeSettingsContent {
             mode: Some(ThemeMode::Dark),
             ..Default::default()
@@ -81,7 +82,7 @@ fn settings_window_pure_helpers_precision_overrides_themes_and_number_parsing() 
         indent_guides: Some(IndentGuideSettingsContent::default()),
         ..UserSettingsContent::default()
     };
-    assert_eq!(explicit_override_count(&overrides), 3);
+    assert_eq!(explicit_override_count(&overrides), 4);
     assert_eq!(explicit_override_count(&UserSettingsContent::default()), 0);
 
     let light_ids: Vec<_> = LightThemeId::available().collect();
@@ -90,20 +91,41 @@ fn settings_window_pure_helpers_precision_overrides_themes_and_number_parsing() 
     assert!(light_ids.iter().all(|id| !id.label().is_empty()));
     assert!(dark_ids.iter().all(|id| !id.label().is_empty()));
 
-    assert_eq!(parse_number(" 6 ", 1usize, 8).unwrap(), 6);
+    assert_eq!(parse_number(" 6 ", 1usize, 8, &Locale::ZhCn).unwrap(), 6);
     for text in ["", "0", "9", "2.5", "x", "-1"] {
-        assert!(parse_number(text, 1usize, 8).is_err(), "应拒绝：{text}");
+        assert!(
+            parse_number(text, 1usize, 8, &Locale::ZhCn).is_err(),
+            "应拒绝：{text}"
+        );
     }
-    assert_eq!(parse_number("1.7", 1.0f32, 3.0).unwrap(), 1.7);
-    for text in ["NaN", "inf", "0.9", "3.1"] {
-        assert!(parse_number(text, 1.0f32, 3.0).is_err());
-    }
-    assert!(parse_number("0", NonZeroU64::MIN, NonZeroU64::MAX).is_err());
     assert_eq!(
-        parse_number(&u64::MAX.to_string(), NonZeroU64::MIN, NonZeroU64::MAX)
-            .unwrap()
-            .get(),
+        parse_number("1.7", 1.0f32, 3.0, &Locale::EnUs).unwrap(),
+        1.7
+    );
+    for text in ["NaN", "inf", "0.9", "3.1"] {
+        assert!(parse_number(text, 1.0f32, 3.0, &Locale::EnUs).is_err());
+    }
+    assert!(parse_number("0", NonZeroU64::MIN, NonZeroU64::MAX, &Locale::ZhCn).is_err());
+    assert_eq!(
+        parse_number(
+            &u64::MAX.to_string(),
+            NonZeroU64::MIN,
+            NonZeroU64::MAX,
+            &Locale::EnUs,
+        )
+        .unwrap()
+        .get(),
         u64::MAX
+    );
+    assert_eq!(format_columns(&Locale::EnUs, 1), "1 col");
+    assert_eq!(format_columns(&Locale::EnUs, 4), "4 cols");
+    assert_eq!(
+        format_override_count(&Locale::EnUs, 1),
+        "1 customized setting"
+    );
+    assert_eq!(
+        format_override_count(&Locale::EnUs, 3),
+        "3 customized settings"
     );
 }
 
@@ -141,6 +163,7 @@ fn sidebar_width_hover_selection_and_close_window(cx: &mut gpui::TestAppContext)
 
     visual.simulate_mouse_move(hovered.center(), None, Modifiers::default());
     assert!(paints_bg(visual, hovered, hover_bg) && paints_bg(visual, selected, selected_bg));
+    assert!(visual.debug_bounds("settings-row-locale").is_some());
     assert!(visual.debug_bounds("settings-row-theme").is_some());
 
     let outside = gpui::point(px(500.0), px(100.0));

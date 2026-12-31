@@ -11,7 +11,6 @@ use futures::channel::oneshot;
 use gpui::{AppContext, BorrowAppContext as _, Entity, TestAppContext, VisualTestContext};
 use url::Url;
 
-use crate::{app_menus, feedback::retain_prompt_until_answer};
 use zcv_actions::{About, AddDirectoryToProject, OpenLocalFile, OpenSettings};
 use zcv_language::LanguageRegistry;
 use zcv_path::AbsolutePathBuf;
@@ -19,7 +18,11 @@ use zcv_settings::{AutosaveSetting, SettingsStore, UserSettings};
 use zcv_workspace::{DockPosition, OpenOptions, WindowZoom};
 
 use super::{Workspace, build_workspace, file_path_from_url, handle_open_urls};
-use crate::test_support::{init_test_settings, quiet_watcher_factory};
+use crate::{
+    app_menus,
+    feedback::retain_prompt_until_answer,
+    test_support::{init_test_settings, quiet_watcher_factory},
+};
 
 fn test_languages() -> Arc<LanguageRegistry> {
     Arc::new(LanguageRegistry::new())
@@ -670,7 +673,7 @@ fn terminal_card_top_aligns_with_commit_section_across_ui_zoom(cx: &mut TestAppC
         fn icon() -> &'static str {
             "icons/terminal.svg"
         }
-        fn label() -> &'static str {
+        fn label(_cx: &App) -> &'static str {
             "终端布局"
         }
         fn persistent_name() -> &'static str {

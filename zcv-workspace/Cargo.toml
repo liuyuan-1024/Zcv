@@ -18,6 +18,7 @@ zcv-atomic-file.workspace = true
 zcv-actions.workspace = true
 zcv-fuzzy.workspace = true
 zcv-git.workspace = true
+zcv-i18n.workspace = true
 gpui.workspace = true
 zcv-multi-buffer.workspace = true
 zcv-path.workspace = true

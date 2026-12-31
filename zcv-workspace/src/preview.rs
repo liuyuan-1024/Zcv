@@ -112,7 +112,7 @@ fn source_provider_for(path: &Path, cx: &App) -> Option<Arc<dyn PreviewProvider>
 pub trait ExternalPreviewProvider: Send + Sync + 'static {
     fn supports(&self, path: &Path, cx: &App) -> bool;
 
-    fn label(&self) -> &'static str;
+    fn label(&self, cx: &App) -> &'static str;
 
     fn open(
         &self,

@@ -2,6 +2,7 @@
 
 use super::*;
 use std::ops::RangeInclusive;
+use zcv_i18n::{fmt, key, t};
 use zcv_project::{AnnotationId, Attachment, ProjectEvent};
 
 pub(super) const MIN_INPUT_ROWS: usize = 2;
@@ -110,9 +111,9 @@ impl Editor {
         let start = source_number(*lines.start())?;
         let end = source_number(*lines.end())?;
         Some(if start == end {
-            format!("第 {start} 行")
+            fmt::editor::line_single(cx, start)
         } else {
-            format!("第 {start}–{end} 行")
+            fmt::editor::line_range(cx, start, end)
         })
     }
 
@@ -183,7 +184,7 @@ impl Editor {
             }
             project.update(cx, |_, cx| {
                 cx.emit(ProjectEvent::AnnotationError(
-                    "请先提交或取消当前编辑中的标注".into(),
+                    t(cx, key::editor::ANNOTATION_FINISH_CURRENT_FIRST).into(),
                 ))
             });
             return;
@@ -197,7 +198,7 @@ impl Editor {
         {
             project.update(cx, |_, cx| {
                 cx.emit(ProjectEvent::AnnotationError(
-                    "添加标注失败：请选择同一文件的连续代码".into(),
+                    t(cx, key::editor::ANNOTATION_SINGLE_FILE_REQUIRED).into(),
                 ))
             });
             return;
@@ -276,7 +277,7 @@ impl Editor {
                 let range = d.range(&s).and_then(|range| s.working_text_range(range));
                 let Some(range) = range else {
                     cx.emit(ProjectEvent::AnnotationError(
-                        "添加标注失败：原选区已不可定位".into(),
+                        t(cx, key::editor::ANNOTATION_ANCHOR_LOST).into(),
                     ));
                     return None;
                 };

@@ -35,7 +35,7 @@ fn init_context(cx: &mut TestAppContext) {
 #[test]
 fn context_menu_entries_match_file_status_and_section() {
     // 未暂存已修改文件：打开文件居首，含暂存与放弃，无“差异”项。
-    let entries = target(ProjectDiffKind::Unstaged, modified()).entries();
+    let entries = target(ProjectDiffKind::Unstaged, modified()).entries(&zcv_i18n::Locale::ZhCn);
     assert_eq!(entries[0], ("打开文件", MenuCommand::OpenFile, false));
     assert!(entries.iter().any(|(_, c, _)| *c == MenuCommand::Stage));
     assert!(
@@ -52,7 +52,7 @@ fn context_menu_entries_match_file_status_and_section() {
     ] {
         assert!(
             !target(section, status)
-                .entries()
+                .entries(&zcv_i18n::Locale::ZhCn)
                 .iter()
                 .any(|(_, c, _)| matches!(
                     c,
@@ -62,7 +62,8 @@ fn context_menu_entries_match_file_status_and_section() {
     }
 
     // 新文件放弃走回收站；已删除文件禁用打开文件并可放弃恢复。
-    let untracked = target(ProjectDiffKind::Unstaged, FileStatus::Untracked).entries();
+    let untracked =
+        target(ProjectDiffKind::Unstaged, FileStatus::Untracked).entries(&zcv_i18n::Locale::ZhCn);
     assert!(
         untracked
             .iter()
@@ -77,7 +78,7 @@ fn context_menu_entries_match_file_status_and_section() {
             worktree_status: StatusCode::Deleted,
         },
     )
-    .entries();
+    .entries(&zcv_i18n::Locale::ZhCn);
     assert_eq!(deleted[0], ("打开文件", MenuCommand::OpenFile, true));
     assert!(
         deleted
@@ -113,14 +114,14 @@ fn context_menu_directory_section_and_role_group_labels() {
     ));
     assert_eq!(dir.tracked_paths().len(), 1);
     assert!(
-        !dir.entries()
+        !dir.entries(&zcv_i18n::Locale::ZhCn)
             .iter()
             .any(|(_, c, _)| *c == MenuCommand::OpenFile)
     );
     dir.path = None;
     dir.is_section = true;
     assert!(
-        dir.entries()
+        dir.entries(&zcv_i18n::Locale::ZhCn)
             .iter()
             .any(|(l, _, _)| *l == "放弃全部未暂存更改…")
     );
@@ -144,7 +145,7 @@ fn context_menu_directory_section_and_role_group_labels() {
         let mut role = target(section, status);
         role.path = None;
         role.is_dir = true;
-        assert_eq!(role.entries(), expected);
+        assert_eq!(role.entries(&zcv_i18n::Locale::ZhCn), expected);
     }
 }
 
@@ -242,7 +243,7 @@ fn context_menu_role_group_targets_and_stages_only_matching_role(cx: &mut TestAp
         .collect();
     assert_eq!(rel_paths, [PathBuf::from("src/main.rs")]);
     assert_eq!(
-        target.entries(),
+        target.entries(&zcv_i18n::Locale::ZhCn),
         [
             ("暂存更改", MenuCommand::Stage, false),
             ("放弃未暂存更改…", MenuCommand::Discard, false)

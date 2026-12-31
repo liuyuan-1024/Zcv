@@ -12,18 +12,17 @@ use gpui::{
 };
 use zcv_actions::{DeployDocumentFind, DeployProjectFind};
 use zcv_editor::{Editor, EditorEvent};
+use zcv_i18n::{key, t};
 use zcv_multi_buffer::{ExcerptLocation, ExcerptRange, MultiBuffer};
 use zcv_project::{FileSaveConflictPolicy, Project};
 use zcv_text::SearchQuery;
 use zcv_ui::{Button, ButtonSize};
-
-use crate::MatchOptions;
 use zcv_workspace::{
     Direction, Item, ItemEvent, ItemHandle, SearchEvent, SearchableItem, SearchableItemHandle,
     SerializedItemProvider, SerializedPaneItem, StatusItemView, Workspace,
 };
 
-use crate::{FindBar, FindBarConfig, FindBarPresentation, FindToolbarHost};
+use crate::{FindBar, FindBarConfig, FindBarPresentation, FindToolbarHost, MatchOptions};
 
 const PROJECT_FIND_SERIALIZED_KIND: &str = "project-find";
 
@@ -150,8 +149,8 @@ impl ProjectFindView {
                     FindBarConfig {
                         id_prefix: "project-find",
                         key_context: "ProjectFindBar",
-                        query_placeholder: "在项目中查找",
-                        replace_placeholder: "替换为…",
+                        query_placeholder: key::find::QUERY_PROJECT,
+                        replace_placeholder: key::find::REPLACE_PLACEHOLDER,
                         presentation: FindBarPresentation::Persistent,
                     },
                     language_registry,
@@ -323,11 +322,11 @@ impl Render for ProjectFindView {
         let empty_message = if has_results || !has_query {
             None
         } else if let Some(error) = self.search_error.as_ref() {
-            Some(format!("正则表达式无效：{error}"))
+            Some(zcv_i18n::fmt::find::invalid_regex(cx, error))
         } else if is_searching {
-            Some("正在搜索…".to_owned())
+            Some(t(cx, key::find::SEARCHING).to_owned())
         } else {
-            Some("没有查找结果".to_owned())
+            Some(t(cx, key::find::NO_RESULTS).to_owned())
         };
 
         div()
@@ -359,8 +358,8 @@ impl Render for ProjectFindView {
 impl Item for ProjectFindView {
     type Event = ProjectFindEvent;
 
-    fn tab_content_text(&self, _cx: &App) -> SharedString {
-        "在项目中查找".into()
+    fn tab_content_text(&self, cx: &App) -> SharedString {
+        t(cx, key::find::PROJECT_FIND_TITLE).into()
     }
 
     fn tab_icon(&self, _cx: &App) -> Option<SharedString> {

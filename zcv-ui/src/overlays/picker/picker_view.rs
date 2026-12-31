@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, DismissEvent, Div, EventEmitter, FocusHandle, ListAlignment,
-    ListOffset, ListSizingBehavior, ListState, Pixels, Render, Subscription, Window, div, list,
-    prelude::*, px,
+    ListOffset, ListSizingBehavior, ListState, Pixels, Render, SharedString, Subscription, Window,
+    div, list, prelude::*, px,
 };
 use zcv_actions::{MoveDown, MoveUp, picker};
 use zcv_theme::{color, scale};
@@ -18,6 +18,7 @@ use crate::{
     Divider, DividerTone, EditorFactory, ErasedEditor, ErasedEditorEvent, INNER_INSET,
     MouseInteraction, OUTER_INSET, Scrollbar, content_inset,
 };
+use zcv_i18n::{key, t};
 
 /// 键盘导航当前所在的区域：候选列表或固定底栏。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,8 +53,8 @@ pub trait PickerDelegate: 'static + Sized {
         cx: &mut Context<Picker<Self>>,
     ) -> AnyElement;
 
-    fn placeholder_text(&self) -> &str {
-        "搜索…"
+    fn placeholder_text(&self, cx: &App) -> SharedString {
+        t(cx, key::picker::SEARCH_PLACEHOLDER).into()
     }
 
     fn render_empty(&self, _query: &str, cx: &App) -> Option<AnyElement> {
@@ -63,7 +64,7 @@ pub trait PickerDelegate: 'static + Sized {
                 .py(scale::S12)
                 .text_center()
                 .text_color(color::current(cx).text_placeholder)
-                .child("无匹配")
+                .child(t(cx, key::picker::NO_MATCHES))
                 .into_any_element(),
         )
     }
@@ -107,13 +108,13 @@ pub struct Picker<D: PickerDelegate> {
     item_height_hint: Option<Pixels>,
     height_hint_pending: bool,
     active_section: PickerSection,
-    _input_subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl<D: PickerDelegate> Picker<D> {
     pub fn new(delegate: D, width: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
-        let placeholder = delegate.placeholder_text().to_owned();
+        let placeholder = delegate.placeholder_text(cx);
         let match_count = delegate.match_count();
         let search_input = EditorFactory::create(cx);
         search_input.set_placeholder_text(&placeholder, cx);
@@ -128,6 +129,11 @@ impl<D: PickerDelegate> Picker<D> {
             window,
             cx,
         );
+        let locale_subscription = zcv_i18n::observe(cx, |picker, cx| {
+            let placeholder = picker.delegate.placeholder_text(cx);
+            picker.search_input.set_placeholder_text(&placeholder, cx);
+            cx.notify();
+        });
         let picker = Self {
             delegate,
             search_input,
@@ -139,7 +145,7 @@ impl<D: PickerDelegate> Picker<D> {
             item_height_hint: None,
             height_hint_pending: false,
             active_section: PickerSection::List,
-            _input_subscription: input_subscription,
+            _subscriptions: [input_subscription, locale_subscription],
         };
         picker.scroll_to_selection();
         picker

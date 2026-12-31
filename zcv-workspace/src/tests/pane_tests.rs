@@ -854,7 +854,7 @@ fn external_preview_opens_only_on_explicit_toggle(cx: &mut TestAppContext) {
         fn supports(&self, path: &Path, _: &App) -> bool {
             path.extension().is_some_and(|e| e == "svg")
         }
-        fn label(&self) -> &'static str {
+        fn label(&self, _cx: &App) -> &'static str {
             "外部预览"
         }
         fn open(

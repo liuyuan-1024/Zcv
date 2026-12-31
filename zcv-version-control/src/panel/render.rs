@@ -50,7 +50,7 @@ impl Render for VersionControlPanel {
                 if rows.is_empty() {
                     centered_placeholder(cx)
                         .debug_selector(|| "version-control-no-changes".into())
-                        .child("没有更改")
+                        .child(zcv_i18n::t(cx, zcv_i18n::key::version_control::NO_CHANGES))
                         .into_any_element()
                 } else {
                     let render_context = GitPanelRenderContext {
@@ -68,13 +68,20 @@ impl Render for VersionControlPanel {
                     .into_any_element()
                 }
             }
-            Some(GitScanState::Pending) => render_centered_message("正在读取 Git 状态…", cx),
+            Some(GitScanState::Pending) => render_centered_message(
+                zcv_i18n::t(cx, zcv_i18n::key::version_control::LOADING_GIT_STATUS),
+                cx,
+            ),
             Some(GitScanState::Failed(error)) => render_centered_message(error.clone(), cx),
-            None if project.roots().next().is_none() => {
-                render_centered_message("未打开项目文件夹", cx)
-            }
+            None if project.roots().next().is_none() => render_centered_message(
+                zcv_i18n::t(cx, zcv_i18n::key::version_control::NO_PROJECT_FOLDER),
+                cx,
+            ),
             None => match store.repository_discovery() {
-                GitScanState::Pending => render_centered_message("正在检测 Git 仓库…", cx),
+                GitScanState::Pending => render_centered_message(
+                    zcv_i18n::t(cx, zcv_i18n::key::version_control::DETECTING_GIT_REPO),
+                    cx,
+                ),
                 GitScanState::Failed(error) => render_centered_message(error.clone(), cx),
                 GitScanState::Ready(()) => {
                     render_empty_state(cx.weak_entity(), cx).into_any_element()
@@ -175,17 +182,24 @@ fn render_repository_header(
                 .child(branch_picker)
                 .into_any_element()
         } else {
-            Button::text("version-control.branch", "无分支", ButtonSize::Compact)
-                .label("当前仓库没有分支")
-                .disabled(true)
-                .into_any_element()
+            Button::text(
+                "version-control.branch",
+                zcv_i18n::t(cx, zcv_i18n::key::version_control::NO_BRANCH),
+                ButtonSize::Compact,
+            )
+            .label(zcv_i18n::t(
+                cx,
+                zcv_i18n::key::version_control::NO_BRANCH_TOOLTIP,
+            ))
+            .disabled(true)
+            .into_any_element()
         }
     });
     let actions = (remote_state.has_remote || show_graph).then(|| {
         let mut actions = bar_actions().ml_auto().flex_none();
         if remote_state.has_remote {
             actions = actions.child(
-                render_remote_operations(remote_state, weak.clone())
+                render_remote_operations(remote_state, weak.clone(), cx)
                     .debug_selector(|| "version-control-remote-operations".into()),
             );
         }
@@ -200,7 +214,7 @@ fn render_repository_header(
                             "icons/git_graph.svg",
                             ButtonSize::Compact,
                         )
-                        .label("版本控制图")
+                        .label(zcv_i18n::t(cx, zcv_i18n::key::version_control::GIT_GRAPH))
                         .on_click(move |_, window, cx| {
                             if let Some(panel) = weak.upgrade() {
                                 panel.update(cx, |panel, cx| panel.open_git_graph(window, cx));
@@ -232,10 +246,11 @@ fn render_repository_header(
 fn render_remote_operations(
     state: RemoteOperationState,
     weak: WeakEntity<VersionControlPanel>,
+    cx: &App,
 ) -> Div {
     let mut buttons = bar_actions();
     let busy = state.operation.is_some();
-    let operation_label = remote_operation_label(&state);
+    let operation_label = remote_operation_label(&state, cx);
     // 远程操作进行中时三个按钮共用同一条进度提示并一起禁用。
     let operation_button = |button: Button, idle_label, kind| {
         let weak = weak.clone();
@@ -256,7 +271,7 @@ fn render_remote_operations(
                 state.behind.to_string(),
                 ButtonSize::Compact,
             ),
-            "拉取",
+            zcv_i18n::t(cx, zcv_i18n::key::version_control::PULL),
             GitOperationKind::Pull,
         ));
     }
@@ -268,7 +283,7 @@ fn render_remote_operations(
                 state.ahead.to_string(),
                 ButtonSize::Compact,
             ),
-            "推送",
+            zcv_i18n::t(cx, zcv_i18n::key::version_control::PUSH),
             GitOperationKind::Push,
         ));
     }
@@ -278,27 +293,29 @@ fn render_remote_operations(
             "icons/arrow_circle.svg",
             ButtonSize::Compact,
         ),
-        "获取远程更新",
+        zcv_i18n::t(cx, zcv_i18n::key::version_control::FETCH),
         GitOperationKind::Fetch,
     ))
 }
 
-fn remote_operation_label(state: &RemoteOperationState) -> Option<&'static str> {
+fn remote_operation_label(state: &RemoteOperationState, cx: &App) -> Option<&'static str> {
+    use zcv_i18n::key::version_control as k;
     let operation = state.operation?;
-    Some(match state.phase.unwrap_or(ActivityPhase::Queued) {
+    let key = match state.phase.unwrap_or(ActivityPhase::Queued) {
         ActivityPhase::Queued => match operation {
-            GitOperationKind::Fetch => "等待获取远程更新…",
-            GitOperationKind::Pull => "等待拉取…",
-            GitOperationKind::Push => "等待推送…",
+            GitOperationKind::Fetch => k::QUEUED_FETCH,
+            GitOperationKind::Pull => k::QUEUED_PULL,
+            GitOperationKind::Push => k::QUEUED_PUSH,
         },
         ActivityPhase::Running => match operation {
-            GitOperationKind::Fetch => "正在获取远程更新…",
-            GitOperationKind::Pull => "正在拉取…",
-            GitOperationKind::Push => "正在推送…",
+            GitOperationKind::Fetch => k::RUNNING_FETCH,
+            GitOperationKind::Pull => k::RUNNING_PULL,
+            GitOperationKind::Push => k::RUNNING_PUSH,
         },
-        ActivityPhase::Cancelling => "正在取消远程操作…",
-        ActivityPhase::Confirming => "正在确认远端状态…",
-    })
+        ActivityPhase::Cancelling => k::CANCELLING_REMOTE,
+        ActivityPhase::Confirming => k::CONFIRMING_REMOTE,
+    };
+    Some(zcv_i18n::t(cx, key))
 }
 
 fn render_diff_stat(stat: DiffStat, cx: &App) -> Option<[Div; 2]> {
@@ -334,9 +351,9 @@ fn render_stats_row(
         ButtonSize::Compact,
     )
     .label(if grouped {
-        "按目录显示"
+        zcv_i18n::t(cx, zcv_i18n::key::version_control::GROUP_BY_DIR)
     } else {
-        "按类型分组（源码 / 测试 / 配置 / 文档）"
+        zcv_i18n::t(cx, zcv_i18n::key::version_control::GROUP_BY_ROLE)
     })
     .on_click(move |_, _, cx| {
         grouping.update(cx, |mode, cx| {
@@ -362,7 +379,10 @@ fn render_stats_row(
             .child(
                 IconFrame::new(SvgIcon::new("icons/diff.svg"))
                     .id(ElementId::Name("version-control-total-diff".into()))
-                    .label("变更行数统计"),
+                    .label(zcv_i18n::t(
+                        cx,
+                        zcv_i18n::key::version_control::DIFF_STAT_TOOLTIP,
+                    )),
             )
             .child(
                 div()
@@ -457,18 +477,33 @@ fn group_checkbox(
     section: ProjectDiffKind,
     role: Option<Role>,
     weak: WeakEntity<VersionControlPanel>,
+    cx: &App,
 ) -> Checkbox {
     let staged = section == ProjectDiffKind::Staged;
-    let action = if staged { "取消暂存" } else { "暂存" };
     let (id, tooltip) = match role {
-        Some(role) => (
-            format!("version-control-role-checkbox-{section:?}-{role:?}"),
-            format!("{action}「{}」组的全部文件", role.label()),
-        ),
-        None => (
-            format!("version-control-header-checkbox-{section:?}"),
-            format!("全部{action}"),
-        ),
+        Some(role) => {
+            let role_label = role.label(cx);
+            let tooltip = if staged {
+                zcv_i18n::fmt::version_control::unstage_role_all(cx, role_label)
+            } else {
+                zcv_i18n::fmt::version_control::stage_role_all(cx, role_label)
+            };
+            (
+                format!("version-control-role-checkbox-{section:?}-{role:?}"),
+                tooltip,
+            )
+        }
+        None => {
+            let key = if staged {
+                zcv_i18n::key::version_control::UNSTAGE_ALL
+            } else {
+                zcv_i18n::key::version_control::STAGE_ALL
+            };
+            (
+                format!("version-control-header-checkbox-{section:?}"),
+                zcv_i18n::t(cx, key).to_owned(),
+            )
+        }
     };
     Checkbox::new(ElementId::Name(id.into()), staged)
         .tooltip(tooltip)
@@ -514,13 +549,18 @@ fn render_row(
                     !collapsed,
                     toggle.clone(),
                 ))
-                .content(role.map_or_else(|| diff_title(section), Role::label));
+                .content(role.map_or_else(|| diff_title(section), |role| role.label(cx)));
             if role.is_some() {
                 frame = frame.tree_depth(1);
             }
             frame = frame.trailing(Badge::new(file_count.to_string()));
             if section != ProjectDiffKind::Conflict {
-                frame = frame.trailing(group_checkbox(section, role, render_context.weak.clone()));
+                frame = frame.trailing(group_checkbox(
+                    section,
+                    role,
+                    render_context.weak.clone(),
+                    cx,
+                ));
             }
             frame
                 .interactive(format!("version-control-header-row-{id}"), window, cx)
@@ -601,9 +641,9 @@ fn render_row(
                         section == ProjectDiffKind::Staged,
                     )
                     .tooltip(if section == ProjectDiffKind::Staged {
-                        "取消暂存"
+                        zcv_i18n::t(cx, zcv_i18n::key::version_control::UNSTAGE)
                     } else {
-                        "暂存"
+                        zcv_i18n::t(cx, zcv_i18n::key::version_control::STAGE)
                     })
                     .on_action_click(ToggleStaged, {
                         let weak = render_context.weak.clone();
@@ -685,7 +725,12 @@ fn render_commit_footer(
     let has_last_commit = last_commit_message.is_some();
     let has_message = !editor.read(cx).text(cx).trim().is_empty();
     // child 接受 'static 内容，&str 借用先转为 owned。
-    let last_commit_text = last_commit_message.unwrap_or("暂无提交").to_string();
+    let last_commit_text = last_commit_message
+        .unwrap_or(zcv_i18n::t(
+            cx,
+            zcv_i18n::key::version_control::NO_COMMITS_YET,
+        ))
+        .to_string();
     let editor_focus = editor.read(cx).focus_handle();
     let body = div()
         .key_context("CommitEditor")
@@ -694,15 +739,41 @@ fn render_commit_footer(
             window.focus(&editor_focus, cx);
         });
     let (button_text, button_label, button_disabled) = if is_committing {
-        ("提交中…", "正在提交…", true)
+        (
+            zcv_i18n::t(cx, zcv_i18n::key::version_control::COMMITTING),
+            zcv_i18n::t(cx, zcv_i18n::key::version_control::COMMITTING_TOOLTIP),
+            true,
+        )
     } else if !has_staged_changes && !has_message {
-        ("提交", "暂无暂存变更，且未填写提交信息", true)
+        (
+            zcv_i18n::t(cx, zcv_i18n::key::version_control::COMMIT),
+            zcv_i18n::t(cx, zcv_i18n::key::version_control::COMMIT_DISABLED_BOTH),
+            true,
+        )
     } else if !has_staged_changes {
-        ("提交", "暂无暂存变更", true)
+        (
+            zcv_i18n::t(cx, zcv_i18n::key::version_control::COMMIT),
+            zcv_i18n::t(
+                cx,
+                zcv_i18n::key::version_control::COMMIT_DISABLED_NO_STAGED,
+            ),
+            true,
+        )
     } else if !has_message {
-        ("提交", "未填写提交信息", true)
+        (
+            zcv_i18n::t(cx, zcv_i18n::key::version_control::COMMIT),
+            zcv_i18n::t(
+                cx,
+                zcv_i18n::key::version_control::COMMIT_DISABLED_NO_MESSAGE,
+            ),
+            true,
+        )
     } else {
-        ("提交", "提交当前暂存", false)
+        (
+            zcv_i18n::t(cx, zcv_i18n::key::version_control::COMMIT),
+            zcv_i18n::t(cx, zcv_i18n::key::version_control::COMMIT_TOOLTIP),
+            false,
+        )
     };
     let button = commit_button(button_text)
         .disabled(button_disabled)
@@ -726,7 +797,10 @@ fn render_commit_footer(
             Clickable::new("version-control-last-commit")
                 .flex_grow()
                 .tooltip(if has_last_commit {
-                    TooltipSpec::from_lines([format!("最近提交：{last_commit_text}")])
+                    TooltipSpec::from_lines([zcv_i18n::fmt::version_control::last_commit_tooltip(
+                        cx,
+                        &last_commit_text,
+                    )])
                 } else {
                     TooltipSpec::default()
                 })
@@ -754,7 +828,7 @@ fn render_commit_footer(
                             "icons/undo.svg",
                             ButtonSize::Compact,
                         )
-                        .label("撤销提交")
+                        .label(zcv_i18n::t(cx, zcv_i18n::key::version_control::UNCOMMIT))
                         .on_click({
                             let weak = weak.clone();
                             move |_, _, cx| {
@@ -819,7 +893,7 @@ impl VersionControlPanel {
         let height = commit_section(
             div(),
             editor,
-            commit_button("提交"),
+            commit_button(zcv_i18n::t(cx, zcv_i18n::key::version_control::COMMIT)),
             last_commit_bar(window, cx),
             window,
             cx,
@@ -888,15 +962,21 @@ fn render_centered_message(message: impl Into<SharedString>, cx: &App) -> AnyEle
 }
 
 fn render_empty_state(panel: WeakEntity<VersionControlPanel>, cx: &App) -> Div {
-    centered_placeholder(cx).child("没有 Git 仓库").child(
-        div()
-            .debug_selector(|| "version-control-init".into())
-            .child(
-                Button::text("version-control-init", "初始化仓库", ButtonSize::Loose)
+    centered_placeholder(cx)
+        .child(zcv_i18n::t(cx, zcv_i18n::key::version_control::NO_GIT_REPO))
+        .child(
+            div()
+                .debug_selector(|| "version-control-init".into())
+                .child(
+                    Button::text(
+                        "version-control-init",
+                        zcv_i18n::t(cx, zcv_i18n::key::version_control::INIT_REPO),
+                        ButtonSize::Loose,
+                    )
                     .style(ButtonStyle::Accent)
                     .on_click(move |_, _, cx| {
                         panel.update(cx, |panel, cx| panel.init_repository(cx)).ok();
                     }),
-            ),
-    )
+                ),
+        )
 }

@@ -12,6 +12,7 @@ use crate::{
     ButtonSize, Clickable, INNER_RADIUS, OUTER_INSET, SvgIcon, TooltipSpec, compact_optical_inset,
     content_inset, control_inset, row_height,
 };
+use zcv_i18n::{key, t};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum LeadingKind {
@@ -298,9 +299,9 @@ impl TreeDisclosure {
 impl RenderOnce for TreeDisclosure {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (label, icon) = if self.expanded {
-            ("折叠", "icons/chevron_down.svg")
+            (t(cx, key::ui::COLLAPSE), "icons/chevron_down.svg")
         } else {
-            ("展开", "icons/chevron_right.svg")
+            (t(cx, key::ui::EXPAND), "icons/chevron_right.svg")
         };
 
         self.base

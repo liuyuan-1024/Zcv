@@ -765,7 +765,10 @@ impl Terminal {
                 InternalEvent::Resize(bounds) => {
                     // 先通知 PTY（触发 SIGWINCH），再调整网格。
                     if let Err(error) = self.pty_resources.resize(&bounds) {
-                        cx.emit(Event::Error(format!("终端调整大小失败：{error:#}")));
+                        cx.emit(Event::Error(zcv_i18n::fmt::terminal::resize_failed(
+                            cx,
+                            format_args!("{error:#}"),
+                        )));
                     }
                     alacritty::resize(&mut self.term.lock(), &bounds);
                 }
@@ -1086,7 +1089,7 @@ impl Terminal {
         cx.notify();
     }
 
-    pub(crate) fn tab_title(&self) -> String {
+    pub(crate) fn tab_title(&self, cx: &App) -> String {
         if let Some(title) = self
             .title
             .as_deref()
@@ -1095,11 +1098,10 @@ impl Terminal {
         {
             return title.to_owned();
         }
-        let directory_name = self
-            .cwd
-            .as_deref()
-            .and_then(path_name)
-            .unwrap_or_else(|| "终端".to_owned());
+        let directory_name =
+            self.cwd.as_deref().and_then(path_name).unwrap_or_else(|| {
+                zcv_i18n::t(cx, zcv_i18n::key::terminal::PANEL_LABEL).to_owned()
+            });
         format!("{directory_name} — {}", self.shell_name)
     }
 

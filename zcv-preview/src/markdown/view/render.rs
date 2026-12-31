@@ -37,6 +37,7 @@ use crate::markdown::{
 };
 
 use super::media::{MathImages, MermaidImages};
+use zcv_i18n::{fmt, t};
 
 const INLINE_CODE_CHIP_VERTICAL_INSET: f32 = 0.1;
 const INLINE_CODE_CHIP_CORNER_RADIUS: Pixels = px(4.);
@@ -343,10 +344,11 @@ fn render_image(
             .object_fit(ObjectFit::Contain)
             .with_fallback({
                 let fallback_alt = fallback_alt.clone();
+                let failed_msg = fmt::preview::markdown_image_failed(cx, fallback_alt);
                 move || {
                     div()
                         .text_color(muted)
-                        .child(format!("无法加载图片：{fallback_alt}"))
+                        .child(failed_msg.clone())
                         .into_any_element()
                 }
             })
@@ -361,18 +363,22 @@ fn render_image(
         } else if let Some(error) = document.error() {
             div()
                 .text_color(muted)
-                .child(format!("无法加载图片：{fallback_alt}（{error}）"))
+                .child(fmt::preview::markdown_image_failed_detail(
+                    cx,
+                    fallback_alt,
+                    error,
+                ))
                 .into_any_element()
         } else {
             div()
                 .text_color(muted)
-                .child("正在加载图片…")
+                .child(t(cx, zcv_i18n::key::preview::MARKDOWN_IMAGE_LOADING))
                 .into_any_element()
         }
     } else {
         div()
             .text_color(muted)
-            .child(format!("无法加载图片：{fallback_alt}"))
+            .child(fmt::preview::markdown_image_failed(cx, fallback_alt))
             .into_any_element()
     };
     div()
@@ -518,7 +524,10 @@ impl InlineText {
             }
             Some(Err(error)) => {
                 let render_start = self.text.len();
-                self.push_muted(&format!("公式渲染失败：{error}"), render_context.cx);
+                self.push_muted(
+                    &fmt::preview::markdown_math_failed(render_context.cx, error),
+                    render_context.cx,
+                );
                 self.placeholders.push(PlaceholderMap {
                     render: render_start..self.text.len(),
                     selectable: selectable_start..self.selectable_len,
@@ -1027,11 +1036,11 @@ fn render_math_inline(source: &str, math_images: &MathImages, cx: &App) -> AnyEl
             .into_any_element(),
         Some(Err(error)) => div()
             .text_color(color::current(cx).status_error)
-            .child(format!("公式渲染失败：{error}"))
+            .child(fmt::preview::markdown_math_failed(cx, error))
             .into_any_element(),
         None => div()
             .text_color(color::current(cx).text_muted)
-            .child("正在渲染公式…")
+            .child(t(cx, zcv_i18n::key::preview::MARKDOWN_MATH_LOADING))
             .into_any_element(),
     }
 }
@@ -1069,11 +1078,11 @@ fn render_mermaid_block(
             .into_any_element(),
         Some(Err(error)) => div()
             .text_color(color::current(cx).status_error)
-            .child(format!("Mermaid 图表渲染失败：{error}"))
+            .child(fmt::preview::markdown_mermaid_failed(cx, error))
             .into_any_element(),
         None => div()
             .text_color(color::current(cx).text_muted)
-            .child("正在渲染 Mermaid 图表…")
+            .child(t(cx, zcv_i18n::key::preview::MARKDOWN_MERMAID_LOADING))
             .into_any_element(),
     };
     div()

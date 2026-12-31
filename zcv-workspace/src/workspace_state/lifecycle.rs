@@ -7,6 +7,7 @@ use super::{
     saving::{SaveIntent, SaveOutcome, format_conflict_detail, item_display_name, save_item},
     *,
 };
+use zcv_i18n::{fmt, t};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseIntent {
@@ -16,12 +17,13 @@ pub enum CloseIntent {
 }
 
 impl CloseIntent {
-    fn description(self) -> &'static str {
-        match self {
-            Self::CloseWindow => "关闭窗口",
-            Self::ReplaceWorkspace => "切换项目",
-            Self::Quit => "退出应用",
-        }
+    fn description(self, cx: &App) -> &'static str {
+        let key = match self {
+            Self::CloseWindow => zcv_i18n::key::workspace::CLOSE_WINDOW_ACTION,
+            Self::ReplaceWorkspace => zcv_i18n::key::workspace::SWITCH_PROJECT_ACTION,
+            Self::Quit => zcv_i18n::key::workspace::QUIT_APP_ACTION,
+        };
+        t(cx, key)
     }
 }
 
@@ -78,19 +80,22 @@ impl Workspace {
                     if dirty.is_empty() {
                         break;
                     }
-                    let summary = workspace.update(cx, |_, cx| {
-                        format_dirty_summary(&dirty, intent.description(), cx)
-                    })?;
+                    let summary =
+                        workspace.update(cx, |_, cx| format_dirty_summary(&dirty, intent, cx))?;
                     let answer = workspace
                         .update_in(cx, |workspace, window, cx| {
                             window.activate_window();
                             workspace.request_confirm(
-                                "存在未保存的文件",
+                                t(cx, zcv_i18n::key::workspace::UNSAVED_FILES_TITLE),
                                 Some(summary),
                                 ConfirmButtons {
-                                    confirm: "保存全部".into(),
-                                    skip: Some("放弃编辑".into()),
-                                    cancel: "取消".into(),
+                                    confirm: t(cx, zcv_i18n::key::common::SAVE_ALL)
+                                        .into(),
+                                    skip: Some(
+                                        t(cx, zcv_i18n::key::common::DISCARD_CHANGES)
+                                            .into(),
+                                    ),
+                                    cancel: t(cx, zcv_i18n::key::common::CANCEL).into(),
                                 },
                                 window,
                                 cx,
@@ -132,22 +137,43 @@ impl Workspace {
                                         None
                                     })?;
                                     if let Some((pane, paths)) = conflicted {
-                                        let detail = format_conflict_detail(
-                                            &paths,
-                                            "覆盖将保存编辑器内容并继续；还原将放弃未保存编辑。",
-                                        );
                                         let resolution = workspace
                                             .update_in(cx, |workspace, window, cx| {
+                                                let detail = format_conflict_detail(
+                                                    &paths,
+                                                    t(
+                                                        cx,
+                                                        zcv_i18n::key::workspace::CONFLICT_HINT_CONTINUE,
+                                                    ),
+                                                    cx,
+                                                );
                                                 pane.update(cx, |pane, cx| {
                                                     pane.activate_tab(item.item_id(), window, cx);
                                                 });
                                                 workspace.request_confirm(
-                                                    "文件已被外部修改",
+                                                    t(
+                                                        cx,
+                                                        zcv_i18n::key::workspace::FILE_MODIFIED_EXTERNALLY,
+                                                    ),
                                                     Some(detail),
                                                     ConfirmButtons {
-                                                        confirm: "覆盖并继续".into(),
-                                                        skip: Some("还原磁盘版本".into()),
-                                                        cancel: "取消".into(),
+                                                        confirm: t(
+                                                            cx,
+                                                            zcv_i18n::key::workspace::OVERWRITE_AND_CONTINUE,
+                                                        )
+                                                        .into(),
+                                                        skip: Some(
+                                                            t(
+                                                                cx,
+                                                                zcv_i18n::key::workspace::REVERT_TO_DISK,
+                                                            )
+                                                            .into(),
+                                                        ),
+                                                        cancel: t(
+                                                            cx,
+                                                            zcv_i18n::key::common::CANCEL,
+                                                        )
+                                                        .into(),
                                                     },
                                                     window,
                                                     cx,
@@ -223,7 +249,11 @@ impl Workspace {
                             log::error!("event=工作区关闭准备失败");
                             workspace.show_toast(
                                 ToastKind::Error,
-                                format!("{}失败：{error:#}", intent.description()),
+                                fmt::workspace::close_intent_failed(
+                                    cx,
+                                    intent.description(cx),
+                                    format_args!("{error:#}"),
+                                ),
                                 vec![],
                                 Some(Duration::from_secs(8)),
                                 cx,
@@ -284,7 +314,7 @@ impl Workspace {
     }
 }
 
-fn format_dirty_summary(dirty: &[Box<dyn ItemHandle>], action: &str, cx: &App) -> String {
+fn format_dirty_summary(dirty: &[Box<dyn ItemHandle>], intent: CloseIntent, cx: &App) -> String {
     const MAX_LISTED: usize = 5;
     let total = dirty.len();
     let names = dirty
@@ -292,15 +322,15 @@ fn format_dirty_summary(dirty: &[Box<dyn ItemHandle>], action: &str, cx: &App) -
         .take(MAX_LISTED)
         .map(|item| item_display_name(item.as_ref(), cx))
         .collect::<Vec<_>>()
-        .join("、");
-    let suffix = if total > MAX_LISTED {
-        format!(" 等共 {total} 个文件")
+        .join(t(cx, zcv_i18n::key::workspace::LIST_SEPARATOR));
+    let action = intent.description(cx);
+    if total == 1 {
+        fmt::workspace::dirty_summary_one(cx, names, action)
+    } else if total > MAX_LISTED {
+        fmt::workspace::dirty_summary_truncated(cx, total, names, action)
     } else {
-        String::new()
-    };
-    format!(
-        "以下 {total} 个文件存在未保存修改：{names}{suffix}。\n{action}前，请保存文件或明确放弃未保存编辑。"
-    )
+        fmt::workspace::dirty_summary_many(cx, total, names, action)
+    }
 }
 
 #[cfg(test)]

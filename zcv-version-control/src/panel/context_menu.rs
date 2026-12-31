@@ -11,6 +11,7 @@ use zcv_workspace::{ResolvedFilePath, append_path_menu_entries};
 
 use super::{GitRow, VersionControlEvent, VersionControlPanel};
 use crate::project_diff::classify::role;
+use zcv_i18n::{key, t};
 
 #[derive(Clone)]
 struct MenuTarget {
@@ -47,18 +48,25 @@ impl MenuTarget {
             .map(|(path, _)| path.clone())
             .collect()
     }
-    fn discard_entry(&self) -> Option<(&'static str, MenuCommand, bool)> {
+    fn discard_entry(
+        &self,
+        source: &(impl zcv_i18n::LocaleSource + ?Sized),
+    ) -> Option<(&'static str, MenuCommand, bool)> {
         if self.section != ProjectDiffKind::Unstaged {
             return None;
         }
         if !self.is_dir && matches!(self.files.as_slice(), [(_, FileStatus::Untracked)]) {
-            return Some(("放弃更改…", MenuCommand::TrashNewFile, false));
+            return Some((
+                t(source, key::version_control::DISCARD_CHANGES_ELLIPSIS),
+                MenuCommand::TrashNewFile,
+                false,
+            ));
         }
         Some((
             if self.is_section {
-                "放弃全部未暂存更改…"
+                t(source, key::version_control::DISCARD_ALL_UNSTAGED)
             } else {
-                "放弃未暂存更改…"
+                t(source, key::version_control::DISCARD_UNSTAGED)
             },
             MenuCommand::Discard,
             !self
@@ -68,22 +76,29 @@ impl MenuTarget {
         ))
     }
 
-    fn entries(&self) -> Vec<(&'static str, MenuCommand, bool)> {
+    fn entries(
+        &self,
+        source: &(impl zcv_i18n::LocaleSource + ?Sized),
+    ) -> Vec<(&'static str, MenuCommand, bool)> {
         let mut entries = Vec::new();
         if self.path.is_some() && !self.is_dir {
             let deleted = self
                 .files
                 .first()
                 .is_some_and(|(_, status)| status.is_deleted());
-            entries.push(("打开文件", MenuCommand::OpenFile, deleted));
+            entries.push((
+                t(source, key::version_control::OPEN_FILE),
+                MenuCommand::OpenFile,
+                deleted,
+            ));
         }
         let group = self.is_section;
         match self.section {
             ProjectDiffKind::Staged => entries.push((
                 if group {
-                    "全部取消暂存"
+                    t(source, key::version_control::UNSTAGE_ALL)
                 } else {
-                    "取消暂存"
+                    t(source, key::version_control::UNSTAGE)
                 },
                 MenuCommand::Unstage,
                 self.files.is_empty(),
@@ -91,9 +106,9 @@ impl MenuTarget {
             ProjectDiffKind::Unstaged => {
                 entries.push((
                     if group {
-                        "全部暂存"
+                        t(source, key::version_control::STAGE_ALL)
                     } else {
-                        "暂存更改"
+                        t(source, key::version_control::STAGE_CHANGES)
                     },
                     MenuCommand::Stage,
                     self.files.is_empty(),
@@ -101,7 +116,7 @@ impl MenuTarget {
             }
             ProjectDiffKind::Conflict => {}
         }
-        if let Some(entry) = self.discard_entry() {
+        if let Some(entry) = self.discard_entry(source) {
             entries.push(entry);
         }
         entries
@@ -176,7 +191,7 @@ impl VersionControlPanel {
         let Some(target) = row.as_ref().and_then(|row| self.menu_target(row, cx)) else {
             return;
         };
-        if let Some((_, command, false)) = target.discard_entry() {
+        if let Some((_, command, false)) = target.discard_entry(cx) {
             self.run_context_command(target, command, window, cx);
         }
     }
@@ -238,7 +253,7 @@ impl VersionControlPanel {
             self.context_menu.dismiss(window, cx);
             return;
         };
-        let entries = target.entries();
+        let entries = target.entries(cx);
         let path = target.resolved_path();
         let has_commands = !entries.is_empty();
         if !has_commands && path.is_none() {
@@ -303,7 +318,10 @@ impl VersionControlPanel {
         self.context_menu.dismiss(window, cx);
         let store = self.project.read(cx).git_store();
         if store.read(cx).active_repository_workdir() != Some(target.workdir.as_path()) {
-            self.context_error("操作已取消：活动仓库已改变，请重新打开菜单".into(), cx);
+            self.context_error(
+                t(cx, key::version_control::CONTEXT_REPO_CHANGED).to_owned(),
+                cx,
+            );
             return;
         }
         match command {
@@ -340,7 +358,7 @@ impl VersionControlPanel {
         };
         if !still_untracked {
             self.context_error(
-                "删除新增文件已取消：文件状态已改变，请刷新后重试".into(),
+                t(cx, key::version_control::CONTEXT_TRASH_STATE_CHANGED).to_owned(),
                 cx,
             );
             return;

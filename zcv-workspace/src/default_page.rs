@@ -18,6 +18,7 @@ use crate::{
     recent_projects::{LocalAction, compact_home_path, valid_project_paths},
     typography_for_window,
 };
+use zcv_i18n::{key, t};
 
 const EMPTY_LIST_WIDTH: gpui::DefiniteLength = scale::structural(340.0);
 const MAX_RECENT_PROJECTS: usize = 5;
@@ -90,9 +91,9 @@ fn render_unsupported_file(content: Div, path: PathBuf, window: &Window, cx: &Ap
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string());
     let detail = if exists {
-        "暂不支持在编辑器中预览此文件"
+        t(cx, key::workspace::PREVIEW_UNSUPPORTED_FILE)
     } else {
-        "文件已删除，无法用本机默认应用打开"
+        t(cx, key::workspace::FILE_DELETED_CANNOT_OPEN_DEFAULT)
     };
     content
         .debug_selector(|| "unsupported-file-content".into())
@@ -103,7 +104,7 @@ fn render_unsupported_file(content: Div, path: PathBuf, window: &Window, cx: &Ap
                 Button::icon_text(
                     "open-with-system",
                     "icons/arrow_up_right.svg",
-                    "使用本机默认应用打开",
+                    t(cx, key::workspace::OPEN_WITH_DEFAULT_APP),
                     ButtonSize::Loose,
                 )
                 .style(ButtonStyle::Solid)
@@ -141,21 +142,21 @@ fn empty_home_list(window: &Window, cx: &App) -> impl IntoElement {
         .child(action_row(
             "quick-access",
             "icons/command.svg",
-            "快速访问",
+            t(cx, key::workspace::QUICK_ACCESS),
             FocusQuickAccess,
             cx,
         ))
         .child(action_row(
             "project-find",
             "icons/magnifying_glass.svg",
-            "在项目中查找",
+            t(cx, key::workspace::FIND_IN_PROJECT),
             DeployProjectFind,
             cx,
         ))
         .child(action_row(
             "settings",
             "icons/settings.svg",
-            "打开设置",
+            t(cx, key::workspace::OPEN_SETTINGS),
             OpenSettings,
             cx,
         ))
@@ -200,10 +201,9 @@ fn recent_project_entries(window: &Window, cx: &App) -> Option<impl IntoElement>
             .flex_col()
             .gap(scale::S2)
             .child(
-                div()
-                    .px(scale::S8)
-                    .pb(scale::S2)
-                    .child(Text::sm_muted(window, cx).child("最近项目")),
+                div().px(scale::S8).pb(scale::S2).child(
+                    Text::sm_muted(window, cx).child(t(cx, key::workspace::RECENT_PROJECTS)),
+                ),
             )
             .children(
                 entries
@@ -290,7 +290,7 @@ fn local_action_row(action: LocalAction, cx: &App) -> impl IntoElement {
         SharedString::from(format!("default-page-entry-{id}")),
         format!("default-page-entry-{id}"),
         spec.icon,
-        spec.label,
+        t(cx, spec.label_key),
         trailing,
         cx,
     )

@@ -90,10 +90,6 @@ pub fn reveal_existing_in_file_manager(path: &Path, cx: &App) -> Result<()> {
     open_in_file_manager(&target, cx)
 }
 
-const COPY_ABSOLUTE: &str = "复制绝对路径";
-const COPY_RELATIVE: &str = "复制相对路径";
-const REVEAL: &str = "在系统文件管理器中打开";
-
 fn path_group(
     menu: ContextMenu,
     absolute: ContextMenuEntry,
@@ -111,13 +107,24 @@ pub fn append_selection_path_menu_entries(
     menu: ContextMenu,
     can_copy_relative: bool,
     on_reveal: impl Fn(&mut Window, &mut App) + 'static,
-    _cx: &App,
+    cx: &App,
 ) -> ContextMenu {
     path_group(
         menu,
-        ContextMenuEntry::action(COPY_ABSOLUTE, CopyPath),
-        ContextMenuEntry::action(COPY_RELATIVE, CopyRelativePath).disabled(!can_copy_relative),
-        ContextMenuEntry::new(REVEAL).handler(move |_, window, cx| on_reveal(window, cx)),
+        ContextMenuEntry::action(
+            zcv_i18n::t(cx, zcv_i18n::key::workspace::COPY_PATH),
+            CopyPath,
+        ),
+        ContextMenuEntry::action(
+            zcv_i18n::t(cx, zcv_i18n::key::workspace::COPY_RELATIVE_PATH),
+            CopyRelativePath,
+        )
+        .disabled(!can_copy_relative),
+        ContextMenuEntry::new(zcv_i18n::t(
+            cx,
+            zcv_i18n::key::workspace::REVEAL_IN_FILE_MANAGER,
+        ))
+        .handler(move |_, window, cx| on_reveal(window, cx)),
     )
 }
 
@@ -126,30 +133,43 @@ pub fn append_selection_path_menu_entries(
 pub fn append_path_menu_entries(
     menu: ContextMenu,
     target: ResolvedFilePath,
-    _cx: &App,
+    cx: &App,
 ) -> ContextMenu {
     let absolute_for_copy = target.absolute.clone();
     let absolute_for_reveal = target.absolute;
     let relative = target.relative;
     let relative_disabled = relative.is_none();
 
-    let copy_absolute =
-        ContextMenuEntry::action_handler(COPY_ABSOLUTE, CopyPath, move |_, _, cx| {
+    let copy_absolute = ContextMenuEntry::action_handler(
+        zcv_i18n::t(cx, zcv_i18n::key::workspace::COPY_PATH),
+        CopyPath,
+        move |_, _, cx| {
             copy_path_to_clipboard(absolute_for_copy.as_path(), cx);
-        });
+        },
+    );
 
-    let copy_relative =
-        ContextMenuEntry::action_handler(COPY_RELATIVE, CopyRelativePath, move |_, _, cx| {
+    let copy_relative = ContextMenuEntry::action_handler(
+        zcv_i18n::t(cx, zcv_i18n::key::workspace::COPY_RELATIVE_PATH),
+        CopyRelativePath,
+        move |_, _, cx| {
             if let Some(relative) = relative.as_deref() {
                 copy_text_to_clipboard(relative, cx);
             }
-        })
-        .disabled(relative_disabled);
+        },
+    )
+    .disabled(relative_disabled);
 
-    let reveal = ContextMenuEntry::new(REVEAL).handler(move |_, window, cx| {
+    let reveal = ContextMenuEntry::new(zcv_i18n::t(
+        cx,
+        zcv_i18n::key::workspace::REVEAL_IN_FILE_MANAGER,
+    ))
+    .handler(move |_, window, cx| {
         if let Err(error) = reveal_existing_in_file_manager(absolute_for_reveal.as_path(), cx)
             && !Workspace::show_error_toast_in_window(
-                format!("在系统文件管理器中打开失败：{error:#}"),
+                zcv_i18n::fmt::workspace::reveal_in_file_manager_failed(
+                    cx,
+                    format_args!("{error:#}"),
+                ),
                 window,
                 cx,
             )

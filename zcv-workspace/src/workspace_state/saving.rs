@@ -12,6 +12,7 @@ use zcv_ui::{ConfirmAnswer, ToastAction, ToastKind};
 
 use super::{ConfirmButtons, Workspace};
 use crate::{ItemHandle, Pane};
+use zcv_i18n::{fmt, key, t};
 
 /// 保存操作只描述意图，提示与关闭决策由调用方的生命周期拥有者负责。
 #[derive(Clone, Copy)]
@@ -207,7 +208,7 @@ impl Workspace {
         if !self.autosave_error_toasts.contains_key(buffer_id) {
             let id = self.show_toast(
                 ToastKind::Error,
-                format!("自动保存失败：{}：{error}", path.display()),
+                fmt::workspace::autosave_failed(cx, path.display(), error),
                 vec![],
                 Some(Duration::from_secs(8)),
                 cx,
@@ -239,11 +240,12 @@ impl Workspace {
             }
             let message = format_conflict_detail(
                 &conflicted_paths,
-                "覆盖将保存编辑器内容；还原将放弃未保存编辑。",
+                t(cx, key::workspace::CONFLICT_HINT_TOAST),
+                cx,
             );
             let workspace = cx.entity().downgrade();
             let overwrite_item = item.boxed_clone();
-            let overwrite = ToastAction::new("覆盖", move |window, cx| {
+            let overwrite = ToastAction::new(t(cx, key::common::OVERWRITE), move |window, cx| {
                 if let Some(workspace) = workspace.upgrade() {
                     workspace.update(cx, |workspace, cx| {
                         workspace.save_item(
@@ -257,7 +259,7 @@ impl Workspace {
             });
             let workspace = cx.entity().downgrade();
             let restore_item = item.boxed_clone();
-            let restore = ToastAction::new("还原", move |window, cx| {
+            let restore = ToastAction::new(t(cx, key::common::REVERT), move |window, cx| {
                 if let Some(workspace) = workspace.upgrade() {
                     workspace.update(cx, |workspace, cx| {
                         workspace.restore_item(restore_item.boxed_clone(), window, cx);
@@ -294,7 +296,7 @@ impl Workspace {
             window,
             cx,
         );
-        self.report_file_task(task, "保存文件失败", cx);
+        self.report_file_task(task, t(cx, key::workspace::SAVE_FILE_FAILED_PREFIX), cx);
     }
 
     fn restore_item(
@@ -307,7 +309,7 @@ impl Workspace {
             return;
         }
         let task = item.reload_conflicted_files(self.project.clone(), window, cx);
-        self.report_file_task(task, "还原文件失败", cx);
+        self.report_file_task(task, t(cx, key::workspace::REVERT_FILE_FAILED_PREFIX), cx);
     }
 
     pub(super) fn confirm_close_unsaved_tab(
@@ -326,12 +328,12 @@ impl Workspace {
             let answer = workspace
                 .update_in(cx, |workspace, window, cx| {
                     workspace.request_confirm(
-                        "存在未保存的修改",
-                        Some(format!("关闭前是否保存「{label}」？")),
+                        t(cx, key::workspace::UNSAVED_CHANGES_TITLE),
+                        Some(fmt::workspace::confirm_save_before_close(cx, label)),
                         ConfirmButtons {
-                            confirm: "保存".into(),
-                            skip: Some("放弃编辑".into()),
-                            cancel: "取消".into(),
+                            confirm: t(cx, key::common::SAVE).into(),
+                            skip: Some(t(cx, key::common::DISCARD).into()),
+                            cancel: t(cx, key::common::CANCEL).into(),
                         },
                         window,
                         cx,
@@ -376,14 +378,12 @@ impl Workspace {
             let answer = workspace
                 .update_in(cx, |workspace, window, cx| {
                     workspace.request_confirm(
-                        "自动保存未完成",
-                        Some(format!(
-                            "「{label}」未完成自动保存，已保留标签页。可处理保存问题后重试，或放弃未保存编辑并关闭。"
-                        )),
+                        t(cx, key::workspace::AUTOSAVE_INCOMPLETE_TITLE),
+                        Some(fmt::workspace::autosave_incomplete_detail(cx, label)),
                         ConfirmButtons {
-                            confirm: "放弃编辑并关闭".into(),
+                            confirm: t(cx, key::workspace::DISCARD_AND_CLOSE).into(),
                             skip: None,
-                            cancel: "取消".into(),
+                            cancel: t(cx, key::common::CANCEL).into(),
                         },
                         window,
                         cx,
@@ -431,7 +431,11 @@ impl Workspace {
                         workspace
                             .confirm_conflict_before_close(pane, item_id, conflicted, window, cx);
                     } else {
-                        workspace.show_file_error_toast("保存文件失败", &error, cx);
+                        workspace.show_file_error_toast(
+                            t(cx, key::workspace::SAVE_FILE_FAILED_PREFIX),
+                            &error,
+                            cx,
+                        );
                     }
                 });
             }
@@ -447,21 +451,22 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let detail = format_conflict_detail(
-            &conflicted_paths,
-            "覆盖将保存编辑器内容并关闭；还原将放弃未保存编辑并关闭。",
-        );
         let workspace = cx.weak_entity();
         cx.spawn_in(window, async move |_, cx| {
             let answer = workspace
                 .update_in(cx, |workspace, window, cx| {
+                    let detail = format_conflict_detail(
+                        &conflicted_paths,
+                        t(cx, key::workspace::CONFLICT_HINT_CLOSE),
+                        cx,
+                    );
                     workspace.request_confirm(
-                        "文件已被外部修改",
+                        t(cx, key::workspace::FILE_MODIFIED_EXTERNALLY),
                         Some(detail),
                         ConfirmButtons {
-                            confirm: "覆盖并关闭".into(),
-                            skip: Some("还原并关闭".into()),
-                            cancel: "取消".into(),
+                            confirm: t(cx, key::workspace::OVERWRITE_AND_CLOSE).into(),
+                            skip: Some(t(cx, key::workspace::REVERT_AND_CLOSE).into()),
+                            cancel: t(cx, key::common::CANCEL).into(),
                         },
                         window,
                         cx,
@@ -485,7 +490,7 @@ impl Workspace {
                         .flatten()?;
                     (
                         task.await.map(|outcome| outcome == SaveOutcome::Completed),
-                        "覆盖保存失败",
+                        key::workspace::OVERWRITE_FILE_FAILED_PREFIX,
                     )
                 }
                 ConfirmAnswer::Skip => {
@@ -500,7 +505,10 @@ impl Workspace {
                         })
                         .ok()
                         .flatten()?;
-                    (task.await.map(|()| true), "还原文件失败")
+                    (
+                        task.await.map(|()| true),
+                        key::workspace::REVERT_FILE_FAILED_PREFIX,
+                    )
                 }
                 ConfirmAnswer::Cancel | ConfirmAnswer::ConfirmAll | ConfirmAnswer::SkipAll => {
                     return Some(());
@@ -511,7 +519,7 @@ impl Workspace {
                 Ok(false) => {}
                 Err(error) => {
                     let _ = workspace.update(cx, |workspace, cx| {
-                        workspace.show_file_error_toast(outcome.1, &error, cx);
+                        workspace.show_file_error_toast(t(cx, outcome.1), &error, cx);
                     });
                 }
             }
@@ -579,11 +587,11 @@ fn close_tab_in_pane(pane: &Entity<Pane>, item_id: EntityId, cx: &mut AsyncWindo
     });
 }
 
-pub(super) fn format_conflict_detail(paths: &[PathBuf], action_hint: &str) -> String {
+pub(super) fn format_conflict_detail(paths: &[PathBuf], action_hint: &str, cx: &App) -> String {
     if paths.len() == 1 {
-        format!("文件已在磁盘上改动：{}。{action_hint}", paths[0].display())
+        fmt::workspace::conflict_single(cx, paths[0].display(), action_hint)
     } else {
-        format!("有 {} 个文件已在磁盘上改动。{action_hint}", paths.len())
+        fmt::workspace::conflict_multiple(cx, paths.len(), action_hint)
     }
 }
 

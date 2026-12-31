@@ -15,6 +15,7 @@ use zcv_workspace::{
 };
 
 use crate::{FindBar, FindBarConfig, FindBarPresentation};
+use zcv_i18n::{key, t};
 
 pub(crate) struct DocumentFindButton {
     find_bar: Entity<FindBar>,
@@ -27,8 +28,8 @@ impl DocumentFindButton {
                 FindBarConfig {
                     id_prefix: "document-find",
                     key_context: "DocumentFindBar",
-                    query_placeholder: "在文档中查找",
-                    replace_placeholder: "替换为…",
+                    query_placeholder: key::find::QUERY_DOCUMENT,
+                    replace_placeholder: key::find::REPLACE_PLACEHOLDER,
                     presentation: FindBarPresentation::OnDemand,
                 },
                 language_registry,
@@ -112,9 +113,9 @@ impl Render for DocumentFindButton {
             ButtonSize::Compact,
         )
         .label(if visible {
-            "关闭文档查找"
+            t(cx, key::find::CLOSE_DOCUMENT_FIND)
         } else {
-            "在文档中查找"
+            t(cx, key::find::OPEN_DOCUMENT_FIND)
         })
         .selected(visible);
         let on_toggle = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {

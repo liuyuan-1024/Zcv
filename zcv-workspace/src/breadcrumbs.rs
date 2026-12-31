@@ -16,6 +16,7 @@ use crate::{
     PaneToolbarItemView, ResolvedFilePath, Workspace, append_path_menu_entries,
     typography_for_window,
 };
+use zcv_i18n::{key, t};
 
 const MAX_SEGMENTS: usize = 12;
 
@@ -111,8 +112,10 @@ impl Breadcrumbs {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let loading = ContextMenu::build(window, cx, |menu, _, _| {
-            menu.entry(ContextMenuEntry::new("正在读取目录…").disabled(true))
+        let loading = ContextMenu::build(window, cx, |menu, _, cx| {
+            menu.entry(
+                ContextMenuEntry::new(t(cx, key::workspace::LOADING_DIRECTORY)).disabled(true),
+            )
         });
         self.context_menu.deploy_at_position(
             loading,
@@ -136,7 +139,10 @@ impl Breadcrumbs {
                     Err(error) => {
                         this.context_menu.dismiss(window, cx);
                         Workspace::show_error_toast_in_window(
-                            format!("打开面包屑目录失败：{error:#}"),
+                            zcv_i18n::fmt::workspace::open_breadcrumb_directory_failed(
+                                cx,
+                                format_args!("{error:#}"),
+                            ),
                             window,
                             cx,
                         );
@@ -145,9 +151,12 @@ impl Breadcrumbs {
                 };
                 let weak = cx.entity().downgrade();
                 let active_path = this.item.as_ref().and_then(|item| item.active_path(cx));
-                let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
+                let menu = ContextMenu::build(window, cx, move |mut menu, _, cx| {
                     if entries.is_empty() {
-                        return menu.entry(ContextMenuEntry::new("目录为空").disabled(true));
+                        return menu.entry(
+                            ContextMenuEntry::new(t(cx, key::workspace::EMPTY_DIRECTORY))
+                                .disabled(true),
+                        );
                     }
                     for entry in entries {
                         let path = entry.path.into_path_buf();

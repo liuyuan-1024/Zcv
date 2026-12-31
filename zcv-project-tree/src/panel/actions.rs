@@ -13,7 +13,13 @@ impl ProjectTreePanel {
             return;
         };
         if let Err(error) = zcv_workspace::open_in_file_manager(path.as_path(), cx) {
-            self.report_error(format!("在系统文件管理器中打开失败：{error:#}"), cx);
+            self.report_error(
+                zcv_i18n::fmt::workspace::reveal_in_file_manager_failed(
+                    cx,
+                    format_args!("{error:#}"),
+                ),
+                cx,
+            );
         }
     }
 
@@ -105,7 +111,13 @@ impl ProjectTreePanel {
             project.remove_worktree(root.as_path(), cx)
         });
         if let Err(error) = result {
-            self.report_error(format!("从项目移除失败：{error:#}"), cx);
+            self.report_error(
+                zcv_i18n::fmt::project_tree::remove_from_project_failed(
+                    cx,
+                    format_args!("{error:#}"),
+                ),
+                cx,
+            );
         }
     }
 
@@ -114,7 +126,10 @@ impl ProjectTreePanel {
             return;
         }
         if let Err(error) = self.undo_manager.undo() {
-            self.report_error(format!("项目树撤销失败：{error:#}"), cx);
+            self.report_error(
+                zcv_i18n::fmt::project_tree::undo_failed(cx, format_args!("{error:#}")),
+                cx,
+            );
         }
     }
 
@@ -123,7 +138,10 @@ impl ProjectTreePanel {
             return;
         }
         if let Err(error) = self.undo_manager.redo() {
-            self.report_error(format!("项目树重做失败：{error:#}"), cx);
+            self.report_error(
+                zcv_i18n::fmt::project_tree::redo_failed(cx, format_args!("{error:#}")),
+                cx,
+            );
         }
     }
 
@@ -137,7 +155,10 @@ impl ProjectTreePanel {
         cx.spawn(async move |this, cx| {
             if let Err(error) = task.await {
                 let _ = this.update(cx, |tree, cx| {
-                    tree.report_error(format!("项目树删除失败：{error:#}"), cx)
+                    tree.report_error(
+                        zcv_i18n::fmt::project_tree::delete_failed(cx, format_args!("{error:#}")),
+                        cx,
+                    )
                 });
             }
         })

@@ -13,6 +13,7 @@ use crate::{
     panel::PanelHandle,
     preview,
 };
+use zcv_i18n::{fmt, key, t};
 
 impl Workspace {
     pub(super) fn layout_writes_allowed(&self, cx: &App) -> bool {
@@ -40,20 +41,25 @@ impl Workspace {
             protected_layout: Some(path),
         };
         log::warn!("event=工作区布局恢复失败 failures={}", errors.len());
-        self.show_toast(ToastKind::Error,
-            format!("工作区布局未能完整恢复：{}。原布局记录已保留。选择“重置布局”后，将按当前标签和面板状态保存新布局并覆盖原记录。", errors.join("；")),
-            vec![Self::reset_layout_action(cx)], None, cx);
+        let joined = errors.join(t(cx, key::workspace::ERROR_SEPARATOR));
+        self.show_toast(
+            ToastKind::Error,
+            fmt::workspace::layout_restore_failed(cx, joined),
+            vec![Self::reset_layout_action(cx)],
+            None,
+            cx,
+        );
     }
 
     fn reset_layout_action(cx: &Context<Self>) -> ToastAction {
         let workspace = cx.weak_entity();
-        ToastAction::new("重置布局", move |_, cx| {
+        ToastAction::new(t(cx, key::workspace::RESET_LAYOUT), move |_, cx| {
             let _ = workspace.update(cx, |workspace, cx| {
                 if let Err(error) = workspace.reset_layout(cx) {
                     log::error!("event=工作区布局重置失败");
                     workspace.show_toast(
                         ToastKind::Error,
-                        format!("重置工作区布局失败：{error:#}。原布局记录已保留，可重试。"),
+                        fmt::workspace::reset_layout_failed(cx, format_args!("{error:#}")),
                         vec![Self::reset_layout_action(cx)],
                         None,
                         cx,

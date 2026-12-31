@@ -1,13 +1,19 @@
-use gpui::{OwnedMenu, OwnedMenuItem, TestAppContext};
+use gpui::{BorrowAppContext as _, OwnedMenu, OwnedMenuItem, TestAppContext};
+use zcv_settings::{SettingsStore, UserSettings};
 
 use super::*;
+use zcv_i18n::key;
 
-fn assert_native_menus(menus: &[OwnedMenu]) {
+fn assert_native_menus(menus: &[OwnedMenu], locale: Locale) {
+    let expected_names = match locale {
+        Locale::ZhCn => ["Zcv", "文件", "编辑", "视图", "转到", "Window"],
+        Locale::EnUs => ["Zcv", "File", "Edit", "View", "Go", "Window"],
+    };
     let names = menus
         .iter()
         .map(|menu| menu.name.as_ref())
         .collect::<Vec<_>>();
-    assert_eq!(names, ["Zcv", "文件", "编辑", "视图", "转到", "Window"]);
+    assert_eq!(names, expected_names);
 
     let menu = |name: &str| {
         menus
@@ -38,7 +44,7 @@ fn assert_native_menus(menus: &[OwnedMenu]) {
         ]
     );
     assert_eq!(
-        action_names("文件"),
+        action_names(t_for(locale, key::menu::FILE)),
         [
             "workspace::OpenLocalFile",
             "workspace::OpenLocalDirectory",
@@ -48,7 +54,7 @@ fn assert_native_menus(menus: &[OwnedMenu]) {
         ]
     );
     assert_eq!(
-        action_names("编辑"),
+        action_names(t_for(locale, key::menu::EDIT)),
         [
             "editor::Undo",
             "editor::Redo",
@@ -59,11 +65,11 @@ fn assert_native_menus(menus: &[OwnedMenu]) {
         ]
     );
     assert_eq!(
-        action_names("视图"),
+        action_names(t_for(locale, key::menu::VIEW)),
         ["dock::ToggleLeftDock", "dock::ToggleBottomDock"]
     );
     assert_eq!(
-        action_names("转到"),
+        action_names(t_for(locale, key::menu::GO)),
         [
             "workspace::FocusQuickAccess",
             "workspace::FocusCommands",
@@ -82,7 +88,7 @@ fn assert_native_menus(menus: &[OwnedMenu]) {
     );
 }
 
-fn assert_window_menus(items: &[AppMenuItem]) {
+fn assert_window_menus(items: &[AppMenuItem], locale: Locale) {
     let top_labels = items
         .iter()
         .map(|item| match item {
@@ -94,9 +100,8 @@ fn assert_window_menus(items: &[AppMenuItem]) {
             }
         })
         .collect::<Vec<_>>();
-    assert_eq!(
-        top_labels,
-        [
+    let expected_top = match locale {
+        Locale::ZhCn => [
             "submenu:文件",
             "submenu:编辑",
             "submenu:视图",
@@ -106,8 +111,20 @@ fn assert_window_menus(items: &[AppMenuItem]) {
             "separator",
             concat!("info:版本 ", env!("CARGO_PKG_VERSION")),
             "action:检查更新",
-        ]
-    );
+        ],
+        Locale::EnUs => [
+            "submenu:File",
+            "submenu:Edit",
+            "submenu:View",
+            "submenu:Go",
+            "submenu:Window",
+            "submenu:Settings",
+            "separator",
+            concat!("info:Version ", env!("CARGO_PKG_VERSION")),
+            "action:Check for Updates",
+        ],
+    };
+    assert_eq!(top_labels, expected_top);
 
     let submenu_actions = |target: &str| {
         items
@@ -131,7 +148,7 @@ fn assert_window_menus(items: &[AppMenuItem]) {
     };
 
     assert_eq!(
-        submenu_actions("文件"),
+        submenu_actions(t_for(locale, key::menu::FILE)),
         [
             "workspace::OpenLocalFile",
             "workspace::OpenLocalDirectory",
@@ -142,7 +159,7 @@ fn assert_window_menus(items: &[AppMenuItem]) {
         ]
     );
     assert_eq!(
-        submenu_actions("编辑"),
+        submenu_actions(t_for(locale, key::menu::EDIT)),
         [
             "editor::Undo",
             "editor::Redo",
@@ -153,11 +170,11 @@ fn assert_window_menus(items: &[AppMenuItem]) {
         ]
     );
     assert_eq!(
-        submenu_actions("视图"),
+        submenu_actions(t_for(locale, key::menu::VIEW)),
         ["dock::ToggleLeftDock", "dock::ToggleBottomDock"]
     );
     assert_eq!(
-        submenu_actions("转到"),
+        submenu_actions(t_for(locale, key::menu::GO)),
         [
             "workspace::FocusQuickAccess",
             "workspace::FocusCommands",
@@ -168,14 +185,14 @@ fn assert_window_menus(items: &[AppMenuItem]) {
         ]
     );
     assert_eq!(
-        submenu_actions("窗口"),
+        submenu_actions(t_for(locale, key::menu::WINDOW)),
         [
             "window_controls::MinimizeWindow",
             "window_controls::ToggleMaximizeWindow"
         ]
     );
     assert_eq!(
-        submenu_actions("设置"),
+        submenu_actions(t_for(locale, key::menu::SETTINGS)),
         [
             "workspace::OpenSettings",
             "workspace::OpenSettingsFile",
@@ -186,29 +203,58 @@ fn assert_window_menus(items: &[AppMenuItem]) {
 
 #[test]
 fn native_and_window_menu_conversions_both_work_on_all_platforms() {
-    let native_menus = build_native_menus()
-        .into_iter()
-        .map(Menu::owned)
-        .collect::<Vec<_>>();
-    assert_native_menus(&native_menus);
+    for locale in [Locale::ZhCn, Locale::EnUs] {
+        let native_menus = build_native_menus(locale)
+            .into_iter()
+            .map(Menu::owned)
+            .collect::<Vec<_>>();
+        assert_native_menus(&native_menus, locale);
 
-    let window_menus = build_window_menus();
-    assert_window_menus(&window_menus);
+        let window_menus = build_window_menus(locale);
+        assert_window_menus(&window_menus, locale);
+    }
 }
 
 #[gpui::test]
-fn application_menus_install_into_current_platform_host(cx: &mut TestAppContext) {
+fn application_menus_install_and_rebuild_on_locale_change(cx: &mut TestAppContext) {
     cx.update(|cx| {
+        cx.set_global(SettingsStore::new(UserSettings::default()));
+        crate::locale::init_with_system_locale(Locale::ZhCn, cx);
         install(cx);
 
+        assert_eq!(zcv_i18n::current(cx), Locale::ZhCn);
         if cfg!(target_os = "macos") {
             let menus = cx.get_menus().expect("应用菜单应已安装");
-            assert_native_menus(&menus);
+            assert_native_menus(&menus, Locale::ZhCn);
         } else {
             let spec = cx
                 .try_global::<zcv_workspace::ApplicationMenuSpec>()
                 .expect("窗口内应用菜单规格应已安装");
-            assert_window_menus(spec.items());
+            assert_window_menus(spec.items(), Locale::ZhCn);
+        }
+    });
+
+    cx.run_until_parked();
+
+    // 热切换设置为英文后，Global 语言与应用菜单应同步重建。
+    cx.update(|cx| {
+        cx.update_global::<SettingsStore, _>(|store, _| {
+            store.set_user_settings(r#"{"locale": "en-US"}"#).unwrap();
+        });
+    });
+
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert_eq!(zcv_i18n::current(cx), Locale::EnUs);
+        if cfg!(target_os = "macos") {
+            let menus = cx.get_menus().expect("切换语言后应用菜单应已重建");
+            assert_native_menus(&menus, Locale::EnUs);
+        } else {
+            let spec = cx
+                .try_global::<zcv_workspace::ApplicationMenuSpec>()
+                .expect("切换语言后窗口内菜单规格应已重建");
+            assert_window_menus(spec.items(), Locale::EnUs);
         }
     });
 }

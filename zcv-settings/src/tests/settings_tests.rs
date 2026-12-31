@@ -1,9 +1,10 @@
-use crate::{LightThemeId, ThemeMode, ThemeSettingsContent};
-use gpui::TestAppContext;
 use std::{cell::Cell, fs, num::NonZeroU32, path::PathBuf, rc::Rc};
+
+use gpui::{BorrowAppContext as _, TestAppContext};
 
 use super::*;
 use crate::{
+    LightThemeId, ThemeMode, ThemeSettingsContent,
     file::ensure_settings_file,
     schema::{TerminalShellSetting, parse_builtin_settings},
     store::update_user_settings_at,
@@ -711,4 +712,42 @@ fn settings_file_replacement_preserves_link_and_target_permissions() {
         fs::metadata(target).unwrap().permissions().mode() & 0o777,
         0o640
     );
+}
+
+#[gpui::test]
+fn locale_setting_defaults_to_system_and_isolates_invalid_values(cx: &mut TestAppContext) {
+    assert_eq!(UserSettings::default().locale, LocaleSetting::System);
+
+    cx.update(|cx| {
+        cx.set_global(SettingsStore::new(UserSettings::default()));
+
+        let change = cx.update_global::<SettingsStore, _>(|store, _| {
+            store.set_user_settings(r#"{"locale": "en-US"}"#).unwrap()
+        });
+        assert!(change.changed);
+        assert!(change.warning.is_none());
+        assert_eq!(SettingsStore::get(cx).locale, LocaleSetting::EnUs);
+
+        // 非法语言值不破坏已有有效覆盖，同时保留警告。
+        let invalid = cx.update_global::<SettingsStore, _>(|store, _| {
+            store
+                .set_user_settings(r#"{"locale": "fr-FR", "ui_font_size": 15}"#)
+                .unwrap()
+        });
+        assert!(invalid.changed);
+        assert!(invalid.warning.is_some());
+        assert_eq!(SettingsStore::get(cx).locale, LocaleSetting::EnUs);
+        assert_eq!(SettingsStore::get(cx).ui_font_size, 15.0);
+
+        // 切换为简体中文与删除字段回退默认。
+        cx.update_global::<SettingsStore, _>(|store, _| {
+            store.set_user_settings(r#"{"locale": "zh-CN"}"#).unwrap();
+        });
+        assert_eq!(SettingsStore::get(cx).locale, LocaleSetting::ZhCn);
+
+        cx.update_global::<SettingsStore, _>(|store, _| {
+            store.set_user_settings("{}").unwrap();
+        });
+        assert_eq!(SettingsStore::get(cx).locale, LocaleSetting::System);
+    });
 }

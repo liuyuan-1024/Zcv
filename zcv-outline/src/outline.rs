@@ -10,6 +10,7 @@ use gpui::{
     uniform_list,
 };
 use zcv_editor::{Editor, EditorEvent, OutlineEntry, OutlineVersion};
+use zcv_i18n::t;
 use zcv_language::LanguageRegistry;
 use zcv_theme::{color, scale};
 use zcv_ui::{
@@ -48,13 +49,16 @@ impl OutlineData {
         }
     }
 
-    fn empty_message(&self) -> &'static str {
-        match self {
-            Self::NoEditor => "没有打开的文件",
-            Self::Loading => "正在解析大纲…",
-            Self::Ready { entries, .. } if !entries.is_empty() => "没有匹配的大纲项",
-            Self::Ready { .. } => "当前文件没有可用的大纲",
-        }
+    fn empty_message(&self, source: &(impl zcv_i18n::LocaleSource + ?Sized)) -> &'static str {
+        let key = match self {
+            Self::NoEditor => zcv_i18n::key::outline::NO_EDITOR,
+            Self::Loading => zcv_i18n::key::outline::LOADING,
+            Self::Ready { entries, .. } if !entries.is_empty() => {
+                zcv_i18n::key::outline::NO_MATCHES
+            }
+            Self::Ready { .. } => zcv_i18n::key::outline::EMPTY,
+        };
+        t(source, key)
     }
 }
 
@@ -67,6 +71,7 @@ pub struct OutlinePanel {
     search_input: Entity<Editor>,
     _search_subscription: Subscription,
     _workspace_subscription: Subscription,
+    _locale_subscription: Subscription,
     /// 当前查询筛选与折叠状态下的可见大纲行缓存（行与是否折叠）。
     visible_rows: Vec<(OutlineRow, bool)>,
     /// 当前可见大纲是否包含层级或可折叠节点；纯平铺列表时不预留左侧折叠箭头槽位。
@@ -100,7 +105,13 @@ impl OutlinePanel {
     ) -> Self {
         let search_input = cx.new(move |cx| Editor::single_line(language_registry, cx));
         search_input.update(cx, |editor, cx| {
-            editor.set_placeholder_text("筛选大纲…", cx);
+            editor.set_placeholder_text(t(cx, zcv_i18n::key::outline::FILTER_PLACEHOLDER), cx);
+        });
+        let locale_subscription = zcv_i18n::observe(cx, |panel, cx| {
+            let placeholder = t(cx, zcv_i18n::key::outline::FILTER_PLACEHOLDER);
+            panel.search_input.update(cx, |editor, cx| {
+                editor.set_placeholder_text(placeholder, cx)
+            });
         });
         let search_subscription =
             cx.subscribe(&search_input, |panel, _input, event: &EditorEvent, cx| {
@@ -128,6 +139,7 @@ impl OutlinePanel {
             search_input,
             _search_subscription: search_subscription,
             _workspace_subscription: workspace_subscription,
+            _locale_subscription: locale_subscription,
             visible_rows: Vec::new(),
             has_hierarchy: false,
             data: OutlineData::NoEditor,
@@ -263,8 +275,8 @@ impl Panel for OutlinePanel {
         "icons/list_tree.svg"
     }
 
-    fn label() -> &'static str {
-        "大纲"
+    fn label(cx: &App) -> &'static str {
+        t(cx, zcv_i18n::key::outline::PANEL_LABEL)
     }
 
     fn persistent_name() -> &'static str {
@@ -379,7 +391,7 @@ impl Render for OutlinePanel {
             centered_empty_state(cx)
                 .flex_1()
                 .px(content_inset(window, cx))
-                .child(self.data.empty_message())
+                .child(self.data.empty_message(cx))
                 .into_any_element()
         } else {
             list.into_any_element()

@@ -15,6 +15,7 @@ use zcv_ui::{CanvasImageContent, CanvasViewport, CanvasViewportOptions};
 use zcv_workspace::{Item, ItemEvent, ItemHandle, PreviewDocument, PreviewItem};
 
 use crate::svg::renderer::{RasterizedSvg, SVG_PREVIEW_MIN_DISPLAY_EDGE, rasterize_svg};
+use zcv_i18n::{key, t};
 
 enum SvgPreviewState {
     Loading,
@@ -162,7 +163,7 @@ impl Render for SvgPreviewView {
             CanvasImageContent {
                 image,
                 error,
-                error_title: "无法渲染 SVG",
+                error_title: t(cx, key::preview::SVG_ERROR_TITLE),
                 content_size,
                 content_scale,
             },
@@ -193,7 +194,10 @@ fn svg_display_scale(image_size: gpui::Size<gpui::Pixels>, raster_scale: f32) ->
 impl Item for SvgPreviewView {
     type Event = ItemEvent;
 
-    zcv_workspace::delegate_source_preview_item_methods!("SVG 预览");
+    zcv_workspace::delegate_source_preview_item_methods!(|cx| t(
+        cx,
+        key::preview::SVG_DEFAULT_TITLE
+    ));
 }
 
 impl PreviewItem for SvgPreviewView {

@@ -5,6 +5,7 @@ mod appearance;
 mod auto_update;
 mod feedback;
 mod harness;
+mod locale;
 mod open_with;
 mod reliability;
 mod settings_window;
@@ -20,6 +21,7 @@ use workspace::{
     default_file_watcher_factory, handle_open_paths, open_empty_workspace, open_project_window,
 };
 use zcv_assets::Assets;
+use zcv_i18n::fmt;
 use zcv_language::LanguageRegistry;
 use zcv_workspace::{WorkspaceStorage, most_recent_valid_project};
 
@@ -66,7 +68,10 @@ fn open_initial(
                     log::error!("event=打开项目失败");
                     let fallback = cx.update(|cx| {
                         open_empty_workspace(
-                            Some(format!("打开项目失败：{error:#}")),
+                            Some(fmt::workspace::open_project_failed(
+                                cx,
+                                format!("{error:#}"),
+                            )),
                             languages,
                             watcher_factory,
                             cx,
@@ -131,10 +136,7 @@ fn main() {
     open_with::ensure_open_with_registration();
 
     let http_client = auto_update::new_http_client();
-    let update_error = http_client
-        .as_ref()
-        .err()
-        .map(|error| format!("自动更新不可用：{error:#}"));
+    let update_error = http_client.as_ref().err().map(|error| format!("{error:#}"));
     let mut application =
         Application::with_platform(gpui_platform::current_platform(false)).with_assets(Assets);
     if let Ok(http_client) = http_client {
@@ -179,6 +181,7 @@ fn main() {
         Assets.load_fonts(cx).expect("内置字体应能注册");
 
         zcv_settings::init(cx);
+        locale::init(cx);
         appearance::init(cx);
         // 应用级唯一语言注册表：预览 Provider 与工作区内的 Project 共享同一份。
         zcv_preview::init_markdown(Arc::clone(&languages), cx);
@@ -200,7 +203,7 @@ fn main() {
         // 项目恢复和窗口创建可能较慢，不能把它们放在启动确认之前。
         if let Err(error) = auto_update::acknowledge_started_update() {
             log::error!("event=更新启动确认失败");
-            feedback::report_error(format!("无法确认新版本启动：{error:#}"), cx);
+            feedback::report_error(fmt::update::ack_failed(cx, format!("{error:#}")), cx);
         }
 
         open_initial(

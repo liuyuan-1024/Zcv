@@ -39,15 +39,24 @@ fn each_update_failure_is_notified_only_once() {
 
 #[test]
 fn manual_check_reports_current_version_and_failure_reason() {
-    let (kind, message) = check_feedback(&Ok(CheckOutcome::Current));
+    let (kind, message) = check_feedback(&Ok(CheckOutcome::Current), zcv_i18n::Locale::ZhCn);
     assert!(kind == ToastKind::Info);
     assert_eq!(
         message,
         format!("Zcv {} 已是最新版本", env!("CARGO_PKG_VERSION"))
     );
 
-    let (kind, message) =
-        check_feedback(&Err(CheckFailure::Transient(anyhow::anyhow!("连接超时"))));
+    let (kind, message) = check_feedback(&Ok(CheckOutcome::Current), zcv_i18n::Locale::EnUs);
+    assert!(kind == ToastKind::Info);
+    assert_eq!(
+        message,
+        format!("Zcv {} is up to date", env!("CARGO_PKG_VERSION"))
+    );
+
+    let (kind, message) = check_feedback(
+        &Err(CheckFailure::Transient(anyhow::anyhow!("连接超时"))),
+        zcv_i18n::Locale::ZhCn,
+    );
     assert!(kind == ToastKind::Error);
     assert_eq!(message, "检查更新失败：连接超时");
 }
@@ -62,7 +71,7 @@ fn updated_result_notification_reports_rollback_only() {
         error: Some("新版本未通过启动确认".to_owned()),
     };
     assert_eq!(
-        update_result_notification(&rolled_back).as_deref(),
+        update_result_notification(&rolled_back, zcv_i18n::Locale::ZhCn).as_deref(),
         Some("自动更新失败，已回滚到 1.0.0：新版本未通过启动确认")
     );
 
@@ -71,7 +80,7 @@ fn updated_result_notification_reports_rollback_only() {
         error: None,
         ..rolled_back
     };
-    assert!(update_result_notification(&applied).is_none());
+    assert!(update_result_notification(&applied, zcv_i18n::Locale::ZhCn).is_none());
 }
 
 #[gpui::test]

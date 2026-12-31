@@ -19,6 +19,7 @@ use zcv_actions::{DeployDocumentFind, DeployDocumentReplace, NextHunk, PrevHunk}
 use zcv_editor::{Editor, EditorEvent, FileDisplay};
 use zcv_find::{FindBar, FindBarConfig, FindBarPresentation, FindToolbarHost};
 use zcv_git::{ConflictChoice, GitHunkOperation};
+use zcv_i18n::key;
 use zcv_language::LanguageBuffer;
 use zcv_multi_buffer::{DiffHunkSource, ExcerptLocation, MultiBuffer, PathOrder, ResolvedDiffHunk};
 use zcv_path::AbsolutePathBuf;
@@ -292,8 +293,8 @@ impl DiffView {
                     FindBarConfig {
                         id_prefix: "project-diff",
                         key_context: "ProjectDiffFindBar",
-                        query_placeholder: "在差异视图中查找",
-                        replace_placeholder: "替换为…",
+                        query_placeholder: key::find::QUERY_DIFF,
+                        replace_placeholder: key::find::REPLACE_PLACEHOLDER,
                         presentation: FindBarPresentation::Persistent,
                     },
                     language_registry,

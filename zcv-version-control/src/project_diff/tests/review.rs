@@ -6,7 +6,7 @@ use zcv_text::{ByteOffset, Edit, TransactionMetadata};
 
 use super::{
     super::{
-        classify::{Role::*, noise, role},
+        classify::{NoiseKind, Role::*, noise, role},
         *,
     },
     support::*,
@@ -222,12 +222,12 @@ fn scope_without_definition_expands_ten_lines(cx: &mut TestAppContext) {
 #[test]
 fn review_classification_uses_explicit_components_and_precedence() {
     for (path, reason) in [
-        ("Cargo.lock", "锁文件"),
-        ("p/package-lock.json", "锁文件"),
-        ("app.min.js", "压缩产物"),
-        ("a.css.map", "压缩产物"),
-        ("tests/a.snap", "测试快照"),
-        ("x.snap.new", "测试快照"),
+        ("Cargo.lock", NoiseKind::Lockfile),
+        ("p/package-lock.json", NoiseKind::Lockfile),
+        ("app.min.js", NoiseKind::Minified),
+        ("a.css.map", NoiseKind::Minified),
+        ("tests/a.snap", NoiseKind::Snapshot),
+        ("x.snap.new", NoiseKind::Snapshot),
     ] {
         assert_eq!(noise(Path::new(path)), Some(reason));
         assert_eq!(role(Path::new(path)), ConfigAndLock);
@@ -263,7 +263,10 @@ fn grouping_respects_manual_unfold(cx: &mut TestAppContext) {
     let view = cx.new(|cx| DiffView::new(ProjectDiffKind::Unstaged, project, cx));
     wait_for_diff_ready(&view, cx);
     view.update(cx, |view, cx| {
-        assert_eq!(view.document.auto_fold_reason(&lock), Some("锁文件"));
+        assert_eq!(
+            view.document.auto_fold_reason(&lock),
+            Some(NoiseKind::Lockfile)
+        );
         assert!(view.editor.read(cx).is_file_folded(&lock, cx));
         assert!(!view.editor.read(cx).is_file_folded(&root.join("z.rs"), cx));
         view.editor

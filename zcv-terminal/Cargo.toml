@@ -17,6 +17,7 @@ serde.workspace = true
 serde_json.workspace = true
 unicode-width.workspace = true
 zcv-actions.workspace = true
+zcv-i18n.workspace = true
 zcv-project.workspace = true
 zcv-settings.workspace = true
 zcv-theme.workspace = true

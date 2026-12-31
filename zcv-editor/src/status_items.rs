@@ -24,6 +24,7 @@ use zcv_ui::{
 use zcv_workspace::{ItemHandle, StatusItemView, Workspace};
 
 use crate::Editor;
+use zcv_i18n::{fmt, key, t};
 
 fn active_source_editor(item: Option<&dyn ItemHandle>, cx: &App) -> Option<Entity<Editor>> {
     item.filter(|item| item.as_preview_item(cx).is_none())
@@ -82,7 +83,7 @@ impl StatusItemView for CursorPosition {
 }
 
 impl Render for CursorPosition {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 无活动编辑器时隐藏（终端、空工作区等场景不显示空按钮）。
         if self.cursor_text.is_empty() {
             return Empty.into_any_element();
@@ -92,7 +93,7 @@ impl Render for CursorPosition {
             self.cursor_text.clone(),
             ButtonSize::Compact,
         )
-        .label("跳转到行/列")
+        .label(t(cx, key::editor::GO_TO_LINE_COLUMN))
         .disabled(!self.can_navigate);
         match &self.workspace_focus {
             Some(focus) => button.on_action_in(focus, FocusLineColumn),
@@ -122,7 +123,7 @@ impl StatusItemView for ActiveBufferLanguage {
 }
 
 impl Render for ActiveBufferLanguage {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 无活动编辑器或无语言时隐藏（终端、预览、空工作区等场景不显示空按钮）。
         if self.language.is_empty() {
             return Empty.into_any_element();
@@ -132,7 +133,7 @@ impl Render for ActiveBufferLanguage {
             self.language.clone(),
             ButtonSize::Compact,
         )
-        .label("当前语言")
+        .label(t(cx, key::editor::CURRENT_LANGUAGE))
         .into_any_element()
     }
 }
@@ -183,18 +184,25 @@ impl BufferSettings {
         };
         let ending = buffer.read(cx).line_ending();
         let target = buffer.downgrade();
-        let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
+        let menu = ContextMenu::build(window, cx, move |mut menu, _, cx| {
             for value in [LineEnding::Lf, LineEnding::Crlf] {
                 let target = target.clone();
                 menu = menu.entry(
                     ContextMenuEntry::new(value.label())
                         .checked(ending == value)
-                        .end_slot_text("保存时生效")
+                        .end_slot_text(t(cx, key::editor::EFFECTIVE_ON_SAVE))
                         .handler(move |_, window, cx| {
                             if let Ok(Err(error)) =
                                 target.update(cx, |buffer, cx| buffer.set_line_ending(value, cx))
                             {
-                                show_status_error(window, format!("切换换行符失败：{error:#}"), cx);
+                                show_status_error(
+                                    window,
+                                    fmt::editor::change_line_ending_failed(
+                                        cx,
+                                        format_args!("{error:#}"),
+                                    ),
+                                    cx,
+                                );
                             }
                         }),
                 );
@@ -337,14 +345,14 @@ impl Render for BufferSettings {
         let disabled = !editable || source.is_read_only();
         let encoding_disabled = disabled && !self.can_reopen_buffer(&buffer, cx);
         let indentation = if tab.insert_spaces {
-            format!("空格: {}", tab.tab_size)
+            fmt::editor::spaces_count(cx, tab.tab_size)
         } else {
             format!("Tab: {}", tab.tab_size)
         };
         let encoding = source.encoding().label();
         let ending = source.line_ending().label();
         let encoding_button = Button::text("status-bar.encoding", encoding, ButtonSize::Compact)
-            .label("设置当前文档的编码")
+            .label(t(cx, key::editor::SET_ENCODING))
             .disabled(encoding_disabled)
             .keyboard_focusable()
             .on_click(cx.listener(|this, _, window, cx| this.toggle_encoding(window, cx)));
@@ -362,7 +370,7 @@ impl Render for BufferSettings {
                     .relative()
                     .child(
                         Button::text("status-bar.indentation", indentation, ButtonSize::Compact)
-                            .label("设置当前文档的缩进")
+                            .label(t(cx, key::editor::SET_INDENTATION))
                             .disabled(disabled)
                             .keyboard_focusable()
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -377,7 +385,7 @@ impl Render for BufferSettings {
                     .relative()
                     .child(
                         Button::text("status-bar.line-ending", ending, ButtonSize::Compact)
-                            .label("设置当前文档的换行符")
+                            .label(t(cx, key::editor::SET_LINE_ENDING))
                             .disabled(disabled)
                             .keyboard_focusable()
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -410,9 +418,9 @@ impl IndentationSettings {
         let value = text
             .trim()
             .parse::<usize>()
-            .map_err(|_| SharedString::from("请输入 1–8 的整数"))?;
+            .map_err(|_| SharedString::from(t(cx, key::editor::INVALID_INDENT_WIDTH_INT)))?;
         if !(1..=8).contains(&value) {
-            return Err("缩进宽度须为 1–8".into());
+            return Err(t(cx, key::editor::INVALID_INDENT_WIDTH_RANGE).into());
         }
         let value = if direction < 0 {
             value.saturating_sub(1).max(1)
@@ -424,7 +432,7 @@ impl IndentationSettings {
         target
             .update(cx, |source, cx| {
                 if source.is_read_only() {
-                    return Err("当前内容只读".into());
+                    return Err(t(cx, key::editor::CONTENT_READ_ONLY).into());
                 }
                 let tab = source.snapshot().settings.tab;
                 source.set_tab_override(
@@ -436,7 +444,7 @@ impl IndentationSettings {
                 );
                 Ok(())
             })
-            .map_err(|_| SharedString::from("当前文档已关闭"))?
+            .map_err(|_| SharedString::from(t(cx, key::editor::DOCUMENT_CLOSED)))?
     }
 
     fn new(source: Entity<LanguageBuffer>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -461,7 +469,11 @@ impl Render for IndentationSettings {
         let tab = buffer.snapshot().settings.tab;
         let inherited = buffer.tab_override().is_none();
         let read_only = buffer.is_read_only();
-        let mut stepper = Stepper::new("indent-width", "缩进宽度", format!("{} 列", tab.tab_size));
+        let mut stepper = Stepper::new(
+            "indent-width",
+            t(cx, key::editor::INDENT_WIDTH),
+            fmt::editor::columns_value(cx, tab.tab_size),
+        );
         if !read_only {
             let target = source.downgrade();
             stepper = stepper.on_submit(tab.tab_size.to_string(), move |text, _, cx| {
@@ -479,7 +491,7 @@ impl Render for IndentationSettings {
             }
         }
         let mode_switch = [
-            (true, "indent-spaces", "空格"),
+            (true, "indent-spaces", t(cx, key::editor::SPACES)),
             (false, "indent-tabs", "Tab"),
         ]
         .into_iter()
@@ -504,9 +516,9 @@ impl Render for IndentationSettings {
         let mut inherit_checkbox = Checkbox::new("indent-inherit", inherited)
             .keyboard_focusable()
             .tooltip(if inherited {
-                "当前跟随语言默认缩进设置"
+                t(cx, key::editor::FOLLOWING_LANGUAGE_INDENT)
             } else {
-                "恢复跟随语言默认缩进设置"
+                t(cx, key::editor::RESET_TO_LANGUAGE_INDENT)
             });
         if !read_only {
             let target = source.downgrade();
@@ -542,11 +554,17 @@ impl Render for IndentationSettings {
             .flex()
             .flex_col()
             .gap(scale::S8)
-            .child(row("缩进方式", mode_switch.into_any_element()))
-            .child(row("缩进宽度", stepper.into_any_element()))
+            .child(row(
+                t(cx, key::editor::INDENT_MODE),
+                mode_switch.into_any_element(),
+            ))
+            .child(row(
+                t(cx, key::editor::INDENT_WIDTH),
+                stepper.into_any_element(),
+            ))
             .child(Divider::horizontal(cx))
             .child(row(
-                "跟随语言设置",
+                t(cx, key::editor::FOLLOW_LANGUAGE_SETTING),
                 div()
                     .debug_selector(|| "indent-inherit".into())
                     .child(inherit_checkbox)
@@ -621,7 +639,11 @@ impl EncodingPickerDelegate {
             return;
         };
         if let Err(error) = source.update(cx, |buffer, cx| buffer.set_encoding(encoding, cx)) {
-            show_status_error(window, format!("切换编码失败：{error:#}"), cx);
+            show_status_error(
+                window,
+                fmt::editor::change_encoding_failed(cx, format_args!("{error:#}")),
+                cx,
+            );
             return;
         }
         cx.emit(DismissEvent);
@@ -636,7 +658,11 @@ impl EncodingPickerDelegate {
             return;
         };
         let Some(project) = self.project.as_ref().and_then(WeakEntity::upgrade) else {
-            show_status_error(window, "当前文档无法重新打开".to_owned(), cx);
+            show_status_error(
+                window,
+                t(cx, key::editor::CANNOT_REOPEN_DOCUMENT).to_owned(),
+                cx,
+            );
             return;
         };
         let task = project.update(cx, |project, cx| {
@@ -647,7 +673,11 @@ impl EncodingPickerDelegate {
             let _ = picker.update_in(cx, |_, window, cx| match result {
                 Ok(()) => cx.emit(DismissEvent),
                 Err(error) => {
-                    show_status_error(window, format!("按编码重新打开失败：{error:#}"), cx);
+                    show_status_error(
+                        window,
+                        fmt::editor::reopen_with_encoding_failed(cx, format_args!("{error:#}")),
+                        cx,
+                    );
                 }
             });
         })
@@ -668,8 +698,8 @@ impl PickerDelegate for EncodingPickerDelegate {
         self.selected = ix;
     }
 
-    fn placeholder_text(&self) -> &str {
-        "搜索编码…"
+    fn placeholder_text(&self, cx: &App) -> SharedString {
+        t(cx, key::picker::SEARCH_ENCODINGS).into()
     }
 
     fn update_matches(&mut self, query: String, cx: &mut Context<Picker<Self>>) {
@@ -724,7 +754,11 @@ impl PickerDelegate for EncodingPickerDelegate {
             .toggle_state(selected)
             .child(encoding.label())
             .when(is_current, |item| {
-                item.end_slot(active_check_icon(("encoding", ix), "当前编码", cx))
+                item.end_slot(active_check_icon(
+                    ("encoding", ix),
+                    t(cx, key::editor::CURRENT_ENCODING),
+                    cx,
+                ))
             })
             .into_any_element()
     }
@@ -743,13 +777,13 @@ impl PickerDelegate for EncodingPickerDelegate {
         let (id, label, enabled, shortcut) = match ix {
             0 => (
                 "encoding-save",
-                "通过编码保存",
+                t(cx, key::editor::SAVE_WITH_ENCODING),
                 self.can_save(cx),
                 Shortcut::for_action(&picker::Confirm, cx),
             ),
             _ => (
                 "encoding-reopen",
-                "通过编码重新打开",
+                t(cx, key::editor::REOPEN_WITH_ENCODING),
                 self.can_reopen(cx),
                 Shortcut::for_action(&picker::SecondaryConfirm, cx),
             ),

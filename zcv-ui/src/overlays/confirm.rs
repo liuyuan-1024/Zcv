@@ -11,6 +11,7 @@ use gpui::{
 use zcv_theme::{color, scale};
 
 use crate::{Button, ButtonSize, ButtonStyle, FocusTrap, Surface, Text};
+use zcv_i18n::{key, t};
 
 /// 确认浮层按钮的答案。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,11 +44,12 @@ pub struct ConfirmOverlay {
     id: ElementId,
     message: SharedString,
     detail: Option<SharedString>,
-    confirm_label: SharedString,
+    confirm_label: Option<SharedString>,
     confirm_all_label: Option<SharedString>,
+    skip_enabled: bool,
     skip_label: Option<SharedString>,
     skip_all_label: Option<SharedString>,
-    cancel_label: SharedString,
+    cancel_label: Option<SharedString>,
     focus: Option<FocusHandle>,
     on_answer: AnswerHandler,
 }
@@ -59,11 +61,12 @@ impl ConfirmOverlay {
             id: id.into(),
             message: message.into(),
             detail: None,
-            confirm_label: "确认".into(),
+            confirm_label: None,
             confirm_all_label: None,
-            skip_label: Some("跳过".into()),
+            skip_enabled: true,
+            skip_label: None,
             skip_all_label: None,
-            cancel_label: "取消".into(),
+            cancel_label: None,
             focus: None,
             // 默认空回调：未接线时点击静默，保证渲染与交互安全。
             on_answer: Rc::new(|_, _, _| {}),
@@ -78,7 +81,7 @@ impl ConfirmOverlay {
 
     /// 设置确认按钮文案（如「覆盖」）。
     pub fn confirm_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.confirm_label = label.into();
+        self.confirm_label = Some(label.into());
         self
     }
 
@@ -90,6 +93,7 @@ impl ConfirmOverlay {
 
     /// 设置跳过按钮文案。
     pub fn skip_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.skip_enabled = true;
         self.skip_label = Some(label.into());
         self
     }
@@ -102,13 +106,14 @@ impl ConfirmOverlay {
 
     /// 隐藏中间的跳过按钮，切换为两键确认模式（确认 / 取消）。
     pub fn without_skip(mut self) -> Self {
+        self.skip_enabled = false;
         self.skip_label = None;
         self
     }
 
     /// 设置取消按钮文案。
     pub fn cancel_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.cancel_label = label.into();
+        self.cancel_label = Some(label.into());
         self
     }
 
@@ -155,10 +160,20 @@ impl RenderOnce for ConfirmOverlay {
                                answer: ConfirmAnswer| {
             label.map(|label| action_button(selector, suffix, label, ButtonStyle::Solid, answer))
         };
+        let confirm_label = self
+            .confirm_label
+            .unwrap_or_else(|| t(cx, key::common::CONFIRM).into());
+        let skip_label = self.skip_enabled.then(|| {
+            self.skip_label
+                .unwrap_or_else(|| t(cx, key::common::SKIP).into())
+        });
+        let cancel_label = self
+            .cancel_label
+            .unwrap_or_else(|| t(cx, key::common::CANCEL).into());
         let confirm = action_button(
             "confirm-overlay-confirm",
             "confirm",
-            &self.confirm_label,
+            &confirm_label,
             ButtonStyle::Accent,
             ConfirmAnswer::Confirm,
         );
@@ -171,7 +186,7 @@ impl RenderOnce for ConfirmOverlay {
         let skip = optional_button(
             "confirm-overlay-skip",
             "skip",
-            self.skip_label.as_ref(),
+            skip_label.as_ref(),
             ConfirmAnswer::Skip,
         );
         let skip_all = optional_button(
@@ -183,7 +198,7 @@ impl RenderOnce for ConfirmOverlay {
         let cancel = action_button(
             "confirm-overlay-cancel",
             "cancel",
-            &self.cancel_label,
+            &cancel_label,
             ButtonStyle::Solid,
             ConfirmAnswer::Cancel,
         );

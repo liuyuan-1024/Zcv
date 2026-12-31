@@ -9,6 +9,7 @@ use zcv_settings::{SettingsStore, UserSettings};
 use zcv_workspace::{Item, SearchableItem};
 
 use super::*;
+use zcv_i18n::key;
 
 struct FindBarHost {
     bar: Entity<FindBar>,
@@ -53,8 +54,8 @@ fn new_find_bar(
             FindBarConfig {
                 id_prefix,
                 key_context: "DocumentFindBar",
-                query_placeholder: "查找文本…",
-                replace_placeholder: "替换为...",
+                query_placeholder: key::find::QUERY_DOCUMENT,
+                replace_placeholder: key::find::REPLACE_PLACEHOLDER,
                 presentation: FindBarPresentation::OnDemand,
             },
             registry,

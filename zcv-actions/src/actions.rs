@@ -7,24 +7,25 @@
 use gpui::{Action, actions};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use zcv_i18n::{TextKey, key::commands as cmd_key};
 
-/// 可在统一入口执行的命令及其用户可见说明。
+/// 可在统一入口执行的命令及其本地化词条键。
 pub struct CommandMetadata {
     pub action_name: &'static str,
-    pub title: &'static str,
-    pub description: &'static str,
+    pub title_key: TextKey,
+    pub description_key: TextKey,
     pub action: fn() -> Box<dyn Action>,
 }
 
 macro_rules! described_actions {
-    ($namespace:ident, $catalog:ident, [$($action:ident $(=> ($title:literal, $description:literal))?),* $(,)?]) => {
+    ($namespace:ident, $catalog:ident, [$($action:ident $(=> ($title_key:expr, $desc_key:expr))?),* $(,)?]) => {
         actions!($namespace, [$($action),*]);
         const $catalog: &[CommandMetadata] = &[
             $(
                 $(CommandMetadata {
                     action_name: concat!(stringify!($namespace), "::", stringify!($action)),
-                    title: $title,
-                    description: $description,
+                    title_key: $title_key,
+                    description_key: $desc_key,
                     action: || Box::new($action),
                 },)?
             )*
@@ -104,14 +105,14 @@ described_actions!(
         Paste,
         Indent,
         Outdent,
-        AddAnnotation => ("添加标注", "标注选区或当前行"),
+        AddAnnotation => (cmd_key::ADD_ANNOTATION_TITLE, cmd_key::ADD_ANNOTATION_DESC),
         SubmitAnnotation,
-        ToggleAnnotationAtCursor => ("切换当前行标注", "展开或收起光标所在行的标注"),
-        ToggleAllAnnotations => ("切换全部标注", "展开或收起当前编辑器中的全部标注"),
-        NextAnnotation => ("下一条标注", "跳转并展开下一条标注"),
-        PrevAnnotation => ("上一条标注", "跳转并展开上一条标注"),
-        ToggleComments => ("切换行注释", "注释或取消注释当前行或选区"),
-        UnfoldAll => ("展开全部折叠", "展开当前文档中折叠的内容"),
+        ToggleAnnotationAtCursor => (cmd_key::TOGGLE_ANNOTATION_AT_CURSOR_TITLE, cmd_key::TOGGLE_ANNOTATION_AT_CURSOR_DESC),
+        ToggleAllAnnotations => (cmd_key::TOGGLE_ALL_ANNOTATIONS_TITLE, cmd_key::TOGGLE_ALL_ANNOTATIONS_DESC),
+        NextAnnotation => (cmd_key::NEXT_ANNOTATION_TITLE, cmd_key::NEXT_ANNOTATION_DESC),
+        PrevAnnotation => (cmd_key::PREV_ANNOTATION_TITLE, cmd_key::PREV_ANNOTATION_DESC),
+        ToggleComments => (cmd_key::TOGGLE_COMMENTS_TITLE, cmd_key::TOGGLE_COMMENTS_DESC),
+        UnfoldAll => (cmd_key::UNFOLD_ALL_TITLE, cmd_key::UNFOLD_ALL_DESC),
         OpenExcerpts,
     ]
 );
@@ -120,25 +121,25 @@ described_actions!(
     workspace,
     WORKSPACE_COMMANDS,
     [
-        Save => ("保存", "保存当前文档"),
-        CopyPath => ("复制绝对路径", "复制当前文件的绝对路径"),
-        CopyRelativePath => ("复制相对路径", "复制当前文件的相对路径"),
-        OpenSettings => ("打开设置", "打开独立设置窗口"),
+        Save => (cmd_key::SAVE_TITLE, cmd_key::SAVE_DESC),
+        CopyPath => (cmd_key::COPY_PATH_TITLE, cmd_key::COPY_PATH_DESC),
+        CopyRelativePath => (cmd_key::COPY_RELATIVE_PATH_TITLE, cmd_key::COPY_RELATIVE_PATH_DESC),
+        OpenSettings => (cmd_key::OPEN_SETTINGS_TITLE, cmd_key::OPEN_SETTINGS_DESC),
         OpenLogsDirectory,
         OpenSettingsFile,
-        OpenLocalFile => ("打开本地文件", "选择文件并在当前工作区打开"),
-        OpenLocalDirectory => ("打开本地目录", "从本地目录选择并切换项目"),
-        AddDirectoryToProject => ("添加目录到项目", "选择目录并加入当前项目"),
+        OpenLocalFile => (cmd_key::OPEN_LOCAL_FILE_TITLE, cmd_key::OPEN_LOCAL_FILE_DESC),
+        OpenLocalDirectory => (cmd_key::OPEN_LOCAL_DIRECTORY_TITLE, cmd_key::OPEN_LOCAL_DIRECTORY_DESC),
+        AddDirectoryToProject => (cmd_key::ADD_DIRECTORY_TO_PROJECT_TITLE, cmd_key::ADD_DIRECTORY_TO_PROJECT_DESC),
         FocusQuickAccess,
         FocusCommands,
         Cancel,
         FocusLineColumn,
-        IncreaseContentZoom => ("放大内容", "增大当前窗口的内容缩放比例"),
-        DecreaseContentZoom => ("缩小内容", "减小当前窗口的内容缩放比例"),
-        ResetContentZoom => ("重置内容缩放", "恢复当前窗口的内容缩放至 100%"),
-        IncreaseUiZoom => ("放大界面", "增大当前窗口的界面缩放比例"),
-        DecreaseUiZoom => ("缩小界面", "减小当前窗口的界面缩放比例"),
-        ResetUiZoom => ("重置界面缩放", "恢复当前窗口的界面缩放至 100%"),
+        IncreaseContentZoom => (cmd_key::INCREASE_CONTENT_ZOOM_TITLE, cmd_key::INCREASE_CONTENT_ZOOM_DESC),
+        DecreaseContentZoom => (cmd_key::DECREASE_CONTENT_ZOOM_TITLE, cmd_key::DECREASE_CONTENT_ZOOM_DESC),
+        ResetContentZoom => (cmd_key::RESET_CONTENT_ZOOM_TITLE, cmd_key::RESET_CONTENT_ZOOM_DESC),
+        IncreaseUiZoom => (cmd_key::INCREASE_UI_ZOOM_TITLE, cmd_key::INCREASE_UI_ZOOM_DESC),
+        DecreaseUiZoom => (cmd_key::DECREASE_UI_ZOOM_TITLE, cmd_key::DECREASE_UI_ZOOM_DESC),
+        ResetUiZoom => (cmd_key::RESET_UI_ZOOM_TITLE, cmd_key::RESET_UI_ZOOM_DESC),
     ]
 );
 
@@ -148,7 +149,7 @@ described_actions!(
     terminal,
     TERMINAL_COMMANDS,
     [
-        NewTerminal => ("新建终端", "打开一个新的终端会话"),
+        NewTerminal => (cmd_key::NEW_TERMINAL_TITLE, cmd_key::NEW_TERMINAL_DESC),
         Clear,
         Interrupt,
         IncreaseFontSize,
@@ -163,13 +164,13 @@ described_actions!(
     pane,
     PANE_COMMANDS,
     [
-        CloseTab => ("关闭标签页", "关闭当前标签页"),
-        ReopenClosedTab => ("重新打开已关闭的标签页", "恢复当前分屏最近关闭的标签页"),
-        NextTab => ("切换到下一个标签页", "激活右侧的标签页"),
-        PrevTab => ("切换到上一个标签页", "激活左侧的标签页"),
-        SplitRight => ("向右分屏", "在右侧分屏并打开当前标签页"),
-        SplitDown => ("向下分屏", "在下方分屏并打开当前标签页"),
-        TogglePreview => ("切换预览", "显示或隐藏当前文档的预览")
+        CloseTab => (cmd_key::CLOSE_TAB_TITLE, cmd_key::CLOSE_TAB_DESC),
+        ReopenClosedTab => (cmd_key::REOPEN_CLOSED_TAB_TITLE, cmd_key::REOPEN_CLOSED_TAB_DESC),
+        NextTab => (cmd_key::NEXT_TAB_TITLE, cmd_key::NEXT_TAB_DESC),
+        PrevTab => (cmd_key::PREV_TAB_TITLE, cmd_key::PREV_TAB_DESC),
+        SplitRight => (cmd_key::SPLIT_RIGHT_TITLE, cmd_key::SPLIT_RIGHT_DESC),
+        SplitDown => (cmd_key::SPLIT_DOWN_TITLE, cmd_key::SPLIT_DOWN_DESC),
+        TogglePreview => (cmd_key::TOGGLE_PREVIEW_TITLE, cmd_key::TOGGLE_PREVIEW_DESC)
     ]
 );
 
@@ -179,8 +180,8 @@ described_actions!(
     find,
     FIND_COMMANDS,
     [
-        DeployDocumentFind => ("在文档中查找", "在当前文档中查找文本"),
-        DeployDocumentReplace => ("在文档中替换", "在当前文档中查找文本并替换"),
+        DeployDocumentFind => (cmd_key::DEPLOY_DOCUMENT_FIND_TITLE, cmd_key::DEPLOY_DOCUMENT_FIND_DESC),
+        DeployDocumentReplace => (cmd_key::DEPLOY_DOCUMENT_REPLACE_TITLE, cmd_key::DEPLOY_DOCUMENT_REPLACE_DESC),
         FindNext,
         FindPrevious,
         ReplaceNext,
@@ -201,14 +202,14 @@ actions!(harness, [ToggleHarnessMode]);
 described_actions!(
     project_find,
     PROJECT_FIND_COMMANDS,
-    [DeployProjectFind => ("在项目中查找", "在当前项目的文件内容中查找文本")]
+    [DeployProjectFind => (cmd_key::DEPLOY_PROJECT_FIND_TITLE, cmd_key::DEPLOY_PROJECT_FIND_DESC)]
 );
 
 described_actions!(
     recent_projects,
     RECENT_PROJECTS_COMMANDS,
     [
-        ToggleRecentProjects => ("切换最近项目", "显示或隐藏最近项目列表"),
+        ToggleRecentProjects => (cmd_key::TOGGLE_RECENT_PROJECTS_TITLE, cmd_key::TOGGLE_RECENT_PROJECTS_DESC),
         DeleteRecentProject
     ]
 );
@@ -225,7 +226,7 @@ described_actions!(
         ToggleStaged,
         DiscardChanges,
         Commit,
-        SelectGitBranch => ("切换 Git 分支", "打开当前项目的分支选择器")
+        SelectGitBranch => (cmd_key::SELECT_GIT_BRANCH_TITLE, cmd_key::SELECT_GIT_BRANCH_DESC)
     ]
 );
 
@@ -233,8 +234,8 @@ described_actions!(
     diff_review,
     DIFF_REVIEW_COMMANDS,
     [
-        NextHunk => ("下一个变更块", "跳转到当前差异视图中的下一个变更块"),
-        PrevHunk => ("上一个变更块", "跳转到当前差异视图中的上一个变更块"),
+        NextHunk => (cmd_key::NEXT_HUNK_TITLE, cmd_key::NEXT_HUNK_DESC),
+        PrevHunk => (cmd_key::PREV_HUNK_TITLE, cmd_key::PREV_HUNK_DESC),
     ]
 );
 
@@ -321,12 +322,12 @@ pub fn commands() -> impl Iterator<Item = &'static CommandMetadata> {
     .flatten()
 }
 
-/// 按 action 名称查找统一入口声明的用户可见标题。
-pub fn command_title(action: &dyn Action) -> Option<&'static str> {
+/// 按 action 名称查找统一入口声明的本地化标题 key。
+pub fn command_title_key(action: &dyn Action) -> Option<TextKey> {
     let name = action.name();
     commands()
         .find(|meta| meta.action_name == name)
-        .map(|meta| meta.title)
+        .map(|meta| meta.title_key)
 }
 
 #[cfg(test)]

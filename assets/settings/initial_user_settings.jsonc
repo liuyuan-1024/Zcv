@@ -15,6 +15,9 @@
     "repeat_interval_ms": 1000
   },
 
+  // 界面语言："system"（跟随系统）、"zh-CN"（简体中文）、"en-US"（English）。
+  "locale": "system",
+
   // 主题配置对象：mode 决定外观模式，light / dark 分别指定浅色与深色外观使用的内置主题。
   "theme": {
     // 可用值："system"（跟随系统）、"light"（固定浅色）、"dark"（固定深色）。

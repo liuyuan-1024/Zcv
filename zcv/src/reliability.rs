@@ -78,7 +78,10 @@ impl Reliability {
                 .with_context(|| format!("创建实际日志目录失败：{}", root.display()))
             {
                 Ok(()) => cx.open_with_system(&root),
-                Err(error) => report_error(format!("打开日志文件夹失败：{error:#}"), cx),
+                Err(error) => report_error(
+                    zcv_i18n::fmt::workspace::open_logs_directory_failed(cx, format!("{error:#}")),
+                    cx,
+                ),
             }
         });
         if self.0.session.is_none() {

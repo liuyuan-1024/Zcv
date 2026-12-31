@@ -16,6 +16,7 @@ use zcv_actions::{
     ReplaceAll, ReplaceNext, SelectAll, Tab,
 };
 use zcv_editor::{Editor, EditorEvent};
+use zcv_i18n::TextKey;
 use zcv_language::LanguageRegistry;
 use zcv_text::SearchQuery;
 use zcv_theme::{color, scale};
@@ -40,8 +41,8 @@ pub struct FindBarConfig {
     pub id_prefix: &'static str,
     /// 键位上下文名（DocumentFindBar / ProjectFindBar / ProjectDiffFindBar / GitGraphFindBar）。
     pub key_context: &'static str,
-    pub query_placeholder: &'static str,
-    pub replace_placeholder: &'static str,
+    pub query_placeholder: TextKey,
+    pub replace_placeholder: TextKey,
     /// 按需显示的查找栏初始隐藏；常驻查找栏随宿主显示。
     pub presentation: FindBarPresentation,
 }
@@ -74,10 +75,20 @@ impl FindBar {
         let replace_input =
             cx.new(move |cx| Editor::auto_height(1, Some(4), language_registry, cx));
         query_input.update(cx, |editor, cx| {
-            editor.set_placeholder_text(config.query_placeholder, cx)
+            editor.set_placeholder_text(zcv_i18n::t(cx, config.query_placeholder), cx)
         });
         replace_input.update(cx, |editor, cx| {
-            editor.set_placeholder_text(config.replace_placeholder, cx)
+            editor.set_placeholder_text(zcv_i18n::t(cx, config.replace_placeholder), cx)
+        });
+        let locale_subscription = zcv_i18n::observe(cx, |bar, cx| {
+            let query_placeholder = zcv_i18n::t(cx, bar.config.query_placeholder);
+            let replace_placeholder = zcv_i18n::t(cx, bar.config.replace_placeholder);
+            bar.query_input.update(cx, |editor, cx| {
+                editor.set_placeholder_text(query_placeholder, cx)
+            });
+            bar.replace_input.update(cx, |editor, cx| {
+                editor.set_placeholder_text(replace_placeholder, cx)
+            });
         });
         Self {
             visible: config.presentation == FindBarPresentation::Persistent,
@@ -88,7 +99,7 @@ impl FindBar {
             target_subscription: None,
             query_input,
             replace_input,
-            input_subscriptions: Vec::new(),
+            input_subscriptions: vec![locale_subscription],
         }
     }
 
@@ -420,7 +431,7 @@ impl FindBar {
             return div()
                 .debug_selector(|| "find-unavailable".into())
                 .text_color(colors.text_muted)
-                .child("当前没有可查找的文本")
+                .child(zcv_i18n::t(cx, zcv_i18n::key::find::NO_SEARCHABLE_TEXT))
                 .into_any_element();
         }
         let weak = cx.weak_entity();
@@ -463,7 +474,7 @@ impl FindBar {
                     "icons/replace.svg",
                     ButtonSize::Compact,
                 )
-                .label("替换")
+                .label(zcv_i18n::t(cx, zcv_i18n::key::find::REPLACE))
                 .selected(self.show_replace)
                 .on_action_click(DeployDocumentReplace, move |_, window, cx| {
                     replace_toggle(window, cx)

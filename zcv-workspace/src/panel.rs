@@ -34,8 +34,8 @@ pub trait Panel: Render + Sized + EventEmitter<PanelEvent> {
     /// 面板图标 SVG 路径。
     fn icon() -> &'static str;
 
-    /// 面板显示名称（中文）。
-    fn label() -> &'static str;
+    /// 面板显示名称（随当前语言变化）。
+    fn label(cx: &App) -> &'static str;
 
     /// 跨版本持久化使用的稳定标识；不得使用本地化文案或注册顺序。
     fn persistent_name() -> &'static str;
@@ -90,7 +90,7 @@ pub trait PanelHandle: Send + Sync {
     fn renders_own_surface(&self, cx: &App) -> bool;
     fn leaf_bounds(&self, cx: &App) -> Vec<Bounds<Pixels>>;
     fn icon(&self) -> &'static str;
-    fn label(&self) -> &'static str;
+    fn label(&self, cx: &App) -> &'static str;
     fn persistent_name(&self) -> &'static str;
     fn focus_handle(&self, cx: &App) -> FocusHandle;
     fn activation_focus_handle(&self, cx: &App) -> FocusHandle;
@@ -130,8 +130,8 @@ impl<T: Panel + 'static> PanelHandle for Entity<T> {
         T::icon()
     }
 
-    fn label(&self) -> &'static str {
-        T::label()
+    fn label(&self, cx: &App) -> &'static str {
+        T::label(cx)
     }
 
     fn persistent_name(&self) -> &'static str {

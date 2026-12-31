@@ -26,6 +26,7 @@ unicode-segmentation.workspace = true
 zcv-actions.workspace = true
 zcv-activity.workspace = true
 zcv-editor.workspace = true
+zcv-i18n.workspace = true
 zcv-language.workspace = true
 zcv-multi-buffer.workspace = true
 zcv-project.workspace = true

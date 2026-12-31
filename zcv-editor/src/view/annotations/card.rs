@@ -37,14 +37,14 @@ fn card_body(a: &Annotation, original: bool, window: &Window, cx: &App) -> gpui:
                 .flex()
                 .flex_col()
                 .gap(scale::S2)
-                .child(Text::xs_muted(window, cx).child("原代码"))
                 .child(
-                    Text::sm_muted(window, cx).child(
-                        a.anchor
-                            .quote
-                            .clone()
-                            .unwrap_or_else(|| "无原代码快照".into()),
-                    ),
+                    Text::xs_muted(window, cx)
+                        .child(zcv_i18n::t(cx, zcv_i18n::key::editor::ORIGINAL_CODE)),
+                )
+                .child(
+                    Text::sm_muted(window, cx).child(a.anchor.quote.clone().unwrap_or_else(|| {
+                        zcv_i18n::t(cx, zcv_i18n::key::editor::NO_ORIGINAL_SNAPSHOT).into()
+                    })),
                 ),
         );
     }
@@ -56,13 +56,15 @@ fn card_header_height(ui_line: Pixels, window: &Window, cx: &App) -> Pixels {
         + scale::to_pixels(scale::S2, window) * 2.
 }
 
-fn annotation_title(a: &Annotation) -> String {
-    let state = match (a.attachment, a.status) {
-        (Attachment::NeedsReview, _) => "代码已改 · 待验收",
-        (_, AnnotationStatus::Pending) => "待处理",
-        (_, AnnotationStatus::Note) => "备注",
-        (_, AnnotationStatus::Resolved) => "已解决",
+fn annotation_title(a: &Annotation, cx: &App) -> String {
+    use zcv_i18n::key::editor as k;
+    let key = match (a.attachment, a.status) {
+        (Attachment::NeedsReview, _) => k::ANNOTATION_NEEDS_REVIEW,
+        (_, AnnotationStatus::Pending) => k::ANNOTATION_SCOPE_PENDING,
+        (_, AnnotationStatus::Note) => k::ANNOTATION_SCOPE_NOTE,
+        (_, AnnotationStatus::Resolved) => k::ANNOTATION_SCOPE_RESOLVED,
     };
+    let state = zcv_i18n::t(cx, key);
     match a.author.as_deref() {
         Some(author) => format!("{state} · {author}"),
         None => state.to_owned(),
@@ -138,7 +140,7 @@ impl Editor {
             });
             let (accent, title) = match existing {
                 Some(a) => {
-                    let base = annotation_title(a);
+                    let base = annotation_title(a, cx);
                     let title = match range_label {
                         Some(range) => format!("{base} · {range}"),
                         None => base,
@@ -147,8 +149,8 @@ impl Editor {
                 }
                 None => {
                     let title = match range_label {
-                        Some(range) => format!("新建标注 · {range}"),
-                        None => "新建标注".to_owned(),
+                        Some(range) => zcv_i18n::fmt::editor::annotation_new_range(cx, range),
+                        None => zcv_i18n::t(cx, zcv_i18n::key::editor::ANNOTATION_NEW).to_owned(),
                     };
                     (color::current(cx).icon_accent, title)
                 }
@@ -164,19 +166,30 @@ impl Editor {
                 .justify_end()
                 .gap(scale::S6)
                 .child(
-                    Button::text("cancel-annotation", "取消", ButtonSize::Compact)
-                        .label("取消")
-                        .on_action_click(zcv_actions::Cancel, move |_, w, cx| {
-                            cancel.update(cx, |e, cx| e.finish_annotation(false, w, cx))
-                        }),
+                    Button::text(
+                        "cancel-annotation",
+                        zcv_i18n::t(cx, zcv_i18n::key::common::CANCEL),
+                        ButtonSize::Compact,
+                    )
+                    .label(zcv_i18n::t(cx, zcv_i18n::key::common::CANCEL))
+                    .on_action_click(zcv_actions::Cancel, move |_, w, cx| {
+                        cancel.update(cx, |e, cx| e.finish_annotation(false, w, cx))
+                    }),
                 )
                 .child(
-                    Button::text("submit-annotation", "提交", ButtonSize::Compact)
-                        .style(ButtonStyle::Solid)
-                        .label("提交标注")
-                        .on_action_click(zcv_actions::SubmitAnnotation, move |_, w, cx| {
-                            save.update(cx, |e, cx| e.finish_annotation(true, w, cx))
-                        }),
+                    Button::text(
+                        "submit-annotation",
+                        zcv_i18n::t(cx, zcv_i18n::key::editor::ANNOTATION_SUBMIT),
+                        ButtonSize::Compact,
+                    )
+                    .style(ButtonStyle::Solid)
+                    .label(zcv_i18n::t(
+                        cx,
+                        zcv_i18n::key::editor::ANNOTATION_SUBMIT_TOOLTIP,
+                    ))
+                    .on_action_click(zcv_actions::SubmitAnnotation, move |_, w, cx| {
+                        save.update(cx, |e, cx| e.finish_annotation(true, w, cx))
+                    }),
                 );
             let owner_cancel = editor.clone();
             let card = shell
@@ -203,7 +216,7 @@ impl Editor {
         };
         let key = (path.to_path_buf(), id.to_owned());
         let original = view.annotations.originals.contains(&key);
-        let title = annotation_title(a);
+        let title = annotation_title(a, cx);
         let accent = annotation_color(a, cx);
         let index = block_id.0 as usize;
         let mut bar = card_header_bar(accent, title, header_height, window, cx);
@@ -216,9 +229,15 @@ impl Editor {
                     editor.update(cx, |e, cx| e.annotation_operation(key.clone(), op, w, cx))
                 })
         };
-        let mut menu_items = vec![("编辑", Operation::Edit)];
+        let mut menu_items = vec![(
+            zcv_i18n::t(cx, zcv_i18n::key::editor::ANNOTATION_EDIT),
+            Operation::Edit,
+        )];
         if a.status != AnnotationStatus::Note {
-            menu_items.push(("标为备注", Operation::Status(AnnotationStatus::Note)));
+            menu_items.push((
+                zcv_i18n::t(cx, zcv_i18n::key::editor::ANNOTATION_MARK_NOTE),
+                Operation::Status(AnnotationStatus::Note),
+            ));
         }
         let mut actions = div().flex().flex_none().items_center().gap(scale::S2);
         if a.attachment == Attachment::NeedsReview {
@@ -231,15 +250,15 @@ impl Editor {
                         .child(
                             Button::text(
                                 ("annotation-original", index),
-                                "原代码",
+                                zcv_i18n::t(cx, zcv_i18n::key::editor::ORIGINAL_CODE),
                                 ButtonSize::Compact,
                             )
                             .style(ButtonStyle::Ghost)
                             .selected(original)
                             .label(if original {
-                                "隐藏原代码"
+                                zcv_i18n::t(cx, zcv_i18n::key::editor::ANNOTATION_HIDE_ORIGINAL)
                             } else {
-                                "对比原代码"
+                                zcv_i18n::t(cx, zcv_i18n::key::editor::ANNOTATION_COMPARE_ORIGINAL)
                             })
                             .on_click(move |_, w, cx| {
                                 original_editor.update(cx, |e, cx| {
@@ -254,21 +273,27 @@ impl Editor {
                         ),
                 )
                 .child(button(
-                    "确认并解决",
+                    zcv_i18n::t(cx, zcv_i18n::key::editor::ANNOTATION_ACCEPT_RESOLVE),
                     "icons/check_double.svg",
                     Operation::Accept,
                 ));
         } else if a.status != AnnotationStatus::Resolved {
             actions = actions.child(button(
-                "标为已解决",
+                zcv_i18n::t(cx, zcv_i18n::key::editor::ANNOTATION_MARK_RESOLVED),
                 "icons/check.svg",
                 Operation::Status(AnnotationStatus::Resolved),
             ));
         }
         if a.status != AnnotationStatus::Pending {
-            menu_items.push(("标为待处理", Operation::Status(AnnotationStatus::Pending)));
+            menu_items.push((
+                zcv_i18n::t(cx, zcv_i18n::key::editor::ANNOTATION_MARK_PENDING),
+                Operation::Status(AnnotationStatus::Pending),
+            ));
         }
-        menu_items.push(("删除", Operation::Delete));
+        menu_items.push((
+            zcv_i18n::t(cx, zcv_i18n::key::editor::ANNOTATION_DELETE),
+            Operation::Delete,
+        ));
         let weak = editor.downgrade();
         let target = key.clone();
         let focus = view.focus_handle();
@@ -277,7 +302,7 @@ impl Editor {
             "icons/ellipsis.svg",
             ButtonSize::Compact,
         )
-        .label("更多操作")
+        .label(zcv_i18n::t(cx, zcv_i18n::key::editor::ANNOTATION_MORE))
         .on_click(move |event, window, cx| {
             let menu = ContextMenu::build(window, cx, |menu, _, _| {
                 let mut menu = menu.context(focus.clone());

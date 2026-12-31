@@ -8,14 +8,16 @@ use super::{
     INITIAL_USER_SETTINGS, LoggingSettingsContent,
     schema::{
         AutoIndentMode, AutosaveSetting, BuiltinSettingsContent, CursorShape, IndentGuideSettings,
-        LanguageOverride, LanguageOverrideContent, SoftWrapMode, TabConfig, TerminalCursorShape,
-        ThemeSettings, UserSettingsContent, parse_builtin_settings,
+        LanguageOverride, LanguageOverrideContent, LocaleSetting, SoftWrapMode, TabConfig,
+        TerminalCursorShape, ThemeSettings, UserSettingsContent, parse_builtin_settings,
     },
 };
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UserSettings {
     pub logging: zcv_log::Policy,
+    /// 界面语言设置（跟随系统或固定语言）。
+    pub locale: LocaleSetting,
     /// 已验证的主题配置（外观模式与浅色/深色各自对应的内置主题）。
     pub theme: ThemeSettings,
     /// 文档内容字号（像素）。编辑器与预览共用。
@@ -171,6 +173,7 @@ impl UserSettings {
         let defaults = default_content();
         Self {
             logging: merge_logging(content.logging.as_ref()),
+            locale: content.locale.unwrap_or(defaults.locale),
             theme: content.theme.map_or_else(
                 || defaults.theme.into_runtime(),
                 |content| content.merge(defaults.theme),

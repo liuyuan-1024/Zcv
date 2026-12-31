@@ -4,6 +4,7 @@ use super::{ItemNavigation, OpenOptions, OpenRequest, Restoration, Workspace};
 use crate::{ItemHandle, Pane, item_provider::load_file, preview};
 use gpui::{Context, Entity, Window};
 use std::{ops::Range, path::PathBuf, time::Duration};
+use zcv_i18n::fmt;
 use zcv_ui::ToastKind;
 
 impl Workspace {
@@ -26,9 +27,10 @@ impl Workspace {
                 }
                 pane.update(cx, |pane, cx| pane.finish_reopen_closed_tab(cx));
                 if !errors.is_empty() {
+                    let joined = errors.join("\n");
                     workspace.show_toast(
                         ToastKind::Error,
-                        format!("重新打开标签页失败：{}", errors.join("\n")),
+                        fmt::workspace::reopen_tab_failed(cx, joined),
                         vec![],
                         Some(Duration::from_secs(5)),
                         cx,
@@ -195,7 +197,11 @@ impl Workspace {
                             .update_in(cx, |workspace, _window, cx| {
                                 workspace.show_toast(
                                     ToastKind::Error,
-                                    format!("打开文件失败：{}：{error:#}", path.display()),
+                                    fmt::workspace::open_file_failed(
+                                        cx,
+                                        path.display(),
+                                        format_args!("{error:#}"),
+                                    ),
                                     vec![],
                                     Some(Duration::from_secs(5)),
                                     cx,

@@ -26,6 +26,7 @@ use zcv_workspace::{
 };
 
 use crate::{TerminalBuilder, TerminalView};
+use zcv_i18n::{fmt, key, t};
 
 /// 终端标签写入工作区布局时的持久化类型标识（供跨区拖入中心区后恢复）。
 pub(crate) const TERMINAL_ITEM_KIND: &str = "terminal";
@@ -185,7 +186,7 @@ impl TerminalPanel {
         let pane_id = pane.entity_id();
         pane.update(cx, |pane, _| {
             pane.use_panel_surface();
-            pane.set_tab_bar_trailing(move |_cx: &App| {
+            pane.set_tab_bar_trailing(move |cx: &App| {
                 let panel_weak = panel_weak.clone();
                 let pane_weak = pane_weak.clone();
                 div()
@@ -196,7 +197,7 @@ impl TerminalPanel {
                             "icons/plus.svg",
                             ButtonSize::Compact,
                         )
-                        .label("新建终端")
+                        .label(t(cx, key::terminal::NEW_TERMINAL))
                         .on_click(move |_, window, cx| {
                             let _ = panel_weak.update(cx, |panel, cx| {
                                 if let Some(target) = pane_weak.upgrade() {
@@ -351,7 +352,10 @@ impl TerminalPanel {
                 true
             }
             Err(error) => {
-                self.report_error(format!("创建终端失败：{error:#}"), cx);
+                self.report_error(
+                    fmt::terminal::create_failed(cx, format_args!("{error:#}")),
+                    cx,
+                );
                 false
             }
         }
@@ -431,7 +435,10 @@ impl TerminalPanel {
             match spawn_terminal_view(cwd, cx) {
                 Ok(view) => (Box::new(view) as Box<dyn ItemHandle>, false),
                 Err(error) => {
-                    self.report_error(format!("创建终端失败：{error:#}"), cx);
+                    self.report_error(
+                        fmt::terminal::create_failed(cx, format_args!("{error:#}")),
+                        cx,
+                    );
                     return None;
                 }
             }
@@ -694,8 +701,8 @@ impl Panel for TerminalPanel {
         "icons/terminal.svg"
     }
 
-    fn label() -> &'static str {
-        "终端"
+    fn label(cx: &App) -> &'static str {
+        t(cx, key::terminal::PANEL_LABEL)
     }
 
     fn persistent_name() -> &'static str {

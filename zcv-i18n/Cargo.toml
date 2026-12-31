@@ -1,0 +1,25 @@
+[package]
+name = "zcv-i18n"
+version.workspace = true
+edition.workspace = true
+description = "Zcv 资源驱动国际化（TOML 语言包、系统语言检测与 App 级语言状态）"
+
+[lib]
+path = "src/i18n.rs"
+
+[dependencies]
+gpui.workspace = true
+toml.workspace = true
+zcv-assets.workspace = true
+
+[build-dependencies]
+toml.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Globalization"] }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

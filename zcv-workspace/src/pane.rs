@@ -35,6 +35,7 @@ use crate::{
     layout_state::{SerializedPane, SerializedPaneItem},
     workspace_state::saving::{SaveIntent, SaveOutcome, save_item},
 };
+use zcv_i18n::{key, t};
 
 /// Pane 在所属分屏容器中的视觉角色，用于多屏降噪与焦点感知。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -619,7 +620,10 @@ impl Pane {
                 if let Err(error) = close.await {
                     let _ = pane.update(cx, |_, cx| {
                         cx.emit(PaneEvent::ItemError {
-                            message: format!("关闭标签失败：{error:#}"),
+                            message: zcv_i18n::fmt::workspace::close_tab_failed(
+                                cx,
+                                format_args!("{error:#}"),
+                            ),
                         })
                     });
                 }
@@ -672,11 +676,17 @@ impl Pane {
                 };
             let close_weak = weak.clone();
             let mut menu = menu
-                .entry(split_entry("向右分屏", SplitDirection::Right))
-                .entry(split_entry("向下分屏", SplitDirection::Down))
+                .entry(split_entry(
+                    t(cx, key::workspace::SPLIT_RIGHT),
+                    SplitDirection::Right,
+                ))
+                .entry(split_entry(
+                    t(cx, key::workspace::SPLIT_DOWN),
+                    SplitDirection::Down,
+                ))
                 .separator()
                 .entry(ContextMenuEntry::action_handler(
-                    "关闭当前标签",
+                    t(cx, key::workspace::CLOSE_TAB),
                     CloseTab,
                     move |_, window, cx| {
                         let _ = close_weak.update(cx, |pane, cx| {
@@ -685,17 +695,17 @@ impl Pane {
                     },
                 ))
                 .entry(close_entry(
-                    "关闭其他标签",
+                    t(cx, key::workspace::CLOSE_OTHER_TABS),
                     has_others,
                     Pane::request_close_other_tabs,
                 ))
                 .entry(close_entry(
-                    "关闭左侧所有标签",
+                    t(cx, key::workspace::CLOSE_TABS_LEFT),
                     has_left,
                     Pane::request_close_tabs_to_left,
                 ))
                 .entry(close_entry(
-                    "关闭右侧所有标签",
+                    t(cx, key::workspace::CLOSE_TABS_RIGHT),
                     has_right,
                     Pane::request_close_tabs_to_right,
                 ));
@@ -1431,7 +1441,7 @@ fn close_button(
 ) -> impl IntoElement {
     let entity = pane_entity.clone();
     Tab::action_button(("tab-close", item_id), "icons/close.svg", window, cx)
-        .label("关闭")
+        .label(t(cx, key::common::CLOSE))
         .on_action_click(
             CloseTab,
             move |_: &gpui::ClickEvent, window, cx: &mut App| {
@@ -1564,7 +1574,7 @@ fn render_content(
     let Some(item) = active_item else {
         return zcv_ui::centered_empty_state(cx)
             .flex_1()
-            .child("视图已关闭")
+            .child(t(cx, key::workspace::VIEW_CLOSED))
             .into_any_element();
     };
 

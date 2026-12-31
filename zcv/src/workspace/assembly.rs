@@ -72,9 +72,12 @@ pub(super) fn assemble_workspace(
         workspace.show_toast(
             ToastKind::Info,
             format!("Zcv v{version}"),
-            vec![ToastAction::new("复制版本号", move |_, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(version.to_owned()));
-            })],
+            vec![ToastAction::new(
+                zcv_i18n::t(cx, zcv_i18n::key::common::COPY_VERSION),
+                move |_, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(version.to_owned()));
+                },
+            )],
             Some(Duration::from_secs(6)),
             cx,
         );

@@ -11,9 +11,10 @@ use super::*;
 fn default_labels_and_builder_overrides() {
     let overlay = ConfirmOverlay::new("confirm", "目标已存在");
     assert_eq!(overlay.message.as_ref(), "目标已存在");
-    assert_eq!(overlay.confirm_label.as_ref(), "确认");
-    assert_eq!(overlay.skip_label.as_deref(), Some("跳过"));
-    assert_eq!(overlay.cancel_label.as_ref(), "取消");
+    assert!(overlay.confirm_label.is_none());
+    assert!(overlay.skip_enabled);
+    assert!(overlay.skip_label.is_none());
+    assert!(overlay.cancel_label.is_none());
     assert!(overlay.detail.is_none());
 
     let custom = ConfirmOverlay::new("confirm", "目标已存在")
@@ -22,16 +23,14 @@ fn default_labels_and_builder_overrides() {
         .skip_label("不覆盖")
         .cancel_label("全部取消");
     assert_eq!(custom.detail.as_deref(), Some("第 2/5 项"));
-    assert_eq!(custom.confirm_label.as_ref(), "覆盖");
+    assert_eq!(custom.confirm_label.as_deref(), Some("覆盖"));
+    assert!(custom.skip_enabled);
     assert_eq!(custom.skip_label.as_deref(), Some("不覆盖"));
-    assert_eq!(custom.cancel_label.as_ref(), "全部取消");
+    assert_eq!(custom.cancel_label.as_deref(), Some("全部取消"));
 
-    assert!(
-        ConfirmOverlay::new("confirm", "放弃未暂存更改")
-            .without_skip()
-            .skip_label
-            .is_none()
-    );
+    let two_button = ConfirmOverlay::new("confirm", "放弃未暂存更改").without_skip();
+    assert!(!two_button.skip_enabled);
+    assert!(two_button.skip_label.is_none());
 }
 
 #[gpui::test]

@@ -13,6 +13,7 @@ use rust_embed::RustEmbed;
 #[include = "icons/**/*.svg"]
 #[include = "icons/file_icons/file_icons.json"]
 #[include = "keymaps/**/*.json"]
+#[include = "locales/**/*.toml"]
 #[include = "settings/**/*.jsonc"]
 #[include = "themes/**/*.toml"]
 pub struct Assets;

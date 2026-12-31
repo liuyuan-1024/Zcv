@@ -7,6 +7,7 @@ use zcv_actions::{AddDirectoryToProject, OpenLocalDirectory, OpenLocalFile};
 use zcv_ui::Shortcut;
 
 use crate::{ProjectOpener, Workspace};
+use zcv_i18n::key;
 
 mod storage;
 mod view;
@@ -23,7 +24,7 @@ pub(crate) struct LocalActionSpec {
     pub(crate) id: &'static str,
     pub(crate) default_page_id: &'static str,
     pub(crate) footer_selector: &'static str,
-    pub(crate) label: &'static str,
+    pub(crate) label_key: zcv_i18n::TextKey,
     pub(crate) icon: &'static str,
 }
 
@@ -44,21 +45,21 @@ impl LocalAction {
                 id: "open-local-file",
                 default_page_id: "open-file",
                 footer_selector: "open-local-file-footer",
-                label: "打开本地文件",
+                label_key: key::workspace::OPEN_LOCAL_FILE,
                 icon: "icons/file.svg",
             },
             Self::OpenDirectory => LocalActionSpec {
                 id: "open-local-directory",
                 default_page_id: "open-directory",
                 footer_selector: "open-local-directory-footer",
-                label: "打开本地目录",
+                label_key: key::workspace::OPEN_LOCAL_DIRECTORY,
                 icon: "icons/folder_open.svg",
             },
             Self::AddDirectory => LocalActionSpec {
                 id: "add-directory-to-project",
                 default_page_id: "add-directory-to-project",
                 footer_selector: "add-directory-to-project-footer",
-                label: "添加目录到项目",
+                label_key: key::workspace::ADD_DIRECTORY_TO_PROJECT,
                 icon: "icons/plus.svg",
             },
         }

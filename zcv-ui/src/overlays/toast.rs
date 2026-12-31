@@ -19,6 +19,7 @@ use gpui::{
     Pixels, Render, Rgba, ScrollHandle, SharedString, Style, Task, WeakEntity, Window, auto, div,
     point, prelude::*, px, relative, size,
 };
+use zcv_i18n::{key, t};
 use zcv_theme::{
     color::{self, ThemeColors},
     scale,
@@ -504,9 +505,9 @@ impl Render for ToastLayer {
             let message = toast.message.clone();
             let layer = cx.entity().clone();
             let (copy_icon, copy_label) = if toast.copied {
-                ("icons/check.svg", "已复制")
+                ("icons/check.svg", t(cx, key::ui::COPIED))
             } else {
-                ("icons/copy.svg", "复制")
+                ("icons/copy.svg", t(cx, key::ui::COPY))
             };
             let copy_button = Button::icon(
                 format!("toast-copy-{}", id.sequence),
@@ -528,7 +529,7 @@ impl Render for ToastLayer {
                 "icons/close.svg",
                 ButtonSize::Compact,
             )
-            .label("关闭")
+            .label(t(cx, key::common::CLOSE))
             .on_click(move |_, _window, cx| {
                 layer.update(cx, |layer, cx| layer.hide(id, cx));
             });

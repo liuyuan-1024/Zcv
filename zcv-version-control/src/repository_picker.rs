@@ -9,6 +9,7 @@ use gpui::{
     AnyElement, App, Context, DismissEvent, Empty, Entity, Render, Subscription, Window, prelude::*,
 };
 use zcv_fuzzy::Matcher;
+use zcv_i18n::{key, t};
 use zcv_path::AbsolutePathBuf;
 use zcv_project::{GitStore, GitStoreEvent};
 use zcv_ui::{
@@ -141,13 +142,17 @@ impl PickerDelegate for RepositoryPickerDelegate {
             .child(choice.name.clone())
             .subtitle(choice.path.clone())
             .when(is_active, |item| {
-                item.end_slot(active_check_icon(("repository", index), "当前仓库", cx))
+                item.end_slot(active_check_icon(
+                    ("repository", index),
+                    t(cx, key::version_control::CURRENT_REPOSITORY),
+                    cx,
+                ))
             })
             .into_any_element()
     }
 
-    fn placeholder_text(&self) -> &str {
-        "搜索仓库…"
+    fn placeholder_text(&self, cx: &App) -> gpui::SharedString {
+        t(cx, key::picker::SEARCH_REPOSITORIES).into()
     }
 }
 
@@ -246,7 +251,7 @@ impl Render for RepositoryPicker {
             display_name,
             ButtonSize::Compact,
         )
-        .label("选择活动仓库")
+        .label(t(cx, key::version_control::SELECT_ACTIVE_REPOSITORY))
         .selected(self.popover.is_open())
         .wrap_text()
         .on_click(cx.listener(|picker, _, window, cx| picker.toggle(window, cx)));

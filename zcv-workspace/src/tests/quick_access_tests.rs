@@ -12,6 +12,7 @@ use zcv_ui::TitleBar;
 
 use super::*;
 use crate::test_support::{QuietWatcher, empty_workspace, workspace_with_project};
+use zcv_i18n::key;
 
 struct StubItem {
     focus: FocusHandle,
@@ -368,8 +369,11 @@ fn command_confirmation_empty_confirm_and_described_candidates(cx: &mut TestAppC
         // 命令候选仅来自已描述动作，排除低信噪比内部动作
         let cmds = &s.picker.read(cx).delegate().commands;
         assert!(cmds.iter().any(|c| c.action_name == "workspace::Save"
-            && c.title == "保存"
-            && c.description == "保存当前文档"));
+            && zcv_i18n::t_for(zcv_i18n::Locale::ZhCn, c.title_key) == "保存"
+            && zcv_i18n::t_for(zcv_i18n::Locale::EnUs, c.title_key) == "Save"
+            && zcv_i18n::t_for(zcv_i18n::Locale::ZhCn, c.description_key) == "保存当前文档"
+            && zcv_i18n::t_for(zcv_i18n::Locale::EnUs, c.description_key)
+                == "Save the current document"));
         for excluded in [
             "editor::Copy",
             "editor::Undo",
@@ -523,14 +527,14 @@ fn pure_ranking_prefix_routing_and_location_parsing() {
 
     static SAVE_CMD: CommandMetadata = CommandMetadata {
         action_name: "workspace::Save",
-        title: "保存",
-        description: "保存当前文档",
+        title_key: key::commands::SAVE_TITLE,
+        description_key: key::commands::SAVE_DESC,
         action: || Box::new(zcv_actions::Save),
     };
     static SELECT_ALL_CMD: CommandMetadata = CommandMetadata {
         action_name: "editor::SelectAll",
-        title: "全选",
-        description: "选中当前文档的全部内容",
+        title_key: key::menu::SELECT_ALL,
+        description_key: key::menu::SELECT_ALL,
         action: || Box::new(zcv_actions::SelectAll),
     };
     let save_file = [Arc::new(FileCandidate::new(
@@ -551,7 +555,7 @@ fn pure_ranking_prefix_routing_and_location_parsing() {
             location: Some((11, 2))
         }]
     );
-    for q in [">save", "> ", "保存"] {
+    for q in [">save", "> ", "保存", ">Save"] {
         assert_eq!(
             ranked_results(&save_file, &commands, q),
             vec![SearchResult::Command(0)]

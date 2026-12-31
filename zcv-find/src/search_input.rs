@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, IntoElement, SharedString, Window, div, prelude::*};
 use zcv_actions::{FindNext, FindPrevious};
+use zcv_i18n::t;
 use zcv_theme::color;
 use zcv_ui::{Button, ButtonSize, InputShell, Text, TextSize, TextTone, TooltipSpec};
 
@@ -70,12 +71,13 @@ impl MatchOption {
         }
     }
 
-    fn label(self) -> &'static str {
-        match self {
-            MatchOption::CaseSensitive => "区分大小写",
-            MatchOption::WholeWord => "整词匹配",
-            MatchOption::Regex => "正则表达式",
-        }
+    fn label(self, cx: &App) -> &'static str {
+        let key = match self {
+            MatchOption::CaseSensitive => zcv_i18n::key::find::CASE_SENSITIVE,
+            MatchOption::WholeWord => zcv_i18n::key::find::WHOLE_WORD,
+            MatchOption::Regex => zcv_i18n::key::find::REGEX,
+        };
+        t(cx, key)
     }
 
     fn active(self, options: MatchOptions) -> bool {
@@ -178,7 +180,7 @@ impl RenderOnce for SearchInput {
             if let Some(toggle) = &self.toggle {
                 let handler = toggle.clone();
                 let button = Button::icon(option.id(prefix), option.icon(), ButtonSize::Inline)
-                    .label(option.label())
+                    .label(option.label(cx))
                     .selected(option.active(self.options))
                     .on_click(move |_, window, cx| handler(option, window, cx));
                 shell = shell.internal(button);
@@ -191,7 +193,7 @@ impl RenderOnce for SearchInput {
                     "icons/chevron_left.svg",
                     ButtonSize::Compact,
                 )
-                .label("上一个匹配")
+                .label(t(cx, zcv_i18n::key::find::PREVIOUS_MATCH))
                 .on_action_click(FindPrevious, move |_, window, cx| previous(window, cx)),
             );
         }
@@ -202,20 +204,20 @@ impl RenderOnce for SearchInput {
                     "icons/chevron_right.svg",
                     ButtonSize::Compact,
                 )
-                .label("下一个匹配")
+                .label(t(cx, zcv_i18n::key::find::NEXT_MATCH))
                 .on_action_click(FindNext, move |_, window, cx| next(window, cx)),
             );
         }
         if let Some(error) = self.error {
             let error_color = color::current(cx).status_error;
-            let tooltip = TooltipSpec::from_lines([format!("正则表达式无效：{error}")]);
+            let tooltip = TooltipSpec::from_lines([zcv_i18n::fmt::find::invalid_regex(cx, error)]);
             let mut badge = div()
                 .id(format!("{prefix}-error"))
                 .debug_selector(|| "search-input-error".into())
                 .child(
                     Text::styled(TextSize::Base, TextTone::Primary, window, cx)
                         .text_color(error_color)
-                        .child("正则无效"),
+                        .child(t(cx, zcv_i18n::key::find::INVALID_REGEX_SHORT)),
                 );
             if let Some(build) = tooltip.build(cx) {
                 badge = badge.tooltip(build);

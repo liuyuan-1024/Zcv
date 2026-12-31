@@ -35,8 +35,9 @@ pub(crate) fn report_error(message: String, cx: &mut App) {
     }
     // 没有可承载提示层的窗口时，仍通过系统提示报告窗口创建失败。
     if let Some(window) = cx.active_window() {
+        let ok = zcv_i18n::t(cx, zcv_i18n::key::common::OK);
         let _ = window.update(cx, |_, window, cx| {
-            let prompt = window.prompt(PromptLevel::Critical, &message, None, &["知道了"], cx);
+            let prompt = window.prompt(PromptLevel::Critical, &message, None, &[ok], cx);
             retain_prompt_until_answer(prompt, cx);
         });
     } else {

@@ -10,6 +10,7 @@ path = "src/ui.rs"
 [dependencies]
 gpui.workspace = true
 zcv-actions.workspace = true
+zcv-i18n.workspace = true
 zcv-keymap.workspace = true
 zcv-theme.workspace = true
 

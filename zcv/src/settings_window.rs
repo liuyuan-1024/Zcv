@@ -14,6 +14,7 @@ use crate::{
     feedback::report_error,
     workspace::{self, FileWatcherFactory},
 };
+use zcv_i18n::fmt;
 
 pub(crate) fn install(
     cx: &mut App,
@@ -23,7 +24,10 @@ pub(crate) fn install(
     cx.on_action(|_: &OpenSettings, cx| {
         cx.defer(|cx| {
             if let Err(error) = open(cx) {
-                report_error(format!("打开设置窗口失败：{error:#}"), cx);
+                report_error(
+                    fmt::settings::open_window_failed(cx, format_args!("{error:#}")),
+                    cx,
+                );
             }
         });
     });
@@ -34,7 +38,10 @@ pub(crate) fn install(
             let path = match zcv_settings::ensure_user_settings_file() {
                 Ok(path) => path,
                 Err(error) => {
-                    report_error(format!("打开设置文件失败：{error:#}"), cx);
+                    report_error(
+                        fmt::settings::open_file_failed(cx, format_args!("{error:#}")),
+                        cx,
+                    );
                     return;
                 }
             };
@@ -47,7 +54,12 @@ pub(crate) fn install(
             );
             cx.spawn(async move |cx| {
                 if let Err(error) = task.await {
-                    cx.update(|cx| report_error(format!("打开设置文件失败：{error:#}"), cx));
+                    cx.update(|cx| {
+                        report_error(
+                            fmt::settings::open_file_failed(cx, format_args!("{error:#}")),
+                            cx,
+                        );
+                    });
                 }
             })
             .detach();
@@ -80,7 +92,12 @@ fn open(cx: &mut App) -> anyhow::Result<()> {
     });
     cx.spawn(async move |cx| {
         if let Err(error) = task.await {
-            cx.update(|cx| report_error(format!("打开设置窗口失败：{error:#}"), cx));
+            cx.update(|cx| {
+                report_error(
+                    fmt::settings::open_window_failed(cx, format_args!("{error:#}")),
+                    cx,
+                );
+            });
         }
     })
     .detach();

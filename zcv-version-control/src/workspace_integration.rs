@@ -17,6 +17,7 @@ use crate::{
     panel::{VersionControlEvent, VersionControlPanel},
     project_diff::{self, DiffView},
 };
+use zcv_i18n::{fmt, t};
 
 /// 安装完整的版本控制工作区能力；应用只决定面板的布局位置。
 pub fn install(
@@ -72,14 +73,20 @@ pub fn install(
     let errors = cx.subscribe(&store, |workspace, _, event, cx| {
         let message = match event {
             GitStoreEvent::CommitFailed(path, error) => {
-                format!("提交仓库 {} 失败：{error}", path.display())
+                fmt::version_control::commit_failed(cx, path.display(), error)
             }
             GitStoreEvent::UncommitFailed(path, error) => {
-                format!("撤销仓库 {} 的提交失败：{error}", path.display())
+                fmt::version_control::uncommit_failed(cx, path.display(), error)
             }
-            GitStoreEvent::PathOperationFailed(error) => format!("Git 文件操作失败：{error}"),
-            GitStoreEvent::RevisionLoadFailed(error) => format!("读取 Git 修订失败：{error}"),
-            GitStoreEvent::StatusScanFailed(error) => format!("扫描 Git 状态失败：{error}"),
+            GitStoreEvent::PathOperationFailed(error) => {
+                fmt::version_control::path_operation_failed(cx, error)
+            }
+            GitStoreEvent::RevisionLoadFailed(error) => {
+                fmt::version_control::revision_load_failed(cx, error)
+            }
+            GitStoreEvent::StatusScanFailed(error) => {
+                fmt::version_control::status_scan_failed(cx, error)
+            }
             _ => return,
         };
         workspace.show_toast(
@@ -112,6 +119,14 @@ pub fn install(
     panel
 }
 
+fn git_operation_label_key(operation: GitOperationKind) -> zcv_i18n::TextKey {
+    match operation {
+        GitOperationKind::Fetch => zcv_i18n::key::version_control::FETCH,
+        GitOperationKind::Pull => zcv_i18n::key::version_control::PULL,
+        GitOperationKind::Push => zcv_i18n::key::version_control::PUSH,
+    }
+}
+
 fn run_git_operation(
     workspace: &mut Workspace,
     operation: GitOperationKind,
@@ -119,7 +134,13 @@ fn run_git_operation(
 ) {
     let store = workspace.project().read(cx).git_store();
     let task = store.update(cx, |store, cx| store.run_operation(operation, cx));
-    complete_operation(operation.display_name(), task, Some(operation), cx);
+    complete_operation(
+        operation.display_name(),
+        git_operation_label_key(operation),
+        task,
+        Some(operation),
+        cx,
+    );
 }
 
 fn run_branch_operation(
@@ -128,56 +149,80 @@ fn run_branch_operation(
     cx: &mut Context<Workspace>,
 ) {
     let store = workspace.project().read(cx).git_store();
-    let (name, task) = store.update(cx, |store, cx| match action {
-        GitBranchAction::Checkout(name) => ("切换分支", store.checkout_branch(name, cx)),
-        GitBranchAction::Create(name) => ("创建分支", store.create_branch(name, cx)),
-        GitBranchAction::Delete(name) => ("删除分支", store.delete_branch(name, cx)),
+    let (log_name, label_key, task) = store.update(cx, |store, cx| match action {
+        GitBranchAction::Checkout(name) => (
+            "切换分支",
+            zcv_i18n::key::version_control::OP_CHECKOUT_BRANCH,
+            store.checkout_branch(name, cx),
+        ),
+        GitBranchAction::Create(name) => (
+            "创建分支",
+            zcv_i18n::key::version_control::OP_CREATE_BRANCH,
+            store.create_branch(name, cx),
+        ),
+        GitBranchAction::Delete(name) => (
+            "删除分支",
+            zcv_i18n::key::version_control::OP_DELETE_BRANCH,
+            store.delete_branch(name, cx),
+        ),
     });
-    complete_operation(name, task, None, cx);
+    complete_operation(log_name, label_key, task, None, cx);
 }
 
 fn complete_operation(
-    name: &'static str,
+    log_name: &'static str,
+    label_key: zcv_i18n::TextKey,
     task: Task<anyhow::Result<GitOperationOutcome>>,
     retry: Option<GitOperationKind>,
     cx: &mut Context<Workspace>,
 ) {
     cx.spawn(async move |workspace, cx| {
         let result = task.await;
-        let failed = |error: String| {
-            log::error!("event=Git操作失败 operation={name}");
-            let weak = workspace.clone();
-            let actions = retry
-                .map(|operation| {
-                    ToastAction::new("重试", move |_, cx| {
-                        let _ = weak.update(cx, |workspace, cx| {
-                            run_git_operation(workspace, operation, cx)
-                        });
-                    })
-                })
-                .into_iter()
-                .collect();
-            (ToastKind::Error, format!("{name}失败：{error}"), actions)
-        };
-        let (kind, message, actions) = match result {
-            Ok(GitOperationOutcome::Completed) => {
-                (ToastKind::Success, format!("{name}完成"), vec![])
-            }
-            Ok(GitOperationOutcome::Cancelled) => {
-                (ToastKind::Info, format!("{name}已取消"), vec![])
-            }
-            Ok(GitOperationOutcome::CompletedBeforeCancellation) => {
-                (ToastKind::Success, format!("{name}已在取消前完成"), vec![])
-            }
-            Ok(GitOperationOutcome::CancellationUnconfirmed(detail)) => (
-                ToastKind::Error,
-                format!("{name}已停止，但暂时无法确认操作结果：{detail}"),
-                vec![],
-            ),
-            Ok(GitOperationOutcome::Failed(error)) => failed(error),
-            Err(error) => failed(format!("{error:#}")),
-        };
         let _ = workspace.update(cx, |workspace, cx| {
+            let name = t(cx, label_key);
+            let failed = |error: String| {
+                log::error!("event=Git操作失败 operation={log_name}");
+                let weak = cx.weak_entity();
+                let actions = retry
+                    .map(|operation| {
+                        ToastAction::new(t(cx, zcv_i18n::key::common::RETRY), move |_, cx| {
+                            let _ = weak.update(cx, |workspace, cx| {
+                                run_git_operation(workspace, operation, cx)
+                            });
+                        })
+                    })
+                    .into_iter()
+                    .collect();
+                (
+                    ToastKind::Error,
+                    fmt::version_control::op_failed(cx, name, error),
+                    actions,
+                )
+            };
+            let (kind, message, actions) = match result {
+                Ok(GitOperationOutcome::Completed) => (
+                    ToastKind::Success,
+                    fmt::version_control::op_completed(cx, name),
+                    vec![],
+                ),
+                Ok(GitOperationOutcome::Cancelled) => (
+                    ToastKind::Info,
+                    fmt::version_control::op_cancelled(cx, name),
+                    vec![],
+                ),
+                Ok(GitOperationOutcome::CompletedBeforeCancellation) => (
+                    ToastKind::Success,
+                    fmt::version_control::op_completed_before_cancel(cx, name),
+                    vec![],
+                ),
+                Ok(GitOperationOutcome::CancellationUnconfirmed(detail)) => (
+                    ToastKind::Error,
+                    fmt::version_control::op_cancel_unconfirmed(cx, name, detail),
+                    vec![],
+                ),
+                Ok(GitOperationOutcome::Failed(error)) => failed(error),
+                Err(error) => failed(format!("{error:#}")),
+            };
             workspace.show_toast(kind, message, actions, Some(Duration::from_secs(5)), cx)
         });
     })
@@ -192,15 +237,12 @@ fn confirm_trash_files(
     cx: &mut Context<Workspace>,
 ) {
     let names = format_relative_paths(workdir, paths);
-    let detail = format!(
-        "将以下 {} 个新增文件移到回收站；可在系统回收站中恢复。\n\n{names}",
-        paths.len()
-    );
+    let detail = fmt::version_control::trash_new_files_detail(cx, paths.len(), names);
     let answer = workspace.confirm_action(
-        "放弃新增文件",
+        t(cx, zcv_i18n::key::version_control::TRASH_NEW_FILES_TITLE),
         Some(detail),
-        "移到回收站",
-        "取消",
+        t(cx, zcv_i18n::key::version_control::MOVE_TO_TRASH),
+        t(cx, zcv_i18n::key::common::CANCEL),
         window,
         cx,
     );
@@ -223,13 +265,18 @@ fn confirm_trash_files(
             (valid_repo, still_untracked)
         });
         if !valid_repo {
-            show_error_toast(&workspace, "操作已取消：活动仓库已改变", 6, cx);
+            show_error_toast_key(
+                &workspace,
+                zcv_i18n::key::version_control::OP_CANCELLED_REPO_CHANGED,
+                6,
+                cx,
+            );
             return;
         }
         if !still_untracked {
-            show_error_toast(
+            show_error_toast_key(
                 &workspace,
-                "删除新增文件已取消：文件状态已改变，请刷新后重试",
+                zcv_i18n::key::version_control::CONTEXT_TRASH_STATE_CHANGED,
                 6,
                 cx,
             );
@@ -242,7 +289,7 @@ fn confirm_trash_files(
             }
             workspace.show_toast(
                 ToastKind::Info,
-                format!("已将 {count} 个新增文件移到回收站"),
+                fmt::version_control::trash_new_files_done(cx, count),
                 vec![],
                 Some(Duration::from_secs(4)),
                 cx,
@@ -260,15 +307,12 @@ fn confirm_discard_files(
     cx: &mut Context<Workspace>,
 ) {
     let names = format_relative_paths(workdir, paths);
-    let detail = format!(
-        "将以下 {} 个文件恢复到暂存区版本，覆盖其未保存编辑；保留已暂存内容，不删除未跟踪文件。\n\n{names}",
-        paths.len()
-    );
+    let detail = fmt::version_control::discard_unstaged_detail(cx, paths.len(), names);
     let answer = workspace.confirm_action(
-        "放弃未暂存更改",
+        t(cx, zcv_i18n::key::version_control::DISCARD_UNSTAGED_TITLE),
         Some(detail),
-        "放弃更改",
-        "取消",
+        t(cx, zcv_i18n::key::version_control::DISCARD_CHANGES_CONFIRM),
+        t(cx, zcv_i18n::key::common::CANCEL),
         window,
         cx,
     );
@@ -283,28 +327,41 @@ fn confirm_discard_files(
             project.git_store().read(cx).active_repository_workdir() == Some(workdir.as_path())
         });
         if !valid_repo {
-            show_error_toast(&workspace, "操作已取消：活动仓库已改变", 6, cx);
+            show_error_toast_key(
+                &workspace,
+                zcv_i18n::key::version_control::OP_CANCELLED_REPO_CHANGED,
+                6,
+                cx,
+            );
             return;
         }
         let task = project.update(cx, |project, cx| project.discard_unstaged_files(paths, cx));
         if let Err(error) = task.await {
-            show_error_toast(&workspace, format!("放弃未暂存更改失败：{error:#}"), 8, cx);
+            let error = format!("{error:#}");
+            let _ = workspace.update(cx, |workspace, cx| {
+                workspace.show_toast(
+                    ToastKind::Error,
+                    fmt::version_control::discard_unstaged_failed(cx, error),
+                    vec![],
+                    Some(Duration::from_secs(8)),
+                    cx,
+                );
+            });
         }
     })
     .detach();
 }
 
-fn show_error_toast(
+fn show_error_toast_key(
     workspace: &gpui::WeakEntity<Workspace>,
-    message: impl Into<gpui::SharedString>,
+    key: zcv_i18n::TextKey,
     seconds: u64,
     cx: &mut gpui::AsyncWindowContext,
 ) {
-    let message = message.into();
     let _ = workspace.update(cx, |workspace, cx| {
         workspace.show_toast(
             ToastKind::Error,
-            message,
+            t(cx, key),
             vec![],
             Some(Duration::from_secs(seconds)),
             cx,

@@ -1,6 +1,7 @@
 //! Windows 系统语言探测后端：通过 `GetUserDefaultLocaleName` 读取用户区域标识。
 
-use windows_sys::Win32::Globalization::{GetUserDefaultLocaleName, LOCALE_NAME_MAX_LENGTH};
+use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
+use windows_sys::Win32::System::SystemServices::LOCALE_NAME_MAX_LENGTH;
 
 pub(super) fn system_locales() -> Vec<String> {
     let mut buffer = [0u16; LOCALE_NAME_MAX_LENGTH as usize];

@@ -142,7 +142,7 @@ impl ContextMenuEntry {
     }
 
     /// 执行已类型擦除的 action 条目；自动显示当前快捷键，确认时先归还焦点上下文再派发。
-    pub(crate) fn boxed_action(label: impl Into<SharedString>, action: Box<dyn Action>) -> Self {
+    pub fn boxed_action(label: impl Into<SharedString>, action: Box<dyn Action>) -> Self {
         let action: Rc<dyn Action> = Rc::from(action);
         let dispatch_action = action.clone();
         let mut entry = Self::new(label).handler(

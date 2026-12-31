@@ -16,7 +16,7 @@ zcv-assets.workspace = true
 toml.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Globalization"] }
+windows-sys = { workspace = true, features = ["Win32_Globalization", "Win32_System_SystemServices"] }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

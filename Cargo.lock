@@ -8047,7 +8047,7 @@ dependencies = [
 
 [[package]]
 name = "zcv"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -8090,7 +8090,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-actions"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "gpui",
  "schemars",
@@ -8100,14 +8100,14 @@ dependencies = [
 
 [[package]]
 name = "zcv-activity"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "gpui",
 ]
 
 [[package]]
 name = "zcv-assets"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "gpui",
@@ -8117,7 +8117,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-atomic-file"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "tempfile",
@@ -8125,7 +8125,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-benchmarks"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "criterion",
  "gpui",
@@ -8145,7 +8145,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-buffer-diff"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "gpui",
  "imara-diff",
@@ -8157,7 +8157,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-crash"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "crash-handler",
@@ -8175,7 +8175,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-editor"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "futures",
@@ -8205,7 +8205,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-find"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "futures",
@@ -8230,7 +8230,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-fs-watch"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -8245,11 +8245,11 @@ dependencies = [
 
 [[package]]
 name = "zcv-fuzzy"
-version = "0.13.87"
+version = "0.13.88"
 
 [[package]]
 name = "zcv-git"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "gpui_util",
@@ -8261,7 +8261,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-grammars"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "codebook-tree-sitter-latex",
  "tree-sitter",
@@ -8288,7 +8288,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-i18n"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "gpui",
  "toml 1.1.8+spec-1.1.0",
@@ -8298,7 +8298,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-keymap"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "gpui",
@@ -8312,7 +8312,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-language"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "gpui",
  "log",
@@ -8327,7 +8327,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-log"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "log",
@@ -8338,7 +8338,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-multi-buffer"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "gpui",
  "sum_tree",
@@ -8353,7 +8353,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-outline"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "gpui",
  "zcv-editor",
@@ -8370,7 +8370,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-path"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "dunce",
  "tempfile",
@@ -8378,7 +8378,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-preview"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "futures",
@@ -8416,7 +8416,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-project"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -8443,7 +8443,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-project-tree"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "futures",
@@ -8466,7 +8466,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-settings"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "futures",
@@ -8488,7 +8488,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-terminal"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -8518,7 +8518,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-text"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "criterion",
  "encoding_rs",
@@ -8532,7 +8532,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-theme"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "gpui",
  "serde",
@@ -8543,7 +8543,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-ui"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "gpui",
  "zcv-actions",
@@ -8554,7 +8554,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-update"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -8573,7 +8573,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-version-control"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "futures",
@@ -8604,7 +8604,7 @@ dependencies = [
 
 [[package]]
 name = "zcv-workspace"
-version = "0.13.87"
+version = "0.13.88"
 dependencies = [
  "anyhow",
  "futures",

@@ -110,6 +110,12 @@
   // 保存时把非空文件末尾的 ASCII 空白收成一个换行；可在 languages 中按语言覆盖。
   "ensure_final_newline_on_save": true,
 
+  // 差异视图默认布局模式："unified"（上下对照）、"split"（左右对比）。
+  "diff_view_style": "unified",
+
+  // 左右对比模式生效的最小编辑器列宽（大于 0 的整数）；低于此宽度时自动临时回退为上下对照模式。
+  "minimum_split_diff_width": 100,
+
   // 字符串数组；每项须为 globset 可解析的 glob，[] 表示不排除。无效规则会报错。
   "file_scan_exclusions": [
     "**/.git",

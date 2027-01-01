@@ -536,6 +536,10 @@ impl Editor {
         if self.active_file_block.is_some() {
             return;
         }
+        if let Some(text) = self.selected_split_left_text(cx) {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            return;
+        }
         if let Some(text) = self.selected_text(cx) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         } else if let Some(item) = self.whole_line_clipboard_item(cx) {

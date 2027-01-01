@@ -25,9 +25,9 @@ pub use paths::home_dir;
 pub use reload::init;
 pub use schema::{
     AutoIndentMode, AutosaveSetting, CursorAnimationSettingsContent, CursorShape, DarkThemeId,
-    IndentGuideSettings, IndentGuideSettingsContent, LanguageOverrideContent, LightThemeId,
-    LocaleSetting, SoftWrapMode, TabConfig, TerminalCursorShape, TerminalShellSetting, ThemeMode,
-    ThemeSettings, ThemeSettingsContent, UserSettingsContent,
+    DiffViewStyle, IndentGuideSettings, IndentGuideSettingsContent, LanguageOverrideContent,
+    LightThemeId, LocaleSetting, SoftWrapMode, TabConfig, TerminalCursorShape,
+    TerminalShellSetting, ThemeMode, ThemeSettings, ThemeSettingsContent, UserSettingsContent,
 };
 pub use store::{
     GlobalSettingsErrorReporter, SettingsChange, SettingsError, SettingsErrorReporter,

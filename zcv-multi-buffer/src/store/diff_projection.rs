@@ -9,6 +9,7 @@
 //! 展开/折叠与显示路径归本层所有，不进入 diff 快照。
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     mem,
     ops::Range,
@@ -22,9 +23,9 @@ use zcv_text::{Anchor, BufferId, ByteOffset, Line, Snapshot, TextRange, TextSumm
 
 use super::{
     DeletedHunkRegion, DiffTransform, DiffTransformHunkInfo, DiffTransformHunkSide, Excerpt,
-    ExcerptContext, ExcerptDiffKind, ExcerptOffset, ExcerptRange, ExcerptSummary, MappingPosition,
-    MultiBuffer, MultiBufferCursor, MultiBufferEvent, MultiBufferSnapshot, OutputRegion,
-    SourceRegistration, Sources,
+    ExcerptContext, ExcerptDiffKind, ExcerptOffset, ExcerptRange, ExcerptSourceSnapshot,
+    ExcerptSummary, MappingPosition, MultiBuffer, MultiBufferCursor, MultiBufferEvent,
+    MultiBufferSnapshot, OutputRegion, SourceRegistration, Sources,
     diff_transform_sync::{DiffChangeKind, InputEdit, TransformBuilder},
     path_key_for_source,
 };
@@ -118,6 +119,13 @@ impl DiffState {
         self.adopted.as_ref().map(|diff| diff.revision)
     }
 
+    pub(super) fn adopted_base_binding(
+        &self,
+    ) -> Option<(EntityId, Option<EntityId>, BufferDiffSnapshot)> {
+        let adopted = self.adopted.as_ref()?;
+        Some((adopted.working, adopted.base, adopted.hunks.clone()))
+    }
+
     fn new(
         diff: Entity<BufferDiff>,
         display_path: PathBuf,
@@ -142,6 +150,7 @@ impl DiffState {
 
 struct AdoptedDiff {
     revision: u64,
+    working: EntityId,
     hunks: BufferDiffSnapshot,
     base: Option<EntityId>,
 }
@@ -150,9 +159,79 @@ impl AdoptedDiff {
     fn new(diff: &BufferDiff) -> Self {
         Self {
             revision: diff.revision(),
+            working: diff.working().entity_id(),
             hunks: diff.snapshot().clone(),
             base: diff.base_source().map(Entity::entity_id),
         }
+    }
+}
+
+/// 供双栏（Split）差异投影消费的单文件基线与差异只读视图。
+pub struct SplitDiffFileBase<'a> {
+    working_source: &'a ExcerptSourceSnapshot,
+    base_source: Option<&'a ExcerptSourceSnapshot>,
+    hunks: &'a BufferDiffSnapshot,
+}
+
+impl<'a> SplitDiffFileBase<'a> {
+    pub fn working_text(&self) -> &'a Snapshot {
+        &self.working_source.text
+    }
+
+    pub fn base_text(&self) -> Option<&'a Snapshot> {
+        self.base_source.map(|source| &source.text)
+    }
+
+    pub fn hunks(&self) -> &'a BufferDiffSnapshot {
+        self.hunks
+    }
+
+    pub fn base_tab_size(&self) -> usize {
+        self.base_source
+            .map_or(self.working_source.settings.tab.tab_size, |source| {
+                source.settings.tab.tab_size
+            })
+            .get()
+    }
+
+    /// 返回基线指定逻辑行的正文内容字节范围（不含行尾 `\r`/`\n`）。
+    pub fn base_line_byte_range(&self, line: usize) -> Option<Range<usize>> {
+        let text = self.base_text()?;
+        if line >= text.line_count() {
+            return None;
+        }
+        let start = text.line_start_byte(Line::new(line)).ok()?.get();
+        let content = text.line_content(Line::new(line), None).ok()?;
+        Some(start..(start + content.as_str().len()))
+    }
+
+    /// 返回基线指定逻辑行的正文内容（不含行尾 `\r`/`\n`）。
+    pub fn base_line_text(&self, line: usize) -> Option<Cow<'a, str>> {
+        let text = self.base_text()?;
+        let content = text.line_content(Line::new(line), None).ok()?;
+        Some(Cow::Owned(content.as_str().to_owned()))
+    }
+
+    /// 返回基线指定字节范围内的语法高亮片段（capture index 已映射到当前 MultiBufferSnapshot 捕获表）。
+    pub fn base_highlights(&self, byte_range: Range<usize>) -> Vec<zcv_language::HighlightSpan> {
+        let Some(source) = self.base_source else {
+            return Vec::new();
+        };
+        if byte_range.is_empty() {
+            return Vec::new();
+        }
+        source
+            .syntax
+            .highlights(byte_range, &source.text, &source.highlight_cache)
+            .into_iter()
+            .filter_map(|span| {
+                let capture = *source.capture_map.get(span.capture as usize)?;
+                Some(zcv_language::HighlightSpan {
+                    range: span.range,
+                    capture,
+                })
+            })
+            .collect()
     }
 }
 
@@ -343,6 +422,20 @@ impl MultiBufferSnapshot {
     /// 按当前权威变换树派生全部 hunk，用于低频的完整列表 API。
     pub fn resolved_diff_hunks(&self) -> Vec<(usize, ResolvedDiffHunk)> {
         self.diff_hunks_in_lines(0..self.line_count().saturating_add(1))
+    }
+
+    /// 返回工作区文件在当前快照中固化的 diff 基线与 hunk 只读视图（供 Split 双栏显示投影使用）。
+    pub fn diff_base_for_buffer(&self, buffer_id: BufferId) -> Option<SplitDiffFileBase<'_>> {
+        let binding = self.diff_bases.get(&buffer_id)?;
+        let working_source = self.source_snapshot(binding.working_source_index)?;
+        let base_source = binding
+            .base_source_index
+            .and_then(|index| self.source_snapshot(index));
+        Some(SplitDiffFileBase {
+            working_source,
+            base_source,
+            hunks: &binding.hunks,
+        })
     }
 }
 

@@ -586,10 +586,11 @@ pub(super) fn layout_visible_lines_from_viewport(
         }
     };
 
-    {
+    let block_rows = display_snapshot.block_row_range_for_display_rows(start..end);
+    if !block_rows.is_empty() {
         let window_for_chunks = horizontal_window;
         let mut chunks = display_snapshot.chunks(
-            DisplayRow::new(start)..DisplayRow::new(end),
+            block_rows,
             HighlightStyles {
                 spans: &visible_highlights,
                 styles: &highlight_styles,
@@ -600,8 +601,12 @@ pub(super) fn layout_visible_lines_from_viewport(
         );
         chunks.for_each_row(|row| match row {
             DisplayRowEvent::Block { row, height, block } => {
+                let display_row = display_snapshot.block_to_display_row(row);
+                if display_row.get() + height <= start || display_row.get() >= end {
+                    return;
+                }
                 blocks.push(LayoutBlock {
-                    row,
+                    row: display_row,
                     height,
                     origin: point(
                         if matches!(
@@ -613,13 +618,17 @@ pub(super) fn layout_visible_lines_from_viewport(
                         } else {
                             block_clip_bounds.left()
                         },
-                        text_bounds.top() + line_height * (row.get() as f32 - start as f32)
+                        text_bounds.top() + line_height * (display_row.get() as f32 - start as f32)
                             - scroll_offset.y,
                     ),
                     block: block.clone(),
                 });
             }
             DisplayRowEvent::Text { row, chunks } => {
+                let display_row = display_snapshot.block_to_display_row(row.row).get();
+                if display_row < start || display_row >= end {
+                    return;
+                }
                 let mut row_text = String::new();
                 let mut pieces: Vec<RowPiece> = Vec::new();
                 let mut row_highlights = Vec::new();
@@ -690,7 +699,7 @@ pub(super) fn layout_visible_lines_from_viewport(
                     (None, None)
                 };
                 push_line(
-                    row.row.get(),
+                    display_row,
                     row.diff_status,
                     is_source_line.then_some(source_line),
                     gutter_line,

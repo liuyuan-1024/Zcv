@@ -23,7 +23,7 @@ use cursor::*;
 pub use cursor::{MultiBufferCoordinateCursor, MultiBufferLineCursor};
 pub use diff_projection::{
     DiffDisplaySnapshot, DiffExcerptRanges, DiffFile, DiffHunkSource, DisplayHunk,
-    ResolvedDiffHunk, WordDiffs,
+    ResolvedDiffHunk, SplitDiffFileBase, WordDiffs,
 };
 
 use std::{
@@ -939,10 +939,29 @@ pub struct MultiBufferSnapshot {
     tab_settings_version: u64,
     /// diff 显示输入与文本／语言元数据分离：它只驱动装饰替换，不触发显示拓扑同步。
     diff_display: Option<Arc<DiffDisplaySnapshot>>,
+    /// 各工作区文件已采用的不可变 diff 基线绑定，供双栏（Split）显示投影同版本只读消费。
+    diff_bases: Arc<HashMap<BufferId, DiffBaseBinding>>,
     /// 单文件文档的权威工作区源索引；存在时不产生 excerpt 边界。
     ///
     /// 单文件大纲必须来自该源的完整语法快照，不能按 excerpt/diff 片段裁剪。
     singleton_source_index: Option<usize>,
+}
+
+/// 单个工作区文件在当前组合快照中的不可变 diff 基线绑定。
+#[derive(Clone)]
+pub(crate) struct DiffBaseBinding {
+    pub(crate) working_source_index: usize,
+    pub(crate) base_source_index: Option<usize>,
+    pub(crate) hunks: zcv_buffer_diff::BufferDiffSnapshot,
+}
+
+impl std::fmt::Debug for DiffBaseBinding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DiffBaseBinding")
+            .field("working_source_index", &self.working_source_index)
+            .field("base_source_index", &self.base_source_index)
+            .finish_non_exhaustive()
+    }
 }
 
 /// 当前逻辑窗口引用的去重文件源；只在窗口拓扑变化时重建。
@@ -1531,6 +1550,7 @@ impl From<Snapshot> for MultiBufferSnapshot {
             metadata_version: 0,
             tab_settings_version: 0,
             diff_display: None,
+            diff_bases: Arc::default(),
             singleton_source_index: Some(0),
         }
     }

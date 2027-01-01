@@ -128,12 +128,38 @@ impl MultiBuffer {
                 (excerpt_sources, Arc::clone(&self.snapshot.source_indices))
             }
         };
-        // 在移动 source_indices 前解析单文件源索引。
+        // 在移动 source_indices 前解析单文件源索引与 diff 基线绑定。
         let singleton_source_index = self.singleton_source.as_ref().map(|source| {
             *source_indices
                 .get(&source.entity_id())
                 .expect("单文件文档的工作区源必须存在于组合快照")
         });
+        let diff_bases = if self.diffs.is_empty() {
+            Arc::default()
+        } else {
+            let mut bases = HashMap::with_capacity(self.diffs.len());
+            for diff_state in &self.diffs {
+                let Some((working_entity, base_entity, hunks)) = diff_state.adopted_base_binding()
+                else {
+                    continue;
+                };
+                let Some(&working_source_index) = source_indices.get(&working_entity) else {
+                    continue;
+                };
+                let buffer_id = self.state.sources[working_source_index].buffer_id;
+                let base_source_index =
+                    base_entity.and_then(|entity| source_indices.get(&entity).copied());
+                bases.insert(
+                    buffer_id,
+                    DiffBaseBinding {
+                        working_source_index,
+                        base_source_index,
+                        hunks,
+                    },
+                );
+            }
+            Arc::new(bases)
+        };
         self.snapshot = MultiBufferSnapshot {
             projection_version: self.state.projection_version,
             topology_version: self.state.topology_version,
@@ -155,6 +181,7 @@ impl MultiBuffer {
             metadata_version: self.state.metadata_epoch,
             tab_settings_version: self.state.tab_settings_epoch,
             diff_display: self.diff.clone(),
+            diff_bases,
             singleton_source_index,
         };
     }

@@ -12,14 +12,16 @@ use std::{
 
 use gpui::{
     AnyEntity, App, Context, Entity, EventEmitter, FocusHandle, Focusable, ParentElement, Render,
-    SharedString, Styled, Subscription, Task, Window, div, prelude::*,
+    SharedString, Styled, Subscription, Task, Window, canvas, div, prelude::*,
 };
 use serde_json::{Value, json};
-use zcv_actions::{DeployDocumentFind, DeployDocumentReplace, NextHunk, PrevHunk};
-use zcv_editor::{Editor, EditorEvent, FileDisplay};
+use zcv_actions::{
+    DeployDocumentFind, DeployDocumentReplace, NextHunk, PrevHunk, ToggleDiffViewStyle,
+};
+use zcv_editor::{DiffLayout, Editor, EditorEvent, FileDisplay};
 use zcv_find::{FindBar, FindBarConfig, FindBarPresentation, FindToolbarHost};
 use zcv_git::{ConflictChoice, GitHunkOperation};
-use zcv_i18n::key;
+use zcv_i18n::{key, t};
 use zcv_language::LanguageBuffer;
 use zcv_multi_buffer::{DiffHunkSource, ExcerptLocation, MultiBuffer, PathOrder, ResolvedDiffHunk};
 use zcv_path::AbsolutePathBuf;
@@ -27,6 +29,7 @@ use zcv_project::{
     DiffGrouping, FileSaveConflictPolicy, GitStoreEvent, Project, ProjectDiffKind,
     ProjectDiffSource, ProjectEvent,
 };
+use zcv_settings::{DiffViewStyle, SettingsStore, update_user_settings};
 use zcv_text::{Line, Snapshot};
 use zcv_theme::scale;
 use zcv_ui::{Button, ButtonSize, Surface, bar_actions};
@@ -43,6 +46,7 @@ use delegate::scope_expansion;
 use document::{DiffDocument, FileContent};
 
 const PROJECT_DIFF_SERIALIZED_KIND: &str = "project-diff";
+const NARROW_FALLBACK_HYSTERESIS_COLUMNS: usize = 6;
 
 fn resolved_hunk_visual_lines(resolved: &ResolvedDiffHunk) -> Range<usize> {
     match &resolved.old_range {
@@ -109,6 +113,8 @@ pub(crate) struct DiffView {
     editor: Entity<Editor>,
     multi_buffer: Entity<MultiBuffer>,
     document: DiffDocument,
+    preferred_style: DiffViewStyle,
+    narrow_fallback: bool,
     pending_navigation: Option<PendingNavigation>,
     /// 本差异视图的搜索会话：查询、匹配选项、可见性与替换开关由它唯一持有。
     find_bar: Entity<FindBar>,
@@ -158,9 +164,31 @@ impl FindToolbarHost for DiffView {
                 )
                 .on_action_in(&self.empty_focus, NextHunk),
             );
+        let mode_toggle = {
+            let effective = self.effective_style();
+            let (icon, tooltip_key) = match effective {
+                DiffViewStyle::Unified => (
+                    "icons/diff_split.svg",
+                    key::version_control::SWITCH_TO_SPLIT_DIFF,
+                ),
+                DiffViewStyle::Split => (
+                    "icons/diff_unified.svg",
+                    key::version_control::SWITCH_TO_UNIFIED_DIFF,
+                ),
+            };
+            let tooltip = if self.narrow_fallback && self.preferred_style == DiffViewStyle::Split {
+                t(cx, key::version_control::DIFF_SPLIT_NARROW_FALLBACK)
+            } else {
+                t(cx, tooltip_key)
+            };
+            Button::icon("project-diff-toggle-view-style", icon, ButtonSize::Inline)
+                .label(tooltip)
+                .on_action_in(&self.empty_focus, ToggleDiffViewStyle)
+        };
         let controls = bar_actions()
             .flex_none()
             .child(folding)
+            .child(mode_toggle)
             .child(hunk_nav)
             .into_any_element();
         Some(("project-diff-file-tools", controls))
@@ -188,7 +216,88 @@ impl DiffView {
         cx.notify();
     }
 
+    pub(crate) fn effective_style(&self) -> DiffViewStyle {
+        if self.kind == ProjectDiffKind::Conflict || self.narrow_fallback {
+            DiffViewStyle::Unified
+        } else {
+            self.preferred_style
+        }
+    }
+
+    pub(crate) fn set_diff_view_style(&mut self, style: DiffViewStyle, cx: &mut Context<Self>) {
+        if self.kind == ProjectDiffKind::Conflict {
+            return;
+        }
+        self.preferred_style = style;
+        self.reconcile_diff_layout(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_diff_view_style(&mut self, cx: &mut Context<Self>) {
+        if self.kind == ProjectDiffKind::Conflict {
+            return;
+        }
+        let next = match self.effective_style() {
+            DiffViewStyle::Unified => DiffViewStyle::Split,
+            DiffViewStyle::Split => DiffViewStyle::Unified,
+        };
+        self.set_diff_view_style(next, cx);
+        if let Err(error) = update_user_settings(cx, |content| {
+            content.diff_view_style = Some(next);
+        }) {
+            cx.emit(DiffViewEvent::Editor(EditorEvent::Error(format!(
+                "保存差异视图模式失败：{error:#}"
+            ))));
+        }
+    }
+
+    pub(crate) fn update_viewport_columns(&mut self, columns: usize, cx: &mut Context<Self>) {
+        if self.kind == ProjectDiffKind::Conflict {
+            return;
+        }
+        let min_width = SettingsStore::get(cx).minimum_split_diff_width;
+        let next_fallback = if self.narrow_fallback {
+            columns < min_width.saturating_add(NARROW_FALLBACK_HYSTERESIS_COLUMNS)
+        } else {
+            columns < min_width
+        };
+        if self.narrow_fallback != next_fallback {
+            self.narrow_fallback = next_fallback;
+            self.reconcile_diff_layout(cx);
+            cx.notify();
+        }
+    }
+
+    fn reconcile_diff_layout(&mut self, cx: &mut Context<Self>) {
+        let target_layout = match self.effective_style() {
+            DiffViewStyle::Unified => DiffLayout::Unified,
+            DiffViewStyle::Split => DiffLayout::Split,
+        };
+        if self.editor.read(cx).diff_layout(cx) == target_layout {
+            return;
+        }
+        let saved_scroll = self.editor.read(cx).capture_scroll_preservation(cx);
+        self.multi_buffer.update(cx, |buffer, cx| {
+            buffer.set_diff_hunks_expanded_by_default(target_layout == DiffLayout::Unified, cx);
+        });
+        self.editor.update(cx, |editor, cx| {
+            editor.set_diff_layout(target_layout, cx);
+            if let Some(saved) = saved_scroll {
+                editor.apply_scroll_preservation(saved, cx);
+            }
+        });
+    }
+
     fn new(kind: ProjectDiffKind, project: Entity<Project>, cx: &mut Context<Self>) -> Self {
+        let preferred_style = if kind == ProjectDiffKind::Conflict {
+            DiffViewStyle::Unified
+        } else {
+            SettingsStore::get(cx).diff_view_style
+        };
+        let initial_layout = match preferred_style {
+            DiffViewStyle::Unified => DiffLayout::Unified,
+            DiffViewStyle::Split => DiffLayout::Split,
+        };
         let weak_view = cx.weak_entity();
         let empty_focus = cx.focus_handle();
         let multi_buffer = match kind {
@@ -199,7 +308,8 @@ impl DiffView {
         };
         let editor = cx.new(|cx| {
             let mut editor = Editor::for_multi_buffer(multi_buffer.clone(), cx);
-            editor.set_diff_hunks_expanded_by_default(true, cx);
+            editor.set_diff_hunks_expanded_by_default(initial_layout == DiffLayout::Unified, cx);
+            editor.set_diff_layout(initial_layout, cx);
             editor.set_diff_hunk_delegate(
                 Some(Arc::new(ProjectDiffHunkDelegate {
                     view: weak_view.clone(),
@@ -244,6 +354,16 @@ impl DiffView {
                 }
                 cx.emit(DiffViewEvent::Editor(event.clone()));
             }),
+            cx.observe_global::<SettingsStore>(|view, cx| {
+                if view.kind != ProjectDiffKind::Conflict {
+                    let configured = SettingsStore::get(cx).diff_view_style;
+                    if view.preferred_style != configured {
+                        view.preferred_style = configured;
+                        view.reconcile_diff_layout(cx);
+                        cx.notify();
+                    }
+                }
+            }),
             cx.subscribe(&git_store, |view, _, event, cx| match event {
                 GitStoreEvent::Head => {
                     view.editor
@@ -287,6 +407,8 @@ impl DiffView {
                 multi_buffer.clone(),
                 cx,
             ),
+            preferred_style,
+            narrow_fallback: false,
             pending_navigation: None,
             find_bar: cx.new(move |cx| {
                 FindBar::new(
@@ -572,15 +694,48 @@ impl Focusable for DiffView {
 }
 
 impl Render for DiffView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = if self.document.file_list().files.is_empty() {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let empty = self.document.file_list().files.is_empty();
+        let content = if empty {
             DefaultPage::message("当前分组没有变更文件").into_any_element()
         } else {
             self.editor.clone().into_any_element()
         };
+        let weak_view = cx.weak_entity();
+        let char_width =
+            (f32::from(zcv_workspace::typography_for_window(window, cx).content_size()) * 0.6)
+                .max(1.0);
+        let current_fallback = self.narrow_fallback;
+        let min_width = SettingsStore::get(cx).minimum_split_diff_width;
+        let width_observer = (self.kind != ProjectDiffKind::Conflict && !empty).then(|| {
+            canvas(
+                move |bounds, _window, cx| {
+                    let width = f32::from(bounds.size.width);
+                    if width > 0.0 {
+                        let columns = (width / char_width).floor() as usize;
+                        let next_fallback = if current_fallback {
+                            columns < min_width.saturating_add(NARROW_FALLBACK_HYSTERESIS_COLUMNS)
+                        } else {
+                            columns < min_width
+                        };
+                        if next_fallback != current_fallback
+                            && let Some(view) = weak_view.upgrade()
+                        {
+                            cx.defer(move |cx| {
+                                view.update(cx, |view, cx| {
+                                    view.update_viewport_columns(columns, cx);
+                                });
+                            });
+                        }
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full()
+        });
         div()
             .debug_selector({
-                let empty = self.document.file_list().files.is_empty();
                 move || {
                     if empty {
                         "empty-project-diff-view".into()
@@ -613,7 +768,12 @@ impl Render for DiffView {
             .on_action(cx.listener(|view, _: &PrevHunk, _, cx| {
                 view.navigate_hunk(false, cx);
             }))
+            .on_action(cx.listener(|view, _: &ToggleDiffViewStyle, _, cx| {
+                view.toggle_diff_view_style(cx);
+            }))
+            .relative()
             .size_full()
+            .children(width_observer)
             .child(content)
     }
 }

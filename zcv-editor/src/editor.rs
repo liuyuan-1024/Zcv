@@ -24,6 +24,7 @@ mod view;
 mod workspace_item;
 
 pub use annotation_controls::install_toolbar_items;
+pub use display_map::DiffLayout;
 pub use display_map::decorations::{EditorHunk, HunkControlTarget};
 pub(crate) use file_blocks::FileBlockId;
 pub use file_display::{FileDisplay, FileDisplayContent, FileDisplayEntry};

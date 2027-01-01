@@ -82,6 +82,7 @@ impl EditorElement {
     ) {
         let editor = self.editor.clone();
         let event_layout = Rc::clone(&prepaint.layout);
+        let event_split_pane = prepaint.split_pane.clone();
         let hitbox = prepaint.hitbox.clone();
         let deleted_hunk_hitboxes = prepaint
             .gutter
@@ -189,11 +190,31 @@ impl EditorElement {
             ) {
                 return;
             }
+            if let Some(split_pane) = &event_split_pane
+                && split_pane.geometry.left_bounds.contains(&event.position)
+            {
+                if let Some(pos) = split_pane.hit_test_left_position(event.position) {
+                    let line_len = split_pane.left_line_len(pos.0);
+                    editor.update(cx, |editor, cx| {
+                        editor.begin_split_left_selection(
+                            pos,
+                            line_len,
+                            event.click_count,
+                            event.modifiers.shift,
+                            cx,
+                        );
+                    });
+                    window.focus(&mouse_focus, cx);
+                    cx.stop_propagation();
+                }
+                return;
+            }
             let Some(display_point) = event_layout.display_point_for_position(event.position)
             else {
                 return;
             };
             editor.update(cx, |editor, cx| {
+                editor.clear_split_left_selection(cx);
                 editor.begin_selection(display_point, event.click_count, event.modifiers.shift, cx);
             });
             window.focus(&mouse_focus, cx);
@@ -205,6 +226,7 @@ impl EditorElement {
         // 无按键移动时兜底结束拖拽（覆盖"窗口外释放后移回"等漏网场景）。
         let drag_editor = self.editor.clone();
         let drag_layout = Rc::clone(&prepaint.layout);
+        let drag_split_pane = prepaint.split_pane.clone();
         let drag_text_bounds = prepaint.layout.text_clip_bounds;
         let drag_line_height = prepaint.layout.line_height;
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
@@ -214,8 +236,19 @@ impl EditorElement {
             if !event.dragging() {
                 drag_editor.update(cx, |editor, cx| {
                     editor.end_selection();
+                    editor.end_split_left_selection();
                     editor.cancel_annotation_drag(cx);
                 });
+                return;
+            }
+            if let Some(split_pane) = &drag_split_pane
+                && drag_editor.read(cx).is_split_left_dragging()
+            {
+                if let Some(pos) = split_pane.hit_test_left_position(event.position) {
+                    drag_editor.update(cx, |editor, cx| {
+                        editor.update_split_left_selection(pos, cx);
+                    });
+                }
                 return;
             }
             let Some(display_point) = drag_layout.display_point_for_position(event.position) else {
@@ -247,6 +280,7 @@ impl EditorElement {
             }
             up_editor.update(cx, |editor, cx| {
                 editor.end_selection();
+                editor.end_split_left_selection();
                 if can_annotate && event.button == MouseButton::Left {
                     let line = up_layout.gutter.as_ref().and_then(|g| {
                         g.logical_line_for_position(point(

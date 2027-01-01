@@ -5,6 +5,7 @@ mod navigation;
 mod notices;
 mod rendering;
 mod review;
+mod split;
 mod staging;
 mod support;
 mod workspace;

@@ -7,9 +7,10 @@ use std::{collections::HashMap, sync::LazyLock};
 use super::{
     INITIAL_USER_SETTINGS, LoggingSettingsContent,
     schema::{
-        AutoIndentMode, AutosaveSetting, BuiltinSettingsContent, CursorShape, IndentGuideSettings,
-        LanguageOverride, LanguageOverrideContent, LocaleSetting, SoftWrapMode, TabConfig,
-        TerminalCursorShape, ThemeSettings, UserSettingsContent, parse_builtin_settings,
+        AutoIndentMode, AutosaveSetting, BuiltinSettingsContent, CursorShape, DiffViewStyle,
+        IndentGuideSettings, LanguageOverride, LanguageOverrideContent, LocaleSetting,
+        SoftWrapMode, TabConfig, TerminalCursorShape, ThemeSettings, UserSettingsContent,
+        parse_builtin_settings,
     },
 };
 
@@ -42,6 +43,10 @@ pub struct UserSettings {
     pub cursor_animation_enabled: bool,
     /// 软换行的目标行宽（列数）；仅在 `soft_wrap = "bounded"` 时生效。
     pub preferred_line_length: usize,
+    /// 差异视图默认布局模式（上下对照或左右对比）。
+    pub diff_view_style: DiffViewStyle,
+    /// 左右对比模式生效的最小编辑器列宽；低于该宽度时自动临时回退为上下对照。
+    pub minimum_split_diff_width: usize,
     /// 项目树扫描时完全排除的 glob 名单。
     pub file_scan_exclusions: Vec<String>,
     /// 键入配对起始字符时是否自动补全闭合符。
@@ -239,6 +244,10 @@ impl UserSettings {
             preferred_line_length: content
                 .preferred_line_length
                 .unwrap_or(defaults.preferred_line_length),
+            diff_view_style: content.diff_view_style.unwrap_or(defaults.diff_view_style),
+            minimum_split_diff_width: content
+                .minimum_split_diff_width
+                .unwrap_or(defaults.minimum_split_diff_width),
             file_scan_exclusions: content
                 .file_scan_exclusions
                 .unwrap_or_else(|| defaults.file_scan_exclusions.clone()),

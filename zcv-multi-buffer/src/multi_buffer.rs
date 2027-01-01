@@ -15,5 +15,6 @@ pub use store::{
     ExcerptRange, ExcerptSnapshot, IndentGuide, MultiBuffer, MultiBufferAnchor, MultiBufferBytes,
     MultiBufferChunk, MultiBufferCoordinateCursor, MultiBufferEvent, MultiBufferHistoryOutcome,
     MultiBufferLineCursor, MultiBufferOffset, MultiBufferRange, MultiBufferSnapshot,
-    MultiBufferSource, MultiBufferSubscription, OutlineEntry, ResolvedDiffHunk, WordDiffs,
+    MultiBufferSource, MultiBufferSubscription, OutlineEntry, ResolvedDiffHunk, SplitDiffFileBase,
+    WordDiffs,
 };

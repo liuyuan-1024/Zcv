@@ -29,6 +29,14 @@ pub enum LocaleSetting {
     EnUs,
 }
 
+/// 差异视图默认布局模式：上下对照（unified）或左右对比（split）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffViewStyle {
+    Unified,
+    Split,
+}
+
 /// 主题外观模式：跟随系统外观，或固定使用浅色/深色外观。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -343,6 +351,8 @@ pub(crate) struct BuiltinSettingsContent {
     pub cursor_blink: bool,
     pub cursor_animation: BuiltinCursorAnimationSettings,
     pub preferred_line_length: usize,
+    pub diff_view_style: DiffViewStyle,
+    pub minimum_split_diff_width: usize,
     pub file_scan_exclusions: Vec<String>,
     pub use_autoclose: bool,
     pub use_auto_surround: bool,
@@ -480,6 +490,8 @@ optional_settings_content!(
         cursor_blink: bool,
         cursor_animation: CursorAnimationSettingsContent,
         preferred_line_length: usize,
+        diff_view_style: DiffViewStyle,
+        minimum_split_diff_width: usize,
         file_scan_exclusions: Vec<String>,
         use_autoclose: bool,
         use_auto_surround: bool,
@@ -608,6 +620,9 @@ pub(crate) fn validate_user_settings(settings: &UserSettingsContent) -> Result<(
     if let Some(length) = settings.preferred_line_length {
         ensure!(length > 0, "preferred_line_length 必须大于 0");
     }
+    if let Some(width) = settings.minimum_split_diff_width {
+        ensure!(width > 0, "minimum_split_diff_width 必须大于 0");
+    }
     if let Some(guides) = &settings.indent_guides {
         validate_indent_guide_width(guides.line_width, "indent_guides")?;
     }
@@ -647,6 +662,10 @@ pub(crate) fn parse_builtin_settings(content: &str) -> Result<BuiltinSettingsCon
     ensure!(
         settings.preferred_line_length > 0,
         "preferred_line_length 必须大于 0"
+    );
+    ensure!(
+        settings.minimum_split_diff_width > 0,
+        "minimum_split_diff_width 必须大于 0"
     );
     if let TerminalShellSetting::Program(shell) = &settings.terminal_shell {
         ensure!(!shell.is_empty(), "terminal_shell 不能是空字符串");

@@ -7,10 +7,12 @@ use gpui::{
 };
 
 use zcv_buffer_diff::{DiffHunkKind, DiffHunkStaging};
+use zcv_multi_buffer::DiffRowStatus;
 use zcv_theme::color;
 
 use super::{DiffHunkControls, EditorLayout, LayoutLine};
 use crate::{
+    DiffLayout,
     display_map::{EditorHunkMarkerKind, HunkControlTarget, is_hollow_hunk},
     view::Editor,
 };
@@ -120,6 +122,30 @@ pub(super) fn deleted_hunk_triangle_points(
         point(bounds.left(), bounds.top() + half),
         point(bounds.right(), bounds.top()),
     ]
+}
+
+/// 统一解析工作区单行的差异背景色：
+/// - `Unified` 模式下仅展开态行着色；
+/// - `Split` 模式下右栏所有修改/新增行统一以 `Added` 绿底着色。
+pub(super) fn row_diff_background_color(
+    colors: &color::ThemeColors,
+    status: DiffRowStatus,
+    layout: DiffLayout,
+) -> Option<Rgba> {
+    match layout {
+        DiffLayout::Unified => status
+            .expanded
+            .then(|| diff_hunk_background_color(colors, status.kind, status.staging))
+            .flatten(),
+        DiffLayout::Split => {
+            let kind = if status.kind == DiffHunkKind::Modified {
+                DiffHunkKind::Added
+            } else {
+                status.kind
+            };
+            diff_hunk_background_color(colors, kind, status.staging)
+        }
+    }
 }
 
 pub(super) fn diff_hunk_background_color(

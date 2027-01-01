@@ -16,6 +16,7 @@ mod display_width;
 mod edit;
 mod error;
 mod fold_map;
+pub(crate) mod split_layout;
 mod tab_map;
 mod wrap_map;
 
@@ -74,6 +75,8 @@ use zcv_text::{
 use zcv_theme::syntax;
 
 pub(crate) use fold_map::{ChunkRenderer, ChunkRendererId, FoldPlaceholder, ProjectedLineIndex};
+pub use split_layout::DiffLayout;
+pub(crate) use split_layout::{SplitLayoutSnapshot, SplitLeftWrapCache, SplitRow, SplitWrapConfig};
 
 /// 跨显示投影层转换时的边界归属（Bias）。
 ///
@@ -286,6 +289,10 @@ impl SyntaxCreaseIndex {
 pub(super) struct DisplaySnapshot {
     /// 唯一的显示拓扑权威；链叶即唯一的 MultiBufferSnapshot。
     block_snapshot: Arc<BlockSnapshot>,
+    /// 仅在 `DiffLayout::Split` 激活时存在：与 `block_snapshot` 同版本绑定的原子双栏投影。
+    split_layout: Option<Arc<SplitLayoutSnapshot>>,
+    /// 构建 `split_layout` 时使用的软换行宽度；用于快速路径判等。
+    split_wrap_width: Option<Pixels>,
     /// 与本显示版本绑定的显示装饰投影；随快照整体替换、可丢弃。
     decorations: Arc<DisplayDecorations>,
     /// diff 显示输入归组合文档所有；这里只持有当前显示版本的不可变引用。
@@ -297,22 +304,92 @@ pub(super) struct DisplaySnapshot {
 }
 
 impl DisplaySnapshot {
+    pub(crate) fn diff_layout(&self) -> DiffLayout {
+        if self.split_layout.is_some() {
+            DiffLayout::Split
+        } else {
+            DiffLayout::Unified
+        }
+    }
+
+    pub(crate) fn split_layout(&self) -> Option<&SplitLayoutSnapshot> {
+        self.split_layout.as_deref()
+    }
+
+    pub(crate) fn block_to_display_row(&self, block_row: DisplayRow) -> DisplayRow {
+        match &self.split_layout {
+            Some(split) => split.block_to_display_row(block_row),
+            None => block_row,
+        }
+    }
+
+    pub(crate) fn display_to_block_row(&self, row: DisplayRow, bias: DisplayBias) -> DisplayRow {
+        match &self.split_layout {
+            Some(split) => split.display_to_block_row(row, bias),
+            None => row,
+        }
+    }
+
+    pub(crate) fn display_to_exact_block_row(&self, row: DisplayRow) -> Option<DisplayRow> {
+        match &self.split_layout {
+            Some(split) => split.display_to_exact_block_row(row),
+            None => Some(row),
+        }
+    }
+
+    /// 把 `Split`（或 `Unified`）可见显示行范围映射为底层 `BlockSnapshot` 需消费的连续块行范围。
+    pub(crate) fn block_row_range_for_display_rows(&self, rows: Range<usize>) -> Range<DisplayRow> {
+        let Some(split) = &self.split_layout else {
+            return DisplayRow::new(rows.start)..DisplayRow::new(rows.end);
+        };
+        let mut min_block: Option<usize> = None;
+        let mut max_block_end: usize = 0;
+        for split_row in split.rows_in_range(rows) {
+            let (b_start, b_end) = match split_row {
+                SplitRow::FullSpan {
+                    block_start,
+                    block_height,
+                    ..
+                } => (*block_start, block_start.saturating_add(*block_height)),
+                SplitRow::Aligned {
+                    right: Some(cell), ..
+                } => (cell.block_row, cell.block_row + 1),
+                SplitRow::Aligned { right: None, .. } => continue,
+            };
+            min_block = Some(min_block.map_or(b_start, |cur| cur.min(b_start)));
+            max_block_end = max_block_end.max(b_end);
+        }
+        match min_block {
+            Some(start) if start < max_block_end => {
+                DisplayRow::new(start)..DisplayRow::new(max_block_end)
+            }
+            _ => DisplayRow::ZERO..DisplayRow::ZERO,
+        }
+    }
+
     pub(super) fn has_expanded_buffers(&self) -> bool {
         self.block_snapshot.has_expanded_buffers()
     }
 
     pub(crate) fn row_for_file_block(&self, id: FileBlockId) -> Option<DisplayRow> {
-        self.block_snapshot.row_for_file_block(id)
+        self.block_snapshot
+            .row_for_file_block(id)
+            .map(|row| self.block_to_display_row(row))
     }
 
     pub(crate) fn custom_block_info(&self, id: CustomBlockId) -> Option<(DisplayRow, usize, bool)> {
-        self.block_snapshot.custom_block_info(id)
+        self.block_snapshot
+            .custom_block_info(id)
+            .map(|(row, height, folded)| (self.block_to_display_row(row), height, folded))
     }
+
     pub(crate) fn file_block_at_row(
         &self,
         row: DisplayRow,
     ) -> Option<(FileBlockId, DisplayRow, MultiBufferAnchor)> {
-        self.block_snapshot.file_block_at_row(row)
+        let block_row = self.display_to_exact_block_row(row)?;
+        let (id, start_row, anchor) = self.block_snapshot.file_block_at_row(block_row)?;
+        Some((id, self.block_to_display_row(start_row), anchor))
     }
 
     /// diff hunk 装饰的视口投影。
@@ -552,8 +629,9 @@ impl DisplaySnapshot {
     }
 
     pub(super) fn tab_width_at(&self, row: DisplayRow) -> NonZeroUsize {
+        let block_row = self.display_to_block_row(row, DisplayBias::Right);
         let tab = self.wrap_snapshot().tab_snapshot();
-        self.rows(row, 1)
+        self.rows(block_row, 1)
             .next()
             .and_then(|row| {
                 let WrapRowKind::Text { projected_line, .. } = row.text_kind()?;
@@ -568,7 +646,14 @@ impl DisplaySnapshot {
         direction: MovementDirection,
         step: usize,
     ) -> Option<DisplayRow> {
-        self.block_snapshot.step_text_row(from, direction, step)
+        let bias = match direction {
+            MovementDirection::Previous => DisplayBias::Right,
+            MovementDirection::Next => DisplayBias::Left,
+        };
+        let block_from = self.display_to_block_row(from, bias);
+        self.block_snapshot
+            .step_text_row(block_from, direction, step)
+            .map(|row| self.block_to_display_row(row))
     }
 
     pub(super) fn wrap_snapshot(&self) -> &WrapSnapshot {
@@ -632,7 +717,10 @@ impl DisplaySnapshot {
     }
 
     pub(super) fn line_count(&self) -> usize {
-        self.block_snapshot.line_count()
+        match &self.split_layout {
+            Some(split) => split.line_count(),
+            None => self.block_snapshot.line_count(),
+        }
     }
 
     /// 指定逻辑行是否为折叠入口行（命令路径的点查询，不遍历全部折叠）。
@@ -660,7 +748,9 @@ impl DisplaySnapshot {
             .buffer_snapshot()
             .position_to_byte(Position::new(line, LogicalColumn::ZERO))
             .ok()?;
-        self.block_snapshot.line_to_display_row(offset)
+        self.block_snapshot
+            .line_to_display_row(offset)
+            .map(|row| self.block_to_display_row(row))
     }
 
     /// 将当前显示视口映射为覆盖其文本行的组合逻辑行范围。
@@ -720,7 +810,8 @@ impl DisplaySnapshot {
         if row.get() >= self.line_count() {
             return None;
         }
-        let range = row..DisplayRow::new(row.get() + 1);
+        let block_row = self.display_to_block_row(row, DisplayBias::Right);
+        let range = block_row..DisplayRow::new(block_row.get() + 1);
         let source_ranges = self
             .chunks(range.clone(), HighlightStyles::default(), None)
             .source_line_ranges();
@@ -845,7 +936,22 @@ impl DisplaySnapshot {
         &self,
         range: MultiBufferRange,
     ) -> DisplayMapResult<Vec<DisplayRange>> {
-        self.block_snapshot.project_text_range(range)
+        let mut ranges = self.block_snapshot.project_text_range(range)?;
+        if let Some(split) = &self.split_layout {
+            for item in &mut ranges {
+                *item = DisplayRange::new(
+                    DisplayPoint::new(
+                        split.block_to_display_row(item.start().row()),
+                        item.start().column(),
+                    ),
+                    DisplayPoint::new(
+                        split.block_to_display_row(item.end().row()),
+                        item.end().column(),
+                    ),
+                );
+            }
+        }
+        Ok(ranges)
     }
 
     pub(crate) fn display_point_converter(&self) -> DisplayPointConverter<'_> {
@@ -857,7 +963,11 @@ impl DisplaySnapshot {
         offset: MultiBufferOffset,
         bias: DisplayBias,
     ) -> DisplayMapResult<DisplayPoint> {
-        self.block_snapshot.offset_to_display_point(offset, bias)
+        let point = self.block_snapshot.offset_to_display_point(offset, bias)?;
+        Ok(DisplayPoint::new(
+            self.block_to_display_row(point.row()),
+            point.column(),
+        ))
     }
 
     /// 把选区活动端按其视觉侧向投影到唯一一致的显示坐标。
@@ -890,14 +1000,29 @@ impl DisplaySnapshot {
         point: DisplayPoint,
         fold_bias: DisplayBias,
     ) -> DisplayMapResult<(MultiBufferOffset, DisplayBias)> {
-        self.block_snapshot.resolve_display_point(point, fold_bias)
+        let block_point = match &self.split_layout {
+            Some(split) => {
+                if let Some(exact) = split.display_to_exact_block_row(point.row()) {
+                    DisplayPoint::new(exact, point.column())
+                } else {
+                    let fallback = split.display_to_block_row(point.row(), fold_bias);
+                    DisplayPoint::new(fallback, DisplayColumn::ZERO)
+                }
+            }
+            None => point,
+        };
+        self.block_snapshot
+            .resolve_display_point(block_point, fold_bias)
     }
 
     pub(super) fn sticky_buffer_header(
         &self,
         top_row: DisplayRow,
     ) -> Option<block_map::StickyBufferHeader> {
-        self.block_snapshot.sticky_buffer_header(top_row)
+        let block_top = self.display_to_block_row(top_row, DisplayBias::Left);
+        let mut header = self.block_snapshot.sticky_buffer_header(block_top)?;
+        header.source_row = self.block_to_display_row(header.source_row);
+        Some(header)
     }
 
     /// 判断指定文档偏移在当前显示投影上是否为视觉分裂点（如软换行断点）。
@@ -966,14 +1091,18 @@ impl DisplaySnapshot {
         &self,
         point: DisplayPoint,
     ) -> DisplayMapResult<(MultiBufferOffset, DisplayBias)> {
-        self.block_snapshot.beginning_of_row(point)
+        let block_row = self.display_to_block_row(point.row(), DisplayBias::Right);
+        self.block_snapshot
+            .beginning_of_row(DisplayPoint::new(block_row, point.column()))
     }
 
     pub(super) fn end_of_row(
         &self,
         point: DisplayPoint,
     ) -> DisplayMapResult<(MultiBufferOffset, DisplayBias)> {
-        self.block_snapshot.end_of_row(point)
+        let block_row = self.display_to_block_row(point.row(), DisplayBias::Right);
+        self.block_snapshot
+            .end_of_row(DisplayPoint::new(block_row, point.column()))
     }
 }
 
@@ -984,6 +1113,7 @@ pub(crate) struct DisplayPointConverter<'a> {
     tab: TabPointCursor<'a>,
     wrap: WrapPointCursor<'a>,
     block: BlockPointCursor<'a>,
+    split: Option<&'a SplitLayoutSnapshot>,
     previous_end: Option<MultiBufferOffset>,
 }
 
@@ -999,6 +1129,7 @@ impl<'a> DisplayPointConverter<'a> {
             tab: tab_snapshot.point_cursor(),
             wrap: wrap_snapshot.point_cursor(),
             block: block_snapshot.point_cursor(),
+            split: snapshot.split_layout.as_deref(),
             previous_end: None,
         }
     }
@@ -1035,8 +1166,12 @@ impl<'a> DisplayPointConverter<'a> {
         let end_tab = self.tab.map(end_fold);
         let start_wrap = self.wrap.map(start_tab, DisplayBias::Right)?;
         let end_wrap = self.wrap.map(end_tab, DisplayBias::Left)?;
-        let start = self.block.map(start_wrap);
-        let end = self.block.map(end_wrap);
+        let mut start = self.block.map(start_wrap);
+        let mut end = self.block.map(end_wrap);
+        if let Some(split) = self.split {
+            start = DisplayPoint::new(split.block_to_display_row(start.row()), start.column());
+            end = DisplayPoint::new(split.block_to_display_row(end.row()), end.column());
+        }
         let ordered =
             start.row() < end.row() || (start.row() == end.row() && start.column() < end.column());
         if !ordered {
@@ -1092,6 +1227,27 @@ pub(crate) struct DisplayMap {
     search: Option<SearchDecorationInput>,
     /// 行内标注的显示输入（显示装饰领域键之一）。
     annotation_decorations: Arc<[AnnotationDecoration]>,
+    /// 当前差异布局模式（`Unified` 单流 / `Split` 双栏）。
+    diff_layout: DiffLayout,
+    /// `Split` 模式下左栏基线软换行复用的宽度与字体配置。
+    split_wrap_params: Option<SplitWrapParams>,
+    /// `Split` 模式下左栏基线长行软换行断点缓存。
+    split_wrap_cache: SplitLeftWrapCache,
+}
+
+struct SplitWrapParams {
+    wrap_width: Pixels,
+    font: gpui::Font,
+    font_size: Pixels,
+}
+
+impl std::fmt::Debug for SplitWrapParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SplitWrapParams")
+            .field("wrap_width", &self.wrap_width)
+            .field("font_size", &self.font_size)
+            .finish_non_exhaustive()
+    }
 }
 
 impl DisplayMap {
@@ -1147,6 +1303,9 @@ impl DisplayMap {
             editor_hunks: Arc::from([]),
             search: None,
             annotation_decorations: Arc::from([]),
+            diff_layout: DiffLayout::Unified,
+            split_wrap_params: None,
+            split_wrap_cache: SplitLeftWrapCache::default(),
         };
         this.commit_snapshot(&wrap_snapshot, &[], cx);
         // 换行层自己拥有后台重排；
@@ -1405,14 +1564,41 @@ impl DisplayMap {
                     && previous
                         .block_snapshot
                         .custom_blocks_match(&self.custom_blocks)
+                    && previous.diff_layout() == self.diff_layout
+                    && (self.diff_layout == DiffLayout::Unified
+                        || previous.split_wrap_width
+                            == self.split_wrap_params.as_ref().map(|p| p.wrap_width))
             })
         {
             return;
         }
         let block_snapshot = Arc::new(self.current_block_snapshot(wrap_snapshot, wrap_edits));
+        let (split_layout, split_wrap_width) = match self.diff_layout {
+            DiffLayout::Unified => (None, None),
+            DiffLayout::Split => {
+                let text_system = cx.text_system();
+                let wrap_config = self.split_wrap_params.as_ref().map(|p| SplitWrapConfig {
+                    wrap_width: p.wrap_width,
+                    font: &p.font,
+                    font_size: p.font_size,
+                    text_system,
+                });
+                let width = self.split_wrap_params.as_ref().map(|p| p.wrap_width);
+                (
+                    Some(Arc::new(SplitLayoutSnapshot::build(
+                        &block_snapshot,
+                        wrap_config,
+                        &mut self.split_wrap_cache,
+                    ))),
+                    width,
+                )
+            }
+        };
         let version = self.next_display_version();
         let mut snapshot = DisplaySnapshot {
             block_snapshot,
+            split_layout,
+            split_wrap_width,
             decorations: Arc::new(DisplayDecorations::empty()),
             diff_display: wrap_snapshot.buffer_snapshot().diff_display().cloned(),
             syntax_crease_cache: Arc::new(Mutex::new(SyntaxCreaseIndex::default())),
@@ -1422,6 +1608,8 @@ impl DisplayMap {
         // 块几何代际涵盖折叠、显示策略及 excerpt 拓扑变化，不能只检查换行重排。
         let geometry_unchanged = self.snapshot.as_ref().is_some_and(|previous| {
             previous.block_snapshot.geometry_epoch() == snapshot.block_snapshot.geometry_epoch()
+                && previous.diff_layout() == snapshot.diff_layout()
+                && previous.split_wrap_width == snapshot.split_wrap_width
         });
         let cached_diff = self.snapshot.as_ref().and_then(|previous| {
             (geometry_unchanged
@@ -1475,6 +1663,24 @@ impl DisplayMap {
         changed
     }
 
+    pub(crate) fn diff_layout(&self) -> DiffLayout {
+        self.diff_layout
+    }
+
+    pub(crate) fn set_diff_layout(&mut self, layout: DiffLayout, cx: &mut Context<Self>) -> bool {
+        if self.diff_layout == layout {
+            return false;
+        }
+        self.diff_layout = layout;
+        let tab_snapshot = self.tab_map.snapshot().clone();
+        let (wrap_snapshot, wrap_edits) = self
+            .wrap_map
+            .update(cx, |map, cx| map.sync(tab_snapshot, &[], cx));
+        self.commit_snapshot(&wrap_snapshot, &wrap_edits, cx);
+        cx.notify();
+        true
+    }
+
     /// 设置软换行宽度与字体；变化时启动预算内重排，经同步入口消费净编辑。
     pub(crate) fn set_wrap_width(
         &mut self,
@@ -1484,17 +1690,31 @@ impl DisplayMap {
         text_system: &Arc<gpui::TextSystem>,
         cx: &mut Context<Self>,
     ) -> bool {
+        let next_split_wrap = wrap_width.map(|width| SplitWrapParams {
+            wrap_width: width,
+            font: font.clone(),
+            font_size,
+        });
+        let split_wrap_changed = self.diff_layout == DiffLayout::Split
+            && self
+                .split_wrap_params
+                .as_ref()
+                .map(|p| (p.wrap_width, p.font_size))
+                != next_split_wrap
+                    .as_ref()
+                    .map(|p| (p.wrap_width, p.font_size));
+        self.split_wrap_params = next_split_wrap;
         let changed = self.wrap_map.update(cx, |map, cx| {
             map.set_wrap_width(wrap_width, font, font_size, text_system.clone(), cx)
         });
-        if changed {
+        if changed || split_wrap_changed {
             let tab_snapshot = self.tab_map.snapshot().clone();
             let (wrap_snapshot, wrap_edits) = self
                 .wrap_map
                 .update(cx, |map, cx| map.sync(tab_snapshot, &[], cx));
             self.commit_snapshot(&wrap_snapshot, &wrap_edits, cx);
         }
-        changed
+        changed || split_wrap_changed
     }
 
     /// 回写渲染层实测的元素宽度；宽度变化时经零宽 FoldEdit 逐层推进显示链。
@@ -1528,9 +1748,10 @@ impl DisplayMap {
             .as_ref()
             .expect("DisplayMap 初始化后必须存在显示快照");
         let row = snapshot.block_snapshot.wrap_snapshot().longest_row();
-        snapshot
+        let block_row = snapshot
             .block_snapshot
-            .projected_wrap_row_to_display_row(row)
+            .projected_wrap_row_to_display_row(row);
+        snapshot.block_to_display_row(block_row)
     }
 
     /// 用订阅者独立积累的组合 Patch，把整条显示管线推进到当前 Snapshot。

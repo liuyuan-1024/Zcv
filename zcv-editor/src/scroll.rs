@@ -187,6 +187,44 @@ impl ScrollManager {
         self.scroll_to(top, after);
     }
 
+    /// 捕获当前视口相对某个源码锚点的精确像素位置，供拓扑变换（如双模式切换）后零漂移恢复。
+    pub(super) fn capture_preservation(
+        &self,
+        snapshot: &DisplaySnapshot,
+    ) -> Option<(MultiBufferAnchor, Pixels, usize)> {
+        let anchor = self.anchor.anchor;
+        let old_row = resolve_display_point(snapshot, &anchor, DisplayBias::Right)?
+            .row()
+            .get();
+        Some((anchor, self.scroll_top(), old_row))
+    }
+
+    /// 按源码锚点在变换前后的显示行差值平移 `scroll_top`，严格保持该锚点在视口中的垂直像素位置不变。
+    pub(super) fn apply_preservation(
+        &mut self,
+        anchor: MultiBufferAnchor,
+        old_top: Pixels,
+        old_anchor_row: usize,
+        snapshot: &DisplaySnapshot,
+    ) {
+        let Some(new_row) = resolve_display_point(snapshot, &anchor, DisplayBias::Right)
+            .map(|point| point.row().get())
+        else {
+            return;
+        };
+        if let Some(viewport) = &mut self.viewport {
+            let line_height = viewport.line_height;
+            viewport.line_count = snapshot.line_count().max(1);
+            let row_delta = new_row as isize - old_anchor_row as isize;
+            let target_top = (old_top + line_height * row_delta as f32).max(Pixels::ZERO);
+            self.scroll_to(target_top, snapshot);
+        } else {
+            self.anchor.anchor = anchor;
+            self.anchor.file_block = None;
+            self.display_point = DisplayPoint::new(DisplayRow::new(new_row), DisplayColumn::ZERO);
+        }
+    }
+
     /// 内容种类改变时沿同一文件身份迁移现有滚动状态，不生成导航请求。
     pub(super) fn reconcile_file_display(
         &mut self,

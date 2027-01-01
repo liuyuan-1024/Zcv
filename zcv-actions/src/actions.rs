@@ -236,6 +236,7 @@ described_actions!(
     [
         NextHunk => (cmd_key::NEXT_HUNK_TITLE, cmd_key::NEXT_HUNK_DESC),
         PrevHunk => (cmd_key::PREV_HUNK_TITLE, cmd_key::PREV_HUNK_DESC),
+        ToggleDiffViewStyle => (cmd_key::TOGGLE_DIFF_VIEW_STYLE_TITLE, cmd_key::TOGGLE_DIFF_VIEW_STYLE_DESC),
     ]
 );
 

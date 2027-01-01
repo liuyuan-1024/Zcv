@@ -392,6 +392,26 @@ impl From<SoftWrapMode> for SoftWrap {
     }
 }
 
+/// `DiffLayout::Split` 模式下左栏（Base）的只读选区（显示行 + 渲染行字节偏移），不参与编辑事务。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SplitLeftSelection {
+    pub(crate) anchor: (usize, usize),
+    pub(crate) head: (usize, usize),
+}
+
+impl SplitLeftSelection {
+    pub(crate) fn ordered_non_empty(self) -> Option<((usize, usize), (usize, usize))> {
+        if self.anchor == self.head {
+            return None;
+        }
+        if self.anchor <= self.head {
+            Some((self.anchor, self.head))
+        } else {
+            Some((self.head, self.anchor))
+        }
+    }
+}
+
 pub struct Editor {
     pub(super) active_file_block: Option<crate::FileBlockId>,
     next_file_block_id: u64,
@@ -468,6 +488,9 @@ pub struct Editor {
     /// 正文与文件头右键菜单的浮层宿主；菜单状态归 Editor 所有。
     annotations: annotations::AnnotationView,
     context_menu: ContextMenuHost,
+    /// `DiffLayout::Split` 模式下左栏（Base）的只读选区与拖拽标记。
+    split_left_selection: Option<SplitLeftSelection>,
+    split_left_dragging: bool,
 }
 
 impl Editor {
@@ -689,6 +712,100 @@ impl Editor {
 
     pub fn mode(&self) -> &EditorMode {
         &self.mode
+    }
+
+    /// 当前差异布局模式（`Unified` 上下对照 / `Split` 左右对比）。
+    pub fn diff_layout(&self, cx: &App) -> crate::DiffLayout {
+        self.display_map.read(cx).diff_layout()
+    }
+
+    /// 切换差异布局模式，原地复用同一个 `MultiBuffer` 与 `Editor` 并推进显示快照。
+    pub fn set_diff_layout(&mut self, layout: crate::DiffLayout, cx: &mut Context<Self>) -> bool {
+        let changed = self
+            .display_map
+            .update(cx, |map, cx| map.set_diff_layout(layout, cx));
+        if changed {
+            self.split_left_selection = None;
+            self.split_left_dragging = false;
+            self.advance_snapshots(cx);
+            self.input_layout = None;
+            cx.notify();
+        }
+        changed
+    }
+
+    pub(crate) fn split_left_selection(&self) -> Option<SplitLeftSelection> {
+        self.split_left_selection
+    }
+
+    pub(crate) fn is_split_left_dragging(&self) -> bool {
+        self.split_left_dragging
+    }
+
+    pub(crate) fn clear_split_left_selection(&mut self, cx: &mut Context<Self>) {
+        if self.split_left_selection.take().is_some() || self.split_left_dragging {
+            self.split_left_dragging = false;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn begin_split_left_selection(
+        &mut self,
+        pos: (usize, usize),
+        line_len: usize,
+        click_count: usize,
+        extend: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if click_count >= 2 {
+            self.split_left_selection = Some(SplitLeftSelection {
+                anchor: (pos.0, 0),
+                head: (pos.0, line_len),
+            });
+            self.split_left_dragging = false;
+        } else if extend && let Some(current) = self.split_left_selection {
+            self.split_left_selection = Some(SplitLeftSelection {
+                anchor: current.anchor,
+                head: pos,
+            });
+            self.split_left_dragging = true;
+        } else {
+            self.split_left_selection = Some(SplitLeftSelection {
+                anchor: pos,
+                head: pos,
+            });
+            self.split_left_dragging = true;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn update_split_left_selection(
+        &mut self,
+        pos: (usize, usize),
+        cx: &mut Context<Self>,
+    ) {
+        if !self.split_left_dragging {
+            return;
+        }
+        if let Some(sel) = &mut self.split_left_selection
+            && sel.head != pos
+        {
+            sel.head = pos;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn end_split_left_selection(&mut self) {
+        self.split_left_dragging = false;
+    }
+
+    /// 提取 `Split` 左栏只读选区对应的基线原始文本（供 `Cmd+C` 复制）。
+    pub(crate) fn selected_split_left_text(&self, cx: &App) -> Option<String> {
+        let (start, end) = self.split_left_selection?.ordered_non_empty()?;
+        let snapshot = self.display_snapshot(cx);
+        snapshot
+            .split_layout()?
+            .extract_left_text(snapshot.buffer_snapshot(), start, end)
     }
 
     /// 由渲染层每帧调用：把文本区宽度与当前字体交给 DisplayMap，变化时启动预算内重排。
@@ -1550,6 +1667,8 @@ impl Editor {
             frame_cache: Rc::default(),
             annotations: Default::default(),
             context_menu,
+            split_left_selection: None,
+            split_left_dragging: false,
         };
         // DisplayMap 是显示投影的唯一权威：它变化后经唯一读取入口推进并刷新滚动模型。
         cx.observe(&this.display_map, |editor, _, cx| {

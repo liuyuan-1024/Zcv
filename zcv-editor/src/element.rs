@@ -11,6 +11,7 @@ mod indent_guides;
 mod input;
 mod scrollbar;
 mod selection;
+mod split;
 mod sticky_scope;
 mod text;
 
@@ -57,8 +58,8 @@ use crate::cursor_animation::CursorViewport;
 use annotations::{layout_annotations, paint_text_highlights};
 use caret::layout_primary_caret;
 use diff::{
-    build_diff_hunk_controls, diff_hunk_background_color, editor_hunk_background_color,
-    editor_hunk_marker_color, paint_hollow_block_edges,
+    build_diff_hunk_controls, editor_hunk_background_color, editor_hunk_marker_color,
+    paint_hollow_block_edges, row_diff_background_color,
 };
 use gutter::{GutterPaintData, GutterPrepaint, paint_gutter, prepaint_gutter};
 use header::{build_sticky_buffer_header, layout_block_elements, prepaint_block_elements};
@@ -563,6 +564,7 @@ pub(super) struct PrepaintState {
     hollow_blocks: Arc<Vec<Range<usize>>>,
     editor_hunk_parts: Arc<Vec<(Range<usize>, DiffHunkKind, EditorHunkMarkerKind)>>,
     scrollbar: Option<ScrollbarLayout>,
+    split_pane: Option<Rc<split::SplitPanePrepaint>>,
     block_elements: Vec<AnyElement>,
     sticky_scope: Option<StickyScopeLayout>,
     sticky_buffer_header: Option<AnyElement>,
@@ -682,14 +684,6 @@ impl Element for EditorElement {
             gutter_dimensions(&display_snapshot, window)
                 .with_annotation_slot(self.editor.read(cx).can_annotate())
         });
-        let gutter_bounds = gutter_dimensions.map(|dimensions| Bounds {
-            origin: bounds.origin,
-            size: size(dimensions.width, bounds.size.height),
-        });
-        let text_left =
-            bounds.left() + gutter_dimensions.map_or(Pixels::ZERO, GutterDimensions::full_width);
-        let text_clip_left =
-            bounds.left() + gutter_dimensions.map_or(Pixels::ZERO, |dimensions| dimensions.width);
         // 滚动轴让位：Full 模式下文本区右缘收窄一个滚动轴宽度。
         let scrollbar_width = if mode == EditorMode::Full {
             SCROLLBAR_WIDTH
@@ -697,6 +691,29 @@ impl Element for EditorElement {
             Pixels::ZERO
         };
         let text_right = bounds.right() - scrollbar_width;
+        let is_split =
+            display_snapshot.diff_layout() == crate::DiffLayout::Split && mode == EditorMode::Full;
+        let (pane_left, split_geometry) = if is_split {
+            let left_gutter_dimensions = gutter_dimensions
+                .unwrap_or_else(|| self::gutter_dimensions(&display_snapshot, window));
+            let geom = split::SplitPaneGeometry::compute(
+                bounds,
+                text_right,
+                scrollbar_width,
+                left_gutter_dimensions,
+            );
+            (geom.right_bounds.left(), Some(geom))
+        } else {
+            (bounds.left(), None)
+        };
+        let gutter_bounds = gutter_dimensions.map(|dimensions| Bounds {
+            origin: point(pane_left, bounds.top()),
+            size: size(dimensions.width, bounds.size.height),
+        });
+        let text_left =
+            pane_left + gutter_dimensions.map_or(Pixels::ZERO, GutterDimensions::full_width);
+        let text_clip_left =
+            pane_left + gutter_dimensions.map_or(Pixels::ZERO, |dimensions| dimensions.width);
         let font_id = window.text_system().resolve_font(&font);
         let em_advance = window
             .text_system()
@@ -804,14 +821,17 @@ impl Element for EditorElement {
             .selection_head_display_point(*selections.primary())
             .ok()
             .map(|point| point.column().get());
-        let visible_source_ranges = layout_snapshot
-            .chunks(
-                DisplayRow::new(layout_visible_rows.start)
-                    ..DisplayRow::new(layout_visible_rows.end),
-                HighlightStyles::default(),
-                None,
-            )
-            .source_line_ranges();
+        let visible_source_ranges = {
+            let block_rows =
+                layout_snapshot.block_row_range_for_display_rows(layout_visible_rows.clone());
+            if block_rows.is_empty() {
+                Vec::new()
+            } else {
+                layout_snapshot
+                    .chunks(block_rows, HighlightStyles::default(), None)
+                    .source_line_ranges()
+            }
+        };
         let visible_source_lines = source_ranges_bounds(&visible_source_ranges);
         let active_lines =
             render_snapshot.active_lines_in_range(&selections, visible_source_lines.as_ref());
@@ -831,13 +851,13 @@ impl Element for EditorElement {
         let fold_query_range = visible_source_lines.clone();
         let guide_query_range = visible_source_lines.clone();
         let frame_cache_handle = self.editor.read(cx).frame_cache();
-        let (mut layout, foldable_lines) =
+        let (mut layout, foldable_lines, split_pane) =
             {
                 let mut frame_cache = frame_cache_handle.borrow_mut();
                 if self.layout_writeback_pass == 0 {
                     frame_cache.begin_frame(font_size, window.scale_factor());
                 }
-                let layout = layout_visible_lines_from_viewport(
+                let mut layout = layout_visible_lines_from_viewport(
                     VisibleViewport {
                         display_snapshot: layout_snapshot,
                         diff_decorations: &diff_decorations,
@@ -863,6 +883,40 @@ impl Element for EditorElement {
                     window,
                     cx,
                 );
+                if is_split {
+                    // Split 模式下跨栏块（文件头、片段展开分隔条、默认页面、行内标注）全宽覆盖左栏 + 流桥 + 右栏。
+                    layout.block_clip_bounds = Bounds::new(
+                        bounds.origin,
+                        size(
+                            (text_right - bounds.left()).max(Pixels::ZERO),
+                            bounds.size.height,
+                        ),
+                    );
+                    for block in &mut layout.blocks {
+                        block.origin.x = layout.block_clip_bounds.left();
+                    }
+                }
+                let left_selection = self.editor.read(cx).split_left_selection();
+                let split_pane = split_geometry
+                    .and_then(|split_geom| {
+                        split::layout_split_pane(
+                            split::SplitPaneLayoutParams {
+                                display_snapshot: &display_snapshot,
+                                geometry: split_geom,
+                                visible_rows: visible_rows.clone(),
+                                start_row,
+                                scroll_offset,
+                                line_height,
+                                left_selection,
+                                minimum_contrast_for_highlights:
+                                    SettingsStore::minimum_contrast_for_highlights(cx),
+                            },
+                            &mut frame_cache,
+                            window,
+                            cx,
+                        )
+                    })
+                    .map(Rc::new);
                 let cursor_line = layout_snapshot
                     .buffer_snapshot()
                     .byte_to_line(selections.primary().head())
@@ -891,7 +945,7 @@ impl Element for EditorElement {
                         }
                     },
                 );
-                (layout, foldable_lines)
+                (layout, foldable_lines, split_pane)
             };
         if let Some(gutter) = &mut layout.gutter {
             for row in &mut gutter.rows {
@@ -1172,6 +1226,7 @@ impl Element for EditorElement {
             hollow_blocks,
             editor_hunk_parts: Arc::new(hunk_render.editor_hunk_parts.clone()),
             scrollbar,
+            split_pane,
             block_elements,
             sticky_scope,
             sticky_buffer_header,
@@ -1208,6 +1263,9 @@ impl Element for EditorElement {
             window,
             cx,
         );
+        if let Some(split_pane) = &prepaint.split_pane {
+            split::paint_split_pane(split_pane, window, cx);
+        }
         paint_gutter(
             &mut prepaint.gutter,
             GutterPaintData {
@@ -1261,13 +1319,10 @@ impl Element for EditorElement {
                             ));
                         }
                     }
-                    let Some(status) = line.git_diff.filter(|status| status.expanded) else {
-                        continue;
-                    };
-                    // 展开态没有 Modified 类型行（展开后旧行标 Deleted、修改行标 Added）。
-                    let Some(background) =
-                        diff_hunk_background_color(diff_colors, status.kind, status.staging)
-                    else {
+                    let diff_layout = prepaint.layout.display_snapshot.diff_layout();
+                    let Some(background) = line.git_diff.and_then(|status| {
+                        row_diff_background_color(diff_colors, status, diff_layout)
+                    }) else {
                         continue;
                     };
                     let bounds = Bounds::from_corners(

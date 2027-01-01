@@ -151,6 +151,29 @@ impl Editor {
             .request_scroll_to_top(anchor, offset_rows);
     }
 
+    /// 捕获拓扑变化前的视口滚动锚点快照（源码锚点、旧滚动像素、旧显示行号）。
+    pub fn capture_scroll_preservation(
+        &self,
+        cx: &App,
+    ) -> Option<(MultiBufferAnchor, Pixels, usize)> {
+        let display_snapshot = self.display_snapshot(cx);
+        self.scroll_manager.capture_preservation(&display_snapshot)
+    }
+
+    /// 按源码锚点在变换前后的显示行差值平移视口，使可见内容在模式切换前后保持零漂移。
+    pub fn apply_scroll_preservation(
+        &mut self,
+        saved: (MultiBufferAnchor, Pixels, usize),
+        cx: &mut Context<Self>,
+    ) {
+        let (anchor, old_top, old_anchor_row) = saved;
+        let display_snapshot = self.display_snapshot(cx).clone();
+        self.scroll_manager
+            .apply_preservation(anchor, old_top, old_anchor_row, &display_snapshot);
+        self.input_layout = None;
+        cx.notify();
+    }
+
     /// 当前视口顶部源码锚点，供源码/预览滚动交接读取。
     pub(crate) fn scroll_anchor_multibuffer(&self) -> MultiBufferAnchor {
         self.scroll_manager.scroll_anchor()

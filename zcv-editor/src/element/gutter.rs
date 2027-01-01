@@ -16,9 +16,9 @@ use super::{
     EditorLayout,
     annotations::{self, AnnotationPaint},
     diff::{
-        deleted_hunk_triangle_points, diff_hunk_background_color, editor_hunk_background_color,
-        editor_hunk_marker_color, gutter_strip_width, paint_hollow_block_edges,
-        paint_hollow_block_outline, version_control_hunk_color, visible_block_extent,
+        deleted_hunk_triangle_points, editor_hunk_background_color, editor_hunk_marker_color,
+        gutter_strip_width, paint_hollow_block_edges, paint_hollow_block_outline,
+        row_diff_background_color, version_control_hunk_color, visible_block_extent,
     },
 };
 use crate::{
@@ -364,12 +364,11 @@ pub(super) fn paint_gutter(
             ));
         }
     }
+    let diff_layout = data.layout.display_snapshot.diff_layout();
     for line in &data.layout.lines {
-        let Some(status) = line.git_diff.filter(|status| status.expanded) else {
-            continue;
-        };
-        // 展开态没有 Modified 类型行（展开后旧行标 Deleted、修改行标 Added）。
-        let Some(background) = diff_hunk_background_color(colors, status.kind, status.staging)
+        let Some(background) = line
+            .git_diff
+            .and_then(|status| row_diff_background_color(colors, status, diff_layout))
         else {
             continue;
         };
@@ -431,7 +430,8 @@ pub(super) fn paint_gutter(
     }
     // 折叠的纯删除块：三角形只负责视觉，点击由同一几何范围的 hunk hitbox 处理。
     for (hitbox, _, kind, expanded) in prepaint.deleted_hunk_hitboxes.iter() {
-        if *kind == DiffHunkKind::Deleted && !expanded {
+        if *kind == DiffHunkKind::Deleted && !expanded && diff_layout == crate::DiffLayout::Unified
+        {
             let bounds = hitbox.bounds;
             let [top, bottom, tip] = deleted_hunk_triangle_points(bounds, strip_width);
             let mut triangle = PathBuilder::fill();
